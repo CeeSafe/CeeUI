@@ -219,6 +219,11 @@ public struct Raster<region r> {
             colr: 0,
             cpal: 0,
             morx: 0,
+            fvar: 0,
+            avar: 0,
+            gvar: 0,
+            axes: 0,
+            coords: [0.0f32; 16],
         };
         let fonts = memory.allocArray(
             32,
@@ -575,6 +580,24 @@ public struct Raster<region r> {
             FontSlot { id: id, offset: offset, size: bytes.length, info: info, strikes: [0u32; 16], strikeCount: 0 },
         );
         return true;
+    }
+
+    /// Draws font `id` at `weight` (400 regular, 700 bold) of its weight axis, when it is a variable face that has one
+    /// (Android's Roboto: one face, no bold file). False when it has none, or no font is loaded as `id`.
+    public fn setFontWeight(borrow mut this, id: u32, weight: u32) -> bool {
+        for (k in 0..this.fonts.length()) {
+            var slot = this.fonts.get(k);
+            if (slot.id == id) {
+                let varied = fontAtWeight(this.fontPool[slot.offset..slot.offset + slot.size], slot.info, weight);
+                if (varied.axes == 0) {
+                    return false;
+                }
+                slot.info = varied;
+                this.fonts.set(k, slot);
+                return true;
+            }
+        }
+        return false;
     }
 
     /// The slot for font `id`, falling back to font 0 (thorvg_backend.c's cw_fontFor).

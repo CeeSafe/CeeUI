@@ -38,6 +38,13 @@ public struct FontInfo {
     cpal: usize;
     /// Apple's glyph metamorphosis table (font_morx.cee), used when there is no GSUB; or 0.
     morx: usize;
+    /// A variable face's axes, their remapping and its glyphs' variations (font_var.cee), or 0.
+    fvar: usize;
+    avar: usize;
+    gvar: usize;
+    /// Where it is drawn on its axes (fontAtWeight): `axes` normalized coordinates, all 0 at its default.
+    axes: u32;
+    coords: [f32; 16];
 }
 
 /// One glyph's outline in font units (y already flipped, as ThorVG builds it): ops 0 = move, 1 = line,
@@ -245,6 +252,11 @@ public fn parseFontFace(d: Slice<u8>, face: u32) -> FontInfo? {
         colr: tableOffset(d, dir, ['C', 'O', 'L', 'R']),
         cpal: tableOffset(d, dir, ['C', 'P', 'A', 'L']),
         morx: tableOffset(d, dir, ['m', 'o', 'r', 'x']),
+        fvar: tableOffset(d, dir, ['f', 'v', 'a', 'r']),
+        avar: tableOffset(d, dir, ['a', 'v', 'a', 'r']),
+        gvar: if (glyf != 0) tableOffset(d, dir, ['g', 'v', 'a', 'r']) else 0,
+        axes: 0,
+        coords: [0.0f32; 16],
     };
 }
 
@@ -529,7 +541,11 @@ public fn drawableFace(dir: Slice<u8>) -> bool {
 // ---- metrics ---------------------------------------------------------------------------------------------------
 
 /// SfntReader::glyphMetrics: the advance width in font units.
-public fn glyphAdvance(d: Slice<u8>, f: FontInfo, glyph: u32) -> f32 {
+/// A variable face's, at its coordinates.
+public fn glyphAdvance(d: Slice<u8>, f: FontInfo, glyph: u32) -> f32 =>
+    defaultAdvance(d, f, glyph) + advanceDelta(d, f, glyph);
+
+fn defaultAdvance(d: Slice<u8>, f: FontInfo, glyph: u32) -> f32 {
     if (glyph < f.numHmtx) {
         let o = f.hmtx + 4 * (glyph as usize);
         return if (valid(d, o, 4)) round<f32>(u16at(d, o)) else 0.0;
@@ -650,7 +666,7 @@ fn decodeGlyph(
         if (depth > maxDepth) {
             return false;
         }
-        return decodeComposite(d, f, at, ox, oy, depth + 1, out);
+        return decodeComposite(d, f, glyph, at, ox, oy, depth + 1, out);
     }
     let cn = truncate<usize>(contours);
     var p = at + 10;
@@ -736,6 +752,34 @@ fn decodeGlyph(
         }
         py[i] = oy - round<f32>(acc);
     }
+    // A variable face away from its default: its points moved (y is stored negated), and the glyph by its origin's
+    // phantom point.
+    if (varied(f)) {
+        var ux = [0.0f32; 1024];
+        var uy = [0.0f32; 1024];
+        for (i in 0..pointCount) {
+            ux[i] = px[i];
+            uy[i] = -py[i];
+        }
+        var dx = [0.0f32; 1028];
+        var dy = [0.0f32; 1028];
+        if (glyphDeltas(
+            d,
+            f,
+            glyph,
+            pointCount,
+            ux[0..pointCount],
+            uy[0..pointCount],
+            ends[0..cn],
+            mut dx[..],
+            mut dy[..],
+        )) {
+            for (i in 0..pointCount) {
+                px[i] += dx[i] - dx[pointCount];
+                py[i] -= dy[i] - dy[pointCount];
+            }
+        }
+    }
     // Quadratic contours as cubics (2/3 rule), each starting with a move and ending with a close.
     let k: f32 = 2.0 / 3.0;
     var begin: usize = 0;
@@ -818,12 +862,30 @@ fn f2dot14(d: Slice<u8>, at: usize) -> f32 => round<f32>(i16at(d, at)) / 16384.0
 fn decodeComposite(
     d: Slice<u8>,
     f: FontInfo,
+    glyph: u32,
     at: usize,
     ox: f32,
     oy: f32,
     depth: u32,
     out: borrow mut GlyphOutline,
 ) -> bool {
+    // A variable face away from its default: each component's offset moves by its delta.
+    var dx = [0.0f32; 260];
+    var dy = [0.0f32; 260];
+    var moved = false;
+    var origin: usize = 0; // the first phantom point: the glyph's origin
+    if (varied(f)) {
+        match (componentCount(d, at)) {
+            Some(n) => {
+                let none = [0.0f32; 1];
+                let nowhere = [0usize; 1];
+                moved = glyphDeltas(d, f, glyph, n, none[0..0], none[0..0], nowhere[0..0], mut dx[..], mut dy[..]);
+                origin = n;
+            }
+            null => {}
+        }
+    }
+    var index: usize = 0;
     var p = at + 10;
     loop {
         if (!valid(d, p, 4)) {
@@ -853,6 +915,11 @@ fn decodeComposite(
             }
             p += 2;
         }
+        if (moved && (flags & 0x0002) != 0 && index < 256) {
+            cx += dx[index] - dx[origin];
+            cy -= dy[index] - dy[origin];
+        }
+        index += 1;
         // A scaled component (WE_HAVE_A_SCALE, X_AND_Y_SCALE, TWO_BY_TWO): its 2x2 transform, in F2Dot14.
         var xx: f32 = 1.0;
         var xy: f32 = 0.0;

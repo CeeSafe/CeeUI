@@ -226,6 +226,18 @@ public fn loadFaces(raster: borrow mut Raster, regular: Slice<u8>, bold: Slice<u
 
 `raster.loadFontFace(id, bytes, face)` loads one face of a collection.
 
+A variable font holds every weight in one file, along a weight axis. `raster.setFontWeight(id, weight)` draws the
+font loaded as `id` at that weight (400 regular, 700 bold): its glyphs' outlines and advances follow the font's
+variations. It returns false when the font has no weight axis, and leaves the font as it was.
+
+```ceesafe
+import ceeui;
+
+public fn loadVariable(raster: borrow mut Raster, font: Slice<u8>) -> bool {
+    return raster.loadFont(FONT_18, font) && raster.loadFont(FONT_BOLD, font) && raster.setFontWeight(FONT_BOLD, 700);
+}
+```
+
 A desktop host made from the template does not call these itself. `ceeui-desktop`'s `loadSystemFonts` finds a
 regular, a bold and a monospaced face among the system's fonts and loads them:
 

@@ -1,0 +1,82 @@
+// A variable TrueType face drawn at a weight (font_var.cee), against fixtures/fonts/var.ttf (fixtures/make_var.py):
+// one 'wght' axis 100 to 900, default 400, avar sending 0.5 to 0.75; 'I' a hexagon whose right edge goes from 300 to
+// 500 at the heaviest, its notch's tip (an inferred point) from 200 to 300, its advance from 400 to 600; 'J' glyph 1
+// as a component, moved 100 and its advance 300 at the heaviest.
+import ceeui;
+
+
+fn varFont() -> Vector<u8> => readFile("fixtures/fonts/var.ttf");
+
+@test
+fn aVariableFaceAdvancesAtItsWeight() -> Result<void, TestFailure> {
+    let font = varFont();
+    let d = font.view();
+    let f = parseFont(d)!;
+    Check.isTrue(glyphIndex(d, f, 0x49) == 1 && glyphIndex(d, f, 0x4A) == 2, "I and J")?;
+    Check.isTrue(glyphAdvance(d, f, 1) == 400.0, "its default advance")?;
+    let heavy = fontAtWeight(d, f, 900);
+    Check.isTrue(heavy.weight == 900, "drawn at 900")?;
+    Check.isTrue(glyphAdvance(d, heavy, 1) == 600.0, "at the heaviest, 200 wider")?;
+    // 650 is half way to the heaviest, which avar makes three quarters: 150 wider.
+    Check.isTrue(glyphAdvance(d, fontAtWeight(d, f, 650), 1) == 550.0, "avar's mapping")?;
+    Check.isTrue(glyphAdvance(d, fontAtWeight(d, f, 100), 1) == 400.0, "lighter: the tuple peaks at the heaviest")?;
+    Check.isTrue(fontAtWeight(d, f, 1000).weight == 900, "a weight past the axis is its end")?;
+    Check.isTrue(glyphAdvance(d, heavy, 2) == 1200.0, "a composite's advance varies too")?;
+    let arial = readFile(arialPath());
+    if (arial.length > 0) {
+        let a = parseFont(arial.view())!;
+        Check.isTrue(fontAtWeight(arial.view(), a, 700).weight == a.weight, "a face with no axes is as it is")?;
+    }
+    return Ok();
+}
+
+/// Where `text` is inked at weight `weight` (0: the face's default) at 100 pixels to the em (a font unit is a tenth
+/// of a pixel), from x = 0: its rightmost inked column, and the column inked lowest (the notch's tip).
+fn weightInk(text: StringView, weight: u32) -> Result<[usize; 2], TestFailure> {
+    let font = varFont();
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var c = RasterCapacity.of(160, 140);
+    c.imagePixels = 4;
+    c.fontBytes = 65536;
+    var ras = Raster.create(memory, c);
+    Check.isTrue(ras.loadFont(0, font.view()), "loads")?;
+    if (weight != 0) {
+        Check.isTrue(ras.setFontWeight(0, weight), "a variable face takes a weight")?;
+    }
+    ras.begin(rgba(255, 255, 255, 255));
+    let run = TextRun { start: 0, length: 1, color: rgba(0, 0, 0, 255), fontId: 0, fontSize: 100.0, letterSpacing: 0.0, lineHeight: 0.0 };
+    ras.draw(Command.Text(box(0.0, 0.0, 160.0, 140.0), run), text.bytes());
+    ras.finish();
+    var right: usize = 0;
+    var lowest: usize = 0;
+    var lowestColumn: usize = 0;
+    for (y in 0..140usize) {
+        for (x in 0..160usize) {
+            if (ras.pixelAt(x, y).r < 128) {
+                if (x > right) {
+                    right = x;
+                }
+                if (y > lowest) {
+                    lowest = y;
+                    lowestColumn = x;
+                }
+            }
+        }
+    }
+    return Ok([right, lowestColumn]);
+}
+
+@test
+fn aVariableFaceIsDrawnAtItsWeight() -> Result<void, TestFailure> {
+    let regular = weightInk("I", 0)?;
+    let bold = weightInk("I", 900)?;
+    Check.isTrue(regular[0] >= 28 && regular[0] <= 30, "the default's right edge at 30")?;
+    Check.isTrue(bold[0] >= 48 && bold[0] <= 50, "the heaviest's at 50")?;
+    // The notch's tip is named by no delta: inferred from its neighbours (IUP), it goes from 20 to 30.
+    Check.isTrue(regular[1] >= 18 && regular[1] <= 22, "the default's tip at 20")?;
+    Check.isTrue(bold[1] >= 28 && bold[1] <= 32, "the heaviest's tip at 30")?;
+    // The composite: glyph 1 at 50, moved 10 more at the heaviest, its right edge at 100 + 10.
+    let j = weightInk("J", 900)?;
+    return Check.isTrue(j[0] >= 108 && j[0] <= 110, "the composite's component moved and varied");
+}

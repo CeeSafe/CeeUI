@@ -173,7 +173,7 @@ monospaced one as `FONT_MONO`. It takes them from the first of these places that
 | Windows | Arial, Arial Bold, Courier New |
 | Linux with the Microsoft core fonts | Arial, Arial Bold, Courier New |
 | Linux with DejaVu | DejaVu Sans, Sans Bold, Sans Mono |
-| Android | Droid Sans, Sans Bold, Sans Mono |
+| Android | Droid Sans, Sans Bold (the variable Roboto, drawn at weight 700), Sans Mono |
 | Fedora and others | Liberation Sans, Sans Bold, Mono |
 | iOS | Helvetica Neue, its bold, Courier New |
 

@@ -1,0 +1,545 @@
+// SPDX-License-Identifier: MIT
+// TrueType font variations (OpenType's fvar, avar and gvar): a variable face drawn at a weight of its 'wght' axis.
+// Android, for one, ships Roboto as one variable face with no bold file: its bold is this face at weight 700.
+//
+// A face's design coordinates (fvar) are normalized to -1..1 around the default and remapped by avar. Each glyph's
+// gvar data holds tuples of point deltas, each scaled by how near the coordinates are to its peak (and inside its
+// intermediate region, if it has one); a tuple that names only some of a simple glyph's points has the others'
+// deltas inferred from their neighbours in the contour (IUP). After the outline's points come four phantom points,
+// whose deltas move the glyph's origin and its advance.
+
+/// The most axes a face's coordinates keep (Roboto has 2; Roboto Flex 13).
+const VARIATION_AXES: usize = 16;
+/// The most points a glyph's variations reach: decodeGlyph's 1024, and the 4 phantom points.
+const VARIATION_POINTS: usize = 1028;
+
+/// `f` drawn at `weight` (100 thin to 900 black) of its 'wght' axis, clamped to the axis's range; `f` unchanged when
+/// it has no such axis. Its `weight` says the weight it is drawn at.
+public fn fontAtWeight(d: Slice<u8>, f: FontInfo, weight: u32) -> FontInfo {
+    var out = f;
+    let fvar = f.fvar;
+    if (fvar == 0 || !valid(d, fvar, 16)) {
+        return out;
+    }
+    let axesAt = fvar + (u16at(d, fvar + 4) as usize);
+    let count = u16at(d, fvar + 8) as usize;
+    let size = u16at(d, fvar + 10) as usize;
+    if (count == 0 || count > VARIATION_AXES || size < 20 || !valid(d, axesAt, count * size)) {
+        return out;
+    }
+    for (a in 0..count) {
+        let rec = axesAt + a * size;
+        if (u32at(d, rec) != 0x77676874) { // 'wght'
+            continue;
+        }
+        let low = fixed(d, rec + 4);
+        let middle = fixed(d, rec + 8);
+        let high = fixed(d, rec + 12);
+        var v = round<f32>(weight);
+        if (v < low) {
+            v = low;
+        }
+        if (v > high) {
+            v = high;
+        }
+        var n: f32 = 0.0;
+        if (v < middle && middle > low) {
+            n = (v - middle) / (middle - low);
+        } else if (v > middle && high > middle) {
+            n = (v - middle) / (high - middle);
+        }
+        n = avarMapped(d, f.avar, a, n);
+        // Coordinates are F2Dot14 numbers: what the tuples' regions are compared with.
+        out.coords[a] = (n * 16384.0).round() / 16384.0;
+        out.axes = truncate<u32>(count);
+        out.weight = truncate<u32>(v.round());
+    }
+    return out;
+}
+
+/// avar's segment map of axis `axis` applied to the normalized `v`; `v` without an avar table.
+fn avarMapped(d: Slice<u8>, avar: usize, axis: usize, v: f32) -> f32 {
+    if (avar == 0 || !valid(d, avar, 8)) {
+        return v;
+    }
+    let count = u16at(d, avar + 6) as usize;
+    if (axis >= count) {
+        return v;
+    }
+    var p = avar + 8;
+    for (a in 0..axis) {
+        if (!valid(d, p, 2)) {
+            return v;
+        }
+        p += 2 + 4 * (u16at(d, p) as usize);
+    }
+    if (!valid(d, p, 2)) {
+        return v;
+    }
+    let pairs = u16at(d, p) as usize;
+    p += 2;
+    if (pairs == 0 || !valid(d, p, pairs * 4)) {
+        return v;
+    }
+    let firstFrom = f2dot14(d, p);
+    if (v <= firstFrom) {
+        return v - firstFrom + f2dot14(d, p + 2);
+    }
+    for (k in 1..pairs) {
+        let from = f2dot14(d, p + k * 4);
+        if (v <= from) {
+            let lastFrom = f2dot14(d, p + (k - 1) * 4);
+            let lastTo = f2dot14(d, p + (k - 1) * 4 + 2);
+            let to = f2dot14(d, p + k * 4 + 2);
+            return if (from == lastFrom) to else lastTo + (v - lastFrom) * (to - lastTo) / (from - lastFrom);
+        }
+    }
+    let lastAt = p + (pairs - 1) * 4;
+    return v - f2dot14(d, lastAt) + f2dot14(d, lastAt + 2);
+}
+
+/// Whether `f` is drawn away from its default (some axis coordinate is not 0) and has glyph variations.
+fn varied(f: FontInfo) -> bool {
+    if (f.gvar == 0) {
+        return false;
+    }
+    for (a in 0..(f.axes as usize)) {
+        if (f.coords[a] != 0.0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// How much of a tuple applies at `f`'s coordinates: its peak at `peak`, its region's start and end at `region` (0
+/// when it has none, which makes the region 0 to the peak).
+fn tupleScalar(d: Slice<u8>, f: FontInfo, peak: usize, region: usize, axes: usize) -> f32 {
+    var s: f32 = 1.0;
+    for (a in 0..axes) {
+        let top = f2dot14(d, peak + 2 * a);
+        if (top == 0.0) {
+            continue;
+        }
+        let v = if (a < VARIATION_AXES) f.coords[a] else 0.0;
+        if (v == 0.0) {
+            return 0.0;
+        }
+        if (region != 0) {
+            let start = f2dot14(d, region + 2 * a);
+            let end = f2dot14(d, region + 2 * axes + 2 * a);
+            // A region that does not hold its peak, or that crosses 0, is ignored on this axis.
+            if (start > top || top > end || (start < 0.0 && end > 0.0)) {
+                continue;
+            }
+            if (v < start || v > end) {
+                return 0.0;
+            }
+            if (v < top) {
+                s = s * (v - start) / (top - start);
+            } else if (v > top) {
+                s = s * (end - v) / (end - top);
+            }
+        } else {
+            let low = if (top < 0.0) top else 0.0;
+            let high = if (top > 0.0) top else 0.0;
+            if (v < low || v > high) {
+                return 0.0;
+            }
+            s = s * v / top;
+        }
+    }
+    return s;
+}
+
+/// Packed point numbers read at `at`: how many, whether they are all the glyph's points, and where the data after
+/// them starts.
+struct PackedPoints {
+    count: usize;
+    all: bool;
+    next: usize;
+}
+
+fn packedPoints(d: Slice<u8>, at: usize, into: SliceMut<u16>) -> PackedPoints? {
+    if (!valid(d, at, 1)) {
+        return null;
+    }
+    var p = at;
+    var n = d[p] as usize;
+    p += 1;
+    if (n == 0) {
+        return PackedPoints { count: 0, all: true, next: p };
+    }
+    if ((n & 0x80) != 0) {
+        if (!valid(d, p, 1)) {
+            return null;
+        }
+        n = ((n & 0x7F) << 8) | (d[p] as usize);
+        p += 1;
+    }
+    if (n > into.length) {
+        return null;
+    }
+    var k: usize = 0;
+    var last: u32 = 0;
+    while (k < n) {
+        if (!valid(d, p, 1)) {
+            return null;
+        }
+        let control = d[p];
+        p += 1;
+        let words = (control & 0x80) != 0;
+        let run = ((control & 0x7F) as usize) + 1;
+        for (r in 0..run) {
+            if (k >= n) {
+                break;
+            }
+            var step: u32 = 0;
+            if (words) {
+                if (!valid(d, p, 2)) {
+                    return null;
+                }
+                step = u16at(d, p);
+                p += 2;
+            } else {
+                if (!valid(d, p, 1)) {
+                    return null;
+                }
+                step = d[p] as u32;
+                p += 1;
+            }
+            last = (last + step) & 0xFFFF;
+            into[k] = truncate<u16>(last);
+            k += 1;
+        }
+    }
+    return PackedPoints { count: n, all: false, next: p };
+}
+
+/// `count` packed deltas read at `at` into `into`; where the data after them starts.
+fn packedDeltas(d: Slice<u8>, at: usize, into: SliceMut<f32>, count: usize) -> usize? {
+    var p = at;
+    var k: usize = 0;
+    while (k < count) {
+        if (!valid(d, p, 1)) {
+            return null;
+        }
+        let control = d[p];
+        p += 1;
+        let run = ((control & 0x3F) as usize) + 1;
+        let kind = control & 0xC0; // 0x80 zeros, 0x40 16-bit, 0xC0 32-bit, else 8-bit
+        for (r in 0..run) {
+            if (k >= count) {
+                break;
+            }
+            var v: i32 = 0;
+            if (kind == 0x40) {
+                if (!valid(d, p, 2)) {
+                    return null;
+                }
+                v = i16at(d, p);
+                p += 2;
+            } else if (kind == 0xC0) {
+                if (!valid(d, p, 4)) {
+                    return null;
+                }
+                v = truncate<i32>((u32at(d, p) as i64) - (if (u32at(d, p) >= 0x80000000) 4294967296 else 0));
+                p += 4;
+            } else if (kind == 0x00) {
+                if (!valid(d, p, 1)) {
+                    return null;
+                }
+                v = i8at(d, p);
+                p += 1;
+            }
+            into[k] = round<f32>(v);
+            k += 1;
+        }
+    }
+    return p;
+}
+
+/// A glyph's deltas at `f`'s coordinates, in font units (y up), into `dx` and `dy`: for its `points` points (their
+/// coordinates in `xs` and `ys`, its contours ending at `ends`; a composite's points are its components, with no
+/// contours) and the 4 phantom points after them. False when nothing moves it.
+fn glyphDeltas(
+    d: Slice<u8>,
+    f: FontInfo,
+    glyph: u32,
+    points: usize,
+    xs: Slice<f32>,
+    ys: Slice<f32>,
+    ends: Slice<usize>,
+    dx: SliceMut<f32>,
+    dy: SliceMut<f32>,
+) -> bool {
+    let total = points + 4;
+    if (!varied(f) || total > VARIATION_POINTS || dx.length < total || dy.length < total) {
+        return false;
+    }
+    let g = f.gvar;
+    if (!valid(d, g, 20)) {
+        return false;
+    }
+    let axes = u16at(d, g + 4) as usize;
+    let sharedCount = u16at(d, g + 6) as usize;
+    let shared = g + (u32at(d, g + 8) as usize);
+    if (glyph >= u16at(d, g + 12) || axes == 0) {
+        return false;
+    }
+    let long = (u16at(d, g + 14) & 1) != 0;
+    let array = g + (u32at(d, g + 16) as usize);
+    var start: usize = 0;
+    var end: usize = 0;
+    if (long) {
+        let o = g + 20 + 4 * (glyph as usize);
+        if (!valid(d, o, 8)) {
+            return false;
+        }
+        start = u32at(d, o) as usize;
+        end = u32at(d, o + 4) as usize;
+    } else {
+        let o = g + 20 + 2 * (glyph as usize);
+        if (!valid(d, o, 4)) {
+            return false;
+        }
+        start = 2 * (u16at(d, o) as usize);
+        end = 2 * (u16at(d, o + 2) as usize);
+    }
+    let at = array + start;
+    if (end <= start || !valid(d, at, 4)) {
+        return false;
+    }
+    for (i in 0..total) {
+        dx[i] = 0.0;
+        dy[i] = 0.0;
+    }
+    let header = u16at(d, at);
+    var data = at + (u16at(d, at + 2) as usize);
+    var h = at + 4;
+    var sharedPoints = [0u16; VARIATION_POINTS];
+    var sharedRead = PackedPoints { count: 0, all: true, next: data };
+    if ((header & 0x8000) != 0) {
+        sharedRead = match (packedPoints(d, data, mut sharedPoints[..])) {
+            Some(r) => r,
+            null => { return false; }
+        };
+        data = sharedRead.next;
+    }
+    var any = false;
+    for (t in 0..((header & 0x0FFF) as usize)) {
+        if (!valid(d, h, 4)) {
+            return any;
+        }
+        let size = u16at(d, h) as usize;
+        let index = u16at(d, h + 2);
+        h += 4;
+        var peak: usize = 0;
+        if ((index & 0x8000) != 0) {
+            peak = h;
+            h += 2 * axes;
+        } else {
+            let k = (index & 0x0FFF) as usize;
+            if (k >= sharedCount) {
+                return any;
+            }
+            peak = shared + k * 2 * axes;
+        }
+        var region: usize = 0;
+        if ((index & 0x4000) != 0) {
+            region = h;
+            h += 4 * axes;
+        }
+        if (!valid(d, peak, 2 * axes) || (region != 0 && !valid(d, region, 4 * axes))) {
+            return any;
+        }
+        let here = data;
+        data += size;
+        let scalar = tupleScalar(d, f, peak, region, axes);
+        if (scalar == 0.0) {
+            continue;
+        }
+        var listed = [0u16; VARIATION_POINTS];
+        var p = here;
+        var read = sharedRead;
+        let ownPoints = (index & 0x2000) != 0;
+        if (ownPoints) {
+            read = match (packedPoints(d, p, mut listed[..])) {
+                Some(r) => r,
+                null => { return any; }
+            };
+            p = read.next;
+        }
+        let count = if (read.all) total else read.count;
+        if (count > total && read.all) {
+            return any;
+        }
+        var tx = [0.0f32; VARIATION_POINTS];
+        var ty = [0.0f32; VARIATION_POINTS];
+        p = match (packedDeltas(d, p, mut tx[..], count)) {
+            Some(n) => n,
+            null => { return any; }
+        };
+        if (packedDeltas(d, p, mut ty[..], count) == null) {
+            return any;
+        }
+        if (read.all) {
+            for (i in 0..total) {
+                dx[i] += scalar * tx[i];
+                dy[i] += scalar * ty[i];
+            }
+        } else {
+            // Only some points: the others in their contours follow their neighbours (IUP).
+            var touched = [false; VARIATION_POINTS];
+            var ex = [0.0f32; VARIATION_POINTS];
+            var ey = [0.0f32; VARIATION_POINTS];
+            for (k in 0..count) {
+                let i = (if (ownPoints) listed[k] else sharedPoints[k]) as usize;
+                if (i < total) {
+                    touched[i] = true;
+                    ex[i] = tx[k];
+                    ey[i] = ty[k];
+                }
+            }
+            inferDeltas(xs, ends, touched[..], mut ex[..]);
+            inferDeltas(ys, ends, touched[..], mut ey[..]);
+            for (i in 0..total) {
+                dx[i] += scalar * ex[i];
+                dy[i] += scalar * ey[i];
+            }
+        }
+        any = true;
+    }
+    return any;
+}
+
+/// IUP on one axis: each contour's points that have no delta take one from the nearest points before and after them
+/// that have (cyclically), by where their coordinate in `at` lies between theirs. A contour with none stays still.
+fn inferDeltas(at: Slice<f32>, ends: Slice<usize>, touched: Slice<bool>, deltas: SliceMut<f32>) {
+    var begin: usize = 0;
+    for (c in 0..ends.length) {
+        let end = ends[c];
+        if (end < begin || end >= at.length) {
+            return;
+        }
+        var some = false;
+        for (i in begin..end + 1) {
+            some = some || touched[i];
+        }
+        if (some) {
+            let span = end - begin + 1;
+            for (i in begin..end + 1) {
+                if (touched[i]) {
+                    continue;
+                }
+                // The touched points before and after i in the contour.
+                var before = i;
+                for (s in 1..span) {
+                    let j = begin + (i - begin + span - s) % span;
+                    if (touched[j]) {
+                        before = j;
+                        break;
+                    }
+                }
+                var after = i;
+                for (s in 1..span) {
+                    let j = begin + (i - begin + s) % span;
+                    if (touched[j]) {
+                        after = j;
+                        break;
+                    }
+                }
+                deltas[i] = inferred(at[i], at[before], at[after], deltas[before], deltas[after]);
+            }
+        }
+        begin = end + 1;
+    }
+}
+
+/// The delta of a point at `c` between touched points at `a` and `b` that moved by `da` and `db`.
+fn inferred(c: f32, a: f32, b: f32, da: f32, db: f32) -> f32 {
+    if (a == b) {
+        return if (da == db) da else 0.0;
+    }
+    let low = if (a < b) a else b;
+    let high = if (a < b) b else a;
+    let dLow = if (a < b) da else db;
+    let dHigh = if (a < b) db else da;
+    if (c <= low) {
+        return dLow;
+    }
+    if (c >= high) {
+        return dHigh;
+    }
+    return dLow + (c - low) * (dHigh - dLow) / (high - low);
+}
+
+/// How many points the glyph's variations name before its phantom points: a simple glyph's outline points, a
+/// composite's components, an empty glyph's none.
+fn variationPointCount(d: Slice<u8>, f: FontInfo, glyph: u32) -> usize? {
+    if (f.glyf == 0 || f.loca == 0) {
+        return null;
+    }
+    let at = outlineOffset(d, f, glyph);
+    if (at == 0) {
+        return 0;
+    }
+    if (!valid(d, at, 10)) {
+        return null;
+    }
+    let contours = i16at(d, at);
+    if (contours >= 0) {
+        if (contours == 0) {
+            return 0;
+        }
+        let last = at + 10 + 2 * (truncate<usize>(contours) - 1);
+        return if (valid(d, last, 2)) (u16at(d, last) as usize) + 1 else null;
+    }
+    return componentCount(d, at);
+}
+
+/// How many components the composite glyph at `at` has.
+fn componentCount(d: Slice<u8>, at: usize) -> usize? {
+    var p = at + 10;
+    var n: usize = 0;
+    loop {
+        if (!valid(d, p, 4)) {
+            return null;
+        }
+        let flags = u16at(d, p);
+        p += 4 + (if ((flags & 0x0001) != 0) 4 else 2);
+        if ((flags & 0x0008) != 0) {
+            p += 2;
+        } else if ((flags & 0x0040) != 0) {
+            p += 4;
+        } else if ((flags & 0x0080) != 0) {
+            p += 8;
+        }
+        n += 1;
+        if ((flags & 0x0020) == 0 || n >= 256) {
+            return n;
+        }
+    }
+}
+
+/// The change of a glyph's advance at `f`'s coordinates (its second phantom point's delta less its first's).
+fn advanceDelta(d: Slice<u8>, f: FontInfo, glyph: u32) -> f32 {
+    if (!varied(f)) {
+        return 0.0;
+    }
+    let points = match (variationPointCount(d, f, glyph)) {
+        Some(n) => n,
+        null => { return 0.0; }
+    };
+    if (points + 4 > VARIATION_POINTS) {
+        return 0.0;
+    }
+    let none = [0.0f32; 1];
+    let nowhere = [0usize; 1];
+    var dx = [0.0f32; VARIATION_POINTS];
+    var dy = [0.0f32; VARIATION_POINTS];
+    // The phantom points are in no contour: nothing is inferred, so the outline's coordinates are not needed.
+    if (!glyphDeltas(d, f, glyph, points, none[0..0], none[0..0], nowhere[0..0], mut dx[..], mut dy[..])) {
+        return 0.0;
+    }
+    return dx[points + 1] - dx[points];
+}
