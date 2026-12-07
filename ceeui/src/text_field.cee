@@ -236,7 +236,20 @@ impl Controls {
         buf: SliceMut<u8>,
         len: borrow mut usize,
         edit: borrow mut TextEdit,
-    ) -> bool => Controls.textFieldOf(mut ui, metrics, id, buf, mut len, mut edit, false);
+    ) -> bool => Controls.textFieldOf(mut ui, metrics, id, buf, mut len, mut edit, false, "", -1.0);
+
+    /// `textField` with a `placeholder` shown, dimmed, while it is empty ("Message", "Search"), and corners of
+    /// `radius` points (a pill when it is half the field's height; below 0, the usual corners).
+    public fn textFieldWith<M: TextMetrics>(
+        ui: borrow mut Ui,
+        metrics: borrow M,
+        id: StringView,
+        buf: SliceMut<u8>,
+        len: borrow mut usize,
+        edit: borrow mut TextEdit,
+        placeholder: StringView,
+        radius: f32,
+    ) -> bool => Controls.textFieldOf(mut ui, metrics, id, buf, mut len, mut edit, false, placeholder, radius);
 
     /// A text field for a secret: it shows a dot for each character, gives nothing to Copy or Cut, selects
     /// everything on a double click (a word's ends would say where the spaces are), tells a screen reader only the
@@ -249,7 +262,7 @@ impl Controls {
         buf: SliceMut<u8>,
         len: borrow mut usize,
         edit: borrow mut TextEdit,
-    ) -> bool => Controls.textFieldOf(mut ui, metrics, id, buf, mut len, mut edit, true);
+    ) -> bool => Controls.textFieldOf(mut ui, metrics, id, buf, mut len, mut edit, true, "", -1.0);
 
     fn textFieldOf<M: TextMetrics>(
         ui: borrow mut Ui,
@@ -259,6 +272,8 @@ impl Controls {
         len: borrow mut usize,
         edit: borrow mut TextEdit,
         masked: bool,
+        placeholder: StringView,
+        radius: f32,
     ) -> bool {
         let h = hashId(id);
         ui.registerFocusable(h);
@@ -446,8 +461,9 @@ impl Controls {
                 ui.clearFocus();
             }
         }
-        ui.open(Controls.fieldStyle(ui, h, focused));
-        let node = ui.access(h, AccessRole.TextField, id.bytes());
+        let look = Controls.fieldStyle(ui, h, focused);
+        ui.open(if (radius >= 0.0) look.corners(Corners.all(radius)) else look);
+        let node = ui.access(h, AccessRole.TextField, (if (placeholder.length > 0) placeholder else id).bytes());
         var dots = [0u8; 1020];
         let dotCount = if (masked) maskInto(buf[0..len], mut dots) else 0;
         if (masked) {
@@ -517,6 +533,8 @@ impl Controls {
             ui.labelBytes(dots[0..dotCount], Text.of().color(ui.tone(SLATE_100)));
         } else if (len > 0) {
             ui.labelBytes(buf[0..len], Text.of().color(ui.tone(SLATE_100)));
+        } else if (placeholder.length > 0) {
+            ui.label(placeholder, Text.of().color(ui.tone(SLATE_500)).wrap(TextWrap.None));
         }
         ui.close();
         if (focused) {

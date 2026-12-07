@@ -251,6 +251,27 @@ public fn profileFrame<M: TextMetrics>(ui: borrow mut Ui, app: borrow mut Profil
 }
 ```
 
+`Controls.textFieldWith` takes two more: a placeholder, drawn dimmed while the field is empty and its name for a
+screen reader, and the radius of its corners (half its height makes a pill; below 0, the usual corners).
+
+```ceesafe
+import ceeui;
+
+public struct Chat {
+    public draft: [u8; 256];
+    public draftLength: usize;
+    public draftEdit: TextEdit;
+}
+
+public fn composerFrame<M: TextMetrics>(ui: borrow mut Ui, app: borrow mut Chat, metrics: borrow M) {
+    ui.open(Style.column().w(Size.fixed(280.0)));
+    Controls.textFieldWith(
+        mut ui, metrics, "draft", mut app.draft[..], mut app.draftLength, mut app.draftEdit, "Message", 20.0,
+    );
+    ui.close();
+}
+```
+
 [Editing text](./editing) describes `textField`, the password field and the multi-line editors.
 
 ## Dropdown

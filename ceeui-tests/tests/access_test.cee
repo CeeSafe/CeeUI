@@ -207,3 +207,28 @@ fn tabsAreReachedByTheKeysAndReportTheirFocus() -> Result<void, TestFailure> {
     let two = nodeNamed(ui, "Two")?;
     return Check.isTrue(two.has(ACCESS_FOCUSED) && two.has(ACCESS_SELECTED), "which has the focus");
 }
+
+/// A field's placeholder: drawn while it is empty, and its name for a screen reader, not a second element; its corners
+/// as asked.
+@test
+fn aPlaceholderNamesAnEmptyField() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 200.0, -1.0, -1.0);
+    var text = [0u8; 32];
+    var length: usize = 0;
+    var edit = TextEdit.at(0);
+    let metrics = FixedAdvance { unused: 0 };
+    for (frame in 0..2) {
+        ui.begin(mut platform);
+        ui.open(Style.column().w(Size.grow()).p(10.0));
+        Controls.textFieldWith(mut ui, metrics, "draft", mut text[..], mut length, mut edit, "Message", 20.0);
+        ui.close();
+        Check.isTrue(ui.endFrame(mut platform, metrics) is Ok(_), "frame fits")?;
+    }
+    Check.isTrue(ui.accessCount() == 1, "one element: the field, its placeholder no text of its own")?;
+    let field = nodeNamed(ui, "Message")?;
+    Check.isTrue(field.role == AccessRole.TextField && ui.accessValueOf(field).length == 0, "an empty field")?;
+    return Check.isTrue(ui.boxOf("draft") != null, "it is drawn");
+}
