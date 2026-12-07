@@ -178,3 +178,39 @@ fn aVirtualListIsAListOfAllItsRowsToAScreenReader() -> Result<void, TestFailure>
     Check.isTrue(s.first > 400000, "from the middle")?;
     return Check.isTrue(placed, "each row in the list, at its place among all of them");
 }
+
+/// How many Fill and Stroke commands the frame drew.
+fn boxesDrawn(ui: borrow Ui) -> usize {
+    var n: usize = 0;
+    for (k in 0..ui.commandCount()) {
+        match (ui.commandAt(k)) {
+            Command.Fill(_, _, _) => { n += 1; }
+            Command.Stroke(_, _, _, _) => { n += 1; }
+            _ => {}
+        }
+    }
+    return n;
+}
+
+/// A list with nothing chosen and no rows: the framed one draws its background and border, the plain one nothing.
+@test
+fn aPlainListDrawsNoFrame() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(32));
+    var platform = platformAt(300.0, 200.0, -1.0, -1.0);
+    var drawn = [0usize; 2];
+    for (plain in 0usize..2) {
+        var selected: usize? = null;
+        ui.begin(mut platform);
+        ui.open(Style.column().w(Size.fixed(300.0)).h(Size.fixed(200.0)));
+        let list = if (plain == 1) Controls.plainVirtualList(mut ui, "rows", 0, 20.0, Size.grow(), mut selected)
+            else Controls.virtualList(mut ui, "rows", 0, 20.0, Size.grow(), mut selected);
+        Controls.endVirtualList(mut ui, list);
+        ui.close();
+        finish(mut ui, mut platform)?;
+        drawn[plain] = boxesDrawn(ui);
+    }
+    Check.isTrue(drawn[0] >= 2, "the framed list: its background and its border")?;
+    return Check.isTrue(drawn[1] == 0, "the plain list: nothing of its own");
+}

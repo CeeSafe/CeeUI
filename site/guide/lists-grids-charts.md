@@ -49,6 +49,10 @@ public fn inboxFrame(ui: borrow mut Ui, app: borrow mut Inbox) {
 It returns a `VirtualList`. Its `first` and `last` are the rows to draw: `first` up to, not including, `last`.
 The app loops over them and reads only those rows from its data.
 
+The list draws as a box: a background, a border and rounded corners. `Controls.plainVirtualList` takes the same
+arguments and draws none of them, for a list that is a whole screen's content on the app's own background, as a
+messenger's chats are.
+
 ### Rows
 
 `Controls.virtualRow(mut ui, list, i, mut selected, name)` opens row `i` as a row element. What the app declares

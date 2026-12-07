@@ -85,6 +85,27 @@ impl Controls {
         rowHeight: f32,
         height: SizingAxis,
         selected: borrow mut (usize?),
+    ) -> VirtualList => Controls.virtualListOf(mut ui, id, count, rowHeight, height, mut selected, true);
+
+    /// `virtualList` with no frame: no background, border or corners of its own, for a list that is a screen's whole
+    /// content (a messenger's chats, a mail box) on the app's own background.
+    public fn plainVirtualList(
+        ui: borrow mut Ui,
+        id: StringView,
+        count: usize,
+        rowHeight: f32,
+        height: SizingAxis,
+        selected: borrow mut (usize?),
+    ) -> VirtualList => Controls.virtualListOf(mut ui, id, count, rowHeight, height, mut selected, false);
+
+    fn virtualListOf(
+        ui: borrow mut Ui,
+        id: StringView,
+        count: usize,
+        rowHeight: f32,
+        height: SizingAxis,
+        selected: borrow mut (usize?),
+        framed: bool,
     ) -> VirtualList {
         let h = hashId(id);
         ui.registerFocusable(h); // a Tab stop: the arrows, Page Up and Down, Home and End choose its row
@@ -132,10 +153,12 @@ impl Controls {
             }
         }
         let rows = visibleLines(ui.scrollOffset(id).y, viewH, rowH, count, 4);
+        let frame = Style.column().id(id).w(Size.grow()).h(height).scroll(ScrollAxis.Vertical);
         ui.open(
-            Style.column().id(id).w(Size.grow()).h(height).scroll(ScrollAxis.Vertical).bg(ui.tone(SLATE_800)).rounded(
-                Radius.Md,
-            ).border(1.0, if (ui.hasFocus(h)) ui.palette().accent else ui.tone(SLATE_600)),
+            if (framed) frame.bg(ui.tone(SLATE_800)).rounded(Radius.Md).border(
+                1.0,
+                if (ui.hasFocus(h)) ui.palette().accent else ui.tone(SLATE_600),
+            ) else frame,
         );
         // A list of all its rows to a screen reader, the ones not drawn too: "row 120 of 10,000" (CeeSafe ADR 0207).
         let list = ui.access(h, AccessRole.List, "".bytes());
