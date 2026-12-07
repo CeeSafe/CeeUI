@@ -108,3 +108,37 @@ fn aComposedWordStaysInTheFieldItWasTypedIn() -> Result<void, TestFailure> {
     Check.isTrue(textIs(f.name[0..f.nameLen], "admin") && f.passLen == 0, "and taken once")?;
     return Ok();
 }
+
+@test
+fn aMoveBetweenFieldsRestartsTheInputMethod() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(600.0, 400.0, -1.0, -1.0);
+    var f = Form {
+        name: [0u8; 64],
+        nameLen: 0,
+        nameEdit: TextEdit.at(0),
+        pass: [0u8; 64],
+        passLen: 0,
+        passEdit: TextEdit.at(0),
+    };
+    formFrame(mut ui, mut platform, mut f, "")?;
+    tapOn(mut ui, mut platform, mut f, "name", "")?;
+    Check.isTrue(ui.hasFocusNamed("name"), "the name field has the focus")?;
+    Check.isTrue(!ui.textFocusMovedBetweenFields(), "focusing a first field is no move between fields")?;
+    // Nothing composing: a phone's keyboard still remembers the words before its caret, the name field's, so the
+    // host is told to start it again at the password field.
+    let b = ui.boxOf("pass")!;
+    platform.pointerState.position = Vec2 { x: b.x + b.w / 2.0, y: b.y + b.h / 2.0 };
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    formFrame(mut ui, mut platform, mut f, "")?;
+    Check.isTrue(ui.hasFocusNamed("pass"), "the password field has the focus")?;
+    Check.isTrue(ui.textFocusMovedBetweenFields(), "the host is told to start the input method again")?;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    formFrame(mut ui, mut platform, mut f, "")?;
+    Check.isTrue(!ui.textFocusMovedBetweenFields(), "said at the move's frame only")?;
+    return Ok();
+}
