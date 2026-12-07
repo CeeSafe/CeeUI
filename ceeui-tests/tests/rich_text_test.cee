@@ -200,3 +200,61 @@ fn aRichLabelTakesItsRunsLooks() -> Result<void, TestFailure> {
     Check.isTrue(colors[1].r == rose.r && colors[1].g == rose.g, "in its colour")?;
     return Check.isTrue(colors[2].r == slate.r && colors[2].g == slate.g, "the rest in the label's look");
 }
+
+/// A frame of a paragraph with a link in it: "Read our Privacy Policy now.", the link the 14 bytes after "Read our ".
+fn linkedFrame(ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    let styles = [
+        TextStyle.of(9, Text.of().size(14.0)),
+        TextStyle.of(14, Text.of().size(14.0).color(BLUE_400).link("privacy")),
+    ];
+    ui.richLabel("Read our Privacy Policy now.".bytes(), Text.of().size(14.0), styles[..]);
+    return finish(mut ui, mut platform);
+}
+
+/// Presses and releases the pointer at `x`, `y`; whether the link was clicked on the release's frame.
+fn clickLink(ui: borrow mut Ui, platform: borrow mut FakePlatform, x: f32, y: f32) -> Result<bool, TestFailure> {
+    platform.pointerState.position = Vec2 { x: x, y: y };
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    linkedFrame(mut ui, mut platform)?;
+    platform.pointerState.pressed = false;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    ui.begin(mut platform);
+    let hit = ui.clicked("privacy");
+    let styles = [
+        TextStyle.of(9, Text.of().size(14.0)),
+        TextStyle.of(14, Text.of().size(14.0).color(BLUE_400).link("privacy")),
+    ];
+    ui.richLabel("Read our Privacy Policy now.".bytes(), Text.of().size(14.0), styles[..]);
+    finish(mut ui, mut platform)?;
+    platform.pointerState.released = false;
+    return Ok(hit);
+}
+
+@test
+fn aLinkInAParagraphIsPressedWhereItIsDrawn() -> Result<void, TestFailure> {
+    var storage = heap(2097152);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    linkedFrame(mut ui, mut platform)?;
+    let d = drawn(ui.layout());
+    Check.equalU64(3, d.count as u64)?;
+    let y = d.areas[1].y + d.areas[1].h / 2.0;
+    let before = d.areas[0].x + d.areas[0].w / 2.0;
+    let on = d.areas[1].x + d.areas[1].w / 2.0;
+    let after = d.areas[2].x + d.areas[2].w / 2.0;
+    Check.isTrue(clickLink(mut ui, mut platform, on, y)?, "a click on the link presses it")?;
+    Check.isTrue(!clickLink(mut ui, mut platform, before, y)?, "a click on the words before it does not")?;
+    Check.isTrue(!clickLink(mut ui, mut platform, after, y)?, "nor on those after it")?;
+    // A screen reader finds it as a button named by its text.
+    var found = false;
+    for (k in 0..ui.accessCount()) {
+        let node = ui.accessAt(k);
+        found = found || (node.id == hashId("privacy") &&
+            (StringView.fromUtf8(ui.accessLabel(node)) ?? "") == "Privacy Policy");
+    }
+    return Check.isTrue(found, "a screen reader has it");
+}

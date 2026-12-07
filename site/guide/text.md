@@ -132,6 +132,27 @@ ui.richLabel(text.bytes(), plain, styles[..]);
 
 A run's length is in bytes of UTF-8, not characters.
 
+### Links
+
+A run whose look has `.link(id)` is pressed where it is drawn, like an element named `id`: `ui.clicked(id)` says so.
+A link that wraps is pressed on each of its lines. A screen reader finds it as a button named by its text, and
+activating it presses it. The look is yours: give a link its colour.
+
+```ceesafe frame
+let text = "Read our Privacy Policy.";
+let plain = Text.of().size(14.0).color(SLATE_400);
+let styles = [
+    TextStyle.of(9, plain),
+    TextStyle.of(14, plain.color(BLUE_400).link("privacy")),
+];
+if (ui.clicked("privacy")) {
+    // open the policy
+}
+ui.richLabel(text.bytes(), plain, styles[..]);
+```
+
+`.link(id)` on a plain label's look makes the whole label one.
+
 ## Wrapping
 
 A label wraps at words by default: when its container is narrower than the text, lines break to fit.

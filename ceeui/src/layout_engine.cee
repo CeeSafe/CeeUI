@@ -156,6 +156,15 @@ struct Node {
     contentSize: Dims;
 }
 
+/// Where a link's text was drawn: one line of it (a link that wraps has an area for each line).
+struct LinkArea {
+    id: u32;
+    area: Rect;
+    clipIndex: usize?;
+}
+
+const LINK_AREAS: usize = 32;
+
 /// A layout tree root: the main tree (index 0) and every floating element (Clay__LayoutElementTreeRoot).
 struct TreeRoot {
     index: usize;
@@ -294,6 +303,9 @@ public struct LayoutTree<region r> {
     scratch: FixedList<r, usize>;
     remembered: FixedList<r, Remembered>;
     pointerOver: FixedList<r, u32>;
+    /// Where the frame drew text that is a link (Text.link), for hitTest; at most LINK_AREAS.
+    links: [LinkArea; 32];
+    linkCount: usize;
     /// The innermost element under the pointer at the last hitTest, in the topmost tree it hit; 0 for none.
     pointerDeepest: u32;
     screen: Dims;
@@ -350,6 +362,8 @@ public struct LayoutTree<region r> {
             scratch: FixedList<usize>.over(scratch),
             remembered: FixedList<Remembered>.over(remembered),
             pointerOver: FixedList<u32>.over(pointerOver),
+            links: [LinkArea { id: 0, area: Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, clipIndex: null }; 32],
+            linkCount: 0,
             pointerDeepest: 0,
             screen: Dims { w: 0.0, h: 0.0 },
             frame: 1,
@@ -379,6 +393,7 @@ public struct LayoutTree<region r> {
         this.styles.clear();
         this.lines.clear();
         this.commands.clear();
+        this.linkCount = 0;
         this.failed = false;
         this.relayoutCandidates = false;
         this.frame += 1;
@@ -634,6 +649,25 @@ public struct LayoutTree<region r> {
             if (found && floating.isFloating() && !floating.passthrough) {
                 break;
             }
+        }
+        // A link's text under the pointer is under it as its own element, inside the text's.
+        for (k in 0..this.linkCount) {
+            let link = this.links[k];
+            let insideClip = match (link.clipIndex) {
+                Some(c) => this.nodes.items[c].area.contains(point),
+                null => true,
+            };
+            if (link.area.contains(point) && insideClip && !this.isPointerOver(link.id)) {
+                this.pointerOver.push(link.id);
+            }
+        }
+    }
+
+    /// Notes where the link `id`'s text was drawn on a line (placeText, placeStyledLine).
+    fn noteLink(borrow mut this, id: u32, area: Rect, clipIndex: usize?) {
+        if (id != 0 && this.linkCount < LINK_AREAS) {
+            this.links[this.linkCount] = LinkArea { id: id, area: area, clipIndex: clipIndex };
+            this.linkCount += 1;
         }
     }
 
