@@ -140,3 +140,58 @@ fn strokesFollowTheOutlineInTheViewBox() -> Result<void, TestFailure> {
     Check.isTrue(isBlack(ras, 40, 40), "the middle is empty")?;
     return Check.isTrue(isBlack(ras, 4, 40), "outside is empty");
 }
+
+/// The f32 at `at` in path bytes.
+fn coordinate(b: Slice<u8>, at: usize) -> f32 => f32.fromBits(
+    (b[at] as u32) | (b[at + 1] as u32) << 8 | (b[at + 2] as u32) << 16 | (b[at + 3] as u32) << 24,
+);
+
+fn closeTo(a: f32, b: f32) -> bool => (a - b).abs() < 0.01;
+
+@test
+fn svgPathDataBuildsTheSamePath() -> Result<void, TestFailure> {
+    var one = heap(256);
+    var p = PathBuilder.over(mut one.viewMut());
+    Check.isTrue(p.svg("M12 5v14 M5 12h14"), "feather's plus reads")?;
+    var two = heap(256);
+    var q = PathBuilder.over(mut two.viewMut());
+    q.moveTo(12.0, 5.0);
+    q.lineTo(12.0, 19.0);
+    q.moveTo(5.0, 12.0);
+    q.lineTo(19.0, 12.0);
+    Check.equalU64(q.bytes().length as u64, p.bytes().length as u64)?;
+    for (i in 0..q.bytes().length) {
+        Check.isTrue(p.bytes()[i] == q.bytes()[i], "the same bytes")?;
+    }
+    // Relative commands, implicit lines after a move, a close, and numbers that run together.
+    p.clear();
+    Check.isTrue(p.svg("m1 1 2 0-1-.5.5.5z"), "relative and packed")?;
+    let b = p.bytes();
+    Check.isTrue(b[0] == PATH_MOVE && b[9] == PATH_LINE && b[18] == PATH_LINE && b[27] == PATH_LINE, "verbs")?;
+    Check.isTrue(closeTo(coordinate(b, 10), 3.0) && closeTo(coordinate(b, 14), 1.0), "the line after the move is relative")?;
+    Check.isTrue(closeTo(coordinate(b, 19), 2.0) && closeTo(coordinate(b, 23), 0.5), "-1-.5 is two numbers")?;
+    Check.isTrue(closeTo(coordinate(b, 28), 2.5) && closeTo(coordinate(b, 32), 1.0), ".5.5 is two too")?;
+    Check.isTrue(b.length == 37 && b[36] == PATH_CLOSE, "closed")?;
+    p.clear();
+    return Check.isTrue(!p.svg("M1 1 X2 2"), "what is no path data is refused");
+}
+
+@test
+fn svgArcsBecomeCubicsOnTheirEllipse() -> Result<void, TestFailure> {
+    var buffer = heap(512);
+    var p = PathBuilder.over(mut buffer.viewMut());
+    // Half a circle of radius 5, from (0, 0) to (10, 0), sweeping through (5, -5); its flags run together.
+    Check.isTrue(p.svg("M0 0a5 5 0 0110 0"), "the arc reads")?;
+    let b = p.bytes();
+    Check.isTrue(b.length == 9 + 25 + 25 && b[9] == PATH_CUBIC && b[34] == PATH_CUBIC, "two quarter cubics")?;
+    Check.isTrue(closeTo(coordinate(b, 26), 5.0) && closeTo(coordinate(b, 30), -5.0), "the first ends at the top")?;
+    Check.isTrue(closeTo(coordinate(b, 51), 10.0) && closeTo(coordinate(b, 55), 0.0), "the second where the arc ends")?;
+    // Feather's phone, arcs and all.
+    p.clear();
+    return Check.isTrue(
+        p.svg(
+            "M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z",
+        ) && !p.overflowed,
+        "feather's phone reads",
+    );
+}

@@ -38,10 +38,29 @@ style gives it its size.
 | `close()` | A line back to the start of the subpath |
 | `rect(x, y, w, h)` | A rectangle, as a closed subpath |
 | `circle(cx, cy, radius)` | A circle, as a closed subpath |
+| `svg(data)` | The subpaths of SVG path data (a `<path>`'s `d`); false when it is not path data |
 | `clear()` | Empties the path, to build another in the same buffer |
 
 A verb takes 1 byte and each coordinate 4. When the buffer is too small the path is cut short at the last whole
 verb, and `p.overflowed` is true.
+
+### Icons from SVG path data
+
+`svg` reads SVG path data: every command, absolute and relative (`M L H V C S Q T A Z`), with arcs made into cubic
+curves. An icon set's paths (Feather's, Lucide's, Material's) draw as they are, in the icon's own coordinates: give
+the look the icon's view box.
+
+```ceesafe frame
+var bytes = [0u8; 1024];
+var p = PathBuilder.over(mut bytes[..]);
+// Feather's "phone".
+let ok = p.svg("M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z");
+ui.path(
+    Style.box().w(Size.fixed(48.0)).h(Size.fixed(48.0)),
+    p.bytes(),
+    PathLook.stroke(Color.hex(SKY_500), 2.0).viewBox(24.0, 24.0),
+);
+```
 
 ### Fill and stroke
 
