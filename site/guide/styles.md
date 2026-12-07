@@ -327,7 +327,9 @@ ui.close();
 | `ui.setDarkMode(on)` | Sets the flag. It stays until it is set again |
 | `ui.isDarkMode()` | The flag |
 | `ui.theme(dark, light)` | `dark` in dark mode, `light` otherwise |
-| `ui.tone(dark)` | `dark` in dark mode. In light mode, a slate turned over; any other colour unchanged |
+| `ui.tone(dark)` | A slate as the palette has it in the current mode (by default: `dark` in dark mode, turned over in light mode); any other colour unchanged |
+| `ui.setPalette(p)` | The colours the controls and `ui.tone` use from now on: a `Palette` |
+| `ui.palette()` | The current `Palette` |
 
 `ui.tone` is for styles written for the dark theme. In light mode it gives the slate at the other end of the
 scale: `SLATE_50` for `SLATE_950`, `SLATE_100` for `SLATE_900`, and so on to `SLATE_400` for `SLATE_600`;
@@ -340,6 +342,22 @@ ui.close();
 ```
 
 The controls draw themselves in the current theme.
+
+### Palette
+
+An app whose design has its own colours gives them to the controls as a `Palette`, and the controls (and
+`ui.tone`) use them in place of the slates. `dark` holds the 11 colours that stand for `SLATE_50` to `SLATE_950`
+in the dark theme, and `light` those for the light theme, in the same order. `ring` is a focused control's ring
+(`BLUE_400` by default), `accent` what is on or filled, such as a checked box or a slider (`BLUE_500`), and `chosen`
+a selected row (`BLUE_600`). `Palette.slate()` is CeeUI's own, and the default.
+
+```ceesafe frame
+var palette = Palette.slate();
+palette.dark[8] = 0x1C1C1EFF;  // SLATE_800's place: a field's ground, as iOS draws it
+palette.light[8] = 0xEFEFF0FF;
+palette.ring = 0x0A84FFFF;
+ui.setPalette(palette);
+```
 
 ## Transitions
 

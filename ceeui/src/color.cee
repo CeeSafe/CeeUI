@@ -289,6 +289,49 @@ public const WHITE: u32 = 0xFFFFFFFF;
 public const BLACK: u32 = 0x000000FF;
 public const TRANSPARENT: u32 = 0x00000000;
 
+/// The colours CeeUI's controls draw with, which an app may set (Ui.setPalette) to look as its design does. The
+/// controls ask for the slates, SLATE_50 to SLATE_950, as the dark theme draws them (Ui.tone): `dark` gives what each
+/// of them is in the dark theme and `light` what it is in the light one, in that order (50, 100, 200, …, 900, 950).
+/// The accent: `ring` is a focused control's ring (BLUE_400 by default), `accent` what is on or filled (a checked
+/// box, a slider; BLUE_500), and `chosen` a selected row (BLUE_600).
+public struct Palette {
+    public dark: [u32; 11];
+    public light: [u32; 11];
+    public ring: u32;
+    public accent: u32;
+    public chosen: u32;
+
+    /// CeeUI's own: the slates, mirrored for the light theme, and blue.
+    public fn slate() -> Palette => Palette {
+        dark: [SLATE_50, SLATE_100, SLATE_200, SLATE_300, SLATE_400, SLATE_500, SLATE_600, SLATE_700, SLATE_800,
+            SLATE_900, SLATE_950],
+        light: [SLATE_950, SLATE_900, SLATE_800, SLATE_700, SLATE_600, SLATE_500, SLATE_400, SLATE_300, SLATE_200,
+            SLATE_100, SLATE_50],
+        ring: BLUE_400,
+        accent: BLUE_500,
+        chosen: BLUE_600,
+    };
+
+    /// What the slate `c` is in this palette, for the dark theme or the light one; a colour that is not a slate is
+    /// itself.
+    public fn of(borrow this, c: u32, dark: bool) -> u32 {
+        let k = slateIndex(c) ?? { return c; };
+        return if (dark) this.dark[k] else this.light[k];
+    }
+}
+
+/// Where the slate `c` is on the scale (SLATE_50 is 0, SLATE_950 10); null for a colour that is not one.
+fn slateIndex(c: u32) -> usize? {
+    let scale: [u32; 11] = [SLATE_50, SLATE_100, SLATE_200, SLATE_300, SLATE_400, SLATE_500, SLATE_600, SLATE_700,
+        SLATE_800, SLATE_900, SLATE_950];
+    for (k in 0usize..11) {
+        if (scale[k] == c) {
+            return Some(k);
+        }
+    }
+    return null;
+}
+
 /// The slate opposite `c` on the scale (SLATE_100 and SLATE_900, ...; SLATE_500 is its own), for the light theme
 /// (Ui.tone); a colour that is not a slate is itself.
 public fn lightSlate(c: u32) -> u32 {

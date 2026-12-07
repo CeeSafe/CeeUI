@@ -512,6 +512,27 @@ fn controlsTakeTheTheme() -> Result<void, TestFailure> {
     return Ok();
 }
 
+@test
+fn controlsTakeTheAppsPalette() -> Result<void, TestFailure> {
+    var storage = Vector<u8>.create();
+    let _ = storage.resize(1048576, 0);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(800.0, 600.0, -1.0, -1.0);
+    // An app's own: iOS's greys, white text in the dark and black in the light, and its blue.
+    var palette = Palette.slate();
+    palette.dark[1] = 0xFFFFFFFF;  // SLATE_100's place
+    palette.light[1] = 0x000000FF;
+    palette.ring = 0x0A84FFFF;
+    ui.setPalette(palette);
+    themedFrame(mut ui, mut platform, true)?;
+    Check.isTrue(sameColor(inkOf(ui, "Go"), 0xFFFFFFFF), "dark: the button's label is the palette's")?;
+    themedFrame(mut ui, mut platform, false)?;
+    Check.isTrue(sameColor(inkOf(ui, "Go"), 0x000000FF), "light: the button's label is the palette's")?;
+    Check.isTrue(ui.tone(SLATE_800) == SLATE_200 && ui.tone(0x123456FF) == 0x123456FF, "the rest as before")?;
+    return Check.isTrue(ui.palette().ring == 0x0A84FFFF, "its accent");
+}
+
 /// One frame of a page as ceeui-capi's examples lay it out: a heading row, a caption that wraps, a panel below.
 fn wrapFrame(ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<void, TestFailure> {
     ui.begin(mut platform);
