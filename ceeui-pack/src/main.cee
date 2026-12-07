@@ -71,6 +71,8 @@ struct Options {
     firebase: String;    // --firebase: an Android app's google-services.json; the APK is then built with Gradle
     fonts: String;       // --font, each on a line: the web target's fonts, in the app's order
     fallbacks: String;   // --fallback, each on a line: the web target's fallback fonts, in the order they are tried
+    launchColor: String; // --launch-color, #RRGGBB: the launch screen's ground (iOS, Android); empty for the system's
+    launchImage: String; // --launch-image, a PNG: the mark centred on it, drawn at 3x (a 320-point mark: 960 pixels)
 }
 
 fn fail(what: StringView) -> i32 {
@@ -315,7 +317,15 @@ fn infoPlist(o: borrow Options, phone: bool) -> String {
         p.append("\t<key>LSRequiresIPhoneOS</key><true/>\n");
         p.append("\t<key>MinimumOSVersion</key><string>17.0</string>\n");
         p.append("\t<key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>\n");
-        p.append("\t<key>UILaunchScreen</key><dict/>\n");
+        // The launch screen (--launch-color, --launch-image): named in the asset catalog launchAssets compiles.
+        p.append("\t<key>UILaunchScreen</key><dict>");
+        if (o.launchColor.view().length > 0) {
+            p.append("<key>UIColorName</key><string>LaunchBackground</string>");
+        }
+        if (o.launchImage.view().length > 0) {
+            p.append("<key>UIImageName</key><string>LaunchImage</string>");
+        }
+        p.append("</dict>\n");
         if (o.network.view().length > 0) {
             // What iOS shows when the app first reaches a device on the local network.
             p.append("\t<key>NSLocalNetworkUsageDescription</key><string>");
@@ -478,6 +488,10 @@ fn packIos(o: borrow Options, simulator: bool) -> i32 {
     if (!bundle(o, app.view(), true, flags[..], "ios", variable.view())) {
         return fail("the app was not built");
     }
+    let launch = launchAssets(o, app.view(), sdkName);
+    if (launch != 0) {
+        return launch;
+    }
     var extensionPath = String.create();
     if (o.extension.view().length > 0) {
         extensionPath = cat([app.view(), "/PlugIns/", o.name.view(), "Notifications.appex"]);
@@ -505,6 +519,116 @@ fn packIos(o: borrow Options, simulator: bool) -> i32 {
     Console.write("packed ");
     Console.writeLine(app.view());
     return 0;
+}
+
+/// `value` is a colour as #RRGGBB.
+fn isColor(value: StringView) -> bool {
+    let b = value.bytes();
+    if (b.length != 7 || b[0] != '#') {
+        return false;
+    }
+    for (k in 1usize..7) {
+        let c = b[k];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// The launch screen's colour and image in an asset catalog (LaunchBackground, LaunchImage), compiled by actool into
+/// the app's Assets.car: what the Info.plist's UILaunchScreen names. 0 when the app gave neither, or it was done.
+fn launchAssets(o: borrow Options, app: StringView, sdkName: StringView) -> i32 {
+    if (o.launchColor.view().length == 0 && o.launchImage.view().length == 0) {
+        return 0;
+    }
+    let catalog = "out/pack/launch/Assets.xcassets";
+    if (!freshDirectory("out/pack/launch") || !run("mkdir", ["-p", catalog])) {
+        return fail("could not make out/pack/launch");
+    }
+    let info = "\"info\":{\"version\":1,\"author\":\"ceeui-pack\"}";
+    if (!writeText(cat([catalog, "/Contents.json"]).view(), cat(["{", info, "}\n"]).view())) {
+        return fail("could not write the asset catalog");
+    }
+    let c = o.launchColor.view();
+    if (c.length > 0) {
+        let set = cat([catalog, "/LaunchBackground.colorset"]);
+        let json = cat([
+            "{\"colors\":[{\"idiom\":\"universal\",\"color\":{\"color-space\":\"srgb\",\"components\":{",
+            "\"red\":\"0x", c.slice(1, 3), "\",\"green\":\"0x", c.slice(3, 5), "\",\"blue\":\"0x", c.slice(5, 7),
+            "\",\"alpha\":\"1.000\"}}}],", info, "}\n",
+        ]);
+        if (!run("mkdir", ["-p", set.view()]) || !writeText(cat([set.view(), "/Contents.json"]).view(), json.view())) {
+            return fail("could not write the launch colour");
+        }
+    }
+    if (o.launchImage.view().length > 0) {
+        let set = cat([catalog, "/LaunchImage.imageset"]);
+        let json = cat([
+            "{\"images\":[{\"idiom\":\"universal\",\"filename\":\"launch.png\",\"scale\":\"3x\"}],", info, "}\n",
+        ]);
+        if (!run("mkdir", ["-p", set.view()]) || !run("cp", [o.launchImage.view(), cat([set.view(), "/launch.png"]).view()]) ||
+            !writeText(cat([set.view(), "/Contents.json"]).view(), json.view())) {
+            return fail("could not write the launch image");
+        }
+    }
+    if (!run(
+        "xcrun",
+        [
+            "actool", "--compile", app, "--platform", sdkName, "--minimum-deployment-target", "17.0",
+            "--output-partial-info-plist", "out/pack/launch/partial.plist", "--errors", "--warnings", catalog,
+        ],
+    )) {
+        return fail("actool failed (the launch screen's asset catalog)");
+    }
+    return 0;
+}
+
+/// Android's launch screen (--launch-color, --launch-image) as resources under `stage`/res: the theme CeeUILaunch,
+/// which the activity wears. Before Android 12 its window's background is the colour with the mark centred; from 12,
+/// the system's splash screen shows the colour and the mark, inset to fit the circle it is cut to. False when they
+/// could not be written.
+fn launchResources(o: borrow Options, stage: StringView) -> bool {
+    let res = cat([stage, "/res"]);
+    let image = o.launchImage.view().length > 0;
+    let color = if (o.launchColor.view().length > 0) o.launchColor.view() else "#FFFFFF";
+    if (!run("mkdir", ["-p", cat([res.view(), "/values"]).view(), cat([res.view(), "/values-v31"]).view(),
+        cat([res.view(), "/drawable"]).view(), cat([res.view(), "/drawable-xxhdpi"]).view()])) {
+        return false;
+    }
+    let colors = cat(["<resources>\n  <color name=\"ceeui_launch\">", color, "</color>\n</resources>\n"]);
+    var ground = String.create();
+    ground.append("<layer-list xmlns:android=\"http://schemas.android.com/apk/res/android\">\n");
+    ground.append("  <item android:drawable=\"@color/ceeui_launch\"/>\n");
+    if (image) {
+        ground.append("  <item><bitmap android:src=\"@drawable/ceeui_launch_mark\" android:gravity=\"center\"/></item>\n");
+    }
+    ground.append("</layer-list>\n");
+    let parent = "@android:style/Theme.DeviceDefault.NoActionBar";
+    let before = cat([
+        "<resources>\n  <style name=\"CeeUILaunch\" parent=\"", parent, "\">\n",
+        "    <item name=\"android:windowBackground\">@drawable/ceeui_launch</item>\n  </style>\n</resources>\n",
+    ]);
+    var after = String.create();
+    after.append("<resources>\n  <style name=\"CeeUILaunch\" parent=\"");
+    after.append(parent);
+    after.append("\">\n    <item name=\"android:windowBackground\">@color/ceeui_launch</item>\n");
+    after.append("    <item name=\"android:windowSplashScreenBackground\">@color/ceeui_launch</item>\n");
+    if (image) {
+        after.append("    <item name=\"android:windowSplashScreenAnimatedIcon\">@drawable/ceeui_launch_icon</item>\n");
+    }
+    after.append("  </style>\n</resources>\n");
+    // The splash screen's icon is 288 dp, cut to a circle of 192: the mark is inset to fit inside it.
+    let icon = cat([
+        "<inset xmlns:android=\"http://schemas.android.com/apk/res/android\" ",
+        "android:drawable=\"@drawable/ceeui_launch_mark\" android:inset=\"18%\"/>\n",
+    ]);
+    return writeText(cat([res.view(), "/values/ceeui_launch_colors.xml"]).view(), colors.view()) &&
+        writeText(cat([res.view(), "/values/ceeui_launch_styles.xml"]).view(), before.view()) &&
+        writeText(cat([res.view(), "/values-v31/ceeui_launch_styles.xml"]).view(), after.view()) &&
+        writeText(cat([res.view(), "/drawable/ceeui_launch.xml"]).view(), ground.view()) &&
+        (!image || (writeText(cat([res.view(), "/drawable/ceeui_launch_icon.xml"]).view(), icon.view()) &&
+            run("cp", [o.launchImage.view(), cat([res.view(), "/drawable-xxhdpi/ceeui_launch_mark.png"]).view()])));
 }
 
 /// A usage description in an Info.plist, when the app gave one.
@@ -860,6 +984,9 @@ fn androidManifest(o: borrow Options) -> String {
     // that is there (singleTask). A second NativeActivity over it would be a second window of a program that has
     // one, with no elements for a screen reader.
     m.append("    <activity android:name=\"android.app.NativeActivity\" android:exported=\"true\"\n");
+    if (o.launchColor.view().length > 0 || o.launchImage.view().length > 0) {
+        m.append("              android:theme=\"@style/CeeUILaunch\"\n"); // launchResources
+    }
     m.append("              android:launchMode=\"singleTask\"\n");
     m.append("              android:configChanges=\"orientation|screenSize|screenLayout|keyboardHidden|density|")!;
     m.append("smallestScreenSize\">\n")!;
@@ -961,6 +1088,9 @@ fn gradleBuild(o: borrow Options, sdk: StringView, base: StringView) -> i32 {
     build.append("    sourceSets {\n        getByName(\"main\") {\n");
     build.append("            manifest.srcFile(\"../android/AndroidManifest.xml\")\n");
     build.append("            jniLibs.directories.add(\"../android/lib\")\n");
+    if (o.launchColor.view().length > 0 || o.launchImage.view().length > 0) {
+        build.append("            res.directories.add(\"../android/res\")\n"); // launchResources
+    }
     build.append("            java.directories.add(\"java\")\n        }\n    }\n}\n");
     build.append("dependencies {\n    implementation(\"com.google.firebase:firebase-messaging:")!;
     build.append(FIREBASE_MESSAGING_VERSION);
@@ -1119,6 +1249,10 @@ fn packAndroid(o: borrow Options) -> i32 {
     if (!writeText(manifest.view(), androidManifest(o).view())) {
         return fail("could not write AndroidManifest.xml");
     }
+    let launch = o.launchColor.view().length > 0 || o.launchImage.view().length > 0;
+    if (launch && !launchResources(o, stage)) {
+        return fail("could not write the launch screen's resources");
+    }
     let base = cat([stage, "/base.apk"]);
     let aligned = cat([stage, "/aligned.apk"]);
     let apk = cat(["out/pack/", o.name.view(), ".apk"]);
@@ -1127,7 +1261,17 @@ fn packAndroid(o: borrow Options) -> i32 {
             return 1;
         }
     } else {
-        if (!run(
+        if (launch) {
+            let compiled = cat([stage, "/res.zip"]);
+            if (!run(cat([tools.view(), "/aapt2"]).view(), ["compile", "--dir", cat([stage, "/res"]).view(), "-o", compiled.view()]) ||
+                !run(
+                    cat([tools.view(), "/aapt2"]).view(),
+                    ["link", "-o", base.view(), "-I", jar.view(), "--manifest", manifest.view(), "--auto-add-overlay",
+                        "-R", compiled.view()],
+                )) {
+                return fail("aapt2 failed");
+            }
+        } else if (!run(
             cat([tools.view(), "/aapt2"]).view(),
             ["link", "-o", base.view(), "-I", jar.view(), "--manifest", manifest.view()],
         )) {
@@ -1341,7 +1485,7 @@ fn usage() -> i32 {
         "           [--camera WHY] [--microphone WHY] [--save-photos WHY] [--contacts WHY] [--calls]",
     );
     Console.writeErrorLine("           [--notifications] [--push] [--group ID] [--extension DIR] [--firebase FILE]");
-    Console.writeErrorLine("           [--font FILE]... [--fallback FILE]...");
+    Console.writeErrorLine("           [--launch-color #RRGGBB] [--launch-image PNG] [--font FILE]... [--fallback FILE]...");
     Console.writeErrorLine("run in the app's package directory; the result is under out/pack");
     Console.writeErrorLine(
         "   or: ceeui_pack new NAME [--ceeui PATH]   a new app in directory NAME (its CeeUI",
@@ -1489,6 +1633,8 @@ fn main() -> i32 {
         firebase: String.create(),
         fonts: String.create(),
         fallbacks: String.create(),
+        launchColor: String.create(),
+        launchImage: String.create(),
     };
     var i: usize = 2;
     while (i < Process.argumentCount()) {
@@ -1546,6 +1692,16 @@ fn main() -> i32 {
             o.firebase = text(value);
         } else if (flag == "--bluetooth") {
             o.bluetooth = text(value);
+        } else if (flag == "--launch-color") {
+            if (!isColor(value)) {
+                return fail2("--launch-color is #RRGGBB, not ", value);
+            }
+            o.launchColor = text(value);
+        } else if (flag == "--launch-image") {
+            if (!(File.kind(value) is Ok(Some(PathKind.File))) || !value.endsWith(".png")) {
+                return fail2("--launch-image is a PNG file, not ", value);
+            }
+            o.launchImage = text(value);
         } else if (flag == "--fallback") {
             o.fallbacks.append(value);
             o.fallbacks.append("\n");

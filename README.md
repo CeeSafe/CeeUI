@@ -333,6 +333,11 @@ runs the system's tools. The name, identifier and version default to the package
   is then built with Gradle (the project in `out/pack/android-gradle`, a wrapper pinned to Gradle 9.6.0, fetched once),
   with Firebase Messaging and `org.ceeui.pack.PushService`, which shows a data push (`title`, `body`) while the program
   is not running and leaves it to a running one. Without it nothing changes, and no Gradle is needed.
+- **`--launch-color #RRGGBB`** and **`--launch-image PNG`**, the launch screen, shown until the app's first frame: the
+  colour, with the mark centred on it (drawn at 3x: a 320-point mark is 960 pixels). On iOS, an asset catalog that
+  `actool` compiles into `Assets.car`, named by `UILaunchScreen`; on Android, the activity's theme `CeeUILaunch`: from
+  Android 12 the system's splash screen (the mark inset to fit its circle), before it the window's background. Without
+  them iOS shows the system's background, and Android its default window.
 - **`--extension DIR`** and **`--group ID`**, for an iOS app with a notification service extension (CeeSafe ADR 0246):
   the package in DIR is built into `PlugIns/<name>Notifications.appex` (identifier `<id>.NotificationService`, the
   extension point and CeeSafe's principal class in its Info.plist), signed with its own profile; the App Group they
