@@ -232,3 +232,38 @@ fn aPlaceholderNamesAnEmptyField() -> Result<void, TestFailure> {
     Check.isTrue(field.role == AccessRole.TextField && ui.accessValueOf(field).length == 0, "an empty field")?;
     return Check.isTrue(ui.boxOf("draft") != null, "it is drawn");
 }
+
+fn switchFrame(ui: borrow mut Ui, platform: borrow mut FakePlatform, on: borrow mut bool) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    ui.open(Style.row().w(Size.grow()).p(10.0));
+    let _ = Controls.switchToggle(mut ui, "receipts", "Read receipts", mut on);
+    ui.close();
+    return finish(mut ui, mut platform);
+}
+
+/// A switch flips when pressed, its knob goes to the side it says, and a screen reader hears it checked or not.
+@test
+fn aSwitchFlipsAndSaysSo() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(32));
+    var platform = platformAt(300.0, 100.0, -1.0, -1.0);
+    var on = false;
+    switchFrame(mut ui, mut platform, mut on)?;
+    let track = ui.boxOf("receipts")!;
+    Check.isTrue(track.w == 51.0 && track.h == 31.0, "a phone switch's size")?;
+    Check.isTrue(!nodeNamed(ui, "Read receipts")?.has(ACCESS_CHECKED), "off")?;
+    platform.pointerState.position = Vec2 { x: track.x + 10.0, y: track.y + 10.0 };
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    switchFrame(mut ui, mut platform, mut on)?;
+    platform.pointerState.pressed = false;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    switchFrame(mut ui, mut platform, mut on)?;
+    platform.pointerState.released = false;
+    switchFrame(mut ui, mut platform, mut on)?;
+    Check.isTrue(on, "pressed, it is on")?;
+    Check.isTrue(nodeNamed(ui, "Read receipts")?.has(ACCESS_CHECKED), "and says so")?;
+    return Check.isTrue(ui.accessCount() == 1, "one element");
+}

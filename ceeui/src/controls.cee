@@ -81,6 +81,33 @@ public struct Controls {
         return changed;
     }
 
+    /// A phone's on/off switch: a rounded track, the accent's when on, with its knob at the right (at the left when
+    /// off); a press or Space flips `value`. `name` is what a screen reader calls it, as a checkbox, checked or not.
+    /// Whether it changed. It has no label of its own: the row it is in says what it is.
+    public fn switchToggle(ui: borrow mut Ui, id: StringView, name: StringView, value: borrow mut bool) -> bool {
+        let h = hashId(id);
+        var changed = false;
+        ui.registerFocusable(h);
+        let focused = ui.hasFocus(h);
+        if (ui.pressedOn(h) || ui.activatedByKey(h)) {
+            value = !value;
+            changed = true;
+        }
+        ui.open(
+            Style.row().idHash(h).w(Size.fixed(51.0)).h(Size.fixed(31.0)).p(2.0).rounded(Radius.Full).alignXY(
+                if (value) AxisAlign.End else AxisAlign.Start,
+                AxisAlign.Center,
+            ).bg(if (value) ui.palette().accent else ui.tone(SLATE_600)).cursor(Cursor.Pointer).isFocused(focused)
+                .focus(Style.of().ring(2.0, ui.palette().ring, 2.0)),
+        );
+        let node = ui.access(h, AccessRole.Checkbox, name.bytes());
+        ui.accessFlag(node, ACCESS_CHECKED, value);
+        ui.open(Style.box().size(Size.fixed(27.0)).rounded(Radius.Full).bg(WHITE).shadow(ShadowSize.Sm));
+        ui.close();
+        ui.close();
+        return changed;
+    }
+
     /// The text field's shared frame style (minH keeps it one line tall while empty).
     fn fieldStyle(ui: borrow Ui, h: u32, focused: bool) -> Style =>
         Style.box().idHash(h).w(Size.grow()).px(space(3.0)).py(space(2.0))

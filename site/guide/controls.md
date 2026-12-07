@@ -50,6 +50,7 @@ The controls draw in the `Ui`'s theme: dark or light, by `ui.setDarkMode`.
 |---|---|---|
 | Button | `Controls.button` | `true` when clicked |
 | Checkbox | `Controls.checkbox` | `true` when toggled |
+| Switch | `Controls.switchToggle` | `true` when toggled |
 | Radio group | `Controls.radio` | `true` when the choice changed |
 | Tabs | `Controls.tabs` | `true` when another tab was opened |
 | Slider | `Controls.slider` | `true` when the value changed |
@@ -89,6 +90,10 @@ public fn counterFrame(ui: borrow mut Ui, app: borrow mut Counter) {
 
 `Controls.checkbox(mut ui, id, label, mut value)` shows a box and a label, and flips `value` when pressed. It
 returns `true` in the frame it flipped. Space or Enter flips it while it has the focus.
+
+`Controls.switchToggle(mut ui, id, name, mut value)` is a phone's on/off switch for the same `bool`: a rounded track,
+the accent's colour when on, with its knob at the side it says. It has no label of its own, so put it at the end of a
+row that says what it is; `name` is what a screen reader calls it, as a checkbox, checked or not.
 
 ```ceesafe
 import ceeui;
