@@ -129,6 +129,35 @@ fn emojiSequencesBecomeOneGlyph() -> Result<void, TestFailure> {
 }
 
 @test
+fn aFlagAloneComesInColour() -> Result<void, TestFailure> {
+    // A flag with no emoji before it: its regional indicators are no Extended_Pictographic characters, yet a colour
+    // face draws them (Android's symbols font has them as boxed letters, and came first).
+    let arial = readFile(arialPath());
+    if (arial.length == 0) {
+        Console.writeLine("  (Arial not found: skipped)");
+        return Ok();
+    }
+    var storage = heap(134217728);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var c = RasterCapacity.of(120, 60);
+    c.imagePixels = 262144;
+    c.fontBytes = 100663296;
+    var ras = Raster.create(memory, c);
+    Check.isTrue(ras.loadFont(0, arial.view()), "Arial loads")?;
+    var fonts = SystemFonts.create();
+    let india = "\u{1F1EE}\u{1F1F3}";
+    let loaded = fonts.supply(mut ras, india.bytes(), 0);
+    if (loaded == 0) {
+        Console.writeLine("  (no font with flags on this system: skipped)");
+        return Ok();
+    }
+    var out = [ShapedGlyph { font: 0, glyph: 0, x: 0.0, y: 0.0, cluster: 0, advance: 0.0 }; 4];
+    let run = ras.shapeRun(india.bytes(), 0, 40.0, 0.0, mut out[..])!;
+    Check.equalU64(1, run.count as u64)?;
+    return Check.isTrue(ras.isBitmapFont(out[0].font) || ras.isColrGlyph(out[0].font, out[0].glyph), "in colour");
+}
+
+@test
 fn colourGlyphsMakeRoomForNewOnes() -> Result<void, TestFailure> {
     let arial = readFile(arialPath());
     if (arial.length == 0) {
