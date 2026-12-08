@@ -108,6 +108,37 @@ public struct Controls {
         return changed;
     }
 
+    /// A busy indicator (MAUI's ActivityIndicator, Android's indeterminate ring): three quarters of a ring of `ink`,
+    /// `side` across, turning once every 1.2 seconds while it is drawn; it asks for the frames it needs. A screen reader
+    /// calls it "Loading".
+    public fn spinner(ui: borrow mut Ui, id: StringView, side: f32, ink: u32) {
+        let h = hashId(id);
+        let turns = ui.time() / 1.2;
+        let turn = round<f32>(turns - turns.floor());
+        let width = (side / 10.0).max(2.0);
+        let radius = (side - width) / 2.0;
+        let centre = side / 2.0;
+        var bytes = [0u8; 1024];
+        var path = PathBuilder.over(mut bytes[..]);
+        let start = turn * TAU;
+        let steps: u16 = 36;
+        for (k in 0u16..steps + 1) {
+            let a = start + (k as f32) / (steps as f32) * 0.75 * TAU;
+            let x = centre + radius * Math.cos(a);
+            let y = centre + radius * Math.sin(a);
+            if (k == 0) {
+                path.moveTo(x, y);
+            } else {
+                path.lineTo(x, y);
+            }
+        }
+        ui.open(Style.box().idHash(h).size(Size.fixed(side)));
+        ui.path(Style.box().size(Size.fixed(side)), path.bytes(), PathLook.stroke(Color.hex(ink), width));
+        let _ = ui.access(h, AccessRole.Image, "Loading".bytes());
+        ui.close();
+        ui.requestFrame();
+    }
+
     /// The text field's shared frame style (minH keeps it one line tall while empty).
     fn fieldStyle(ui: borrow Ui, h: u32, focused: bool) -> Style =>
         Style.box().idHash(h).w(Size.grow()).px(space(3.0)).py(space(2.0))

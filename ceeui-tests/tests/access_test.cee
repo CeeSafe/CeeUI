@@ -233,6 +233,30 @@ fn aPlaceholderNamesAnEmptyField() -> Result<void, TestFailure> {
     return Check.isTrue(ui.boxOf("draft") != null, "it is drawn");
 }
 
+fn spinnerFrame(ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    ui.open(Style.row().w(Size.grow()).p(10.0));
+    Controls.spinner(mut ui, "busy", 24.0, 0x3B82F6FF);
+    ui.close();
+    return finish(mut ui, mut platform);
+}
+
+/// A spinner is its size, a screen reader hears it as Loading, and it asks for the next frame to turn in.
+@test
+fn aSpinnerTurnsAndSaysLoading() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(32));
+    var platform = platformAt(300.0, 100.0, -1.0, -1.0);
+    spinnerFrame(mut ui, mut platform)?;
+    let ring = ui.boxOf("busy")!;
+    Check.isTrue(ring.w == 24.0 && ring.h == 24.0, "its size")?;
+    Check.isTrue(ui.needsFrame(), "the next frame is asked for")?;
+    let _ = nodeNamed(ui, "Loading")?;
+    spinnerFrame(mut ui, mut platform)?;
+    return Check.isTrue(ui.needsFrame() && ui.accessCount() == 1, "still turning, one element");
+}
+
 fn switchFrame(ui: borrow mut Ui, platform: borrow mut FakePlatform, on: borrow mut bool) -> Result<void, TestFailure> {
     ui.begin(mut platform);
     ui.open(Style.row().w(Size.grow()).p(10.0));
