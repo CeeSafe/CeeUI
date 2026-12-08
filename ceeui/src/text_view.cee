@@ -551,6 +551,7 @@ impl Controls {
             noMarks[0..0],
             noLooks[0..0],
             0,
+            true,
         );
     }
 
@@ -575,6 +576,7 @@ impl Controls {
         allMarks: Slice<u8>,
         looks: Slice<Text>,
         typing: u8,
+        framed: bool,
     ) {
         let h = hashId(id);
         ui.registerFocusable(h);
@@ -952,11 +954,9 @@ impl Controls {
         // Clipped both ways, so that no row's width can widen the view (wrapped rows fit it, and the view stays as
         // wide as its parent gives it). Its text is selected (and, editable, typed) where the pointer is: the I-beam,
         // as over a text field.
-        ui.open(
-            Style.column().id(id).w(Size.grow()).h(Size.grow()).scroll(ScrollAxis.Both).noDragScroll().bg(
-                ui.tone(SLATE_900),
-            ).cursor(Cursor.Text),
-        );
+        let view = Style.column().id(id).w(Size.grow()).h(Size.grow()).scroll(ScrollAxis.Both).noDragScroll()
+            .cursor(Cursor.Text);
+        ui.open(if (framed) view.bg(ui.tone(SLATE_900)) else view);
         let above = rowsBefore(rows[0..limit], start);
         ui.open(Style.box().w(Size.fixed(1.0)).h(Size.fixed(round<f32>(above) * lineH)));
         ui.close();
@@ -1525,6 +1525,30 @@ impl Controls {
         look: Text,
         looks: Slice<Text>,
         gutter: bool,
+    ) -> bool => Controls.richEditorOf(mut ui, metrics, id, mut doc, look, looks, gutter, true);
+
+    /// `textEditor` with no background of its own, for an editor inside a field's frame or a card (a mail's body, a
+    /// group's description), on whatever is under it.
+    public fn plainTextEditor<M: TextMetrics>(
+        ui: borrow mut Ui,
+        metrics: borrow M,
+        id: StringView,
+        doc: borrow mut TextDocument,
+        look: Text,
+    ) -> bool {
+        let noLooks = [look];
+        return Controls.richEditorOf(mut ui, metrics, id, mut doc, look, noLooks[0..0], false, false);
+    }
+
+    fn richEditorOf<M: TextMetrics>(
+        ui: borrow mut Ui,
+        metrics: borrow M,
+        id: StringView,
+        doc: borrow mut TextDocument,
+        look: Text,
+        looks: Slice<Text>,
+        gutter: bool,
+        framed: bool,
     ) -> bool {
         let h = hashId(id);
         doc.len = doc.len.min(doc.buf.length);
@@ -1634,6 +1658,7 @@ impl Controls {
                     m[0..doc.len],
                     looks,
                     doc.typing,
+                    framed,
                 );
             }
             null => {
@@ -1654,6 +1679,7 @@ impl Controls {
                     noMarks[0..0],
                     looks,
                     doc.typing,
+                    framed,
                 );
             }
         }

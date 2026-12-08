@@ -669,3 +669,34 @@ fn upAndDownKeepTheCaretsPlaceThroughShortLines() -> Result<void, TestFailure> {
     editKey(mut ui, mut platform, mut doc, Key.Home)?;
     return Check.equalU64(18, editCaret(mut ui, mut platform, mut doc, Key.Down)? as u64);
 }
+
+/// An editor with nothing in it and no focus: textEditor fills its background, plainTextEditor (in a frame of the
+/// program's own, a mail's body) draws nothing of its own.
+@test
+fn aPlainEditorDrawsNoBackground() -> Result<void, TestFailure> {
+    var storage = heap(2097152);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(300.0, 200.0, -1.0, -1.0);
+    let metrics = MixedAdvance { unused: 0 };
+    var fills = [0usize; 2];
+    for (plain in 0usize..2) {
+        var doc = editorOf("");
+        ui.begin(mut platform);
+        ui.open(Style.column().w(Size.fixed(300.0)).h(Size.fixed(200.0)));
+        var d = TextDocument.over(mut doc.buf[..], doc.len, mut doc.starts[..], mut doc.rows[..], mut doc.history[..]);
+        let look = Text.of().size(14.0).leading(20.0);
+        let _ = if (plain == 1) Controls.plainTextEditor(mut ui, metrics, "ed", mut d, look)
+            else Controls.textEditor(mut ui, metrics, "ed", mut d, look, false);
+        ui.close();
+        finish(mut ui, mut platform)?;
+        for (k in 0..ui.commandCount()) {
+            match (ui.commandAt(k)) {
+                Command.Fill(_, _, _) => { fills[plain] += 1; }
+                _ => {}
+            }
+        }
+    }
+    Check.isTrue(fills[0] >= 1, "the editor: its background")?;
+    return Check.isTrue(fills[1] == 0, "the plain editor: nothing of its own");
+}
