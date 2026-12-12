@@ -193,14 +193,21 @@ fn visualStep<M: TextMetrics>(metrics: borrow M, text: Slice<u8>, masked: bool, 
     }
 }
 
-/// How far right of the field's text area its text starts: 0 for left-to-right text; for a right-to-left paragraph
-/// (UAX #9 P2), the room left over, so its text sits at the right as it reads. `inner` is the text area's width
-/// (last frame's box; 0 before the field was laid out).
-fn fieldShift<M: TextMetrics>(metrics: borrow M, text: Slice<u8>, masked: bool, inner: f32) -> f32 {
-    if (masked || inner <= 0.0 || !bidiParagraphRtl(text)) {
+/// How far right of the field's text area its text starts: for a right-to-left paragraph (UAX #9 P2), the room left
+/// over, so its text sits at the right as it reads; for left-to-right text, 0, or less when the text is longer than
+/// the field: enough to bring `caret` into view. `inner` is the text area's width (last frame's box; 0 before the
+/// field was laid out).
+fn fieldShift<M: TextMetrics>(metrics: borrow M, text: Slice<u8>, masked: bool, inner: f32, caret: usize) -> f32 {
+    if (inner <= 0.0) {
         return 0.0;
     }
-    return (inner - metrics.measure(text, TextConfig.of(FIELD_TEXT)).w).max(0.0);
+    if (!masked && bidiParagraphRtl(text)) {
+        // At the right, and so its start in view when it is longer than the field.
+        return inner - metrics.measure(text, TextConfig.of(FIELD_TEXT)).w;
+    }
+    // A left-to-right text longer than the field scrolls so that the caret, past its right edge, is in view.
+    let x = fieldCaretX(metrics, text, masked, caret);
+    return if (x > inner - 2.0) inner - 2.0 - x else 0.0;
 }
 
 /// Where bytes [`from`, `to`) of `text` are drawn, as the field shows it (TextMetrics.spans; among the dots when
@@ -277,6 +284,9 @@ impl Controls {
     ) -> bool {
         let h = hashId(id);
         ui.registerFocusable(h);
+        // The caret the text scrolls to (fieldShift): none while the field is not focused, so it shows its start; a
+        // press maps through the shift drawn last frame.
+        let scrolledTo = if (ui.hasFocus(h)) edit.caret.min(len) else 0;
         var changed = false;
         edit.caret = edit.caret.min(len);
         edit.anchor = edit.anchor.min(len);
@@ -290,7 +300,7 @@ impl Controls {
             ui.capture(h);
             match (box) {
                 Some(b) => {
-                    let shift = fieldShift(metrics, buf[0..len], masked, b.w - 2.0 * padX);
+                    let shift = fieldShift(metrics, buf[0..len], masked, b.w - 2.0 * padX, scrolledTo);
                     edit.caret = fieldOffsetAt(metrics, buf[0..len], masked, p.position.x - b.x - padX - shift);
                     if (!ui.shiftDown()) {
                         edit.anchor = edit.caret;
@@ -317,7 +327,7 @@ impl Controls {
         } else if (ui.captured() == h && p.down && ui.pressCount() < 2) {
             match (box) {
                 Some(b) => {
-                    let shift = fieldShift(metrics, buf[0..len], masked, b.w - 2.0 * padX);
+                    let shift = fieldShift(metrics, buf[0..len], masked, b.w - 2.0 * padX, scrolledTo);
                     edit.caret = fieldOffsetAt(metrics, buf[0..len], masked, p.position.x - b.x - padX - shift);
                 }
                 null => {}
@@ -480,7 +490,7 @@ impl Controls {
         let config = TextConfig.of(FIELD_TEXT);
         // A right-to-left paragraph sits at the right: everything drawn at a caret or a span moves with it.
         let shift = match (box) {
-            Some(b) => fieldShift(metrics, buf[0..len], masked, b.w - 2.0 * padX),
+            Some(b) => fieldShift(metrics, buf[0..len], masked, b.w - 2.0 * padX, if (focused) edit.caret else 0),
             null => 0.0,
         };
         let textX = padX + shift;
@@ -522,7 +532,7 @@ impl Controls {
                 line[before + n + i] = buf[edit.caret + i];
             }
             let all = before + n + after;
-            ui.labelBytes(line[0..all], Text.of().color(ui.tone(SLATE_100)));
+            ui.labelBytes(line[0..all], Text.of().color(ui.tone(SLATE_100)).wrap(TextWrap.None));
             let u0 = metrics.caretX(line[0..all], config, before);
             let u1 = metrics.caretX(line[0..all], config, before + n);
             ui.open(Style.box().absolute().passthrough().left(textX + u0.min(u1)).top(padY + FIELD_TEXT)
@@ -530,9 +540,9 @@ impl Controls {
             ui.close();
             caretX = metrics.caretX(line[0..all], config, before + ui.compositionCaret().min(n));
         } else if (masked && dotCount > 0) {
-            ui.labelBytes(dots[0..dotCount], Text.of().color(ui.tone(SLATE_100)));
+            ui.labelBytes(dots[0..dotCount], Text.of().color(ui.tone(SLATE_100)).wrap(TextWrap.None));
         } else if (len > 0) {
-            ui.labelBytes(buf[0..len], Text.of().color(ui.tone(SLATE_100)));
+            ui.labelBytes(buf[0..len], Text.of().color(ui.tone(SLATE_100)).wrap(TextWrap.None));
         } else if (placeholder.length > 0) {
             ui.label(placeholder, Text.of().color(ui.tone(SLATE_500)).wrap(TextWrap.None));
         }
