@@ -41,6 +41,8 @@ ui.label("id 7f3a", body.mono());
 | `color(rgba)` | The colour, as `0xRRGGBBAA` or a palette constant such as `SLATE_100` |
 | `bold()` | The bold face (`FONT_BOLD`) |
 | `regular()` | Not bold, in a container whose look is bold |
+
+`Text.inherit()` begins a look that takes what it leaves unset from its containers (below).
 | `mono()` | The monospaced face (`FONT_MONO`) |
 | `font(id)` | A font id (`FONT_18`, `FONT_MONO`, ...) or a size preset (`TEXT_LG`, ...) |
 | `tracking(points)` | Space added between letters |
@@ -53,16 +55,19 @@ ui.label("id 7f3a", body.mono());
 
 ### Looks that containers give
 
-A container can give the text inside it a look, with `Style.text(look)`. Every label inside it, at any depth, takes
-what that look sets wherever its own look sets nothing, as text inherits its font and colour in CSS. A container
-inside that gives a look of its own adds to the one around it, and its look ends with it. `ui.text(s)` is a label
-with nothing of its own, all its look from its containers.
+A container can give the text inside it a look, with `Style.text(look)`. A label whose look is `Text.inherit()…`,
+at any depth inside, takes what that look sets wherever its own sets nothing, as text inherits its font and colour
+in CSS. `ui.text(s)` is a label with nothing of its own, all its look from its containers. A container inside whose
+look is `Text.inherit()…` adds to the one around it; its look ends with it.
+
+`Text.of()` is a whole look of its own: what it leaves unset is the default, whatever the containers give. CeeUI's
+controls draw their text that way, so a container's look never changes a button's or a text field's text.
 
 ```ceesafe frame
 ui.open(Style.column().p(space(4.0)).gap(space(1.0)).text(Text.of().sm().color(SLATE_300)));
 ui.text("Ada Lovelace");                          // 14 points, SLATE_300
-ui.label("+44 20 7946 0000", Text.of().xs());   // 12 points, still SLATE_300
-ui.open(Style.row().text(Text.of().bold().color(WHITE)));
+ui.label("+44 20 7946 0000", Text.inherit().xs()); // 12 points, still SLATE_300
+ui.open(Style.row().text(Text.inherit().bold().color(WHITE)));
 ui.text("Online");                                // bold, white, 14 points
 ui.close();
 ui.close();

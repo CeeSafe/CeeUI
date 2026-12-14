@@ -744,9 +744,10 @@ public struct Style {
         null => this,
     };
 
-    /// The text inside, at any depth, takes `look` wherever its own look sets nothing: a label's colour, size, weight,
-    /// alignment and wrapping come from the nearest container that gives them, as CSS inherits them. A container
-    /// inside that gives a look of its own adds to this one (`Style.column().text(Text.of().sm().color(ink))`).
+    /// The look this container gives the text inside, at any depth, that inherits (`ui.text`, `Text.inherit()`): its
+    /// colour, size, weight, alignment and wrapping, where the label's own look sets nothing, as CSS inherits them
+    /// (`Style.column().text(Text.of().sm().color(ink))`). A container inside whose look is `Text.inherit()…` adds to
+    /// this one; one whose look is `Text.of()…` starts again from the default.
     public fn text(this, look: Text) -> Style {
         var s = this;
         s.textLook = look;
@@ -1330,6 +1331,9 @@ public struct Text {
     isBold: bool?;
     isMono: bool?;
     linkId: u32;
+    /// Whether what this look leaves unset comes from the containers around it (`Text.inherit`), or is the default
+    /// (`Text.of`).
+    inherits: bool;
 
     public fn of() -> Text => Text {
         textColor: null,
@@ -1343,11 +1347,21 @@ public struct Text {
         isBold: null,
         isMono: null,
         linkId: 0,
+        inherits: false,
     };
+
+    /// A look that takes what it leaves unset from the containers around it (`Style.text`), as text inherits its
+    /// font and colour in CSS: `ui.label(number, Text.inherit().xs())` is the card's colour at 12 points. `Text.of()`
+    /// is a whole look of its own, the default where it sets nothing, as CeeUI's controls draw their text.
+    public fn inherit() -> Text {
+        var t = Text.of();
+        t.inherits = true;
+        return t;
+    }
 
     /// This look over `base`: each setting this look leaves unset is `base`'s. How a label takes the look of the
     /// containers around it (`Style.text`).
-    public fn over(this, base: Text) -> Text => Text {
+    public fn over(this, base: Text) -> Text => if (!this.inherits) this else Text {
         textColor: this.textColor ?? base.textColor,
         fontPreset: if (this.fontPreset != FONT_18) this.fontPreset else base.fontPreset,
         px: if (this.px > 0.0) this.px else base.px,
@@ -1359,6 +1373,7 @@ public struct Text {
         isBold: this.isBold ?? base.isBold,
         isMono: this.isMono ?? base.isMono,
         linkId: this.linkId,
+        inherits: base.inherits,
     };
 
     /// Tailwind's text-xs: 12 points (line height left to the font).
