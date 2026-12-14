@@ -24,6 +24,21 @@ ui.open(card.w(Size.grow()).border(1.0, SKY_500));
 ui.close();
 ```
 
+A change made only sometimes stays in the chain with `when(cond, f)`, which applies `f` to the style when `cond`
+holds, and `whenSome(value, f)`, which applies it with the value inside an optional that is not null:
+
+```ceesafe frame
+let selected = true;
+let width: f32? = 180.0;
+ui.open(
+    Style.row().px(space(4.0)).py(space(2.0)).bg(SLATE_800)
+        .when(selected, (s) => s.bg(BLUE_600))
+        .whenSome(width, (s, w) => s.w(Size.fixed(w))),
+);
+ui.label("Inbox", Text.of().color(SLATE_100));
+ui.close();
+```
+
 What is not set keeps its default: no background, no border, square corners, a size that fits the content.
 [Layout](./layout) covers the calls that place an element. This page covers the rest.
 
@@ -327,6 +342,7 @@ ui.close();
 | `ui.setDarkMode(on)` | Sets the flag. It stays until it is set again |
 | `ui.isDarkMode()` | The flag |
 | `ui.theme(dark, light)` | `dark` in dark mode, `light` otherwise |
+| `ui.ink(tone)` | A `Tone`'s colour in the current mode: its `dark` in dark mode, its `light` otherwise |
 | `ui.tone(dark)` | A slate as the palette has it in the current mode (by default: `dark` in dark mode, turned over in light mode); any other colour unchanged |
 | `ui.setPalette(p)` | The colours the controls and `ui.tone` use from now on: a `Palette` |
 | `ui.palette()` | The current `Palette` |
@@ -342,6 +358,26 @@ ui.close();
 ```
 
 The controls draw themselves in the current theme.
+
+### Tones
+
+An app with a design of its own names each of its colours once, for both themes, as a `Tone` (usually a constant,
+`const SURFACE: Tone = Tone { light: WHITE, dark: SLATE_900 };`): what it is in the
+light theme and in the dark one. `ui.ink(tone)` is the one the current theme shows, and goes wherever a colour goes:
+a background, a border, a text's colour, a variant's colours. It is how Zed's UI names its colours (`Color::Muted`)
+and resolves them through the theme.
+
+```ceesafe frame
+let surface = Tone { light: WHITE, dark: SLATE_900 };
+let hairline = Tone { light: SLATE_200, dark: SLATE_700 };
+let muted = Tone { light: SLATE_500, dark: SLATE_400 };
+
+ui.open(Style.column().p(space(4.0)).bg(ui.ink(surface)).border(1.0, ui.ink(hairline)));
+ui.label("Last seen today", Text.of().sm().color(ui.ink(muted)));
+ui.close();
+```
+
+`Tone.same(c)` is `c` in both themes.
 
 ### Palette
 

@@ -37,8 +37,10 @@ ui.label("id 7f3a", body.mono());
 | Method | What it sets |
 |---|---|
 | `size(points)` | The font size. `0.0`, the default, is the font preset's size |
+| `xs()`, `sm()`, `base()`, `lg()`, `xl()`, `xl2()`, `xl3()` | Tailwind's text sizes: 12, 14, 16, 18, 20, 24 and 30 points |
 | `color(rgba)` | The colour, as `0xRRGGBBAA` or a palette constant such as `SLATE_100` |
 | `bold()` | The bold face (`FONT_BOLD`) |
+| `regular()` | Not bold, in a container whose look is bold |
 | `mono()` | The monospaced face (`FONT_MONO`) |
 | `font(id)` | A font id (`FONT_18`, `FONT_MONO`, ...) or a size preset (`TEXT_LG`, ...) |
 | `tracking(points)` | Space added between letters |
@@ -48,6 +50,23 @@ ui.label("id 7f3a", body.mono());
 | `clamp(lines)` | The most lines shown; the last ends in `...` when text is left out |
 
 `mono()` wins over `bold()`, and both win over `font(id)`.
+
+### Looks that containers give
+
+A container can give the text inside it a look, with `Style.text(look)`. Every label inside it, at any depth, takes
+what that look sets wherever its own look sets nothing, as text inherits its font and colour in CSS. A container
+inside that gives a look of its own adds to the one around it, and its look ends with it. `ui.text(s)` is a label
+with nothing of its own, all its look from its containers.
+
+```ceesafe frame
+ui.open(Style.column().p(space(4.0)).gap(space(1.0)).text(Text.of().sm().color(SLATE_300)));
+ui.text("Ada Lovelace");                          // 14 points, SLATE_300
+ui.label("+44 20 7946 0000", Text.of().xs());   // 12 points, still SLATE_300
+ui.open(Style.row().text(Text.of().bold().color(WHITE)));
+ui.text("Online");                                // bold, white, 14 points
+ui.close();
+ui.close();
+```
 
 ### Alignment
 

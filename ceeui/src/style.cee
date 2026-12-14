@@ -681,6 +681,8 @@ public struct Style {
     focused: bool;
     disabledNow: bool;
     transitionSpec: TransitionSpec?;
+    /// The look the text inside takes where its own look sets nothing (`text`).
+    textLook: Text?;
 
     fn kind(base: Decl) -> Style => Style {
         base: base,
@@ -696,6 +698,7 @@ public struct Style {
         focused: false,
         disabledNow: false,
         transitionSpec: null,
+        textLook: null,
     };
 
     /// `Box(...)`: a column that fits its content.
@@ -729,6 +732,26 @@ public struct Style {
     public fn transitionOf(this) -> TransitionSpec? => this.transitionSpec;
     public fn cursorOf(this) -> Cursor? => this.props.cursor;
     public fn isEnabled(this) -> bool => !this.disabledNow;
+    public fn textLookOf(this) -> Text? => this.textLook;
+
+    /// `then(this)` when `cond` holds, else this style as it is: a change made only sometimes, without breaking the
+    /// chain (`Style.row().p(4.0).when(selected, (s) => s.bg(BLUE_600))`).
+    public fn when(this, cond: bool, then: borrow fn(Style) -> Style) -> Style => if (cond) then(this) else this;
+
+    /// `then(this, v)` when `value` is `Some(v)`, else this style as it is (`.whenSome(app.badge, (s, n) => …)`).
+    public fn whenSome<T>(this, value: T?, then: borrow fn(Style, T) -> Style) -> Style => match (value) {
+        Some(v) => then(this, v),
+        null => this,
+    };
+
+    /// The text inside, at any depth, takes `look` wherever its own look sets nothing: a label's colour, size, weight,
+    /// alignment and wrapping come from the nearest container that gives them, as CSS inherits them. A container
+    /// inside that gives a look of its own adds to this one (`Style.column().text(Text.of().sm().color(ink))`).
+    public fn text(this, look: Text) -> Style {
+        var s = this;
+        s.textLook = look;
+        return s;
+    }
 
     // ---- identity and state ------------------------------------------------------------------------------------
 
@@ -1300,11 +1323,12 @@ public struct Text {
     px: f32;
     spacing: f32;
     lineHeight: f32;
-    alignment: TextAlign;
-    wrapping: TextWrap;
     lines: usize;
-    isBold: bool;
-    isMono: bool;
+    // Null where the look sets nothing, so a container's look (`Style.text`) can give it.
+    alignment: TextAlign?;
+    wrapping: TextWrap?;
+    isBold: bool?;
+    isMono: bool?;
     linkId: u32;
 
     public fn of() -> Text => Text {
@@ -1313,13 +1337,44 @@ public struct Text {
         px: 0.0,
         spacing: 0.0,
         lineHeight: 0.0,
-        alignment: TextAlign.Start,
-        wrapping: TextWrap.Words,
         lines: 0,
-        isBold: false,
-        isMono: false,
+        alignment: null,
+        wrapping: null,
+        isBold: null,
+        isMono: null,
         linkId: 0,
     };
+
+    /// This look over `base`: each setting this look leaves unset is `base`'s. How a label takes the look of the
+    /// containers around it (`Style.text`).
+    public fn over(this, base: Text) -> Text => Text {
+        textColor: this.textColor ?? base.textColor,
+        fontPreset: if (this.fontPreset != FONT_18) this.fontPreset else base.fontPreset,
+        px: if (this.px > 0.0) this.px else base.px,
+        spacing: if (this.spacing != 0.0) this.spacing else base.spacing,
+        lineHeight: if (this.lineHeight > 0.0) this.lineHeight else base.lineHeight,
+        lines: if (this.lines > 0) this.lines else base.lines,
+        alignment: this.alignment ?? base.alignment,
+        wrapping: this.wrapping ?? base.wrapping,
+        isBold: this.isBold ?? base.isBold,
+        isMono: this.isMono ?? base.isMono,
+        linkId: this.linkId,
+    };
+
+    /// Tailwind's text-xs: 12 points (line height left to the font).
+    public fn xs(this) -> Text => this.size(12.0);
+    /// text-sm: 14 points.
+    public fn sm(this) -> Text => this.size(14.0);
+    /// text-base: 16 points.
+    public fn base(this) -> Text => this.size(16.0);
+    /// text-lg: 18 points.
+    public fn lg(this) -> Text => this.size(18.0);
+    /// text-xl: 20 points.
+    public fn xl(this) -> Text => this.size(20.0);
+    /// text-2xl: 24 points.
+    public fn xl2(this) -> Text => this.size(24.0);
+    /// text-3xl: 30 points.
+    public fn xl3(this) -> Text => this.size(30.0);
 
     /// A link: where this text is drawn (a run of a rich label, or a whole label) is hit like an element named `id`,
     /// so `ui.clicked(id)` says it was pressed. The look is the caller's (a link's colour, say).
@@ -1377,6 +1432,12 @@ public struct Text {
         t.isBold = true;
         return t;
     }
+    /// Not bold, inside a container whose look is (font-normal).
+    public fn regular(this) -> Text {
+        var t = this;
+        t.isBold = false;
+        return t;
+    }
     public fn mono(this) -> Text {
         var t = this;
         t.isMono = true;
@@ -1385,7 +1446,7 @@ public struct Text {
 
     /// The engine's text configuration (ParseTextOptions).
     public fn config(this) -> TextConfig {
-        let face = if (this.isMono) FONT_MONO else if (this.isBold) FONT_BOLD else this.fontPreset;
+        let face = if (this.isMono ?? false) FONT_MONO else if (this.isBold ?? false) FONT_BOLD else this.fontPreset;
         // Bold and mono faces use the 18px base size, as renderer.h's fontPx[] lookup does.
         let presetPx: f32 = match (face) {
             1 => 20.0,
@@ -1398,8 +1459,8 @@ public struct Text {
         c.letterSpacing = this.spacing;
         c.lineHeight = this.lineHeight;
         c.lineClamp = this.lines;
-        c.align = this.alignment;
-        c.wrap = this.wrapping;
+        c.align = this.alignment ?? TextAlign.Start;
+        c.wrap = this.wrapping ?? TextWrap.Words;
         c.link = this.linkId;
         c.color = match (this.textColor) {
             Some(col) => col,
