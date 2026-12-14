@@ -2,7 +2,7 @@
 
 # Using CeeSafe
 
-This package is written in CeeSafe, a memory-safe systems programming language with C#/TypeScript-style syntax that
+This package is written in CeeSafe, a memory-safe systems programming language with modern syntax that
 `ceesafec` compiles ahead of time to C. Ownership and borrowing are checked at compile time; there is no garbage
 collector. CeeSafe is new: code that looks right from C#, TypeScript or Rust often is not CeeSafe. Check every edit with the
 compiler, and read the guide for agents: https://ceesafe.github.io/CeeSafe/guide/for-agents (the whole guide and
@@ -33,7 +33,8 @@ position and its fixes.
 
 ## The MCP server
 
-If you have the `ceesafe` MCP server (`ceesafec mcp`), use its tools: `ceesafe_check` after every edit, `ceesafe_fix` for the
+If you have the `ceesafe` MCP server (`ceesafec mcp`), use its tools: `ceesafe_check` after every edit (in a package,
+with `{"package": "."}`, which sees the dependencies; `files` beside it checks text you have not saved), `ceesafe_fix` for the
 fixes it offers, `ceesafe_explain` for a code, `ceesafe_spec_search` and `ceesafe_spec_section` for the rules, `ceesafe_run` to
 run code in a sandbox. The specification is embedded in `ceesafec`, so its answers match the compiler.
 
@@ -45,14 +46,33 @@ run code in a sandbox. The specification is embedded in `ceesafec`, so its answe
 
 ## Common mistakes
 
-- There is no `~`: complement with `x ^ 0xFFFFFFFF`. There are no type aliases, tuples or `==` on arrays.
-- Indexes are `usize`; `0..4` is a range of `i32`. Loop with `for (i in 0..values.length)`.
-- `if` and `match` expressions take expressions, not blocks: `let s = if (x < 0) -1 else 1;`.
+- `~x`, `& | ^` and shifts take unsigned integers only; `!` is for `bool`. There are no type aliases, and
+  `==` on a struct needs `@derive(Equal)`. A tuple is a function's result, `-> (A, B)` and `return (a, b);`, or is
+  matched, `match (a, b) { (x, y) => … }`; take it apart, `let (q, r) = f()?;`. It has no fields and no `==`; values
+  kept together are a struct.
+- An optional's fallback is `o ?? value`, or a block that leaves, `o ?? { return Err(e); }`; `o.isSome()` and
+  `o.isNull()` test it, and `o == Some(3)` compares. `let _ = f();` discards a value.
+- Indexes are `usize`. `0..4` is a `usize` range when the body indexes with its variable, else `i32`; `0..values.length` is `usize`.
+- `if` and `match` expressions take expressions, `let s = if (x < 0) -1 else 1;`, or blocks that end with their value
+  without `;`; a statement's block has no value.
 - A variable that changes is `var`; a `let` cannot be assigned. A `borrow mut` argument is written `mut x`.
-- `as` converts only without loss; `truncate<u8>(x)` wraps.
-- Bind a constant or a temporary to a local before slicing it or asking its `.length`.
-- Pass a function or closure as a parameter and call the parameter; a field holding one cannot be called.
+- A call that allocates (`v.push(x)`, `String.from(t)`, `Box.create(v)`) returns a `Result`: end it with `!` or `?`,
+  or put `out-of-memory = "panic"` in `[package]` so that the package's own calls stop the program on failure.
+- `as` converts only without loss; `truncate<u8>(x)` wraps; `checkedTruncate<i64>(n)` (an optional) and
+  `saturatingTruncate<u8>(n)` check or clamp, for integers and floats.
+- `for (part in text.split(","))` loops over any value with `fn next(borrow mut this) -> T?`.
+- A multi-line string is a raw `"""` literal: the closing `"""` line's indentation is removed, and there are no escapes.
+- A function that always exits returns `never`: `fn die(m: StringView) -> never { …; Process.exit(1); }`.
+- An `async move` child (`s.spawn`, `set.spawn`, `Async.timeout`/`race`/`all`) owns its captures and may move them.
+- A view of a temporary, `make().view()`, lasts until the end of its statement: to keep it, bind the value to a local.
+- There is no string interpolation: `"x = {x}"` prints `{x}` (warning N0400); `Console.formatLine("x = {x}")`
+  shows it, checked (`{}` the next value, `{:08x}`, `{:.2}`), and `String.format(…)` and `s.format(…)` build text.
+- A function or closure in a field is called as `c.step(n)`; a struct that borrows a closure has a region parameter.
 - A `StringView` inside an enum or struct needs a region parameter; for fixed messages, use an enum of reasons.
 - A method cannot have the name of a field.
+- Look a name up before deciding it does not exist: MCP `ceesafe_api` (`TextWriter.decimal`, `Process.argument`), or
+  the guide's built-in types page and the lib/core and lib/std API pages. A "did you mean" in an error names the real one.
+- A lookup that may find nothing is an optional (`Process.argument(i)`, `StringView.fromUtf8(b)`): `Some`/`null`.
+- Some keywords read like names (`own`, `type`, `move`, `drop`, `where`); async code uses `AsyncConsole`, not `Console`.
 
 <!--CEESAFE END-->
