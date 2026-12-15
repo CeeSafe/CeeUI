@@ -102,7 +102,7 @@ Each returns a changed copy, so they chain. These are for `VStack`, `HStack` and
 | `scrolls()` | Scrolls what it holds vertically |
 | `id(name)`, `idHash(hash)` | Its id: see [Ids](#ids) |
 | `onTapGesture { … }`, `focusable()` | Presses: see [A row that is pressed](#a-row-that-is-pressed) |
-| `accessibilityLabel(name)`, `accessibilityRole(role)`, `accessibilityHidden()` | What a screen reader is told: see [Accessibility](./accessibility#views) |
+| `accessibilityLabel(name)`, `accessibilityRole(role)`, `accessibilitySelected(on)`, `accessibilityHidden()` | What a screen reader is told: see [Accessibility](./accessibility#views) |
 | `styled((s) => …)` | Anything else [Style](./styles) has |
 
 `styled` reaches what has no modifier here:

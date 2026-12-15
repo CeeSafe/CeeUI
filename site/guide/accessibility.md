@@ -147,6 +147,7 @@ import ceeui;
 |---|---|
 | `accessibilityLabel(name)` | Names the stack, in place of its texts: an icon's button, "Close". Without a press it is a `Group` |
 | `accessibilityRole(role)` | What the stack is: `AccessRole.Radio` for one of a set of choices. It needs a label or a press |
+| `accessibilitySelected(on)` | Whether the stack is the selected one: the showing tab, with `AccessRole.Tab`. It needs a label or a press |
 | `accessibilityHidden()` | A reader passes over the stack and what it holds: an icon, an avatar's initials |
 
 A stack with none of these is not reported, and its texts are elements of their own. So is a stack with `onTapGesture`

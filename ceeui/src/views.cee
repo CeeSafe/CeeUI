@@ -36,6 +36,7 @@ public struct Stack<region r, region u> {
     takesFocus: bool;
     name: StringView<r>?;
     role: AccessRole?;
+    selected: bool;
     hidden: bool;
 
     /// The space between children, in points.
@@ -244,6 +245,13 @@ public struct Stack<region r, region u> {
         s.role = Some(role);
         return s;
     }
+    /// Whether a screen reader says it is selected: the showing one of a set of tabs, the chosen row of a list. It is
+    /// said of an element that has a name or is a button.
+    public fn accessibilitySelected(this, on: bool) -> Stack<r, u> {
+        var s = this;
+        s.selected = on;
+        return s;
+    }
     /// `change` on its Style, for what has no modifier here: `.styled((s) => s.mx(16.0).shadow(…))`.
     public fn styled(this, change: borrow fn(Style) -> Style) -> Stack<r, u> {
         var s = this;
@@ -262,10 +270,14 @@ public struct Stack<region r, region u> {
             ui.accessHide();
         }
         match (view.name) {
-            Some(name) => { let _ = ui.access(h, view.role ?? usual, name.bytes()); }
+            Some(name) => {
+                let node = ui.access(h, view.role ?? usual, name.bytes());
+                ui.accessFlag(node, ACCESS_SELECTED, view.selected);
+            }
             null => {
                 if (view.takesFocus && view.tap != null) {
-                    let _ = ui.accessCombined(h, view.role ?? usual);
+                    let node = ui.accessCombined(h, view.role ?? usual);
+                    ui.accessFlag(node, ACCESS_SELECTED, view.selected);
                 }
             }
         }
@@ -294,6 +306,7 @@ fn stackOf<region r, region u>(content: borrow mut(r) fn(borrow mut Ui<u>), look
     takesFocus: false,
     name: null,
     role: null,
+    selected: false,
     hidden: false,
 };
 

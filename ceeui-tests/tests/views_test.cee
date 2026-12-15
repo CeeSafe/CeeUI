@@ -286,3 +286,39 @@ fn aPressedStackIsNamedByItsTexts() -> Result<void, TestFailure> {
         said.view(),
     );
 }
+
+/// Two tabs, the second showing; the first is named by its text, the second by its label.
+@builder fn twoTabs(app: borrow mut People, ui: borrow mut Ui) {
+    HStack {
+        HStack { Text("Chats"); }
+            .accessibilityRole(AccessRole.Tab)
+            .accessibilitySelected(app.calls != 0)
+            .focusable()
+            .onTapGesture { app.calls = 0; };
+        HStack { Text("✉"); }
+            .accessibilityLabel("Mail")
+            .accessibilityRole(AccessRole.Tab)
+            .accessibilitySelected(app.calls == 0)
+            .focusable()
+            .onTapGesture { app.calls = 1; };
+    }
+}
+
+@test
+fn aReaderIsToldWhichTabIsSelected() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    for (chats in [false, true]) {
+        var app = people();
+        app.calls = if (chats) 1u32 else 0;
+        ui.begin(mut platform);
+        twoTabs(mut app, mut ui);
+        finish(mut ui, mut platform)?;
+        Check.equalU64(ui.accessCount() as u64, 2)?;
+        Check.isTrue(ui.accessAt(0).has(ACCESS_SELECTED) == chats, "Chats")?;
+        Check.isTrue(ui.accessAt(1).has(ACCESS_SELECTED) != chats, "Mail")?;
+    }
+    return Ok();
+}
