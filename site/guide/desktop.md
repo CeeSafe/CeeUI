@@ -62,6 +62,13 @@ ceeui_fonts = { git = "https://github.com/CeeSafe/CeeUI.git", branch = "main", d
 ceeui_desktop = { git = "https://github.com/CeeSafe/CeeUI.git", branch = "main", dir = "ceeui-desktop" }
 ```
 
+`branch = "main"` takes the newest commit when `ceesafec fetch` first writes `ceesafe.lock`. To stay with a
+[release](https://github.com/CeeSafe/CeeUI/releases), put its tag in place of the branch, the same one in each line:
+
+```toml
+ceeui = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.1.0", dir = "ceeui" }
+```
+
 ## The window
 
 `main` creates the app's state, then opens a window with a title and a size in points. In the template, `__NAME__`
