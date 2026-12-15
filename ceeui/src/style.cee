@@ -682,7 +682,7 @@ public struct Style {
     disabledNow: bool;
     transitionSpec: TransitionSpec?;
     /// The look the text inside takes where its own look sets nothing (`text`).
-    textLook: Text?;
+    textLook: TextStyle?;
 
     fn kind(base: Decl) -> Style => Style {
         base: base,
@@ -732,7 +732,7 @@ public struct Style {
     public fn transitionOf(this) -> TransitionSpec? => this.transitionSpec;
     public fn cursorOf(this) -> Cursor? => this.props.cursor;
     public fn isEnabled(this) -> bool => !this.disabledNow;
-    public fn textLookOf(this) -> Text? => this.textLook;
+    public fn textLookOf(this) -> TextStyle? => this.textLook;
 
     /// `then(this)` when `cond` holds, else this style as it is: a change made only sometimes, without breaking the
     /// chain (`Style.row().p(4.0).when(selected, (s) => s.bg(BLUE_600))`).
@@ -744,11 +744,11 @@ public struct Style {
         null => this,
     };
 
-    /// The look this container gives the text inside, at any depth, that inherits (`ui.text`, `Text.inherit()`): its
+    /// The look this container gives the text inside, at any depth, that inherits (`ui.text`, `TextStyle.inherit()`): its
     /// colour, size, weight, alignment and wrapping, where the label's own look sets nothing, as CSS inherits them
-    /// (`Style.column().text(Text.of().sm().color(ink))`). A container inside whose look is `Text.inherit()…` adds to
-    /// this one; one whose look is `Text.of()…` starts again from the default.
-    public fn text(this, look: Text) -> Style {
+    /// (`Style.column().text(TextStyle.of().sm().color(ink))`). A container inside whose look is `TextStyle.inherit()…` adds to
+    /// this one; one whose look is `TextStyle.of()…` starts again from the default.
+    public fn text(this, look: TextStyle) -> Style {
         var s = this;
         s.textLook = look;
         return s;
@@ -1309,16 +1309,16 @@ public const TEXT_LG: u32 = 1;
 public const TEXT_XL: u32 = 2;
 public const TEXT_2XL: u32 = 3;
 
-/// renderer.h's TextOptions as a builder (`Text.of().font(TEXT_XL).color(SLATE_100).bold()`).
+/// renderer.h's TextOptions as a builder (`TextStyle.of().font(TEXT_XL).color(SLATE_100).bold()`).
 /// A run of a rich label (Ui.richLabel): `length` bytes in `look`.
-public struct TextStyle {
+public struct RichRun {
     public length: usize;
-    public look: Text;
+    public look: TextStyle;
 
-    public fn of(length: usize, look: Text) -> TextStyle => TextStyle { length: length, look: look };
+    public fn of(length: usize, look: TextStyle) -> RichRun => RichRun { length: length, look: look };
 }
 
-public struct Text {
+public struct TextStyle {
     textColor: Color?;
     fontPreset: u32;
     px: f32;
@@ -1331,11 +1331,11 @@ public struct Text {
     isBold: bool?;
     isMono: bool?;
     linkId: u32;
-    /// Whether what this look leaves unset comes from the containers around it (`Text.inherit`), or is the default
-    /// (`Text.of`).
+    /// Whether what this look leaves unset comes from the containers around it (`TextStyle.inherit`), or is the default
+    /// (`TextStyle.of`).
     inherits: bool;
 
-    public fn of() -> Text => Text {
+    public fn of() -> TextStyle => TextStyle {
         textColor: null,
         fontPreset: FONT_18,
         px: 0.0,
@@ -1351,17 +1351,17 @@ public struct Text {
     };
 
     /// A look that takes what it leaves unset from the containers around it (`Style.text`), as text inherits its
-    /// font and colour in CSS: `ui.label(number, Text.inherit().xs())` is the card's colour at 12 points. `Text.of()`
+    /// font and colour in CSS: `ui.label(number, TextStyle.inherit().xs())` is the card's colour at 12 points. `TextStyle.of()`
     /// is a whole look of its own, the default where it sets nothing, as CeeUI's controls draw their text.
-    public fn inherit() -> Text {
-        var t = Text.of();
+    public fn inherit() -> TextStyle {
+        var t = TextStyle.of();
         t.inherits = true;
         return t;
     }
 
     /// This look over `base`: each setting this look leaves unset is `base`'s. How a label takes the look of the
     /// containers around it (`Style.text`).
-    public fn over(this, base: Text) -> Text => if (!this.inherits) this else Text {
+    public fn over(this, base: TextStyle) -> TextStyle => if (!this.inherits) this else TextStyle {
         textColor: this.textColor ?? base.textColor,
         fontPreset: if (this.fontPreset != FONT_18) this.fontPreset else base.fontPreset,
         px: if (this.px > 0.0) this.px else base.px,
@@ -1377,83 +1377,83 @@ public struct Text {
     };
 
     /// Tailwind's text-xs: 12 points (line height left to the font).
-    public fn xs(this) -> Text => this.size(12.0);
+    public fn xs(this) -> TextStyle => this.size(12.0);
     /// text-sm: 14 points.
-    public fn sm(this) -> Text => this.size(14.0);
+    public fn sm(this) -> TextStyle => this.size(14.0);
     /// text-base: 16 points.
-    public fn base(this) -> Text => this.size(16.0);
+    public fn base(this) -> TextStyle => this.size(16.0);
     /// text-lg: 18 points.
-    public fn lg(this) -> Text => this.size(18.0);
+    public fn lg(this) -> TextStyle => this.size(18.0);
     /// text-xl: 20 points.
-    public fn xl(this) -> Text => this.size(20.0);
+    public fn xl(this) -> TextStyle => this.size(20.0);
     /// text-2xl: 24 points.
-    public fn xl2(this) -> Text => this.size(24.0);
+    public fn xl2(this) -> TextStyle => this.size(24.0);
     /// text-3xl: 30 points.
-    public fn xl3(this) -> Text => this.size(30.0);
+    public fn xl3(this) -> TextStyle => this.size(30.0);
 
     /// A link: where this text is drawn (a run of a rich label, or a whole label) is hit like an element named `id`,
     /// so `ui.clicked(id)` says it was pressed. The look is the caller's (a link's colour, say).
-    public fn link(this, id: StringView) -> Text {
+    public fn link(this, id: StringView) -> TextStyle {
         var t = this;
         t.linkId = hashId(id);
         return t;
     }
 
-    public fn color(this, c: u32) -> Text {
+    public fn color(this, c: u32) -> TextStyle {
         var t = this;
         t.textColor = Color.hex(c);
         return t;
     }
     /// A font preset (FONT_* / TEXT_*).
-    public fn font(this, id: u32) -> Text {
+    public fn font(this, id: u32) -> TextStyle {
         var t = this;
         t.fontPreset = id;
         return t;
     }
     /// text-[Npx]; 0 = the preset's size.
-    public fn size(this, pixels: f32) -> Text {
+    public fn size(this, pixels: f32) -> TextStyle {
         var t = this;
         t.px = pixels;
         return t;
     }
-    public fn tracking(this, letterSpacing: f32) -> Text {
+    public fn tracking(this, letterSpacing: f32) -> TextStyle {
         var t = this;
         t.spacing = letterSpacing;
         return t;
     }
-    public fn leading(this, height: f32) -> Text {
+    public fn leading(this, height: f32) -> TextStyle {
         var t = this;
         t.lineHeight = height;
         return t;
     }
-    public fn align(this, a: TextAlign) -> Text {
+    public fn align(this, a: TextAlign) -> TextStyle {
         var t = this;
         t.alignment = a;
         return t;
     }
-    public fn wrap(this, w: TextWrap) -> Text {
+    public fn wrap(this, w: TextWrap) -> TextStyle {
         var t = this;
         t.wrapping = w;
         return t;
     }
     /// line-clamp-N (1 = truncate).
-    public fn clamp(this, n: usize) -> Text {
+    public fn clamp(this, n: usize) -> TextStyle {
         var t = this;
         t.lines = n;
         return t;
     }
-    public fn bold(this) -> Text {
+    public fn bold(this) -> TextStyle {
         var t = this;
         t.isBold = true;
         return t;
     }
     /// Not bold, inside a container whose look is (font-normal).
-    public fn regular(this) -> Text {
+    public fn regular(this) -> TextStyle {
         var t = this;
         t.isBold = false;
         return t;
     }
-    public fn mono(this) -> Text {
+    public fn mono(this) -> TextStyle {
         var t = this;
         t.isMono = true;
         return t;

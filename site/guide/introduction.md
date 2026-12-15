@@ -19,7 +19,7 @@ public struct Hello {
 
 public fn helloFrame(ui: borrow mut Ui, app: borrow mut Hello) {
     ui.open(Style.column().w(Size.grow()).h(Size.grow()).center().gap(space(4.0)).bg(SLATE_950));
-    ui.label(if (app.greeted) "Hello." else "Nobody greeted yet.", Text.of().size(20.0).color(SLATE_100));
+    ui.label(if (app.greeted) "Hello." else "Nobody greeted yet.", TextStyle.of().size(20.0).color(SLATE_100));
     if (Controls.button(mut ui, "greet", "Greet")) {
         app.greeted = true;
     }

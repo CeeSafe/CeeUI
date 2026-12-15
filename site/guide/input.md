@@ -13,7 +13,7 @@ others take its hash, a `u32` that `hashId("name")` gives.
 
 ```ceesafe frame
 ui.open(Style.box().id("card").p(space(4.0)).bg(SLATE_800));
-ui.label("A card", Text.of().color(SLATE_100));
+ui.label("A card", TextStyle.of().color(SLATE_100));
 ui.close();
 let byName = ui.hovered("card");
 let byHash = ui.overHash(hashId("card"));
@@ -48,7 +48,7 @@ public fn likesFrame(ui: borrow mut Ui, app: borrow mut Likes) {
     let heart = Style.box().id("heart").px(space(3.0)).py(space(2.0)).bg(SLATE_800).rounded(Radius.Md)
         .cursor(Cursor.Pointer).hover(Style.of().bg(SLATE_700)).active(Style.of().bg(SLATE_600));
     ui.open(heart);
-    ui.label("Like", Text.of().color(SLATE_100));
+    ui.label("Like", TextStyle.of().color(SLATE_100));
     ui.close();
     if (ui.clicked("heart")) {
         app.count += 1;
@@ -57,7 +57,7 @@ public fn likesFrame(ui: borrow mut Ui, app: borrow mut Likes) {
 ```
 
 `Style.hover` and `Style.active` change an element's look while it is hovered or pressed, and `Style.cursor` sets
-the cursor shape over it (`Cursor.Default`, `Pointer` or `Text`). [Styles](./styles) has the variants.
+the cursor shape over it (`Cursor.Default`, `Pointer` or `TextStyle`). [Styles](./styles) has the variants.
 
 A screen reader's activation of an element counts as a click and as a press on it.
 
@@ -75,7 +75,7 @@ A screen reader's activation of an element counts as a click and as a press on i
 
 ```ceesafe frame
 ui.open(Style.box().id("word").p(space(2.0)));
-ui.label("Double-click me", Text.of().color(SLATE_100));
+ui.label("Double-click me", TextStyle.of().color(SLATE_100));
 ui.close();
 if (ui.pressedOn(hashId("word")) && ui.pressCount() == 2) {
     ui.setFocus(hashId("word"));
@@ -209,7 +209,7 @@ public fn starFrame(ui: borrow mut Ui, app: borrow mut Stars) {
     ui.open(Style.box().id("star").px(space(3.0)).py(space(2.0)).rounded(Radius.Md)
         .bg(if (app.starred) AMBER_500 else SLATE_800)
         .isFocused(ui.hasFocus(id)).focus(Style.of().border(2.0, BLUE_300)));
-    ui.label("Star", Text.of().color(SLATE_100));
+    ui.label("Star", TextStyle.of().color(SLATE_100));
     ui.close();
 }
 ```
@@ -253,7 +253,7 @@ scroll container needs an id, because its offset is kept by id between frames.
 ui.open(Style.column().id("log").w(Size.fixed(240.0)).h(Size.fixed(120.0)).gap(space(1.0))
     .scroll(ScrollAxis.Vertical));
 for (i in 0usize..40) {
-    ui.label("A line of the log", Text.of().color(SLATE_300));
+    ui.label("A line of the log", TextStyle.of().color(SLATE_300));
 }
 ui.close();
 ```
@@ -342,13 +342,13 @@ public fn boardFrame(ui: borrow mut Ui, app: borrow mut Board) {
         let card = hashId(names[k]);
         ui.open(Style.box().idHash(card).px(space(3.0)).py(space(2.0)).bg(SLATE_700).rounded(Radius.Md));
         let dragged = ui.dragSource(card, DragPayload.of(CARD, k as u64));
-        ui.label("A card", Text.of().color(if (dragged) SLATE_500 else SLATE_100));
+        ui.label("A card", TextStyle.of().color(if (dragged) SLATE_500 else SLATE_100));
         ui.close();
     }
     ui.close();
     ui.open(Style.box().idHash(bin).w(Size.fixed(160.0)).h(Size.fixed(120.0)).rounded(Radius.Lg)
         .bg(if (over) BLUE_600 else SLATE_800));
-    ui.label("Done", Text.of().color(SLATE_100));
+    ui.label("Done", TextStyle.of().color(SLATE_100));
     ui.close();
     ui.close();
 }
@@ -366,7 +366,7 @@ match (ui.dragging()) {
         let at = ui.dragPosition();
         ui.open(Style.box().fixed().passthrough().left(at.x + 8.0).top(at.y + 8.0).z(500).px(space(3.0))
             .py(space(2.0)).rounded(Radius.Md).bg(BLUE_600));
-        ui.label("Moving", Text.of().color(SLATE_50));
+        ui.label("Moving", TextStyle.of().color(SLATE_50));
         ui.close();
     }
     null => {}
@@ -401,7 +401,7 @@ public fn inboxFrame(ui: borrow mut Ui, app: borrow mut Inbox) {
     }
     ui.open(Style.box().idHash(zone).w(Size.grow()).h(Size.fixed(90.0)).center().rounded(Radius.Lg)
         .border(1.0, if (over) EMERALD_500 else SLATE_600));
-    ui.label(if (over) "Drop to add them" else "Drop files here", Text.of().color(SLATE_300));
+    ui.label(if (over) "Drop to add them" else "Drop files here", TextStyle.of().color(SLATE_300));
     ui.close();
 }
 ```

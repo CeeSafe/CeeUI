@@ -264,7 +264,7 @@ ui.close();
 
 ```ceesafe frame
 ui.open(Style.box().p(space(4.0)).bg(SLATE_800).rounded(Radius.Lg).shadow(ShadowSize.Lg));
-ui.label("A raised card", Text.of().color(SLATE_100));
+ui.label("A raised card", TextStyle.of().color(SLATE_100));
 ui.close();
 ```
 
@@ -280,7 +280,7 @@ The shadow is black at about 27% opacity. `shadowColor(color)` changes it:
 ```ceesafe frame
 ui.open(Style.box().p(space(4.0)).bg(BLUE_600).rounded(Radius.Lg).shadow(ShadowSize.Xl)
     .shadowColor(withAlpha(BLUE_500, 120)));
-ui.label("A glow", Text.of().color(WHITE));
+ui.label("A glow", TextStyle.of().color(WHITE));
 ui.close();
 ```
 
@@ -289,7 +289,7 @@ takes no room in the layout. The built-in button shows its focus with one.
 
 ```ceesafe frame
 ui.open(Style.box().p(space(3.0)).bg(SLATE_700).rounded(Radius.Md).ring(2.0, BLUE_400, 2.0));
-ui.label("Focused", Text.of().color(SLATE_100));
+ui.label("Focused", TextStyle.of().color(SLATE_100));
 ui.close();
 ```
 
@@ -306,13 +306,13 @@ A filter applies to an element and everything inside it. An element has one filt
 ```ceesafe frame
 ui.open(Style.row().gap(space(3.0)));
 ui.open(Style.box().p(space(3.0)).bg(ROSE_500).rounded(Radius.Md).blur(4.0));
-ui.label("Blurred", Text.of().color(WHITE));
+ui.label("Blurred", TextStyle.of().color(WHITE));
 ui.close();
 ui.open(Style.box().p(space(3.0)).bg(ROSE_500).rounded(Radius.Md).grayscale());
-ui.label("Gray", Text.of().color(WHITE));
+ui.label("Gray", TextStyle.of().color(WHITE));
 ui.close();
 ui.open(Style.box().p(space(3.0)).bg(ROSE_500).rounded(Radius.Md).brightness(0.6));
-ui.label("Dimmed", Text.of().color(WHITE));
+ui.label("Dimmed", TextStyle.of().color(WHITE));
 ui.close();
 ui.close();
 ```
@@ -325,7 +325,7 @@ To combine two filters, nest two elements and give each one.
 
 ```ceesafe frame
 ui.open(Style.box().p(space(3.0)).bg(BLUE_600).rounded(Radius.Md).opacity(0.5));
-ui.label("Half there", Text.of().color(WHITE));
+ui.label("Half there", TextStyle.of().color(WHITE));
 ui.close();
 ```
 
@@ -371,7 +371,7 @@ place and size among its siblings.
 
 ```ceesafe frame
 ui.open(Style.box().px(space(3.0)).py(space(1.0)).bg(AMBER_500).rounded(Radius.Md).rotate(-6.0));
-ui.label("NEW", Text.of().color(SLATE_950));
+ui.label("NEW", TextStyle.of().color(SLATE_950));
 ui.close();
 ```
 
@@ -399,7 +399,7 @@ A transform inside a `hover` or `active` variant, with a `transition`, eases by 
 ui.open(Style.box().id("lift").p(space(3.0)).bg(SLATE_800).rounded(Radius.Md)
     .transition(TransitionSpec.transformOnly().durationMs(150.0))
     .hover(Style.of().scale(1.05).translate(0.0, -2.0)));
-ui.label("Hover me", Text.of().color(SLATE_100));
+ui.label("Hover me", TextStyle.of().color(SLATE_100));
 ui.close();
 ```
 

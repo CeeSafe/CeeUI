@@ -10,7 +10,7 @@ A `Style` is a value built by chained calls, one for each Tailwind class you wou
 ```ceesafe frame
 // Tailwind: flex flex-row p-4 gap-2 bg-slate-900 rounded-lg border border-slate-700
 ui.open(Style.row().p(space(4.0)).gap(space(2.0)).bg(SLATE_900).rounded(Radius.Lg).border(1.0, SLATE_700));
-ui.label("A card", Text.of().color(SLATE_100));
+ui.label("A card", TextStyle.of().color(SLATE_100));
 ui.close();
 ```
 
@@ -35,14 +35,14 @@ ui.open(
         .when(selected, (s) => s.bg(BLUE_600))
         .whenSome(width, (s, w) => s.w(Size.fixed(w))),
 );
-ui.label("Inbox", Text.of().color(SLATE_100));
+ui.label("Inbox", TextStyle.of().color(SLATE_100));
 ui.close();
 ```
 
 What is not set keeps its default: no background, no border, square corners, a size that fits the content.
 [Layout](./layout) covers the calls that place an element. This page covers the rest.
 
-A style is for an element. Text has its own builder, `Text` ([Text](./text)).
+A style is for an element. Text has its own builder, `TextStyle` ([Text](./text)).
 
 ## The spacing scale
 
@@ -118,9 +118,9 @@ A list with lines between its rows:
 
 ```ceesafe frame
 ui.open(Style.column().w(Size.fixed(240.0)).bg(SLATE_900).rounded(Radius.Lg).divide(1.0, SLATE_700));
-ui.label("One", Text.of().color(SLATE_100));
-ui.label("Two", Text.of().color(SLATE_100));
-ui.label("Three", Text.of().color(SLATE_100));
+ui.label("One", TextStyle.of().color(SLATE_100));
+ui.label("Two", TextStyle.of().color(SLATE_100));
+ui.label("Three", TextStyle.of().color(SLATE_100));
 ui.close();
 ```
 
@@ -205,7 +205,7 @@ ui.open(
         .active(Style.of().bg(SLATE_600).scale(0.98))
         .cursor(Cursor.Pointer),
 );
-ui.label("Press me", Text.of().color(SLATE_100));
+ui.label("Press me", TextStyle.of().color(SLATE_100));
 ui.close();
 ```
 
@@ -241,14 +241,14 @@ The controls do this themselves ([Controls](./controls)).
 
 ```ceesafe frame
 ui.open(Style.row().id("row").w(Size.grow()).p(space(2.0)).gap(space(2.0)).hover(Style.of().bg(SLATE_800)));
-ui.label("A row", Text.of().color(SLATE_100));
+ui.label("A row", TextStyle.of().color(SLATE_100));
 ui.open(Style.box().size(Size.fixed(16.0)).rounded(Radius.Full).bg(SLATE_700).groupHover("row", Style.of().bg(SKY_500)));
 ui.close();
 ui.close();
 ```
 
 `cursor(Cursor.Pointer)` sets the pointer's shape while it is over the element. `Cursor` is `Default`, `Pointer`
-or `Text`.
+or `TextStyle`.
 
 ## Responsive styles
 
@@ -271,8 +271,8 @@ ui.open(
         .md(Style.of().flexRow().gap(space(4.0)))
         .lg(Style.of().p(space(6.0))),
 );
-ui.label("First", Text.of().color(SLATE_100));
-ui.label("Second", Text.of().color(SLATE_100));
+ui.label("First", TextStyle.of().color(SLATE_100));
+ui.label("Second", TextStyle.of().color(SLATE_100));
 ui.close();
 ```
 
@@ -285,11 +285,11 @@ What is built only from a width up (Tailwind's `hidden md:block`) is an `if`:
 ui.open(Style.row().w(Size.grow()).h(Size.grow()));
 if (ui.atLeast(Breakpoint.Md)) {
     ui.open(Style.column().w(Size.fixed(220.0)).h(Size.grow()).bg(SLATE_900));
-    ui.label("Sidebar", Text.of().color(SLATE_100));
+    ui.label("Sidebar", TextStyle.of().color(SLATE_100));
     ui.close();
 }
 ui.open(Style.column().w(Size.grow()).h(Size.grow()));
-ui.label("Content", Text.of().color(SLATE_100));
+ui.label("Content", TextStyle.of().color(SLATE_100));
 ui.close();
 ui.close();
 ```
@@ -333,7 +333,7 @@ if (Controls.button(mut ui, "theme", if (ui.isDarkMode()) "Light" else "Dark")) 
     ui.setDarkMode(!ui.isDarkMode());
 }
 ui.open(Style.column().w(Size.grow()).p(space(4.0)).bg(ui.theme(SLATE_900, WHITE)));
-ui.label("Themed", Text.of().color(ui.theme(SLATE_100, SLATE_900)));
+ui.label("Themed", TextStyle.of().color(ui.theme(SLATE_100, SLATE_900)));
 ui.close();
 ```
 
@@ -353,7 +353,7 @@ scale: `SLATE_50` for `SLATE_950`, `SLATE_100` for `SLATE_900`, and so on to `SL
 
 ```ceesafe frame
 ui.open(Style.column().p(space(4.0)).bg(ui.tone(SLATE_900)).border(1.0, ui.tone(SLATE_700)));
-ui.label("Dark on light, or light on dark", Text.of().color(ui.tone(SLATE_100)));
+ui.label("Dark on light, or light on dark", TextStyle.of().color(ui.tone(SLATE_100)));
 ui.close();
 ```
 
@@ -373,7 +373,7 @@ let hairline = Tone { light: SLATE_200, dark: SLATE_700 };
 let muted = Tone { light: SLATE_500, dark: SLATE_400 };
 
 ui.open(Style.column().p(space(4.0)).bg(ui.ink(surface)).border(1.0, ui.ink(hairline)));
-ui.label("Last seen today", Text.of().sm().color(ui.ink(muted)));
+ui.label("Last seen today", TextStyle.of().sm().color(ui.ink(muted)));
 ui.close();
 ```
 
@@ -406,7 +406,7 @@ ui.open(
         .hover(Style.of().bg(SKY_600).scale(1.05))
         .transition(TransitionSpec.all().durationMs(200.0).easing(Ease.Out)),
 );
-ui.label("Hover me", Text.of().color(SLATE_100));
+ui.label("Hover me", TextStyle.of().color(SLATE_100));
 ui.close();
 ```
 

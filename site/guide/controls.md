@@ -153,9 +153,9 @@ public fn pagesFrame(ui: borrow mut Ui, app: borrow mut Pages) {
     ui.open(Style.column().w(Size.grow()).gap(space(3.0)));
     Controls.tabs(mut ui, "pages", titles[..], mut app.tab);
     match (app.tab) {
-        0 => { ui.label("General settings", Text.of()); }
-        1 => { ui.label("Network settings", Text.of()); }
-        _ => { ui.label("About this app", Text.of()); }
+        0 => { ui.label("General settings", TextStyle.of()); }
+        1 => { ui.label("Network settings", TextStyle.of()); }
+        _ => { ui.label("About this app", TextStyle.of()); }
     }
     ui.close();
 }
@@ -182,7 +182,7 @@ public fn audioFrame(ui: borrow mut Ui, app: borrow mut Audio) {
     var w = TextWriter.create(mut text[..]);
     Format.fixed(mut w, app.volume * 100.0, 0);
     w.byte('%');
-    ui.labelBytes(w.written(), Text.of().mono());
+    ui.labelBytes(w.written(), TextStyle.of().mono());
     ui.close();
 }
 ```
@@ -375,7 +375,7 @@ public fn canvasFrame(ui: borrow mut Ui, app: borrow mut Canvas) {
         app.menuY = p.position.y;
     }
     ui.open(Style.column().id("canvas").w(Size.grow()).h(Size.grow()));
-    ui.label("Right-click anywhere", Text.of());
+    ui.label("Right-click anywhere", TextStyle.of());
     let items = ["Rename", "Duplicate", "Remove"];
     match (Controls.contextMenu(mut ui, "canvasMenu", items[..], mut app.menuOpen, app.menuX, app.menuY)) {
         Some(choice) => {
@@ -447,7 +447,7 @@ public struct Shell {
 public fn shellFrame(ui: borrow mut Ui, app: borrow mut Shell) {
     ui.open(Style.column().w(Size.grow()).h(Size.grow()));
     Controls.menuBar(mut ui, "menubar", app.menus, mut app.menuOpen);
-    ui.label("The window's content", Text.of());
+    ui.label("The window's content", TextStyle.of());
     ui.close();
 }
 ```

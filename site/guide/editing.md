@@ -157,7 +157,7 @@ public fn formFrame<M: TextMetrics>(ui: borrow mut Ui, app: borrow mut Form, met
 
 | `TextKind` | The text | `ReturnKey` | The key's face |
 |---|---|---|---|
-| `Text` | Any text; the default | `Done` | The default |
+| `TextStyle` | Any text; the default | `Done` | The default |
 | `Number` | Whole numbers | `Go` | Goes to what was typed |
 | `Decimal` | Numbers with a decimal separator | `Next` | Moves to the next field |
 | `Email` | An email address | `Search` | Searches |
@@ -301,7 +301,7 @@ public fn indexLog(app: borrow mut Log) -> bool {
 
 public fn logFrame(ui: borrow mut Ui, app: borrow Log) {
     ui.open(Style.column().w(Size.grow()).h(Size.grow()));
-    let look = Text.of().mono().size(13.0).leading(18.0);
+    let look = TextStyle.of().mono().size(13.0).leading(18.0);
     Controls.textView(mut ui, "log", app.text[0..app.length], app.starts[..], app.count, look, true);
     ui.close();
 }
@@ -344,7 +344,7 @@ public fn viewerFrame<M: TextMetrics>(ui: borrow mut Ui, app: borrow mut Viewer,
         app.text[0..app.length],
         app.starts[..],
         app.count,
-        Text.of().size(14.0).leading(20.0),
+        TextStyle.of().size(14.0).leading(20.0),
         false,
         mut app.edit,
     );
@@ -425,7 +425,7 @@ public fn notesFrame<M: TextMetrics>(ui: borrow mut Ui, app: borrow mut Notes, m
     doc.wrapWidth = app.wrapWidth;
     doc.goalX = app.goalX;
     ui.open(Style.column().w(Size.grow()).h(Size.grow()));
-    let changed = Controls.textEditor(mut ui, metrics, "notes", mut doc, Text.of().size(15.0).leading(22.0), false);
+    let changed = Controls.textEditor(mut ui, metrics, "notes", mut doc, TextStyle.of().size(15.0).leading(22.0), false);
     ui.close();
     app.length = doc.len;
     app.edit = doc.edit;
@@ -478,14 +478,14 @@ reaches the editor.
 
 ### Wrapping
 
-The editor wraps lines at the view's width when two things hold: `look` wraps at words, which is `Text`'s
+The editor wraps lines at the view's width when two things hold: `look` wraps at words, which is `TextStyle`'s
 default, and the document has `rows` for its lines. Up, Down and the page keys then move by rows on the screen.
 
 For lines that do not wrap, give the look `TextWrap.None`:
 
 ```ceesafe frame
-let wrapping = Text.of().size(15.0).leading(22.0);
-let code = Text.of().mono().size(13.0).leading(18.0).wrap(TextWrap.None);
+let wrapping = TextStyle.of().size(15.0).leading(22.0);
+let code = TextStyle.of().mono().size(13.0).leading(18.0).wrap(TextWrap.None);
 ```
 
 Lines break at UAX #14's opportunities, as a label's do. Only the lines in view are laid out and measured; the
@@ -554,7 +554,7 @@ public fn pageFrame<M: TextMetrics>(ui: borrow mut Ui, app: borrow mut Page, met
         }
         null => {}
     }
-    let plain = Text.of().size(15.0).color(SLATE_100);
+    let plain = TextStyle.of().size(15.0).color(SLATE_100);
     let looks = [plain, plain.bold().color(WHITE), plain.mono().color(AMBER_400)];
     let _ = Controls.richEditor(mut ui, metrics, "page", mut doc, plain, looks[..], false);
     ui.close();

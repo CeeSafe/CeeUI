@@ -25,7 +25,7 @@ ui.close();
 match (ui.tapOn("photo")) {
     Some(tap) => {
         if (tap.count == 2) {
-            ui.label("Double tap", Text.of().color(SLATE_100));
+            ui.label("Double tap", TextStyle.of().color(SLATE_100));
         }
     }
     null => {}
@@ -45,7 +45,7 @@ reaches the screen's edges and its content stays clear.
 
 ```ceesafe frame
 ui.open(Style.column().w(Size.grow()).h(Size.grow()).p(space(4.0)).bg(SLATE_950).safe(ui.safeArea()));
-ui.label("Inbox", Text.of().size(24.0).color(SLATE_100));
+ui.label("Inbox", TextStyle.of().size(24.0).color(SLATE_100));
 ui.close();
 ```
 
@@ -67,9 +67,9 @@ screen size, so the next frame sees the new classes.
 ```ceesafe frame
 ui.open(Style.column().w(Size.grow()).h(Size.grow()));
 if (ui.widthClass() == SizeClass.Compact) {
-    ui.label("One column", Text.of());
+    ui.label("One column", TextStyle.of());
 } else {
-    ui.label("Two columns", Text.of());
+    ui.label("Two columns", TextStyle.of());
 }
 ui.close();
 ```
@@ -79,8 +79,8 @@ hold from their width up. This column of a phone becomes a row at 768 points:
 
 ```ceesafe frame
 ui.open(Style.column().gap(space(2.0)).md(Style.of().flexRow().gap(space(4.0))));
-ui.label("First", Text.of());
-ui.label("Second", Text.of());
+ui.label("First", TextStyle.of());
+ui.label("Second", TextStyle.of());
 ui.close();
 ```
 
@@ -89,9 +89,9 @@ What is built only from a width up is an `if`:
 ```ceesafe frame
 ui.open(Style.row().w(Size.grow()).h(Size.grow()));
 if (ui.atLeast(Breakpoint.Md)) {
-    ui.label("Sidebar", Text.of());
+    ui.label("Sidebar", TextStyle.of());
 }
-ui.label("Content", Text.of());
+ui.label("Content", TextStyle.of());
 ui.close();
 ```
 
@@ -131,7 +131,7 @@ public fn loginFrame(ui: borrow mut Ui, app: borrow mut Login) {
 
 | `TextKind` | The text a field takes |
 |---|---|
-| `Text` | Any text |
+| `TextStyle` | Any text |
 | `Number` | Whole numbers |
 | `Decimal` | Numbers with a decimal separator |
 | `Email` | An email address |

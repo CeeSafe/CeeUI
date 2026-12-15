@@ -9,10 +9,10 @@ aspect ratios, floating elements, scrolling and clipping.
 
 ```ceesafe frame
 ui.open(Style.column().p(space(4.0)).gap(space(2.0)).bg(SLATE_900));
-ui.label("Title", Text.of().size(20.0).color(SLATE_100));
+ui.label("Title", TextStyle.of().size(20.0).color(SLATE_100));
 ui.open(Style.row().gap(space(2.0)));
-ui.label("left", Text.of().color(SLATE_400));
-ui.label("right", Text.of().color(SLATE_400));
+ui.label("left", TextStyle.of().color(SLATE_400));
+ui.label("right", TextStyle.of().color(SLATE_400));
 ui.close();
 ui.close();
 ```
@@ -77,7 +77,7 @@ Sizes are in points (layout units). A host draws several device pixels a point o
 
 ```ceesafe frame
 ui.open(Style.column().w(Size.grow()).maxW(640.0).minH(120.0).bg(SLATE_900));
-ui.label("At most 640 points wide, at least 120 tall", Text.of().color(SLATE_100));
+ui.label("At most 640 points wide, at least 120 tall", TextStyle.of().color(SLATE_100));
 ui.close();
 ```
 
@@ -111,8 +111,8 @@ Tailwind's `p-4`.
 
 ```ceesafe frame
 ui.open(Style.column().px(space(6.0)).py(space(4.0)).gap(space(3.0)).bg(SLATE_900));
-ui.label("First", Text.of().color(SLATE_100));
-ui.label("Second", Text.of().color(SLATE_100));
+ui.label("First", TextStyle.of().color(SLATE_100));
+ui.label("Second", TextStyle.of().color(SLATE_100));
 ui.close();
 ```
 
@@ -137,11 +137,11 @@ There are two ways to say where children go in the space their parent has left.
 
 ```ceesafe frame
 ui.open(Style.row().w(Size.grow()).h(Size.fixed(48.0)).alignXY(AxisAlign.Start, AxisAlign.Center));
-ui.label("At the left, centred top to bottom", Text.of().color(SLATE_100));
+ui.label("At the left, centred top to bottom", TextStyle.of().color(SLATE_100));
 ui.close();
 
 ui.open(Style.column().w(Size.grow()).h(Size.fixed(120.0)).center());
-ui.label("In the middle", Text.of().color(SLATE_100));
+ui.label("In the middle", TextStyle.of().color(SLATE_100));
 ui.close();
 ```
 
@@ -152,8 +152,8 @@ the main axis (a row's x, a column's y) and `items` the cross axis.
 
 ```ceesafe frame
 ui.open(Style.row().w(Size.grow()).justify(Justify.Between).items(Items.Center));
-ui.label("Name", Text.of().color(SLATE_100));
-ui.label("12 items", Text.of().color(SLATE_400));
+ui.label("Name", TextStyle.of().color(SLATE_100));
+ui.label("12 items", TextStyle.of().color(SLATE_400));
 ui.close();
 ```
 
@@ -170,8 +170,8 @@ ui.close();
 
 ```ceesafe frame
 ui.open(Style.row().gap(space(1.0)).items(Items.Baseline));
-ui.label("42", Text.of().size(32.0).color(SLATE_100));
-ui.label("tasks", Text.of().size(14.0).color(SLATE_400));
+ui.label("42", TextStyle.of().size(32.0).color(SLATE_100));
+ui.label("tasks", TextStyle.of().size(14.0).color(SLATE_400));
 ui.close();
 ```
 
@@ -179,10 +179,10 @@ A growing child takes the space that alignment would share out. A common spacer 
 
 ```ceesafe frame
 ui.open(Style.row().w(Size.grow()));
-ui.label("Title", Text.of().color(SLATE_100));
+ui.label("Title", TextStyle.of().color(SLATE_100));
 ui.open(Style.box().w(Size.grow()));
 ui.close();
-ui.label("Right", Text.of().color(SLATE_400));
+ui.label("Right", TextStyle.of().color(SLATE_400));
 ui.close();
 ```
 
@@ -238,7 +238,7 @@ ui.close();
 
 // A notice 16 points from the window's bottom right corner, over everything else.
 ui.open(Style.box().fixed().right(16.0).bottom(16.0).z(10).p(space(3.0)).bg(SLATE_800).rounded(Radius.Lg));
-ui.label("Saved", Text.of().color(SLATE_100));
+ui.label("Saved", TextStyle.of().color(SLATE_100));
 ui.close();
 ```
 
@@ -263,7 +263,7 @@ and clicked. It is for a highlight, a caret, or a tooltip that follows the point
 ```ceesafe frame
 let at = ui.pointer().position;
 ui.open(Style.box().fixed().passthrough().left(at.x + 8.0).top(at.y + 8.0).z(500).px(space(3.0)).py(space(1.0)).bg(SLATE_800));
-ui.label("Under the pointer", Text.of().size(12.0).color(SLATE_100));
+ui.label("Under the pointer", TextStyle.of().size(12.0).color(SLATE_100));
 ui.close();
 ```
 
@@ -280,7 +280,7 @@ ui.close();
 ```ceesafe frame
 ui.open(Style.column().id("log").w(Size.grow()).h(Size.fixed(200.0)).p(space(3.0)).gap(space(2.0)).scroll(ScrollAxis.Vertical));
 for (i in 0..40) {
-    ui.label("A line of the log", Text.of().color(SLATE_300));
+    ui.label("A line of the log", TextStyle.of().color(SLATE_300));
 }
 ui.close();
 ```
@@ -329,7 +329,7 @@ A frame can read where an element was in the last frame, by its id:
 match (ui.boxOf("log")) {
     Some(box) => {
         if (box.h < 100.0) {
-            ui.label("The log is short", Text.of().color(SLATE_400));
+            ui.label("The log is short", TextStyle.of().color(SLATE_400));
         }
     }
     null => {} // not laid out yet

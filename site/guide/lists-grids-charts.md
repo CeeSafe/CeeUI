@@ -28,7 +28,7 @@ public fn inboxFrame(ui: borrow mut Ui, app: borrow mut Inbox) {
         w.text("Message ");
         w.decimal(i as u64 + 1);
         let on = Controls.virtualRow(mut ui, list, i, mut app.selected, "Message");
-        ui.labelBytes(w.written(), Text.of().size(14.0).color(if (on) WHITE else SLATE_200));
+        ui.labelBytes(w.written(), TextStyle.of().size(14.0).color(if (on) WHITE else SLATE_200));
         ui.close();
     }
     Controls.endVirtualList(mut ui, list);
@@ -77,14 +77,14 @@ public fn albumFrame(ui: borrow mut Ui, app: borrow mut Album) {
     let list = Controls.virtualList(mut ui, "tracks", TRACKS, 36.0, Size.grow(), mut app.selected);
     for (i in list.first..list.last) {
         let on = Controls.virtualRow(mut ui, list, i, mut app.selected, TITLES[i]);
-        ui.label(TITLES[i], Text.of().color(if (on) WHITE else SLATE_200));
+        ui.label(TITLES[i], TextStyle.of().color(if (on) WHITE else SLATE_200));
         ui.open(Style.box().w(Size.grow()));
         ui.close();
         var text = [0u8; 16];
         var w = TextWriter.create(mut text[..]);
         w.decimal(MINUTES[i]);
         w.text(" min");
-        ui.labelBytes(w.written(), Text.of().size(13.0).color(if (on) WHITE else SLATE_400));
+        ui.labelBytes(w.written(), TextStyle.of().size(13.0).color(if (on) WHITE else SLATE_400));
         ui.close();
     }
     Controls.endVirtualList(mut ui, list);
@@ -125,7 +125,7 @@ public fn queueFrame(ui: borrow mut Ui, app: borrow mut Queue) {
         w.text("Job ");
         w.decimal(app.jobs[i]);
         Controls.virtualRow(mut ui, list, i, mut app.selected, "Job");
-        ui.labelBytes(w.written(), Text.of());
+        ui.labelBytes(w.written(), TextStyle.of());
         ui.close();
     }
     Controls.endVirtualList(mut ui, list);
@@ -193,7 +193,7 @@ public fn stockFrame(ui: borrow mut Ui, app: borrow mut Stock) {
     for (i in grid.first..grid.last) {
         let part = app.rows[i];
         let on = Controls.gridRow(mut ui, grid, i, mut app.selected, PART_NAMES[part]);
-        let look = Text.of().size(14.0).wrap(TextWrap.None).color(if (on) WHITE else SLATE_200);
+        let look = TextStyle.of().size(14.0).wrap(TextWrap.None).color(if (on) WHITE else SLATE_200);
         Controls.gridCell(mut ui, grid, 0);
         ui.label(PART_NAMES[part], look);
         ui.close();
@@ -349,7 +349,7 @@ let revenue = [
 ];
 let colors = [SKY_400, ROSE_400];
 ui.open(Style.column().w(Size.grow()).gap(space(1.0)));
-ui.label("Revenue, thousands (online, in store)", Text.of().size(13.0).color(SLATE_300));
+ui.label("Revenue, thousands (online, in store)", TextStyle.of().size(13.0).color(SLATE_300));
 Controls.chart(mut ui, "revenue", ChartKind.Area, revenue[..], quarters[..], colors[..], 170.0);
 ui.close();
 ```

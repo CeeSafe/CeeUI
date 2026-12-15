@@ -21,7 +21,7 @@ The roles:
 
 | `AccessRole` | What it is |
 |---|---|
-| `Text` | Text that is read and nothing else |
+| `TextStyle` | Text that is read and nothing else |
 | `Button` | A button |
 | `Checkbox` | A checkbox |
 | `Radio` | One of a set of which one is chosen |
@@ -52,7 +52,7 @@ The controls report themselves. A button is a `Button` named by its label, a che
 it is checked, a text field a `TextField` with its text and caret. Lists, menus, the menu bar, tabs and the data
 grid are containers. A chart is an `Image`: a reader hears its name and size.
 
-A text label outside a control is an element of its own, with the role `Text`. A label inside a control is the
+A text label outside a control is an element of its own, with the role `TextStyle`. A label inside a control is the
 control's and is not reported apart.
 
 A control with no label of its own, such as a text field, a slider or a dropdown, is called by its id. Name it
@@ -107,7 +107,7 @@ public fn starToggle(ui: borrow mut Ui, starred: borrow mut bool) {
     }
     let node = ui.access(id, AccessRole.Checkbox, "Starred".bytes());
     ui.accessFlag(node, ACCESS_CHECKED, starred);
-    ui.label("Star", Text.of().color(SLATE_100));
+    ui.label("Star", TextStyle.of().color(SLATE_100));
     ui.close();
 }
 ```
@@ -142,7 +142,7 @@ for (i in 0..names.length) {
     ui.open(Style.box().id(names[i]).p(space(2.0)));
     let row = ui.access(hashId(names[i]), AccessRole.ListItem, names[i].bytes());
     ui.accessFlag(row, ACCESS_SELECTED, i == 0);
-    ui.label(names[i], Text.of());
+    ui.label(names[i], TextStyle.of());
     ui.close();
 }
 ui.close();
@@ -169,7 +169,7 @@ ui.accessSize(list, 100000, 0);
 ui.open(Style.box().id("log-row"));
 let row = ui.access(hashId("log-row"), AccessRole.ListItem, "Started".bytes());
 ui.accessPlace(row, 41, 0);
-ui.label("Started", Text.of());
+ui.label("Started", TextStyle.of());
 ui.close();
 ui.close();
 ```

@@ -59,7 +59,7 @@ public fn clockFrame(ui: borrow mut Ui, app: borrow mut Clock) {
     var w = TextWriter.create(mut text[..]);
     w.decimal(saturatingTruncate<u64>(app.shown));
     w.text(" s");
-    ui.labelBytes(w.written(), Text.of().color(SLATE_100));
+    ui.labelBytes(w.written(), TextStyle.of().color(SLATE_100));
     ui.requestFrameAfter(1.0);
 }
 ```
@@ -86,7 +86,7 @@ public fn inboxFrame(ui: borrow mut Ui, inbox: borrow mut Model<Inbox>, arrived:
     var w = TextWriter.create(mut text[..]);
     w.decimal(inbox.get().unread as u64);
     w.text(" unread");
-    ui.labelBytes(w.written(), Text.of().color(SLATE_100));
+    ui.labelBytes(w.written(), TextStyle.of().color(SLATE_100));
 }
 ```
 
@@ -270,7 +270,7 @@ match (ui.bindingFor("save")) {
         var utf8 = [0u8; 4];
         let n = encodeUtf8(b.character, mut utf8);
         w.bytes(utf8[0..n]);
-        ui.labelBytes(w.written(), Text.of().color(SLATE_400));
+        ui.labelBytes(w.written(), TextStyle.of().color(SLATE_400));
     }
     null => {}
 }
@@ -428,7 +428,7 @@ public struct Files {
 
 public fn filesFrame(ui: borrow mut Ui, app: borrow mut Files) {
     ui.open(Style.box().id("file").p(space(3.0)).bg(SLATE_800).rounded(Radius.Md));
-    ui.label("report.txt", Text.of().color(SLATE_100));
+    ui.label("report.txt", TextStyle.of().color(SLATE_100));
     ui.close();
     if (ui.secondaryPressedOn(hashId("file"))) {
         let p = ui.pointer();

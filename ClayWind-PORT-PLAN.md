@@ -73,9 +73,9 @@ CeeSafeApps/Clay/claywind/                 kind = "library"
       float.cee     absolute/fixed/z, attach points, clip escape
       scroll.cee    clip/scroll containers, scroll offsets, momentum
       pointer.cee   hit-testing, hover/pressed per id, Clay_PointerOver equivalents
-      commands.cee  enum RenderCommand { Rect, Border, Text, Image, ClipStart/End, Transform…, Shadow,
+      commands.cee  enum RenderCommand { Rect, Border, TextStyle, Image, ClipStart/End, Transform…, Shadow,
                     Gradient, Ring, Icon, Blend…, Opacity…, Filter… }
-    style.cee       Style builder (ComponentOptions), TextStyle builder, typed enums replacing string specs
+    style.cee       Style builder (ComponentOptions), RichRun builder, typed enums replacing string specs
     ui.cee          Ui context: open/close, box/row/column/label, variants (hover/active/focus/disabled/group)
     transition.cee  per-id eased style interpolation
     controls.cee    all controls + icons + focus ring/Tab cycling
@@ -126,7 +126,7 @@ Proposed CeeSafe. Final syntax will be settled in the Phase 0 spike with `ceesaf
 ui.column(Style.of().p(16).gap(12).bg(SLATE_900).w(Size.grow()).h(Size.grow()), (ui) => {
     ui.row(Style.id("btn").px(14).py(10).bg(BLUE_600).rounded(Radius.Md)
               .hover(Style.of().bg(BLUE_500)), (ui) => {
-        ui.label("Hello", Text.of().size(TextSize.Lg).color(CREAM));
+        ui.label("Hello", TextStyle.of().size(TextSize.Lg).color(CREAM));
     });
 });
 ```
@@ -358,7 +358,7 @@ which equals Clay's close order, so the frame never has to hold a `dyn` referenc
     resolved against the direction, as C does for justify and baseline), `ScrollAxis`, `absolute()/fixed()` with
     `right/bottom/inset/z`, and `gapX/gapY` by direction.
   - **Variants:** `hover/active/focus/disabled/groupHover` take a `Style`, and only its props are used.
-  - **Text:** `Text` is TextOptions as a builder, with font presets and bold/mono faces at the same sizes as C.
+  - **Text:** `TextStyle` is TextOptions as a builder, with font presets and bold/mono faces at the same sizes as C.
 - **`ui.cee`**:
   - **Variant resolution:** `Ui.open` resolves variants exactly as `RendererOpenElement` does: hover, then active
     (hovered and pressed), group, focus, then disabled (which wins and suppresses the rest), then transitions,

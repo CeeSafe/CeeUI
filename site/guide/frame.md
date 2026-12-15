@@ -25,7 +25,7 @@ public fn runFrame<M: TextMetrics, B: Backend>(
 ) -> bool {
     ui.begin(mut platform);                                  // 1: input, the clock, the screen's size
     ui.open(Style.column().w(Size.grow()).h(Size.grow()).p(space(4.0)).bg(SLATE_950));
-    ui.label("Hello", Text.of().size(20.0).color(SLATE_100)); // 2: the app declares the window
+    ui.label("Hello", TextStyle.of().size(20.0).color(SLATE_100)); // 2: the app declares the window
     ui.close();
     match (ui.endFrame(mut platform, metrics)) {             // 3: layout
         Ok() => {}
@@ -60,7 +60,7 @@ yet. So a hover or a click is seen one frame after the layout it belongs to.
 
 ```ceesafe frame
 ui.open(Style.box().id("card").p(space(4.0)).bg(SLATE_800).hover(Style.of().bg(SLATE_700)));
-ui.label("A card", Text.of().color(SLATE_100));
+ui.label("A card", TextStyle.of().color(SLATE_100));
 ui.close();
 if (ui.clicked("card")) {
     ui.requestFrame();
@@ -83,7 +83,7 @@ let toolbar: u32 = hashId("toolbar");
 match (ui.boxOfHash(toolbar)) {
     Some(box) => {
         if (box.w < 400.0) {
-            ui.label("A narrow toolbar", Text.of().color(SLATE_400));
+            ui.label("A narrow toolbar", TextStyle.of().color(SLATE_400));
         }
     }
     null => {}
@@ -142,7 +142,7 @@ and 0) before its first layout.
 ```ceesafe frame
 let wide = ui.containerWidth("panel") >= 480.0;
 ui.open(Style.column().id("panel").w(Size.grow()).gap(space(2.0)));
-ui.label(if (wide) "Wide panel" else "Narrow panel", Text.of().color(SLATE_100));
+ui.label(if (wide) "Wide panel" else "Narrow panel", TextStyle.of().color(SLATE_100));
 ui.close();
 ```
 
@@ -195,7 +195,7 @@ public fn bannerFrame(ui: borrow mut Ui, banner: borrow Banner) {
     let left = banner.shownUntil - ui.time();
     if (left > 0.0) {
         ui.open(Style.row().w(Size.grow()).p(space(3.0)).bg(EMERALD_700));
-        ui.label("Saved", Text.of().color(WHITE));
+        ui.label("Saved", TextStyle.of().color(WHITE));
         ui.close();
         ui.requestFrameAfter(left); // the frame that takes the banner away
     }

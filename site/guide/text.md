@@ -5,11 +5,11 @@ wrapping and truncation, and which scripts CeeUI shapes. Editing text is on [Edi
 
 ## Labels
 
-`ui.label` shows a string. Its second argument, a `Text`, is the label's look.
+`ui.label` shows a string. Its second argument, a `TextStyle`, is the label's look.
 
 ```ceesafe frame
-ui.label("Saved", Text.of());
-ui.label("3 files changed", Text.of().size(14.0).color(SLATE_400));
+ui.label("Saved", TextStyle.of());
+ui.label("3 files changed", TextStyle.of().size(14.0).color(SLATE_400));
 ```
 
 A label is a leaf: it has no `ui.close()`. It is as wide as its text, or as its container when the text wraps.
@@ -19,16 +19,16 @@ builds or keeps in a buffer.
 
 ```ceesafe frame
 let name = "report.pdf".bytes();
-ui.labelBytes(name, Text.of().bold());
+ui.labelBytes(name, TextStyle.of().bold());
 ```
 
 ## The look of a label
 
-`Text.of()` is the default look: the regular font at 18 points, in a light grey, wrapping at words. Each method
+`TextStyle.of()` is the default look: the regular font at 18 points, in a light grey, wrapping at words. Each method
 returns a changed copy, so a look can be kept and varied.
 
 ```ceesafe frame
-let body = Text.of().size(15.0).color(SLATE_300);
+let body = TextStyle.of().size(15.0).color(SLATE_300);
 ui.label("Total", body);
 ui.label("42.00", body.bold().color(WHITE));
 ui.label("id 7f3a", body.mono());
@@ -42,7 +42,7 @@ ui.label("id 7f3a", body.mono());
 | `bold()` | The bold face (`FONT_BOLD`) |
 | `regular()` | Not bold, in a container whose look is bold |
 
-`Text.inherit()` begins a look that takes what it leaves unset from its containers (below).
+`TextStyle.inherit()` begins a look that takes what it leaves unset from its containers (below).
 | `mono()` | The monospaced face (`FONT_MONO`) |
 | `font(id)` | A font id (`FONT_18`, `FONT_MONO`, ...) or a size preset (`TEXT_LG`, ...) |
 | `tracking(points)` | Space added between letters |
@@ -55,19 +55,19 @@ ui.label("id 7f3a", body.mono());
 
 ### Looks that containers give
 
-A container can give the text inside it a look, with `Style.text(look)`. A label whose look is `Text.inherit()…`,
+A container can give the text inside it a look, with `Style.text(look)`. A label whose look is `TextStyle.inherit()…`,
 at any depth inside, takes what that look sets wherever its own sets nothing, as text inherits its font and colour
 in CSS. `ui.text(s)` is a label with nothing of its own, all its look from its containers. A container inside whose
-look is `Text.inherit()…` adds to the one around it; its look ends with it.
+look is `TextStyle.inherit()…` adds to the one around it; its look ends with it.
 
-`Text.of()` is a whole look of its own: what it leaves unset is the default, whatever the containers give. CeeUI's
+`TextStyle.of()` is a whole look of its own: what it leaves unset is the default, whatever the containers give. CeeUI's
 controls draw their text that way, so a container's look never changes a button's or a text field's text.
 
 ```ceesafe frame
-ui.open(Style.column().p(space(4.0)).gap(space(1.0)).text(Text.of().sm().color(SLATE_300)));
+ui.open(Style.column().p(space(4.0)).gap(space(1.0)).text(TextStyle.of().sm().color(SLATE_300)));
 ui.text("Ada Lovelace");                          // 14 points, SLATE_300
-ui.label("+44 20 7946 0000", Text.inherit().xs()); // 12 points, still SLATE_300
-ui.open(Style.row().text(Text.inherit().bold().color(WHITE)));
+ui.label("+44 20 7946 0000", TextStyle.inherit().xs()); // 12 points, still SLATE_300
+ui.open(Style.row().text(TextStyle.inherit().bold().color(WHITE)));
 ui.text("Online");                                // bold, white, 14 points
 ui.close();
 ui.close();
@@ -77,7 +77,7 @@ ui.close();
 
 ```ceesafe frame
 ui.open(Style.column().w(Size.fixed(240.0)));
-ui.label("Centered over the column", Text.of().align(TextAlign.Center));
+ui.label("Centered over the column", TextStyle.of().align(TextAlign.Center));
 ui.close();
 ```
 
@@ -91,8 +91,8 @@ ui.close();
 ### Tracking and line height
 
 ```ceesafe frame
-ui.label("PRO", Text.of().size(12.0).tracking(2.0));
-ui.label("Two lines of text set a little further apart than the font would.", Text.of().size(16.0).leading(26.0));
+ui.label("PRO", TextStyle.of().size(12.0).tracking(2.0));
+ui.label("Two lines of text set a little further apart than the font would.", TextStyle.of().size(16.0).leading(26.0));
 ```
 
 ## Numbers in text
@@ -106,7 +106,7 @@ var buffer = [0u8; 32];
 var w = TextWriter.create(mut buffer[..]);
 w.decimal(unread);
 w.text(" unread");
-ui.labelBytes(w.written(), Text.of());
+ui.labelBytes(w.written(), TextStyle.of());
 ```
 
 | Call | What it writes |
@@ -128,23 +128,23 @@ Format.padded(mut w, seconds, 2, '0');
 w.text("  ");
 Format.fixed(mut w, ratio * 100.0, 1);
 w.byte('%');
-ui.labelBytes(w.written(), Text.of().mono());
+ui.labelBytes(w.written(), TextStyle.of().mono());
 ```
 
 This label reads `0:07  81.3%`. Other integer types are converted first: `w.decimal(count as u64)`.
 
 ## Rich labels
 
-`ui.richLabel` shows one paragraph in several looks. Each `TextStyle` is a run: a number of bytes and their look.
+`ui.richLabel` shows one paragraph in several looks. Each `RichRun` is a run: a number of bytes and their look.
 The runs follow one another from the start of the text.
 
 ```ceesafe frame
 let text = "Press Ctrl-S to save.";
-let plain = Text.of().color(SLATE_300);
+let plain = TextStyle.of().color(SLATE_300);
 let styles = [
-    TextStyle.of(6, plain),
-    TextStyle.of(6, plain.mono().color(AMBER_400)),
-    TextStyle.of(9, plain),
+    RichRun.of(6, plain),
+    RichRun.of(6, plain.mono().color(AMBER_400)),
+    RichRun.of(9, plain),
 ];
 ui.richLabel(text.bytes(), plain, styles[..]);
 ```
@@ -164,10 +164,10 @@ activating it presses it. The look is yours: give a link its colour.
 
 ```ceesafe frame
 let text = "Read our Privacy Policy.";
-let plain = Text.of().size(14.0).color(SLATE_400);
+let plain = TextStyle.of().size(14.0).color(SLATE_400);
 let styles = [
-    TextStyle.of(9, plain),
-    TextStyle.of(14, plain.color(BLUE_400).link("privacy")),
+    RichRun.of(9, plain),
+    RichRun.of(14, plain.color(BLUE_400).link("privacy")),
 ];
 if (ui.clicked("privacy")) {
     // open the policy
@@ -183,8 +183,8 @@ A label wraps at words by default: when its container is narrower than the text,
 
 ```ceesafe frame
 ui.open(Style.column().w(Size.fixed(200.0)));
-ui.label("A long sentence breaks into as many lines as the column's width needs.", Text.of());
-ui.label("This one stays on one line and runs past the column.", Text.of().wrap(TextWrap.None));
+ui.label("A long sentence breaks into as many lines as the column's width needs.", TextStyle.of());
+ui.label("This one stays on one line and runs past the column.", TextStyle.of().wrap(TextWrap.None));
 ui.close();
 ```
 
@@ -204,8 +204,8 @@ line may break after a hyphen.
 
 ```ceesafe frame
 ui.open(Style.column().w(Size.fixed(200.0)));
-ui.label("A file name that is far too long for its column.txt", Text.of().clamp(1));
-ui.label("A description that may run on for several lines but shows two of them at most.", Text.of().clamp(2));
+ui.label("A file name that is far too long for its column.txt", TextStyle.of().clamp(1));
+ui.label("A description that may run on for several lines but shows two of them at most.", TextStyle.of().clamp(2));
 ui.close();
 ```
 
@@ -227,11 +227,11 @@ host loads fonts into the `Raster` before the first frame, each under a font id.
 | `FONT_MONO` | The monospaced face, which `mono()` uses | 18 |
 
 A font id with nothing loaded uses the font under id 0, `FONT_18`. So a host that loads three faces (regular, bold
-and monospaced) serves every id, and `Text.of().font(TEXT_XL)` is the regular face at 22 points.
+and monospaced) serves every id, and `TextStyle.of().font(TEXT_XL)` is the regular face at 22 points.
 
 ```ceesafe frame
-ui.label("Heading", Text.of().font(TEXT_2XL));
-ui.label("let x = 1;", Text.of().font(FONT_MONO).size(14.0));
+ui.label("Heading", TextStyle.of().font(TEXT_2XL));
+ui.label("let x = 1;", TextStyle.of().font(FONT_MONO).size(14.0));
 ```
 
 ### Loading fonts
@@ -342,8 +342,8 @@ A paragraph whose first strong character is right to left starts at the right, w
 
 ```ceesafe frame
 ui.open(Style.column().w(Size.fixed(240.0)));
-ui.label("שלום עולם", Text.of());
-ui.label("Hello, world", Text.of());
+ui.label("שלום עולם", TextStyle.of());
+ui.label("Hello, world", TextStyle.of());
 ui.close();
 ```
 

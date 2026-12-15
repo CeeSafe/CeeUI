@@ -344,7 +344,7 @@ top of the safe area, so a frame that keeps to the safe area stays below it:
 
 ```ceesafe frame
 ui.open(Style.column().id("page").w(Size.grow()).h(Size.grow()).bg(SLATE_950).safe(ui.safeArea()));
-ui.label("Below the title bar", Text.of().color(SLATE_100));
+ui.label("Below the title bar", TextStyle.of().color(SLATE_100));
 ui.close();
 ```
 
@@ -458,7 +458,7 @@ The theme is a flag on the `Ui`. The host sets it at startup, and the app may ch
 ```ceesafe frame
 let dark = ui.isDarkMode();
 ui.open(Style.row().p(space(4.0)).gap(space(3.0)).bg(ui.theme(SLATE_950, SLATE_50)));
-ui.label("Theme", Text.of().color(ui.tone(SLATE_100)));
+ui.label("Theme", TextStyle.of().color(ui.tone(SLATE_100)));
 if (Controls.button(mut ui, "theme", if (dark) "Light" else "Dark")) {
     ui.setDarkMode(!dark);
 }

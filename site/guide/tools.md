@@ -139,7 +139,7 @@ lets the pointer through to the app.
 ```ceesafe frame
 ui.setInspecting(true);
 ui.open(Style.column().id("page").p(space(4.0)));
-ui.label("Point at me", Text.of());
+ui.label("Point at me", TextStyle.of());
 ui.close();
 ```
 

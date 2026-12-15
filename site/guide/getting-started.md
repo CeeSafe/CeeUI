@@ -60,7 +60,7 @@ public fn counterFrame(ui: borrow mut Ui, app: borrow mut Counter) {
     var w = TextWriter.create(mut text[..]);
     w.text("Count: ");
     w.decimal(app.count);
-    ui.labelBytes(w.written(), Text.of().size(24.0).color(SLATE_100));
+    ui.labelBytes(w.written(), TextStyle.of().size(24.0).color(SLATE_100));
     if (Controls.button(mut ui, "add", "Add one")) {
         app.count += 1;
     }
