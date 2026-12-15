@@ -46,10 +46,11 @@ CeeUI needs only the CeeSafe compiler, `ceesafec`, and the system's C compiler.
 
 | What | ceesafec |
 |---|---|
-| The release CeeUI is tested with in CI | 0.95.97 |
+| The release CeeUI is tested with in CI | 0.95.99 |
 | The least for `ceeui`, and so for every app and host | 0.95.97 |
 
-[Views](./views) are written with trailing blocks and builder blocks, which came with 0.95.97. Each package states its
+[Views](./views) are written with trailing blocks and builder blocks, which came with 0.95.97. From 0.95.99 a release
+build leaves out the code an app does not use, so its file is smaller on macOS, iOS and Linux. Each package states its
 least version in its `ceesafe.toml`. The screen readers of the table last read the demo with CeeSafe 0.94.3.
 
 CI builds and tests on macOS 15, Ubuntu 24.04 and Windows 2025.
