@@ -25,12 +25,14 @@ git clone https://github.com/CeeSafe/CeeUI
 cd CeeUI/ceeui-pack && ceesafec build && cd ../..
 CeeUI/ceeui-pack/out/ceeui_pack new tasks --ceeui CeeUI
 cd tasks
+ceesafec fetch
 ceesafec build
 out/tasks
 ```
 
 A window opens with a list of tasks: type one and press Enter, tick one off, select one and press Delete. Without
-`--ceeui PATH` the app takes CeeUI's packages from GitHub instead of the checkout (`ceesafec fetch` gets them).
+`--ceeui PATH` the app takes CeeUI's packages from GitHub instead of the checkout. `ceesafec fetch` finds the packages
+either way, and writes their lock file.
 
 The app is two files:
 
