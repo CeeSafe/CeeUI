@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compiles every CeeSafe example of the documentation site (site/guide/*.md) against CeeUI.
+"""Compiles every CeeSafe example of the README and the documentation site (site/guide/*.md) against CeeUI.
 
 An example is a fenced block whose language is `ceesafe`. What follows the language on the fence line says how it is
 checked:
@@ -100,7 +100,7 @@ def main():
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     parser.add_argument("pages", nargs="*")
     args = parser.parse_args()
-    pages = args.pages or sorted(glob.glob(os.path.join(GUIDE, "*.md")))
+    pages = args.pages or [os.path.join(ROOT, "README.md")] + sorted(glob.glob(os.path.join(GUIDE, "*.md")))
     todo = [(os.path.abspath(page), start, kind, code) for page in pages for start, kind, code in examples(page)]
     work = tempfile.mkdtemp(prefix="ceeui-guide-")
     failed = 0
