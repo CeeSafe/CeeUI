@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: MIT
+// SwiftUI's views over Ui (views.cee, CeeSafe ADR 0357): a screen written with VStack, HStack, Text, Spacer,
+// Divider, Toggle and Button draws the same commands as the Ui calls it stands for, and a button runs its trailing
+// block on the frame it is clicked. Uses ui_test.cee's FakePlatform, platformAt and finish.
+
+import ceeui;
+
+struct People {
+    calls: u32;
+    called: usize;
+    online: bool;
+}
+
+fn people() -> People => People { calls: 0, called: 99, online: true };
+
+fn nameOf(k: usize) -> StringView => match (k) {
+    0 => "Ann",
+    1 => "Bo",
+    _ => "Cy",
+};
+
+fn buttonOf(k: usize) -> StringView => match (k) {
+    0 => "call0",
+    1 => "call1",
+    _ => "call2",
+};
+
+/// The screen in views.
+@builder fn peopleView(app: borrow mut People, ui: borrow mut Ui) {
+    VStack {
+        Text("People").title2().bold();
+        Divider();
+        for (k in 0..3usize) {
+            HStack {
+                Text(nameOf(k)).foregroundColor(SLATE_300);
+                Spacer();
+                Button("Call") {
+                    app.calls += 1;
+                    app.called = k;
+                }
+                    .id(buttonOf(k));
+            }
+                .maxWidth();
+        }
+        Toggle("Online", mut app.online);
+    }
+        .leading()
+        .padding(16.0)
+        .id("people");
+}
+
+/// The same screen in Ui calls.
+fn peopleCalls(app: borrow mut People, ui: borrow mut Ui) {
+    ui.open(Style.column().items(Items.Center).gap(defaultSpacing()).items(Items.Start).p(16.0).id("people"));
+    ui.label("People", TextStyle.inherit().xl2().bold());
+    ui.open(Style.box().w(Size.grow()).h(Size.fixed(1.0)).bg(ui.tone(SLATE_700)));
+    ui.close();
+    for (k in 0..3usize) {
+        ui.open(Style.row().items(Items.Center).gap(defaultSpacing()).w(Size.grow()));
+        ui.label(nameOf(k), TextStyle.inherit().color(SLATE_300));
+        ui.open(Style.separator());
+        ui.close();
+        if (Controls.button(mut ui, buttonOf(k), "Call")) {
+            app.calls += 1;
+            app.called = k;
+        }
+        ui.close();
+    }
+    ui.open(Style.row().w(Size.grow()).items(Items.Center).justify(Justify.Between).gap(defaultSpacing()));
+    ui.label("Online", TextStyle.inherit());
+    let _ = Controls.switchToggle(mut ui, "Online", "Online", mut app.online);
+    ui.close();
+    ui.close();
+}
+
+/// A command as text: its kind, its box, and a text run's bytes.
+fn describe(ui: borrow Ui, i: usize, out: borrow mut String) {
+    let c = ui.commandAt(i);
+    let area = match (c) {
+        Command.Fill(r, _, _) => { out.append("fill ")!; r }
+        Command.Stroke(r, _, _, _) => { out.append("stroke ")!; r }
+        Command.Text(r, _) => {
+            out.append("text ")!;
+            out.append(StringView.fromUtf8(ui.textOf(c)) ?? "?")!;
+            out.append(" ")!;
+            r
+        }
+        Command.ClipStart(r, _, _, _) => { out.append("clip ")!; r }
+        Command.RingStroke(r, _, _) => { out.append("ring ")!; r }
+        Command.DropShadow(r, _, _) => { out.append("shadow ")!; r }
+        _ => { out.append("other ")!; Rect.zero() }
+    };
+    out.format("{} {} {} {}", area.x, area.y, area.w, area.h);
+}
+
+fn frameOf(
+    draw: borrow fn(borrow mut People, borrow mut Ui),
+    app: borrow mut People,
+    platform: borrow mut FakePlatform,
+    out: borrow mut String,
+) -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    ui.begin(mut platform);
+    draw(mut app, mut ui);
+    finish(mut ui, mut platform)?;
+    for (i in 0..ui.commandCount()) {
+        describe(ui, i, mut out);
+        out.append("\n")!;
+    }
+    return Ok();
+}
+
+@test
+fn viewsDrawWhatTheirCallsDraw() -> Result<void, TestFailure> {
+    var viewsOut = String.create();
+    var callsOut = String.create();
+    var app = people();
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    frameOf(peopleView, mut app, mut platform, mut viewsOut)?;
+    var platform2 = platformAt(400.0, 300.0, -1.0, -1.0);
+    frameOf(peopleCalls, mut app, mut platform2, mut callsOut)?;
+    Check.isTrue(viewsOut.view().length > 200, "the screen draws")?;
+    return Check.isTrue(viewsOut.view() == callsOut.view(), "the views draw the commands of their calls");
+}
+
+fn pressAt(app: borrow mut People, x: f32, y: f32) -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, x, y);
+    for (phase in 0..3u32) {
+        platform.pointerState.pressed = phase == 1;
+        platform.pointerState.down = phase == 1;
+        platform.pointerState.released = phase == 2;
+        ui.begin(mut platform);
+        peopleView(mut app, mut ui);
+        finish(mut ui, mut platform)?;
+    }
+    return Ok();
+}
+
+@test
+fn aButtonRunsItsTrailingBlock() -> Result<void, TestFailure> {
+    var app = people();
+    // Where the second row's button is, from a frame drawn first.
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    peopleView(mut app, mut ui);
+    finish(mut ui, mut platform)?;
+    let target = ui.boxOf("call1") ?? { return Check.fail("the second row's button is laid out"); };
+    pressAt(mut app, target.x + target.w / 2.0, target.y + target.h / 2.0)?;
+    Check.isTrue(app.calls == 1, "one press, one call")?;
+    return Check.isTrue(app.called == 1, "the block saw its row's k");
+}
+
+struct Taps {
+    button: usize;
+    row: usize;
+}
+
+/// Rows whose buttons have one title and no id, and a row that is tapped itself.
+@builder fn tapsView(taps: borrow mut Taps, ui: borrow mut Ui) {
+    VStack {
+        for (k in 0..3usize) {
+            HStack { Button("Call") { taps.button = k; }; }.height(40.0);
+        }
+        HStack { Text("Row"); }
+            .width(200.0)
+            .height(40.0)
+            .focusable()
+            .accessibilityLabel("The row")
+            .onTapGesture { taps.row += 1; };
+    }
+        .leading()
+        .spacing(0.0);
+}
+
+fn tapAt(x: f32, y: f32) -> Result<Taps, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, x, y);
+    var taps = Taps { button: 99, row: 0 };
+    for (phase in 0..3u32) {
+        platform.pointerState.pressed = phase == 1;
+        platform.pointerState.down = phase == 1;
+        platform.pointerState.released = phase == 2;
+        ui.begin(mut platform);
+        tapsView(mut taps, mut ui);
+        finish(mut ui, mut platform)?;
+    }
+    // The row is one button to a screen reader, its text its own: three buttons and it.
+    Check.isTrue(ui.accessCount() == 4, "four buttons and no text apart")?;
+    Check.isTrue(ui.accessLabel(ui.accessAt(3)) == "The row".bytes(), "the row's label")?;
+    return Ok(taps);
+}
+
+@test
+fn viewsWithoutIdsAreKnownByTheirPlace() -> Result<void, TestFailure> {
+    for (k in 0..3usize) {
+        let taps = tapAt(10.0, 20.0 + 40.0 * round<f32>(k))?;
+        Check.isTrue(taps.button == k && taps.row == 0, "the button of the row pressed, of three with one title")?;
+    }
+    let taps = tapAt(150.0, 140.0)?;
+    return Check.isTrue(taps.row == 1 && taps.button == 99, "a tap on the row, once");
+}
+
+@builder fn fontThenColour(ui: borrow mut Ui) {
+    VStack { Text("x"); }.font(TextStyle.of().size(30.0)).foregroundColor(RED_500);
+}
+
+@test
+fn aColourKeepsTheFontSetBeforeIt() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    fontThenColour(mut ui);
+    finish(mut ui, mut platform)?;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Text(_, run) => {
+                return Check.isTrue(run.fontSize == 30.0 && run.color.r > run.color.g, "30 points, and red");
+            }
+            _ => {}
+        }
+    }
+    return Check.fail("no text drawn");
+}

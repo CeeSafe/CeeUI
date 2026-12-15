@@ -1,0 +1,422 @@
+// SwiftUI's views over Ui, written with builder blocks (CeeSafe ADR 0356 and ADR 0357):
+//
+//     @builder fn contacts<region u>(app: borrow mut App, ui: borrow mut Ui<u>) {
+//         VStack {
+//             Text("Contacts").font(TextStyle.inherit().xl()).bold();
+//             for (c in app.people[..]) {
+//                 HStack {
+//                     Text(c.name.view());
+//                     Spacer();
+//                     Button("Call") { app.call(c.id); }
+//                 }
+//             }
+//         }
+//             .padding(16.0);
+//     }
+//
+// Each statement's view is drawn into `ui` when the statement ends (`Ui` is `@builder(draw)`): a view is a value with
+// a `draw` method, made by a function named as SwiftUI names it, and modified by methods that return a new value.
+// Nothing is kept between frames: the views of a frame are values on the stack, as every Ui call is. A view drawn
+// this way opens and closes the same elements as the calls it stands for (`ui.open(style)`, `ui.label`,
+// `Controls.button`), so ids, focus, hover, transitions and accessibility are Ui's.
+
+/// SwiftUI's default space between a stack's children, in points.
+public fn defaultSpacing() -> f32 => 8.0;
+
+/// `VStack { … }` and `HStack { … }`: a column or a row around what its block draws. It centres its children across
+/// its axis and puts `defaultSpacing()` between them, as SwiftUI's do; `.leading()`, `.trailing()` (`.top()`,
+/// `.bottom()` for a row) and `.spacing(v)` change that. `.styled(change)` reaches the Style, for what has no modifier.
+///
+/// A Style is large, so the modifiers set its fields in place: calling Style's own methods copies it again each time.
+public struct Stack<region r, region u> {
+    content: borrow mut(r) fn(borrow mut Ui<u>);
+    look: Style;
+    hash: u32;
+    tap: (borrow mut(r) fn())?;
+    takesFocus: bool;
+    name: StringView<r>?;
+
+    /// The space between children, in points.
+    public fn spacing(this, v: f32) -> Stack<r, u> {
+        var s = this;
+        s.look.props.gap = v;
+        return s;
+    }
+    /// Space inside the stack's edges, in points, on every side.
+    public fn padding(this, v: f32) -> Stack<r, u> {
+        var s = this;
+        s.look.props.padTop = v;
+        s.look.props.padBottom = v;
+        s.look.props.padLeft = v;
+        s.look.props.padRight = v;
+        return s;
+    }
+    /// Space inside the left and right edges.
+    public fn paddingX(this, v: f32) -> Stack<r, u> {
+        var s = this;
+        s.look.props.padLeft = v;
+        s.look.props.padRight = v;
+        return s;
+    }
+    /// Space inside the top and bottom edges.
+    public fn paddingY(this, v: f32) -> Stack<r, u> {
+        var s = this;
+        s.look.props.padTop = v;
+        s.look.props.padBottom = v;
+        return s;
+    }
+    /// Space inside the top edge.
+    public fn paddingTop(this, v: f32) -> Stack<r, u> {
+        var s = this;
+        s.look.props.padTop = v;
+        return s;
+    }
+    /// Space inside the bottom edge.
+    public fn paddingBottom(this, v: f32) -> Stack<r, u> {
+        var s = this;
+        s.look.props.padBottom = v;
+        return s;
+    }
+    /// Space inside the left edge.
+    public fn paddingLeading(this, v: f32) -> Stack<r, u> {
+        var s = this;
+        s.look.props.padLeft = v;
+        return s;
+    }
+    /// Space inside the right edge.
+    public fn paddingTrailing(this, v: f32) -> Stack<r, u> {
+        var s = this;
+        s.look.props.padRight = v;
+        return s;
+    }
+    /// Children at the start of the cross axis: the left of a column.
+    public fn leading(this) -> Stack<r, u> {
+        var s = this;
+        s.look.props.items = Items.Start;
+        return s;
+    }
+    /// Children at the end of the cross axis: the right of a column.
+    public fn trailing(this) -> Stack<r, u> {
+        var s = this;
+        s.look.props.items = Items.End;
+        return s;
+    }
+    /// A row's children at its top.
+    public fn top(this) -> Stack<r, u> {
+        var s = this;
+        s.look.props.items = Items.Start;
+        return s;
+    }
+    /// A row's children at its bottom.
+    public fn bottom(this) -> Stack<r, u> {
+        var s = this;
+        s.look.props.items = Items.End;
+        return s;
+    }
+    /// A fill behind the stack.
+    public fn background(this, color: u32) -> Stack<r, u> {
+        var s = this;
+        s.look.props.background = Color.hex(color);
+        return s;
+    }
+    /// Rounded corners.
+    public fn cornerRadius(this, r: Radius) -> Stack<r, u> {
+        var s = this;
+        s.look.props.radius = Corners.all(radiusPx(r));
+        return s;
+    }
+    /// A border of `width` points.
+    public fn border(this, color: u32, width: f32) -> Stack<r, u> {
+        var s = this;
+        s.look.props.border = Border { color: Color.hex(color), width: BorderWidth.all(width) };
+        return s;
+    }
+    /// A fixed width and height, in points.
+    public fn frame(this, width: f32, height: f32) -> Stack<r, u> {
+        var s = this;
+        s.look.props.width = Size.fixed(width);
+        s.look.props.height = Size.fixed(height);
+        return s;
+    }
+    /// A fixed width, in points.
+    public fn width(this, v: f32) -> Stack<r, u> {
+        var s = this;
+        s.look.props.width = Size.fixed(v);
+        return s;
+    }
+    /// A fixed height, in points.
+    public fn height(this, v: f32) -> Stack<r, u> {
+        var s = this;
+        s.look.props.height = Size.fixed(v);
+        return s;
+    }
+    /// Where the children go along the stack's own axis when there is room left: a row's at its right with
+    /// `Justify.End`.
+    public fn justify(this, j: Justify) -> Stack<r, u> {
+        var s = this;
+        s.look.props.justify = j;
+        return s;
+    }
+    /// As wide as its parent lets it be (SwiftUI's `.frame(maxWidth: .infinity)`).
+    public fn maxWidth(this) -> Stack<r, u> {
+        var s = this;
+        s.look.props.width = Size.grow();
+        return s;
+    }
+    /// As tall as its parent lets it be.
+    public fn maxHeight(this) -> Stack<r, u> {
+        var s = this;
+        s.look.props.height = Size.grow();
+        return s;
+    }
+    /// The look the text inside takes where it inherits (Text does unless `.font` says otherwise).
+    public fn font(this, look: TextStyle) -> Stack<r, u> {
+        var s = this;
+        s.look.textLook = look;
+        return s;
+    }
+    /// The text inside in `color`.
+    public fn foregroundColor(this, color: u32) -> Stack<r, u> {
+        var s = this;
+        s.look.textLook = (s.look.textLook ?? TextStyle.inherit()).color(color);
+        return s;
+    }
+    /// The id Ui knows the stack by: for scrolling, hit tests, transitions. Without one it is known by its place.
+    public fn id(this, name: StringView) -> Stack<r, u> => this.idHash(hashId(name));
+    /// The same, for an id that is made and not written: a row's of a list.
+    public fn idHash(this, hash: u32) -> Stack<r, u> {
+        var s = this;
+        s.look.elementId = hash;
+        s.hash = hash;
+        return s;
+    }
+    /// Scrolls its content vertically (SwiftUI's ScrollView); needs an `.id`, which keeps where it was scrolled to.
+    public fn scrolls(this) -> Stack<r, u> {
+        var s = this;
+        s.look.props.scroll = ScrollAxis.Vertical;
+        return s;
+    }
+    /// Runs the block on the frame the stack is clicked, under the pointing hand.
+    public fn onTapGesture(this, action: borrow mut(r) fn()) -> Stack<r, u> {
+        var s = this;
+        s.look.props.cursor = Cursor.Pointer;
+        s.tap = Some(action);
+        return s;
+    }
+    /// Tab reaches it, and Enter or Space taps it.
+    public fn focusable(this) -> Stack<r, u> {
+        var s = this;
+        s.takesFocus = true;
+        return s;
+    }
+    /// What a screen reader calls it: a button when it has a tap gesture, else a group.
+    public fn accessibilityLabel(this, name: StringView<r>) -> Stack<r, u> {
+        var s = this;
+        s.name = Some(name);
+        return s;
+    }
+    /// `change` on its Style, for what has no modifier here: `.styled((s) => s.mx(16.0).shadow(…))`.
+    public fn styled(this, change: borrow fn(Style) -> Style) -> Stack<r, u> {
+        var s = this;
+        s.look = change(s.look);
+        return s;
+    }
+
+    public fn draw(this, ui: borrow mut Ui<u>) {
+        var view = this;
+        let h = if (view.hash != 0) view.hash else ui.tree.idFor(0);
+        view.look.elementId = h;
+        ui.open(view.look);
+        // Before the content: the text inside is then this element's own, and not read again after it.
+        match (view.name) {
+            Some(name) => {
+                let _ = ui.access(h, if (view.tap != null) AccessRole.Button else AccessRole.Group, name.bytes());
+            }
+            null => {}
+        }
+        if (view.takesFocus) {
+            ui.registerFocusable(h);
+        }
+        (view.content)(mut ui);
+        ui.close();
+        let pressed = ui.clickedHash(h) || (view.takesFocus && ui.activatedByKey(h));
+        match (view.tap) {
+            Some(action) => {
+                if (pressed) {
+                    action();
+                }
+            }
+            null => {}
+        }
+    }
+}
+
+fn stackOf<region r, region u>(content: borrow mut(r) fn(borrow mut Ui<u>), look: Style) -> Stack<r, u> => Stack {
+    content: content,
+    look: look.items(Items.Center).gap(defaultSpacing()),
+    hash: 0,
+    tap: null,
+    takesFocus: false,
+    name: null,
+};
+
+/// A column: `VStack { … }`.
+public fn VStack<region r, region u>(content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+    stackOf(content, Style.column());
+
+/// A row: `HStack { … }`.
+public fn HStack<region r, region u>(content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+    stackOf(content, Style.row());
+
+/// `Text("…")`: a label. It inherits the look the containers around it give (`.font` on a stack), as SwiftUI's
+/// environment does, unless `.font(look)` gives a whole one.
+public struct TextView<region r> {
+    text: StringView<r>;
+    look: TextStyle;
+
+    /// The look: `TextStyle.of()…` starts from the default, `TextStyle.inherit()…` adds to the containers'.
+    public fn font(this, look: TextStyle) -> TextView<r> {
+        var s = this;
+        s.look = look;
+        return s;
+    }
+    public fn bold(this) -> TextView<r> {
+        var s = this;
+        s.look = s.look.bold();
+        return s;
+    }
+    public fn foregroundColor(this, color: u32) -> TextView<r> {
+        var s = this;
+        s.look = s.look.color(color);
+        return s;
+    }
+    /// The size in points.
+    public fn size(this, points: f32) -> TextView<r> {
+        var s = this;
+        s.look = s.look.size(points);
+        return s;
+    }
+    /// The look's preset sizes, as SwiftUI's text styles: caption 12, footnote 14, body 16, title3 20, title2 24,
+    /// title 30.
+    public fn caption(this) -> TextView<r> {
+        var s = this;
+        s.look = s.look.xs();
+        return s;
+    }
+    public fn footnote(this) -> TextView<r> {
+        var s = this;
+        s.look = s.look.sm();
+        return s;
+    }
+    public fn body(this) -> TextView<r> {
+        var s = this;
+        s.look = s.look.base();
+        return s;
+    }
+    public fn title3(this) -> TextView<r> {
+        var s = this;
+        s.look = s.look.xl();
+        return s;
+    }
+    public fn title2(this) -> TextView<r> {
+        var s = this;
+        s.look = s.look.xl2();
+        return s;
+    }
+    public fn title(this) -> TextView<r> {
+        var s = this;
+        s.look = s.look.xl3();
+        return s;
+    }
+    public fn monospaced(this) -> TextView<r> {
+        var s = this;
+        s.look = s.look.mono();
+        return s;
+    }
+
+    /// How its lines sit in its width.
+    public fn multilineTextAlignment(this, a: TextAlign) -> TextView<r> {
+        var s = this;
+        s.look = s.look.align(a);
+        return s;
+    }
+
+    public fn draw<region u>(this, ui: borrow mut Ui<u>) {
+        ui.label(this.text, this.look);
+    }
+}
+
+/// A label: `Text("Contacts").bold()`.
+public fn Text<region r>(text: StringView<r>) -> TextView<r> => TextView { text: text, look: TextStyle.inherit() };
+
+/// `Button("Save") { … }`: runs its action on the frame it is pressed (a click, or Enter or Space with focus). It is
+/// known by its place among its parent's children, so a list's rows can each have a "Call"; `.id(name)` names it where
+/// its place changes while it has the focus, or where the app asks for its box.
+public struct ButtonView<region r> {
+    title: StringView<r>;
+    hash: u32;
+    action: borrow mut(r) fn();
+
+    public fn id(this, name: StringView) -> ButtonView<r> {
+        var s = this;
+        s.hash = hashId(name);
+        return s;
+    }
+
+    public fn draw<region u>(this, ui: borrow mut Ui<u>) {
+        let h = if (this.hash != 0) this.hash else ui.tree.idFor(0);
+        if (Controls.buttonHash(mut ui, h, this.title)) {
+            (this.action)();
+        }
+    }
+}
+
+/// A button: `Button("Save") { save(); }`.
+public fn Button<region r>(title: StringView<r>, action: borrow mut(r) fn()) -> ButtonView<r> =>
+    ButtonView { title: title, hash: 0, action: action };
+
+/// `Toggle("Dark mode", mut dark)`: its title, and at the other end of its row a switch that flips `isOn`. `.id(name)`
+/// names the switch, which is else known by its place.
+public struct ToggleView<region r> {
+    title: StringView<r>;
+    hash: u32;
+    isOn: borrow mut(r) bool;
+
+    public fn id(this, name: StringView) -> ToggleView<r> {
+        var s = this;
+        s.hash = hashId(name);
+        return s;
+    }
+
+    public fn draw<region u>(this, ui: borrow mut Ui<u>) {
+        ui.open(Style.row().w(Size.grow()).items(Items.Center).justify(Justify.Between).gap(defaultSpacing()));
+        ui.label(this.title, TextStyle.inherit());
+        let h = if (this.hash != 0) this.hash else ui.tree.idFor(0);
+        let _ = Controls.switchToggleHash(mut ui, h, this.title, mut this.isOn);
+        ui.close();
+    }
+}
+
+/// A switch: `Toggle("Dark mode", mut dark)`.
+public fn Toggle<region r>(title: StringView<r>, isOn: borrow mut(r) bool) -> ToggleView<r> =>
+    ToggleView { title: title, hash: 0, isOn: isOn };
+
+/// `Spacer()`: takes the space a stack has left, pushing what follows it to the end.
+public struct SpacerView {
+    public fn draw<region u>(this, ui: borrow mut Ui<u>) {
+        ui.open(Style.separator());
+        ui.close();
+    }
+}
+
+public fn Spacer() -> SpacerView => SpacerView {};
+
+/// `Divider()`: a one-point line across a column, in the theme's border colour.
+public struct DividerView {
+    public fn draw<region u>(this, ui: borrow mut Ui<u>) {
+        ui.open(Style.box().w(Size.grow()).h(Size.fixed(1.0)).bg(ui.tone(SLATE_700)));
+        ui.close();
+    }
+}
+
+public fn Divider() -> DividerView => DividerView {};
