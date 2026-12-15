@@ -27,6 +27,28 @@ public fn helloFrame(ui: borrow mut Ui, app: borrow mut Hello) {
 }
 ```
 
+The same window can be written in [views](./views), as SwiftUI is. Each view draws what those calls draw:
+
+```ceesafe
+import ceeui;
+
+public struct Hello {
+    public greeted: bool;
+}
+
+@builder public fn helloFrame(ui: borrow mut Ui, app: borrow mut Hello) {
+    VStack {
+        Text(if (app.greeted) "Hello." else "Nobody greeted yet.").title3().foregroundColor(SLATE_100);
+        Button("Greet") { app.greeted = true; }
+    }
+        .justify(Justify.Center)
+        .maxWidth()
+        .maxHeight()
+        .spacing(space(4.0))
+        .background(SLATE_950);
+}
+```
+
 The parts under that function are CeeUI's own:
 
 | Part | What it is |
@@ -64,6 +86,7 @@ browser page, and one that draws a small dashboard in a terminal.
 ## What is in it
 
 - [A frame](./frame): how a frame runs, when it runs, and what is kept between frames.
+- [Views](./views): a window written as SwiftUI is, with stacks, text, buttons and modifiers.
 - [Layout](./layout): rows, columns, sizes, alignment, wrapping, floating elements and scrolling.
 - [Styles](./styles): the style builder, colours, variants, responsive styles, themes and transitions.
 - [Text](./text): labels, fonts, rich text and text shaping.

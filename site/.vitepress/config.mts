@@ -17,6 +17,7 @@ const guide = [
   {
     text: "Building a window",
     items: [
+      { text: "Views", link: "/guide/views" },
       { text: "Layout", link: "/guide/layout" },
       { text: "Styles", link: "/guide/styles" },
       { text: "Text", link: "/guide/text" },

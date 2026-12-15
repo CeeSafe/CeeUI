@@ -5,7 +5,8 @@ wrapping and truncation, and which scripts CeeUI shapes. Editing text is on [Edi
 
 ## Labels
 
-`ui.label` shows a string. Its second argument, a `TextStyle`, is the label's look.
+`ui.label` shows a string. Its second argument, a `TextStyle`, is the label's look. In [views](./views) the same label
+is `Text("Saved")`, with the look in its modifiers.
 
 ```ceesafe frame
 ui.label("Saved", TextStyle.of());
@@ -41,8 +42,6 @@ ui.label("id 7f3a", body.mono());
 | `color(rgba)` | The colour, as `0xRRGGBBAA` or a palette constant such as `SLATE_100` |
 | `bold()` | The bold face (`FONT_BOLD`) |
 | `regular()` | Not bold, in a container whose look is bold |
-
-`TextStyle.inherit()` begins a look that takes what it leaves unset from its containers (below).
 | `mono()` | The monospaced face (`FONT_MONO`) |
 | `font(id)` | A font id (`FONT_18`, `FONT_MONO`, ...) or a size preset (`TEXT_LG`, ...) |
 | `tracking(points)` | Space added between letters |
@@ -52,6 +51,9 @@ ui.label("id 7f3a", body.mono());
 | `clamp(lines)` | The most lines shown; the last ends in `...` when text is left out |
 
 `mono()` wins over `bold()`, and both win over `font(id)`.
+
+`TextStyle.inherit()` begins a look that takes what it leaves unset from its containers: see
+[Looks that containers give](#looks-that-containers-give).
 
 ### Looks that containers give
 

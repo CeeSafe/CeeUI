@@ -1,0 +1,346 @@
+# Views
+
+This page covers writing a window in views, as SwiftUI is written: stacks, text, buttons, modifiers, presses, and
+views of your own. Views need ceesafec 0.95.97 or later.
+
+## A window in views
+
+A view is a call with a block: `VStack { … }` is a column, `HStack { … }` a row. What stands in the block is inside
+it. Modifiers follow it, and what happens on a press is a block too.
+
+```ceesafe
+import ceeui;
+
+public struct Person {
+    public name: String;
+    public calls: u32;
+}
+
+public struct Book {
+    public people: Vector<Person>;
+    public online: bool;
+}
+
+@builder public fn bookView(ui: borrow mut Ui, app: borrow mut Book) {
+    VStack {
+        Text("Contacts").title2().bold();
+        Divider();
+        for (k in 0..app.people.length) {
+            HStack {
+                Text(app.people[k].name.view());
+                Spacer();
+                Button("Call") { app.people[k].calls += 1; }
+            }
+                .maxWidth();
+        }
+        Toggle("Online", mut app.online);
+    }
+        .leading()
+        .maxWidth()
+        .padding(16.0);
+}
+```
+
+`bookView` is an ordinary function. The host calls it each frame, as it calls any other frame.
+
+It is still immediate mode. There is no `@State`, no binding and no view tree kept between frames: the function runs
+when something changed, reads the app's state, and writes to it. `if`, `match` and `for` are CeeSafe's own, so there is
+no `ForEach`.
+
+## `@builder`
+
+`@builder` before a function makes each statement draw its view: `Text("Contacts");` is drawn when the statement ends.
+The views are drawn into `ui`, the function's `Ui` parameter. The blocks of `VStack` and `HStack` are builder blocks
+already.
+
+In a builder body:
+
+- A view is a statement. It ends with `;`, unless it ends with a block: `Button("Call") { … }` needs none.
+- A `let`, an assignment and a call that returns nothing do what they always do.
+- A call whose result is not a view needs `let _ =` or an `if`: `if (Controls.checkbox(mut ui, …)) { … }`.
+
+Outside a builder body nothing is drawn, and the compiler warns of a view that is dropped (N0410). If a window stays
+empty, look for a missing `@builder`.
+
+## The views
+
+| View | What it is |
+|---|---|
+| `VStack { … }` | A column |
+| `HStack { … }` | A row |
+| `ScrollView { … }` | A column that fills its parent and scrolls vertically |
+| `Text(s)` | A label |
+| `Button(title) { … }` | A button, and what a press does |
+| `Toggle(title, mut value)` | A title, and at the other end of the row a switch that flips `value` |
+| `Spacer()` | Takes the space a stack has left |
+| `Divider()` | A one-point line across a column |
+
+`VStack` and `HStack` centre their children across their axis and put 8 points between them, as SwiftUI's do.
+`ScrollView` starts its children at the top left with no space between them.
+
+Every other control is a call, which stands among the views: see [Controls](#controls-among-views).
+
+## Modifiers for stacks
+
+Each returns a changed copy, so they chain. These are for `VStack`, `HStack` and `ScrollView`:
+
+| Modifier | What it sets |
+|---|---|
+| `spacing(v)` | The space between children |
+| `leading()`, `center()`, `trailing()` | Where a column's children sit across it |
+| `top()`, `bottom()` | The same for a row's |
+| `justify(Justify)` | Where the children go along the stack's own axis when there is room left |
+| `padding(v)`, `paddingX(v)`, `paddingY(v)` | Space inside the edges: all four, left and right, top and bottom |
+| `paddingTop(v)`, `paddingBottom(v)`, `paddingLeading(v)`, `paddingTrailing(v)` | Space inside one edge |
+| `width(v)`, `height(v)`, `frame(width, height)` | A fixed size, in points |
+| `maxWidth()`, `maxHeight()` | As wide, or as tall, as the parent lets it be |
+| `background(color)` | The fill behind it |
+| `cornerRadius(Radius)` | Rounded corners |
+| `border(color, width)` | A border |
+| `clipped()` | Cuts what it holds to its box, rounded corners included |
+| `font(look)`, `foregroundColor(color)` | The look of the text inside |
+| `scrolls()` | Scrolls what it holds vertically |
+| `id(name)`, `idHash(hash)` | Its id: see [Ids](#ids) |
+| `onTapGesture { … }`, `focusable()` | Presses: see [A row that is pressed](#a-row-that-is-pressed) |
+| `accessibilityLabel(name)`, `accessibilityRole(role)`, `accessibilityHidden()` | What a screen reader is told: see [Accessibility](./accessibility#views) |
+| `styled((s) => …)` | Anything else [Style](./styles) has |
+
+`styled` reaches what has no modifier here:
+
+```ceesafe view
+VStack { Text("A raised card"); }
+    .padding(16.0)
+    .background(SLATE_800)
+    .styled((s) => s.mx(16.0).shadow(ShadowSize.Lg));
+```
+
+### Where they differ from SwiftUI
+
+A modifier sets a property of its own stack; it does not wrap the view in another. So the order does not matter:
+`.padding(16.0).background(SLATE_800)` and `.background(SLATE_800).padding(16.0)` are the same card, filled to its edge.
+When two modifiers set one property, the last wins: `.padding(16.0).paddingTop(4.0)` has 4 points at the top.
+
+For space outside an edge, SwiftUI's padding after a background, use a margin: `.styled((s) => s.mt(10.0))`.
+
+## Text
+
+| Modifier | What it sets |
+|---|---|
+| `title()`, `title2()`, `title3()`, `body()`, `footnote()`, `caption()` | The size: 30, 24, 20, 16, 14 and 12 points |
+| `size(points)` | Any size |
+| `bold()`, `monospaced()` | The face |
+| `foregroundColor(color)` | The colour |
+| `multilineTextAlignment(TextAlign)` | Where its lines sit in its width |
+| `font(look)` | A whole look: a [`TextStyle`](./text#the-look-of-a-label) |
+
+A `Text` takes what it does not set from the stacks around it, so a look is given once:
+
+```ceesafe view
+VStack {
+    Text("Ada Lovelace").size(16.0).foregroundColor(WHITE);
+    Text("+44 20 7946 0000");                             // 13 points, SLATE_400
+    Text("London");                                       // the same
+}
+    .leading()
+    .spacing(1.0)
+    .font(TextStyle.of().size(13.0).color(SLATE_400));
+```
+
+`Button` draws its title in its own look, whatever the stacks give. `Toggle`'s title takes theirs.
+
+## A row that is pressed
+
+`onTapGesture` runs its block when the stack is clicked, and shows the pointing hand over it. `focusable()` lets Tab
+reach it, and Enter or Space press it. Give a row that acts as a button both:
+
+```ceesafe
+import ceeui;
+
+public struct Shell {
+    public page: u32;
+}
+
+@builder public fn privacyRow(ui: borrow mut Ui, app: borrow mut Shell) {
+    HStack {
+        VStack {
+            Text("Privacy").size(16.0);
+            Text("Last seen, read receipts").caption().foregroundColor(SLATE_400);
+        }
+            .leading()
+            .spacing(1.0);
+    }
+        .maxWidth()
+        .focusable()
+        .onTapGesture { app.page = 2; };
+}
+```
+
+A screen reader then hears one button, named by its texts: "Privacy, Last seen, read receipts".
+
+### When the row and its press use the same state
+
+Both blocks are alive at once, so one cannot change what the other reads: the compiler says N0241. Note the press in a
+variable, and act after the view:
+
+```ceesafe
+import ceeui;
+
+public struct Profile {
+    public name: String;
+    public editing: bool;
+}
+
+@builder public fn profileRow(ui: borrow mut Ui, app: borrow mut Profile) {
+    var tapped = false;
+    HStack { Text(app.name.view()); }
+        .focusable()
+        .onTapGesture { tapped = true; };
+    if (tapped) {
+        app.editing = true;
+    }
+}
+```
+
+The block runs during the frame, when its view has been drawn. What it changes shows in the views after it, and in
+the rest of the window on the next frame.
+
+## Ids
+
+CeeUI keeps the focus, scroll positions and transitions by id. A view without one is known by its place among its
+parent's children, so the buttons of a list's rows need no names.
+
+Name a view with `.id("name")` when:
+
+- its place changes while it has the focus or is scrolled, as when rows are added above it;
+- the app asks for it by name: `ui.boxOf("name")`, `ui.scrollBy("name", …)`, a test's press.
+
+For a row whose id is made from its data, use `.idHash(hash)`.
+
+## Views of your own
+
+There are two ways. The shorter is a `@builder` function, called with `mut ui`:
+
+```ceesafe
+import ceeui;
+
+@builder fn field(ui: borrow mut Ui, name: StringView, value: StringView) {
+    HStack {
+        Text(name).foregroundColor(SLATE_400);
+        Spacer();
+        Text(value);
+    }
+        .maxWidth();
+}
+
+@builder public fn aboutView(ui: borrow mut Ui) {
+    VStack {
+        field(mut ui, "Version", "1.4");
+        field(mut ui, "Build", "208");
+    }
+        .padding(16.0);
+}
+```
+
+A function that returns a changed stack is a container of your own, with a block and more modifiers after it:
+
+```ceesafe
+import ceeui;
+
+fn Card<region r, region u>(content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+    VStack(content).leading().maxWidth().padding(16.0).cornerRadius(Radius.Lg).background(SLATE_800);
+
+@builder public fn cardsView(ui: borrow mut Ui) {
+    Card { Text("Storage").bold(); }
+    Card { Text("Network").bold(); }.background(SLATE_700);
+}
+```
+
+A view with modifiers of its own is a struct with a `draw` method, and a function that makes it:
+
+```ceesafe
+import ceeui;
+
+public struct MenuRowView<region r> {
+    title: StringView<r>;
+    color: u32;
+    action: borrow mut(r) fn();
+
+    public fn tint(this, color: u32) -> MenuRowView<r> {
+        var row = this;
+        row.color = color;
+        return row;
+    }
+
+    @builder public fn draw(this, ui: borrow mut Ui) {
+        var row = this;
+        HStack { Text(row.title).foregroundColor(row.color); }
+            .maxWidth()
+            .padding(12.0)
+            .focusable()
+            .onTapGesture { (row.action)(); };
+    }
+}
+
+public fn MenuRow<region r>(title: StringView<r>, action: borrow mut(r) fn()) -> MenuRowView<r> =>
+    MenuRowView { title: title, color: SLATE_100, action: action };
+
+@builder public fn menuView(ui: borrow mut Ui, choice: borrow mut u32) {
+    MenuRow("Rename") { choice = 1; }
+    MenuRow("Delete") { choice = 2; }.tint(RED_500);
+}
+```
+
+## Controls among views
+
+A control without a view of its own is the call it always was, inside a stack or outside:
+
+```ceesafe
+import ceeui;
+
+public struct Login {
+    public name: [u8; 64];
+    public nameLength: usize;
+    public volume: f32;
+    public remember: bool;
+}
+
+@builder public fn loginView(ui: borrow mut Ui, app: borrow mut Login) {
+    VStack {
+        Text("Name").caption();
+        let _ = Controls.textInput(mut ui, "name", mut app.name[..], mut app.nameLength);
+        let _ = Controls.slider(mut ui, "volume", mut app.volume, 0.0, 1.0, 200.0);
+        if (Controls.checkbox(mut ui, "remember", "Remember me", mut app.remember)) {
+            app.volume = 0.5;
+        }
+    }
+        .leading();
+}
+```
+
+The other way works too. A function that uses `ui.open` and `ui.close` can call a `@builder` function between them, so a
+window moves to views one part at a time.
+
+## What a view stands for
+
+A view opens and closes the same elements as the calls you would write, so everything in this guide about layout, ids,
+focus and transitions holds for both:
+
+| View | The calls |
+|---|---|
+| `VStack { … }` | `ui.open(Style.column().items(Items.Center).gap(8.0)); … ui.close();` |
+| `HStack { … }` | `ui.open(Style.row().items(Items.Center).gap(8.0)); … ui.close();` |
+| `Text(s)` | `ui.label(s, TextStyle.inherit());` |
+| `Button(title) { act(); }` | `if (Controls.button(mut ui, id, title)) { act(); }` |
+| `Spacer()` | `ui.open(Style.separator()); ui.close();` |
+
+Views are values on the stack, and a frame in views allocates nothing for them. They cost a little more than the calls:
+a contacts screen moved to views took 12 % more instructions a frame. In a part that is drawn thousands of times, calls
+are still there.
+
+## Next
+
+- [Layout](./layout) and [Styles](./styles): what `styled` can reach.
+- [Text](./text): looks, and which scripts are shaped.
+- [Accessibility](./accessibility#views): what a screen reader hears of a view.
+- CeeSafe's guide, [trailing blocks and builder blocks](https://ceesafe.github.io/CeeSafe/guide/closures#builder-blocks):
+  the language under this page.

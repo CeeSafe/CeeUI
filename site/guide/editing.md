@@ -157,7 +157,7 @@ public fn formFrame<M: TextMetrics>(ui: borrow mut Ui, app: borrow mut Form, met
 
 | `TextKind` | The text | `ReturnKey` | The key's face |
 |---|---|---|---|
-| `TextStyle` | Any text; the default | `Done` | The default |
+| `Text` | Any text; the default | `Done` | The default |
 | `Number` | Whole numbers | `Go` | Goes to what was typed |
 | `Decimal` | Numbers with a decimal separator | `Next` | Moves to the next field |
 | `Email` | An email address | `Search` | Searches |

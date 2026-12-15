@@ -76,6 +76,39 @@ public fn counterFrame(ui: borrow mut Ui, app: borrow mut Counter) {
 - `Controls.button` draws a button and is true in the frame it was pressed. Its first name, `"add"`, is its id:
   what CeeUI keeps between frames (the focus, a hover's transition) is kept by id.
 
+### The same frame in views
+
+A frame can also be written as SwiftUI is, with [views](./views): a block for each container, modifiers after it, and a
+block for what a press does.
+
+```ceesafe
+import ceeui;
+
+public struct Counter {
+    public count: u64;
+}
+
+@builder public fn counterFrame(ui: borrow mut Ui, app: borrow mut Counter) {
+    var text = [0u8; 32];
+    var w = TextWriter.create(mut text[..]);
+    w.text("Count: ");
+    w.decimal(app.count);
+    VStack {
+        Text(StringView.fromUtf8(w.written()) ?? "").title2().foregroundColor(SLATE_100);
+        Button("Add one") { app.count += 1; }
+    }
+        .leading()
+        .maxWidth()
+        .maxHeight()
+        .padding(space(6.0))
+        .spacing(space(4.0))
+        .background(SLATE_950);
+}
+```
+
+`@builder` is what draws the views: without it nothing shows. Views and calls mix freely, so use whichever reads better
+where you are. The template below is written in calls.
+
 ## Change the template
 
 Open `src/app.cee`. The frame is `appFrame`; its header row holds the title, the count of tasks left and the theme
@@ -132,6 +165,7 @@ something to do. An idle window uses no CPU. [A frame](./frame) says what each s
 ## Next
 
 - [A frame](./frame): how a frame runs, and when.
+- [Views](./views): a window written as SwiftUI is.
 - [Layout](./layout) and [Styles](./styles): rows, columns, sizes and the Tailwind-style builder.
 - [Controls](./controls): what there is to put in a window.
 - [Packing](./tools#packing): the same app as a macOS, iOS or Android app, or a web page.

@@ -57,7 +57,7 @@ public fn likesFrame(ui: borrow mut Ui, app: borrow mut Likes) {
 ```
 
 `Style.hover` and `Style.active` change an element's look while it is hovered or pressed, and `Style.cursor` sets
-the cursor shape over it (`Cursor.Default`, `Pointer` or `TextStyle`). [Styles](./styles) has the variants.
+the cursor shape over it (`Cursor.Default`, `Pointer` or `Text`). [Styles](./styles) has the variants.
 
 A screen reader's activation of an element counts as a click and as a press on it.
 

@@ -248,7 +248,7 @@ ui.close();
 ```
 
 `cursor(Cursor.Pointer)` sets the pointer's shape while it is over the element. `Cursor` is `Default`, `Pointer`
-or `TextStyle`.
+or `Text`.
 
 ## Responsive styles
 

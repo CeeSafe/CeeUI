@@ -73,7 +73,7 @@ CeeSafeApps/Clay/claywind/                 kind = "library"
       float.cee     absolute/fixed/z, attach points, clip escape
       scroll.cee    clip/scroll containers, scroll offsets, momentum
       pointer.cee   hit-testing, hover/pressed per id, Clay_PointerOver equivalents
-      commands.cee  enum RenderCommand { Rect, Border, TextStyle, Image, ClipStart/End, Transform…, Shadow,
+      commands.cee  enum RenderCommand { Rect, Border, Text, Image, ClipStart/End, Transform…, Shadow,
                     Gradient, Ring, Icon, Blend…, Opacity…, Filter… }
     style.cee       Style builder (ComponentOptions), RichRun builder, typed enums replacing string specs
     ui.cee          Ui context: open/close, box/row/column/label, variants (hover/active/focus/disabled/group)

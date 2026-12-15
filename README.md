@@ -13,7 +13,7 @@ It began as ClayWind, a C toolkit built on [Clay](https://github.com/nicbarker/c
 The same demo runs in a native window on macOS, Windows and Linux, headless (for tests and screenshots), in a
 browser, and in a terminal.
 
-**The guide** is in [`site/guide`](site/guide/introduction.md): getting started, layout and styles, the controls, text,
+**The guide** is in [`site/guide`](site/guide/introduction.md): getting started, views, layout and styles, the controls, text,
 phones, the web, accessibility and the tools, with every example compiled against the library
 (`tools/guide_check.py`). [`site/README.md`](site/README.md) says how to build it as a site.
 
@@ -70,6 +70,9 @@ is a port of them, altered for CeeSafe. Clay is under the zlib licence ([THIRD_P
   Right goes towards its start), and a selection is highlighted where its characters are, so one across both
   directions is several boxes (`TextMetrics.spans`). A paragraph whose first strong character is right to left sits at
   the right (`TextAlign.Start`, the default), in a text field too.
+- **Views:** a window can be written as SwiftUI is: `VStack { Text("Contacts").bold(); Button("Add") { app.add(); } }`,
+  with modifiers (`.padding`, `.background`, `.onTapGesture`) and views of the app's own. They draw the elements the
+  calls draw, keep nothing between frames, and mix with the calls ([the guide](site/guide/views.md)).
 - **Text editing:** `Controls.textField` keeps a caret and a selection (`TextEdit`): the pointer places the caret and
   a drag selects (a double click a word, a triple click everything), the arrows, Home and End move it (Shift
   extends; with Option on macOS or Control elsewhere, the arrows move by words), Backspace and Delete remove a selection or a
@@ -146,8 +149,8 @@ is a port of them, altered for CeeSafe. Clay is under the zlib licence ([THIRD_P
 
 ## Getting started
 
-Install the CeeSafe compiler: **ceesafec 0.93.5 or later** for the desktop host (`ceeui-desktop/ceesafe.toml` says
-what each package needs; CI tests with the release `.github/workflows/ci.yml` names):
+Install the CeeSafe compiler: **ceesafec 0.95.97 or later** (`ceeui/ceesafe.toml` says so; CI tests
+with the release `.github/workflows/ci.yml` names):
 
 ```sh
 curl -fsSL https://ceesafe.github.io/CeeSafe/install.sh | sh          # macOS and Linux

@@ -46,15 +46,11 @@ CeeUI needs only the CeeSafe compiler, `ceesafec`, and the system's C compiler.
 
 | What | ceesafec |
 |---|---|
-| The release CeeUI is tested with in CI | 0.94.3 |
-| The least for `ceeui-desktop` and the desktop host | 0.93.5 |
-| The least for the GPU host | 0.93.0 |
-| The least for `ceeui-pack` | 0.84.0 |
-| The least for the C API and a new app from the template | 0.78.0 |
-| The least for `ceeui-web` | 0.66.0 |
+| The release CeeUI is tested with in CI | 0.95.97 |
+| The least for `ceeui`, and so for every app and host | 0.95.97 |
 
-Each package states its least version in its `ceesafe.toml`. Use the release CI tests with unless you have a reason
-not to: the screen readers of the table read the demo with CeeSafe 0.94.3.
+[Views](./views) are written with trailing blocks and builder blocks, which came with 0.95.97. Each package states its
+least version in its `ceesafe.toml`. The screen readers of the table last read the demo with CeeSafe 0.94.3.
 
 CI builds and tests on macOS 15, Ubuntu 24.04 and Windows 2025.
 

@@ -21,7 +21,7 @@ The roles:
 
 | `AccessRole` | What it is |
 |---|---|
-| `TextStyle` | Text that is read and nothing else |
+| `Text` | Text that is read and nothing else |
 | `Button` | A button |
 | `Checkbox` | A checkbox |
 | `Radio` | One of a set of which one is chosen |
@@ -52,7 +52,7 @@ The controls report themselves. A button is a `Button` named by its label, a che
 it is checked, a text field a `TextField` with its text and caret. Lists, menus, the menu bar, tabs and the data
 grid are containers. A chart is an `Image`: a reader hears its name and size.
 
-A text label outside a control is an element of its own, with the role `TextStyle`. A label inside a control is the
+A text label outside a control is an element of its own, with the role `Text`. A label inside a control is the
 control's and is not reported apart.
 
 A control with no label of its own, such as a text field, a slider or a dropdown, is called by its id. Name it
@@ -93,6 +93,13 @@ then the control's.
 | `ui.accessCaret(node, caret, anchor)` | A text field's caret and its selection's other end, as byte offsets into the value. Call it after `accessValue` |
 | `ui.accessName(name, label)` | The label of the element with the id `name` |
 
+Two calls save you a label. Both come after the element's `open`, before what it holds:
+
+| Call | What it does |
+|---|---|
+| `ui.accessCombined(id, role)` | Reports the element as `ui.access` does, named by the texts inside it, joined with a comma |
+| `ui.accessHide()` | A reader passes over the element and what it holds: decoration, or what its neighbours already say |
+
 This is a toggle that a pointer, the keyboard and a screen reader can all work:
 
 ```ceesafe
@@ -113,6 +120,37 @@ public fn starToggle(ui: borrow mut Ui, starred: borrow mut bool) {
 ```
 
 Change the state before you report it, so the frame says the new state.
+
+## Views
+
+[Views](./views) report themselves. `Button` and `Toggle` are controls. A stack with `focusable()` and `onTapGesture` is
+a button named by its texts, so the row below is "Last seen, My contacts":
+
+```ceesafe
+import ceeui;
+
+@builder public fn lastSeenRow(ui: borrow mut Ui, picking: borrow mut bool) {
+    HStack {
+        HStack { Text("👁"); }.accessibilityHidden();
+        VStack {
+            Text("Last seen");
+            Text("My contacts").caption();
+        }
+            .leading();
+    }
+        .focusable()
+        .onTapGesture { picking = !picking; };
+}
+```
+
+| Modifier | What it does |
+|---|---|
+| `accessibilityLabel(name)` | Names the stack, in place of its texts: an icon's button, "Close". Without a press it is a `Group` |
+| `accessibilityRole(role)` | What the stack is: `AccessRole.Radio` for one of a set of choices. It needs a label or a press |
+| `accessibilityHidden()` | A reader passes over the stack and what it holds: an icon, an avatar's initials |
+
+A stack with none of these is not reported, and its texts are elements of their own. So is a stack with `onTapGesture`
+but no `focusable()`: give it both, or a label, so that a reader can press it.
 
 ## Containers
 

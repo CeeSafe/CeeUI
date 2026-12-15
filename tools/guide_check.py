@@ -8,6 +8,7 @@ checked:
   ```ceesafe frame      the body of a frame: statements checked inside
                             import ceeui;
                             public fn example<M: TextMetrics>(ui: borrow mut Ui, metrics: borrow M) { ... }
+  ```ceesafe view       views: statements checked inside the same function, a @builder one (its views are drawn)
   ```ceesafe skip       not checked (a fragment that cannot stand alone); the count of these is reported
 
 Each example is a package of its own, a library that depends on ../ceeui by path, checked with `ceesafec check`.
@@ -30,6 +31,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GUIDE = os.path.join(ROOT, "site", "guide")
 FRAME_HEAD = "import ceeui;\n\npublic fn example<M: TextMetrics>(ui: borrow mut Ui, metrics: borrow M) {\n"
 FRAME_TAIL = "}\n"
+VIEW_HEAD = FRAME_HEAD.replace("public fn", "@builder public fn")
 
 
 def examples(path):
@@ -58,7 +60,7 @@ def check(ceesafec, work, page, start, kind, code):
     """One example: (page, line, kind, the compiler's errors or "")."""
     if kind == "skip":
         return (page, start, kind, "")
-    if kind not in ("file", "frame"):
+    if kind not in ("file", "frame", "view"):
         return (page, start, kind, f"unknown kind of example: {kind!r}")
     name = f"{os.path.splitext(os.path.basename(page))[0]}_{start}"
     package = os.path.join(work, name)
@@ -71,6 +73,9 @@ def check(ceesafec, work, page, start, kind, code):
     if kind == "frame":
         head_lines = FRAME_HEAD.count("\n")
         source = FRAME_HEAD + code + FRAME_TAIL
+    elif kind == "view":
+        head_lines = VIEW_HEAD.count("\n")
+        source = VIEW_HEAD + code + FRAME_TAIL
     with open(os.path.join(package, "src", "example.cee"), "w", encoding="utf-8") as f:
         f.write(source)
     # A path dependency still wants its lock: made here, as `ceesafec fetch` writes it.

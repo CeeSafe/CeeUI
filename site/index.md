@@ -20,6 +20,8 @@ hero:
 features:
   - title: A frame is a function
     details: The app declares its window each frame from its own state, and what the user did comes back as the controls' results. An idle window runs no frames.
+  - title: Written as SwiftUI is, if you like
+    details: VStack, HStack, Text, Button and their modifiers draw the same elements as CeeUI's calls, with the app's own state and no view tree to keep.
   - title: Nothing to install but the compiler
     details: Layout, the renderer, fonts, shaping, bidirectional text and the controls are CeeSafe code in this repository.
   - title: Text for every script

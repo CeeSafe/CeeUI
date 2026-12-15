@@ -131,7 +131,7 @@ public fn loginFrame(ui: borrow mut Ui, app: borrow mut Login) {
 
 | `TextKind` | The text a field takes |
 |---|---|
-| `TextStyle` | Any text |
+| `Text` | Any text |
 | `Number` | Whole numbers |
 | `Decimal` | Numbers with a decimal separator |
 | `Email` | An email address |
