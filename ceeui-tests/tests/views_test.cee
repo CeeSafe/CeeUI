@@ -233,3 +233,56 @@ fn aColourKeepsTheFontSetBeforeIt() -> Result<void, TestFailure> {
     }
     return Check.fail("no text drawn");
 }
+
+/// A row as Settings has: decoration, a name and its value, pressed as one button; then one with a name of its own, a
+/// choice, and a heading that hides nothing.
+@builder fn spokenView(app: borrow mut People, ui: borrow mut Ui) {
+    ScrollView {
+        HStack {
+            HStack { Text("AL"); }.accessibilityHidden();
+            VStack {
+                Text("Last seen");
+                Text("My contacts");
+            }
+        }
+            .id("row")
+            .focusable()
+            .onTapGesture { app.calls += 1; };
+        HStack { Text("X"); }.id("close").accessibilityLabel("Close").focusable().onTapGesture { app.calls += 10; };
+        HStack { Text("Nobody"); }
+            .id("choice")
+            .accessibilityRole(AccessRole.Radio)
+            .focusable()
+            .onTapGesture { app.calls += 100; };
+        HStack {
+            Text("Send");
+            Button("Now") {}
+            Text("or later");
+        }
+            .focusable()
+            .onTapGesture { app.calls += 1; };
+        Text("After");
+    }
+        .clipped();
+}
+
+@test
+fn aPressedStackIsNamedByItsTexts() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var app = people();
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    spokenView(mut app, mut ui);
+    finish(mut ui, mut platform)?;
+    var said = String.create();
+    for (i in 0..ui.accessCount()) {
+        let node = ui.accessAt(i);
+        said.format("{} {}|", accessRoleNumber(node.role), StringView.fromUtf8(ui.accessLabel(node)) ?? "?");
+    }
+    return Check.isTrue(
+        said.view() == "1 Last seen, My contacts|1 Close|3 Nobody|1 Send, Now, or later|1 Now|0 After|",
+        said.view(),
+    );
+}

@@ -35,6 +35,8 @@ public struct Stack<region r, region u> {
     tap: (borrow mut(r) fn())?;
     takesFocus: bool;
     name: StringView<r>?;
+    role: AccessRole?;
+    hidden: bool;
 
     /// The space between children, in points.
     public fn spacing(this, v: f32) -> Stack<r, u> {
@@ -93,6 +95,12 @@ public struct Stack<region r, region u> {
     public fn leading(this) -> Stack<r, u> {
         var s = this;
         s.look.props.items = Items.Start;
+        return s;
+    }
+    /// Children in the middle of the cross axis, where a ScrollView's start at its left.
+    public fn center(this) -> Stack<r, u> {
+        var s = this;
+        s.look.props.items = Items.Center;
         return s;
     }
     /// Children at the end of the cross axis: the right of a column.
@@ -203,16 +211,36 @@ public struct Stack<region r, region u> {
         s.tap = Some(action);
         return s;
     }
-    /// Tab reaches it, and Enter or Space taps it.
+    /// Tab reaches it, and Enter or Space taps it. With a tap gesture it is a button to a screen reader, named by the
+    /// texts in it unless `.accessibilityLabel` names it.
     public fn focusable(this) -> Stack<r, u> {
         var s = this;
         s.takesFocus = true;
         return s;
     }
-    /// What a screen reader calls it: a button when it has a tap gesture, else a group.
+    /// Cuts what it holds to its box, rounded corners included (SwiftUI's `.clipped()`).
+    public fn clipped(this) -> Stack<r, u> {
+        var s = this;
+        s.look.props.clip = true;
+        return s;
+    }
+    /// What a screen reader calls it: a button when it has a tap gesture, else a group, unless `.accessibilityRole`
+    /// says otherwise.
     public fn accessibilityLabel(this, name: StringView<r>) -> Stack<r, u> {
         var s = this;
         s.name = Some(name);
+        return s;
+    }
+    /// A screen reader passes over it and what it holds: a picture that says nothing new, an avatar's initials.
+    public fn accessibilityHidden(this) -> Stack<r, u> {
+        var s = this;
+        s.hidden = true;
+        return s;
+    }
+    /// What it is to a screen reader, when it has a name: `AccessRole.Radio` for one of a set of choices.
+    public fn accessibilityRole(this, role: AccessRole) -> Stack<r, u> {
+        var s = this;
+        s.role = Some(role);
         return s;
     }
     /// `change` on its Style, for what has no modifier here: `.styled((s) => s.mx(16.0).shadow(…))`.
@@ -228,11 +256,17 @@ public struct Stack<region r, region u> {
         view.look.elementId = h;
         ui.open(view.look);
         // Before the content: the text inside is then this element's own, and not read again after it.
+        let usual = if (view.tap != null) AccessRole.Button else AccessRole.Group;
+        if (view.hidden) {
+            ui.accessHide();
+        }
         match (view.name) {
-            Some(name) => {
-                let _ = ui.access(h, if (view.tap != null) AccessRole.Button else AccessRole.Group, name.bytes());
+            Some(name) => { let _ = ui.access(h, view.role ?? usual, name.bytes()); }
+            null => {
+                if (view.takesFocus && view.tap != null) {
+                    let _ = ui.accessCombined(h, view.role ?? usual);
+                }
             }
-            null => {}
         }
         if (view.takesFocus) {
             ui.registerFocusable(h);
@@ -258,6 +292,8 @@ fn stackOf<region r, region u>(content: borrow mut(r) fn(borrow mut Ui<u>), look
     tap: null,
     takesFocus: false,
     name: null,
+    role: null,
+    hidden: false,
 };
 
 /// A column: `VStack { … }`.
@@ -267,6 +303,11 @@ public fn VStack<region r, region u>(content: borrow mut(r) @builder fn(borrow m
 /// A row: `HStack { … }`.
 public fn HStack<region r, region u>(content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
     stackOf(content, Style.row());
+
+/// A column that fills its parent and scrolls vertically: `ScrollView { … }`. Its children start at its top left with
+/// no space between them, unless `.spacing(v)` and the alignments say otherwise.
+public fn ScrollView<region r, region u>(content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+    VStack(content).leading().spacing(0.0).maxWidth().maxHeight().scrolls();
 
 /// `Text("…")`: a label. It inherits the look the containers around it give (`.font` on a stack), as SwiftUI's
 /// environment does, unless `.font(look)` gives a whole one.

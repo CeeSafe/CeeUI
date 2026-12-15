@@ -185,6 +185,9 @@ impl<region r> Ui<r> {
     /// what is reported is its child instead. Returns the node's index, for `accessValue` and the setters.
     public fn access(borrow mut this, id: u32, role: AccessRole, label: Slice<u8>) -> usize {
         let index = this.accessNodes.length();
+        if (this.accessHidden != 0) {
+            return index; // hidden with what holds it; the setters find no node
+        }
         var node = emptyAccessNode();
         node.id = id;
         node.role = role;
@@ -209,6 +212,25 @@ impl<region r> Ui<r> {
             this.accessInside = this.openDepth;
         }
         return index;
+    }
+
+    /// The element being built is a `role` named by the texts inside it, joined with ", ", as SwiftUI names a button by
+    /// what it holds: call it after the `open` that has `id`, before those texts.
+    public fn accessCombined(borrow mut this, id: u32, role: AccessRole) -> usize {
+        let free = this.accessInside == 0;
+        let index = this.access(id, role, "".bytes());
+        if (free && this.accessInside != 0 && index < this.accessNodes.length()) {
+            this.accessJoining = index + 1;
+        }
+        return index;
+    }
+
+    /// A reader passes over the element being built and what it holds: decoration, or what its neighbours already say.
+    /// Call it after its `open`.
+    public fn accessHide(borrow mut this) {
+        if (this.accessHidden == 0) {
+            this.accessHidden = this.openDepth;
+        }
     }
 
     /// Node `index`'s place in its container, from 1: an item's `row`, a cell's `row` and `column`. For a virtual
@@ -395,6 +417,8 @@ impl<region r> Ui<r> {
         this.accessNodes.clear();
         this.accessBytes.clear();
         this.accessInside = 0;
+        this.accessJoining = 0;
+        this.accessHidden = 0;
         this.accessOpenCount = 0;
         this.accessNow.clear();
         for (i in 0..this.accessWaiting.length()) {
@@ -414,7 +438,13 @@ impl<region r> Ui<r> {
 
     /// A text leaf about to be added with layout id `id`: a node of its own unless a reported control holds it.
     fn accessText(borrow mut this, id: u32, utf8: Slice<u8>) {
-        if (this.accessInside != 0 || utf8.length == 0) {
+        if (this.accessHidden != 0 || utf8.length == 0) {
+            return;
+        }
+        if (this.accessInside != 0) {
+            if (this.accessJoining != 0) {
+                this.joinAccessText(this.accessJoining - 1, utf8);
+            }
             return;
         }
         var node = emptyAccessNode();
@@ -426,10 +456,38 @@ impl<region r> Ui<r> {
         this.accessNodes.push(node);
     }
 
+    /// Adds `utf8` to node `index`'s name. The name moves to the end of the frame's bytes when something was written
+    /// after it; what does not fit is left out.
+    fn joinAccessText(borrow mut this, index: usize, utf8: Slice<u8>) {
+        var node = this.accessNodes.get(index);
+        let after = this.accessBytes.length();
+        let moves = node.labelStart + node.labelLength != after;
+        let room = (if (moves) node.labelLength else 0) + 2 + utf8.length;
+        if (after + room > this.accessBytes.items.length) {
+            return;
+        }
+        if (moves) {
+            for (i in 0..node.labelLength) {
+                let b = this.accessBytes.get(node.labelStart + i);
+                this.accessBytes.push(b);
+            }
+            node.labelStart = after;
+        }
+        if (node.labelLength > 0) {
+            node.labelLength += this.pushAccessBytes(", ".bytes());
+        }
+        node.labelLength += this.pushAccessBytes(utf8);
+        this.accessNodes.set(index, node);
+    }
+
     /// `close`'s part, before the depth goes down: the reported control ends with its element.
     fn closeAccess(borrow mut this) {
         if (this.accessInside != 0 && this.openDepth <= this.accessInside) {
             this.accessInside = 0;
+            this.accessJoining = 0;
+        }
+        if (this.accessHidden != 0 && this.openDepth <= this.accessHidden) {
+            this.accessHidden = 0;
         }
         while (this.accessOpenCount > 0 && this.openDepth <= this.accessOpenDepths[this.accessOpenCount - 1]) {
             this.accessOpenCount -= 1; // the container ends with its element
