@@ -1057,6 +1057,16 @@ fn measureAllText<M: TextMetrics>(l: borrow mut LayoutTree, metrics: borrow M) -
             pos = end;
         }
         measuredWidth = measuredWidth.max(lineWidth) - config.letterSpacing;
+        if (config.lineClamp > 0) {
+            // It is cut to its box, inside a word too, so a long word does not hold the box open: "..." is its least.
+            let dots = [46u8, 46u8, 46u8];
+            let dotsWidth = metrics.measure(dots[..], config).w;
+            minWord = minWord.min(dotsWidth);
+            if (newlines) {
+                // A line cut off at its end for the lines after it has the dots past its text.
+                measuredWidth += dotsWidth;
+            }
+        }
         let preferred = Dims { w: measuredWidth, h: measuredHeight };
         let height = if (config.lineHeight > 0.0) config.lineHeight else measuredHeight;
         l.nodes.items[index].preferred = preferred;

@@ -665,6 +665,56 @@ fn insetAnchorsViaFloating() -> Result<void, TestFailure> {
     return Ok();
 }
 
+/// A row 200 wide: `text` kept to `lines` lines in a column that fills it, and a 40 wide date after it. Each character
+/// is 10 wide. The lines drawn must be `want`, divided by "|", and the date in the row.
+fn clampedRow(text: StringView, lines: usize, want: StringView) -> Result<void, TestFailure> {
+    var storage = [0u8; 262144];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var t = LayoutTree.create(memory, LayoutCapacity.of(64));
+    t.begin(1000.0, 1000.0);
+    var r = Decl.of();
+    r.layout.width = SizingAxis.fixed(200.0);
+    t.open(hashId("row"), r);
+    t.open(hashId("name"), column(SizingAxis.grow(), SizingAxis.fit()));
+    var config = TextConfig.of(16.0);
+    config.lineClamp = lines;
+    t.text(text.bytes(), config);
+    t.close();
+    var d = Decl.of();
+    d.layout.width = SizingAxis.fixed(40.0);
+    d.layout.height = SizingAxis.fixed(16.0);
+    leaf(mut t, "date", d);
+    t.close();
+    finishTree(mut t)?;
+    var drawn = String.create();
+    for (i in 0..t.commandCount()) {
+        match (t.command(i)) {
+            Command.Text(_, run) => {
+                if (drawn.length > 0) {
+                    let _ = drawn.append("|");
+                }
+                let _ = drawn.append(StringView.fromUtf8(t.textBytes(run)) ?? "?");
+            }
+            _ => {}
+        }
+    }
+    Check.equalText(want, drawn.view())?;
+    expect("the name's column", boxIn(t, "name").w, 160.0)?;
+    return expect("the date stays in the row", boxIn(t, "date").x, 160.0);
+}
+
+@test
+fn aClampedTextIsCutInsideAWordAndLeavesItsNeighboursRoom() -> Result<void, TestFailure> {
+    clampedRow("short.mp4", 1, "short.mp4")?;
+    clampedRow("81904763897__E7DDA637.mov", 1, "81904763897__...")?;
+    clampedRow("my 81904763897__E7DDA637.mov", 1, "my 8190476389...")?;
+    clampedRow("one two three four five six", 1, "one two three...")?;
+    clampedRow("one two three four five six seven eight nine", 2, "one two three|four five six...")?;
+    // The word too wide for the box is the last shown, though another line is allowed.
+    clampedRow("81904763897__E7DDA637.mov and more", 2, "81904763897__...")?;
+    return clampedRow("first\nsecond", 1, "first...");
+}
+
 @test
 fn textSitsAtThePadding() -> Result<void, TestFailure> {
     var storage = [0u8; 262144];

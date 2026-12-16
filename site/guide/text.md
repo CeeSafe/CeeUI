@@ -211,7 +211,8 @@ ui.label("A description that may run on for several lines but shows two of them 
 ui.close();
 ```
 
-The cut falls between grapheme clusters, never inside a character. Clamping applies to text that wraps, so leave
+The cut falls between grapheme clusters, never inside a character. It may fall inside a word, so a file name or a link with no spaces
+is cut too, and a clamped text never holds its row wider than the room there is. Clamping applies to text that wraps, so leave
 `wrap` at `TextWrap.Words`.
 
 ## Fonts

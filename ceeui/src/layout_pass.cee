@@ -145,14 +145,38 @@ fn wrapText<M: TextMetrics>(l: borrow mut LayoutTree, index: usize, metrics: bor
         }
         count += 1;
     }
-    // line-clamp: keep `lineClamp` lines and ellipsize the last so text + "..." fits the width.
-    let clamp = config.lineClamp;
-    if (clamp > 0 && count > clamp) {
+    // line-clamp: keep `lineClamp` lines, fewer when one before the last is a word wider than the box, and ellipsize
+    // the last so text + "..." fits the width.
+    let first = l.nodes.items[index].linesStart;
+    var clamp = config.lineClamp;
+    var cut = clamp > 0 && count > clamp;
+    for (k in 0..count.min(clamp)) {
+        // Half a pixel over is rounding, not a word too wide.
+        if (l.lines.items[first + k].width > width + 0.5) {
+            clamp = k + 1;
+            cut = true;
+            break;
+        }
+    }
+    if (cut) {
         count = clamp;
-        let lastSlot = l.nodes.items[index].linesStart + clamp - 1;
-        let last = l.lines.items[lastSlot];
+        let lastSlot = first + clamp - 1;
+        var last = l.lines.items[lastSlot];
         let dots = [46u8, 46u8, 46u8];
         let ellipsisWidth = metrics.measure(dots[..], config).w;
+        // As much of the next word as fits is shown too: a long word after a short one is cut, not left out.
+        for (k in 0..node.wordsCount) {
+            let word = l.words.items[node.wordsStart + k];
+            if (word.newline && word.start > last.start) {
+                break;
+            }
+            if (word.start >= last.start + last.length && word.length > 0) {
+                last.length = word.start + word.length - last.start;
+                if (l.bytes.items[word.start] != ' ') {
+                    break;
+                }
+            }
+        }
         // Trimmed a grapheme cluster at a time (a byte at a time for ASCII), never inside a character.
         var keep = last.length;
         while (keep > 0) {
