@@ -493,48 +493,25 @@ public struct Ui<region r> {
             null => {}
         }
         let id = this.tree.idFor(style.elementId);
-        var decl = style.base;
+        var decl = style.began.decl();
         applyProps(mut decl, style.props);
-        // The responsive variants, smallest first, each from its width up; then the states, as Tailwind orders them.
-        let widths = [SCREEN_SM, SCREEN_MD, SCREEN_LG, SCREEN_XL, SCREEN_2XL];
-        for (k in 0..5usize) {
-            if (this.screen.w >= widths[k]) {
-                match (style.screenProps[k]) {
-                    Some(p) => { applyProps(mut decl, p); }
-                    null => {}
-                }
-            }
-        }
         let enabled = !style.disabledNow;
         let hovered = this.tree.isPointerOver(id);
-        if (enabled && hovered) {
-            match (style.hoverProps) {
-                Some(p) => { applyProps(mut decl, p); }
-                null => {}
-            }
-            if (this.pointerState.down) {
-                match (style.activeProps) {
-                    Some(p) => { applyProps(mut decl, p); }
-                    null => {}
-                }
-            }
-        }
-        if (enabled && style.groupId != 0 && this.tree.isPointerOver(style.groupId)) {
-            match (style.groupProps) {
-                Some(p) => { applyProps(mut decl, p); }
-                null => {}
-            }
-        }
-        if (enabled && style.focused) {
-            match (style.focusProps) {
-                Some(p) => { applyProps(mut decl, p); }
-                null => {}
-            }
-        }
-        if (style.disabledNow) {
-            match (style.disabledProps) {
-                Some(p) => { applyProps(mut decl, p); }
-                null => {}
+        if (style.variants.any()) {
+            // The responsive variants, smallest first, each from its width up; then the states, as Tailwind orders them.
+            let v = borrow style.variants;
+            v.apply(Variant.Sm, this.screen.w >= SCREEN_SM, mut decl);
+            v.apply(Variant.Md, this.screen.w >= SCREEN_MD, mut decl);
+            v.apply(Variant.Lg, this.screen.w >= SCREEN_LG, mut decl);
+            v.apply(Variant.Xl, this.screen.w >= SCREEN_XL, mut decl);
+            v.apply(Variant.Xxl, this.screen.w >= SCREEN_2XL, mut decl);
+            v.apply(Variant.Hover, enabled && hovered, mut decl);
+            v.apply(Variant.Active, enabled && hovered && this.pointerState.down, mut decl);
+            v.apply(Variant.Group, enabled && style.groupId != 0 && this.tree.isPointerOver(style.groupId), mut decl);
+            v.apply(Variant.Focus, enabled && style.focused, mut decl);
+            v.apply(Variant.Disabled, style.disabledNow, mut decl);
+            if (v.tooMany) {
+                this.tree.failed = true; // endFrame says it
             }
         }
         match (style.transitionSpec) {

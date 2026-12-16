@@ -665,18 +665,36 @@ fn resolveGradient(spec: GradientSpec) -> Gradient {
     return g;
 }
 
-/// A container's style: its kind's defaults, an id, the base props, the state variants and transitions.
+/// What a style began as, which gives its defaults.
+enum Began {
+    Row,
+    Column,
+    Separator,
+}
+
+impl Began {
+    fn decl(this) -> Decl {
+        var d = Decl.of();
+        match (this) {
+            Began.Row => {}
+            Began.Column => { d.layout.direction = Direction.Column; }
+            Began.Separator => {
+                d.layout.width = SizingAxis.grow();
+                d.layout.height = SizingAxis.grow();
+            }
+        }
+        return d;
+    }
+}
+
+/// A container's style: its kind's defaults, an id, the base props, the state variants and transitions. Each builder
+/// method copies it, so it is kept small: what is rarely set is in `variants`.
 public struct Style {
-    base: Decl;
+    began: Began;
     elementId: u32;
     props: Props;
-    hoverProps: Props?;
-    activeProps: Props?;
-    focusProps: Props?;
-    disabledProps: Props?;
-    groupProps: Props?;
-    /// The responsive variants (sm: md: lg: xl: 2xl:), smallest first: each applies from its breakpoint's width up.
-    screenProps: [Props?; 5];
+    /// The states' and the screen sizes' props (variants.cee).
+    variants: Variants;
     groupId: u32;
     focused: bool;
     disabledNow: bool;
@@ -684,16 +702,11 @@ public struct Style {
     /// The look the text inside takes where its own look sets nothing (`text`).
     textLook: TextStyle?;
 
-    fn kind(base: Decl) -> Style => Style {
-        base: base,
+    fn kind(began: Began) -> Style => Style {
+        began: began,
         elementId: 0,
         props: noProps(),
-        hoverProps: null,
-        activeProps: null,
-        focusProps: null,
-        disabledProps: null,
-        groupProps: null,
-        screenProps: [null, null, null, null, null],
+        variants: Variants.none(),
         groupId: 0,
         focused: false,
         disabledNow: false,
@@ -702,28 +715,19 @@ public struct Style {
     };
 
     /// `Box(...)`: a column that fits its content.
-    public fn box() -> Style {
-        var d = Decl.of();
-        d.layout.direction = Direction.Column;
-        return Style.kind(d);
-    }
+    public fn box() -> Style => Style.kind(Began.Column);
     /// `Column(...)`.
     public fn column() -> Style => Style.box();
     /// `Row(...)`.
-    public fn row() -> Style => Style.kind(Decl.of());
+    public fn row() -> Style => Style.kind(Began.Row);
     /// `Separator(...)`: grows on both axes.
-    public fn separator() -> Style {
-        var d = Decl.of();
-        d.layout.width = SizingAxis.grow();
-        d.layout.height = SizingAxis.grow();
-        return Style.kind(d);
-    }
+    public fn separator() -> Style => Style.kind(Began.Separator);
     /// A props-only style, for state variants: `hover(Style.of().bg(BLUE_500))`.
     public fn of() -> Style => Style.row();
 
     /// The declaration the base props produce (no variants), e.g. for tests.
     public fn baseDecl(this) -> Decl {
-        var d = this.base;
+        var d = this.began.decl();
         applyProps(mut d, this.props);
         return d;
     }
@@ -766,40 +770,42 @@ public struct Style {
         s.elementId = hash;
         return s;
     }
+    /// hover: `v` applies while the pointer is over the element. All of a style's variants together (hover, active, focus,
+    /// disabled, groupHover, sm to xxl) hold up to 48 values; past that `endFrame` returns an error.
     public fn hover(this, v: Style) -> Style {
         var s = this;
-        s.hoverProps = v.props;
+        s.variants.set(Variant.Hover, v.props);
         return s;
     }
     public fn active(this, v: Style) -> Style {
         var s = this;
-        s.activeProps = v.props;
+        s.variants.set(Variant.Active, v.props);
         return s;
     }
     public fn focus(this, v: Style) -> Style {
         var s = this;
-        s.focusProps = v.props;
+        s.variants.set(Variant.Focus, v.props);
         return s;
     }
     public fn disabled(this, v: Style) -> Style {
         var s = this;
-        s.disabledProps = v.props;
+        s.variants.set(Variant.Disabled, v.props);
         return s;
     }
     /// sm: `v` applies where the window is at least 640 points wide (Tailwind's breakpoints are mobile first: the
     /// base style is a phone's, and each variant from its width up, the wider over the narrower).
-    public fn sm(this, v: Style) -> Style => this.atScreen(0, v);
+    public fn sm(this, v: Style) -> Style => this.atScreen(Variant.Sm, v);
     /// md: from 768 points wide (a tablet held upright).
-    public fn md(this, v: Style) -> Style => this.atScreen(1, v);
+    public fn md(this, v: Style) -> Style => this.atScreen(Variant.Md, v);
     /// lg: from 1024 points wide.
-    public fn lg(this, v: Style) -> Style => this.atScreen(2, v);
+    public fn lg(this, v: Style) -> Style => this.atScreen(Variant.Lg, v);
     /// xl: from 1280 points wide.
-    public fn xl(this, v: Style) -> Style => this.atScreen(3, v);
+    public fn xl(this, v: Style) -> Style => this.atScreen(Variant.Xl, v);
     /// 2xl: from 1536 points wide.
-    public fn xxl(this, v: Style) -> Style => this.atScreen(4, v);
-    fn atScreen(this, k: usize, v: Style) -> Style {
+    public fn xxl(this, v: Style) -> Style => this.atScreen(Variant.Xxl, v);
+    fn atScreen(this, size: Variant, v: Style) -> Style {
         var s = this;
-        s.screenProps[k] = v.props;
+        s.variants.set(size, v.props);
         return s;
     }
 
@@ -807,7 +813,7 @@ public struct Style {
     public fn groupHover(this, group: StringView, v: Style) -> Style {
         var s = this;
         s.groupId = hashId(group);
-        s.groupProps = v.props;
+        s.variants.set(Variant.Group, v.props);
         return s;
     }
     public fn isFocused(this, on: bool) -> Style {

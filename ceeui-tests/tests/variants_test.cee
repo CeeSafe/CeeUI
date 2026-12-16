@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: MIT
+// A style keeps its variants' props in a small list (variants.cee), one entry each: every prop must do in a variant what
+// it does in the base style.
+
+import ceeui;
+
+/// The `k`th of the changes a style can have.
+fn changed(k: usize, s: Style) -> Style => match (k) {
+    0 => s.bg(BLUE_500),
+    1 => s.opacity(0.4),
+    2 => s.shadow(ShadowSize.Lg),
+    3 => s.shadow(ShadowSize.Sm).shadowColor(RED_500),
+    4 => s.ring(2.0, BLUE_400, 3.0),
+    5 => s.gradient(GradientDir.ToRight, BLUE_500, PINK_500),
+    6 => s.gradient(GradientDir.Radial, BLUE_500, PINK_500).via(RED_500).stops(10.0, 40.0, 80.0),
+    7 => s.gradient(GradientDir.Horizontal, BLUE_500, PINK_500).gradientAngle(30.0),
+    8 => s.blend(BlendMode.Multiply),
+    9 => s.blur(3.0),
+    10 => s.grayscale(),
+    11 => s.brightness(1.7),
+    12 => s.icon(7, RED_500, 1.5),
+    13 => s.image(9),
+    14 => s.corners(Corners { topLeft: 1.0, topRight: 2.0, bottomRight: 3.0, bottomLeft: 4.0 }),
+    15 => s.borderSides(BorderWidth { left: 1.0, right: 2.0, top: 3.0, bottom: 4.0, betweenChildren: 5.0 }, RED_500),
+    16 => s.divide(2.0, RED_500),
+    17 => s.pt(3.0),
+    18 => s.pb(3.0),
+    19 => s.pl(3.0),
+    20 => s.pr(3.0),
+    21 => s.mt(3.0),
+    22 => s.mb(3.0),
+    23 => s.ml(3.0),
+    24 => s.mr(3.0),
+    25 => s.gap(6.0),
+    26 => s.gapX(6.0),
+    27 => s.w(Size.fixed(60.0)).wrap().gapY(6.0),
+    28 => s.w(Size.fixed(200.0)).justify(Justify.Evenly),
+    29 => s.items(Items.End),
+    30 => s.items(Items.Stretch),
+    31 => s.items(Items.Baseline),
+    32 => s.size(Size.fixed(200.0)).alignXY(AxisAlign.Center, AxisAlign.End),
+    33 => s.w(Size.fixed(60.0)).wrap(),
+    34 => s.flexCol(),
+    35 => s.w(Size.fixed(60.0)).h(Size.fixed(200.0)).wrap().content(AlignContent.End),
+    36 => s.reverse(),
+    37 => s.basis(150.0),
+    38 => s.h(Size.fixed(500.0)).shrink0(),
+    39 => s.w(SizingAxis.growBetween(10.0, 120.0)),
+    40 => s.h(SizingAxis.growBetween(10.0, 120.0)),
+    41 => s.size(Size.percent(0.5)),
+    42 => s.minW(170.0),
+    43 => s.maxW(40.0),
+    44 => s.minH(170.0),
+    45 => s.maxH(10.0),
+    46 => s.w(Size.fixed(90.0)).aspect(1.5),
+    47 => s.scroll(ScrollAxis.Both),
+    48 => s.clip(),
+    49 => s.absolute().top(11.0).left(12.0),
+    50 => s.fixed().right(13.0).bottom(14.0),
+    51 => s.absolute().inset(true, true),
+    52 => s.absolute().z(5),
+    53 => s.translate(8.0, 9.0),
+    54 => s.scale(1.2),
+    55 => s.rotate(15.0),
+    56 => s.skew(5.0, 6.0),
+    _ => s.absolute().passthrough(),
+};
+const CHANGES: usize = 58;
+
+/// The state the change is made for, and the change.
+fn inVariant(state: usize, k: usize, s: Style) -> Style => match (state) {
+    0 => s.sm(changed(k, Style.of())),
+    1 => s.md(changed(k, Style.of())),
+    2 => s.lg(changed(k, Style.of())),
+    3 => s.xl(changed(k, Style.of())),
+    4 => s.xxl(changed(k, Style.of())),
+    5 => s.isFocused(true).focus(changed(k, Style.of())),
+    _ => s.isDisabled(true).disabled(changed(k, Style.of())),
+};
+
+fn hex(out: borrow mut String, c: Color) {
+    out.format(" {}.{}.{}.{}", c.r, c.g, c.b, c.a);
+}
+
+fn corners(out: borrow mut String, c: Corners) {
+    out.format(" c{:.2},{:.2},{:.2},{:.2}", c.topLeft, c.topRight, c.bottomRight, c.bottomLeft);
+}
+
+fn rect(out: borrow mut String, name: StringView, r: Rect) {
+    out.format("\n{} {:.2},{:.2},{:.2},{:.2}", name, r.x, r.y, r.w, r.h);
+}
+
+/// What the frame draws, a line each.
+fn drawnText(ui: borrow Ui, out: borrow mut String) {
+    let tree = ui.layout();
+    for (i in 0..tree.commandCount()) {
+        match (tree.command(i)) {
+            Command.Fill(r, c, k) => {
+                rect(mut out, "fill", r);
+                hex(mut out, c);
+                corners(mut out, k);
+            }
+            Command.Stroke(r, c, k, w) => {
+                rect(mut out, "stroke", r);
+                hex(mut out, c);
+                corners(mut out, k);
+                out.format(" {:.2},{:.2},{:.2},{:.2},{:.2}", w.left, w.right, w.top, w.bottom, w.betweenChildren);
+            }
+            Command.Picture(r, c, k, image) => {
+                rect(mut out, "picture", r);
+                hex(mut out, c);
+                corners(mut out, k);
+                out.format(" {}", image);
+            }
+            Command.ClipStart(r, k, x, y) => {
+                rect(mut out, "clip", r);
+                corners(mut out, k);
+                out.format(" {} {}", x, y);
+            }
+            Command.TransformStart(r, t) => {
+                rect(mut out, "transform", r);
+                out.format(" {:.2} {:.2} {:.2} {:.2}", t.scale, t.rotation, t.skewX, t.skewY);
+            }
+            Command.DropShadow(r, s, k) => {
+                rect(mut out, "shadow", r);
+                hex(mut out, s.color);
+                corners(mut out, k);
+                out.format(" {:.2} {:.2}", s.offsetY, s.blur);
+            }
+            Command.GradientFill(r, g, _) => {
+                rect(mut out, "gradient", r);
+                hex(mut out, g.from);
+                hex(mut out, g.to);
+                let radial = match (g.kind) {
+                    GradientKind.Radial => true,
+                    _ => false,
+                };
+                out.format(" {} {} {} {:.2}", radial, g.vertical, g.useAngle, g.angle);
+                for (k in 0..g.stopCount) {
+                    hex(mut out, g.stops[k].color);
+                    out.format("@{:.3}", g.stops[k].position);
+                }
+            }
+            Command.RingStroke(r, g, _) => {
+                rect(mut out, "ring", r);
+                hex(mut out, g.color);
+                out.format(" {:.2} {:.2}", g.width, g.offset);
+            }
+            Command.IconDraw(r, c) => {
+                rect(mut out, "icon", r);
+                hex(mut out, c.color);
+                out.format(" {} {:.2}", c.id, c.stroke);
+            }
+            Command.BlendStart(mode) => {
+                let multiply = match (mode) {
+                    BlendMode.Multiply => true,
+                    _ => false,
+                };
+                out.format("\nblend {}", multiply);
+            }
+            Command.OpacityStart(r, o) => {
+                rect(mut out, "opacity", r);
+                out.format(" {:.2}", o);
+            }
+            Command.FilterStart(r, mode, amount) => {
+                rect(mut out, "filter", r);
+                let name = match (mode) {
+                    FilterMode.None => "none",
+                    FilterMode.Blur => "blur",
+                    FilterMode.Grayscale => "grayscale",
+                    FilterMode.Brightness => "brightness",
+                };
+                out.format(" {} {:.2}", name, amount);
+            }
+            Command.Text(r, _) => { rect(mut out, "text", r); }
+            _ => { out.append("\nother"); }
+        }
+    }
+    // What the pointer is over, which `passthrough` changes.
+    out.format("\nover {} {}", ui.hovered("under"), ui.hovered("it"));
+}
+
+/// The style inside a column of a fixed size, or (`fits`) one that fits what is in it: a right margin shows only there.
+fn drawnWith(style: Style, fits: bool) -> Result<String, TestFailure> {
+    var storage = [0u8; 600000];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(1600.0, 300.0, 5.0, 5.0);
+    for (frame in 0..2) {
+        ui.begin(mut platform);
+        ui.open(Style.column().id("under").size(if (fits) Size.fit() else Size.fixed(300.0)).bg(SLATE_900));
+        ui.open(style);
+        for (k in 0..3usize) {
+            ui.open(Style.row().w(Size.fixed(30.0)).h(Size.fixed([20.0f32, 30.0, 40.0][k])).bg(SLATE_400));
+            ui.close();
+        }
+        // As high as its text, for stretch and baseline.
+        ui.open(Style.row().bg(PINK_500));
+        ui.label("a", TextStyle.of().size(11.0));
+        ui.close();
+        ui.close();
+        ui.open(Style.row().size(Size.fixed(20.0)).bg(EMERALD_600));
+        ui.close();
+        ui.close();
+        finish(mut ui, mut platform)?;
+    }
+    var out = String.create();
+    drawnText(ui, mut out);
+    return Ok(out);
+}
+
+fn plain() -> Style => Style.row().id("it").bg(SLATE_800);
+
+@test
+fn everyPropWorksInAVariant() -> Result<void, TestFailure> {
+    var what = String.create();
+    for (k in 0..CHANGES) {
+        // Each state in turn, so that each is tried with several props.
+        let state = k % 7;
+        var shows = false;
+        for (f in 0..2usize) {
+            let fits = f == 1;
+            let without = drawnWith(plain(), fits)?;
+            let base = drawnWith(changed(k, plain()), fits)?;
+            let got = drawnWith(inVariant(state, k, plain()), fits)?;
+            shows = shows || base.view() != without.view();
+            what.clear();
+            what.format("change {} in state {}", k, state);
+            Check.isTrue(base.view() == got.view(), what.view())?;
+        }
+        what.clear();
+        what.format("change {} shows", k);
+        Check.isTrue(shows, what.view())?;
+    }
+    return Ok();
+}
+
+@test
+fn aVariantSetAgainIsReplaced() -> Result<void, TestFailure> {
+    let twice = plain().sm(Style.of().bg(RED_500).p(9.0)).md(Style.of().opacity(0.5)).sm(Style.of().bg(BLUE_500));
+    let once = plain().md(Style.of().opacity(0.5)).sm(Style.of().bg(BLUE_500));
+    return Check.isTrue(drawnWith(twice, false)?.view() == drawnWith(once, false)?.view(), "the second sm: is the one that counts");
+}
+
+/// Many props at once: more than a style's variants have room for.
+fn much() -> Style => Style.of().bg(RED_500).border(1.0, RED_500).gradient(GradientDir.ToRight, BLUE_500, PINK_500).p(1.0)
+    .m(1.0).ring(1.0, RED_500, 1.0).translate(1.0, 1.0).skew(1.0, 1.0);
+
+@test
+fn moreVariantsThanFitIsAnError() -> Result<void, TestFailure> {
+    var storage = [0u8; 600000];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, 5.0, 5.0);
+    ui.begin(mut platform);
+    ui.open(plain().hover(much()).active(much()).focus(much()).disabled(much()));
+    ui.close();
+    let measure = ClayMeasure { unused: 0 };
+    let drew = match (ui.endFrame(mut platform, measure)) {
+        Ok() => true,
+        Err(_) => false,
+    };
+    return Check.isFalse(drew, "the frame says that it does not fit");
+}

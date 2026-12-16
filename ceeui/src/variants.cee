@@ -1,0 +1,555 @@
+// SPDX-License-Identifier: MIT
+// A style's variants: the props that apply while it is hovered, pressed, focused or disabled, while its group is hovered,
+// or from a window's width up. A whole `Props` each made a style 5.7 KB, which every builder method copied, so only the
+// props that are set are kept, one `One` each. A prop added to `Props` (style.cee) is added here too; the tests compare
+// each in a variant with the same in the base style.
+
+@derive(Equal)
+enum Variant {
+    Sm,
+    Md,
+    Lg,
+    Xl,
+    Xxl,
+    Hover,
+    Active,
+    Group,
+    Focus,
+    Disabled,
+}
+
+/// How many props a style's variants hold, all of them together. A prop of several values (a border, a gradient) takes
+/// two to five.
+const VARIANT_ROOM: usize = 48;
+
+struct Variants {
+    count: usize;
+    which: [Variant; 48];
+    props: [One; 48];
+    /// More were set than there is room for: the frame that opens the style says so (`Ui.endFrame`'s error).
+    tooMany: bool;
+
+    fn none() -> Variants => Variants {
+        count: 0,
+        which: [Variant.Sm; 48],
+        props: [One.Wrap; 48],
+        tooMany: false,
+    };
+
+    fn any(borrow this) -> bool => this.count > 0 || this.tooMany;
+
+    /// `p` in place of what the variant had.
+    fn set(borrow mut this, which: Variant, p: Props) {
+        var kept: usize = 0;
+        for (k in 0..this.count) {
+            if (this.which[k] != which) {
+                this.which[kept] = this.which[k];
+                this.props[kept] = this.props[k];
+                kept += 1;
+            }
+        }
+        this.count = kept;
+        putProps(p, which, mut this);
+    }
+
+    fn put(borrow mut this, which: Variant, one: One) {
+        if (this.count == VARIANT_ROOM) {
+            this.tooMany = true;
+            return;
+        }
+        this.which[this.count] = which;
+        this.props[this.count] = one;
+        this.count += 1;
+    }
+
+    /// Overlays the variant's props onto `d`, when it applies (`on`) and has any.
+    fn apply(borrow this, which: Variant, on: bool, d: borrow mut Decl) {
+        if (!on) {
+            return;
+        }
+        var p = noProps();
+        var found = false;
+        for (k in 0..this.count) {
+            if (this.which[k] == which) {
+                found = true;
+                takeProp(mut p, this.props[k]);
+            }
+        }
+        if (found) {
+            applyProps(mut d, p);
+        }
+    }
+}
+
+const CLEAR: Color = Color { r: 0, g: 0, b: 0, a: 0 };
+
+fn noGradient() -> GradientSpec => GradientSpec {
+    from: CLEAR,
+    via: null,
+    to: CLEAR,
+    dir: GradientDir.Horizontal,
+    angle: 0.0,
+    fromPos: 0.0,
+    viaPos: 0.0,
+    toPos: 0.0,
+};
+
+/// One prop that is set, two values at most; the larger ones are in parts. (`cursor` and `noDragScroll` are the base
+/// style's only: no variant changes them.)
+enum One {
+    Direction(Direction),
+    Background(Color),
+    Gap(f32),
+    GapX(f32),
+    GapY(f32),
+    Wrap,
+    Reverse,
+    Stretch,
+    Baseline,
+    Scroll(ScrollAxis),
+    Clip,
+    Aspect(f32),
+    Divide(f32),
+    DivideColor(Color),
+    PadTop(f32),
+    PadBottom(f32),
+    PadLeft(f32),
+    PadRight(f32),
+    MarTop(f32),
+    MarBottom(f32),
+    MarLeft(f32),
+    MarRight(f32),
+    Justify(Justify),
+    Items(Items),
+    AlignX(AxisAlign),
+    AlignY(AxisAlign),
+    Content(AlignContent),
+    Radius1(f32, f32),
+    Radius2(f32, f32),
+    Border1(Color, f32),
+    Border2(f32, f32),
+    Border3(f32, f32),
+    Width1(SizingKind, f32),
+    Width2(f32, f32),
+    Height1(SizingKind, f32),
+    Height2(f32, f32),
+    Both1(SizingKind, f32),
+    Both2(f32, f32),
+    Basis(f32),
+    NoShrink,
+    MinW(f32),
+    MaxW(f32),
+    MinH(f32),
+    MaxH(f32),
+    Image(u32),
+    Position(Position),
+    Top(f32),
+    Left(f32),
+    Right(f32),
+    Bottom(f32),
+    InsetRight,
+    InsetBottom,
+    Passthrough,
+    Z(i32),
+    Tx(f32),
+    Ty(f32),
+    Scale(f32),
+    Rotate(f32),
+    SkewX(f32),
+    SkewY(f32),
+    Shadow(ShadowSize),
+    ShadowColor(Color),
+    Ring1(Color, f32),
+    Ring2(f32),
+    Gradient1(Color, Color),
+    Gradient2(Color?),
+    Gradient3(GradientDir, f32),
+    Gradient4(f32, f32),
+    Gradient5(f32),
+    Blend(BlendMode),
+    Opacity(f32),
+    Icon1(u32, Color),
+    Icon2(f32),
+    Filter(FilterMode),
+    FilterAmount(f32),
+}
+
+fn putProps(p: Props, which: Variant, into: borrow mut Variants) {
+    if (p.direction is Some(v)) {
+        into.put(which, One.Direction(v));
+    }
+    if (p.background is Some(v)) {
+        into.put(which, One.Background(v));
+    }
+    if (p.gap is Some(v)) {
+        into.put(which, One.Gap(v));
+    }
+    if (p.gapX is Some(v)) {
+        into.put(which, One.GapX(v));
+    }
+    if (p.gapY is Some(v)) {
+        into.put(which, One.GapY(v));
+    }
+    if (p.wrap) {
+        into.put(which, One.Wrap);
+    }
+    if (p.reverse) {
+        into.put(which, One.Reverse);
+    }
+    if (p.stretch) {
+        into.put(which, One.Stretch);
+    }
+    if (p.baseline) {
+        into.put(which, One.Baseline);
+    }
+    if (p.scroll is Some(v)) {
+        into.put(which, One.Scroll(v));
+    }
+    if (p.clip) {
+        into.put(which, One.Clip);
+    }
+    if (p.aspect is Some(v)) {
+        into.put(which, One.Aspect(v));
+    }
+    if (p.divide is Some(v)) {
+        into.put(which, One.Divide(v));
+    }
+    if (p.divideColor is Some(v)) {
+        into.put(which, One.DivideColor(v));
+    }
+    if (p.padTop is Some(v)) {
+        into.put(which, One.PadTop(v));
+    }
+    if (p.padBottom is Some(v)) {
+        into.put(which, One.PadBottom(v));
+    }
+    if (p.padLeft is Some(v)) {
+        into.put(which, One.PadLeft(v));
+    }
+    if (p.padRight is Some(v)) {
+        into.put(which, One.PadRight(v));
+    }
+    if (p.marTop is Some(v)) {
+        into.put(which, One.MarTop(v));
+    }
+    if (p.marBottom is Some(v)) {
+        into.put(which, One.MarBottom(v));
+    }
+    if (p.marLeft is Some(v)) {
+        into.put(which, One.MarLeft(v));
+    }
+    if (p.marRight is Some(v)) {
+        into.put(which, One.MarRight(v));
+    }
+    if (p.justify is Some(v)) {
+        into.put(which, One.Justify(v));
+    }
+    if (p.items is Some(v)) {
+        into.put(which, One.Items(v));
+    }
+    if (p.alignX is Some(v)) {
+        into.put(which, One.AlignX(v));
+    }
+    if (p.alignY is Some(v)) {
+        into.put(which, One.AlignY(v));
+    }
+    if (p.content is Some(v)) {
+        into.put(which, One.Content(v));
+    }
+    if (p.radius is Some(v)) {
+        into.put(which, One.Radius1(v.topLeft, v.topRight));
+        into.put(which, One.Radius2(v.bottomRight, v.bottomLeft));
+    }
+    if (p.border is Some(v)) {
+        into.put(which, One.Border1(v.color, v.width.left));
+        into.put(which, One.Border2(v.width.right, v.width.top));
+        into.put(which, One.Border3(v.width.bottom, v.width.betweenChildren));
+    }
+    if (p.width is Some(v)) {
+        into.put(which, One.Width1(v.kind, v.min));
+        into.put(which, One.Width2(v.max, v.percent));
+    }
+    if (p.height is Some(v)) {
+        into.put(which, One.Height1(v.kind, v.min));
+        into.put(which, One.Height2(v.max, v.percent));
+    }
+    if (p.both is Some(v)) {
+        into.put(which, One.Both1(v.kind, v.min));
+        into.put(which, One.Both2(v.max, v.percent));
+    }
+    if (p.basis is Some(v)) {
+        into.put(which, One.Basis(v));
+    }
+    if (p.noShrink) {
+        into.put(which, One.NoShrink);
+    }
+    if (p.minW is Some(v)) {
+        into.put(which, One.MinW(v));
+    }
+    if (p.maxW is Some(v)) {
+        into.put(which, One.MaxW(v));
+    }
+    if (p.minH is Some(v)) {
+        into.put(which, One.MinH(v));
+    }
+    if (p.maxH is Some(v)) {
+        into.put(which, One.MaxH(v));
+    }
+    if (p.image is Some(v)) {
+        into.put(which, One.Image(v));
+    }
+    if (p.position is Some(v)) {
+        into.put(which, One.Position(v));
+    }
+    if (p.top != 0.0) {
+        into.put(which, One.Top(p.top));
+    }
+    if (p.left != 0.0) {
+        into.put(which, One.Left(p.left));
+    }
+    if (p.right != 0.0) {
+        into.put(which, One.Right(p.right));
+    }
+    if (p.bottom != 0.0) {
+        into.put(which, One.Bottom(p.bottom));
+    }
+    if (p.insetRight) {
+        into.put(which, One.InsetRight);
+    }
+    if (p.insetBottom) {
+        into.put(which, One.InsetBottom);
+    }
+    if (p.passthrough) {
+        into.put(which, One.Passthrough);
+    }
+    if (p.z != 0) {
+        into.put(which, One.Z(p.z));
+    }
+    if (p.tx is Some(v)) {
+        into.put(which, One.Tx(v));
+    }
+    if (p.ty is Some(v)) {
+        into.put(which, One.Ty(v));
+    }
+    if (p.scale is Some(v)) {
+        into.put(which, One.Scale(v));
+    }
+    if (p.rotate is Some(v)) {
+        into.put(which, One.Rotate(v));
+    }
+    if (p.skewX is Some(v)) {
+        into.put(which, One.SkewX(v));
+    }
+    if (p.skewY is Some(v)) {
+        into.put(which, One.SkewY(v));
+    }
+    if (p.shadow is Some(v)) {
+        into.put(which, One.Shadow(v));
+    }
+    if (p.shadowColor is Some(v)) {
+        into.put(which, One.ShadowColor(v));
+    }
+    if (p.ring is Some(v)) {
+        into.put(which, One.Ring1(v.color, v.width));
+        into.put(which, One.Ring2(v.offset));
+    }
+    if (p.gradient is Some(v)) {
+        into.put(which, One.Gradient1(v.from, v.to));
+        into.put(which, One.Gradient2(v.via));
+        into.put(which, One.Gradient3(v.dir, v.angle));
+        into.put(which, One.Gradient4(v.fromPos, v.viaPos));
+        into.put(which, One.Gradient5(v.toPos));
+    }
+    if (p.blend is Some(v)) {
+        into.put(which, One.Blend(v));
+    }
+    if (p.opacity is Some(v)) {
+        into.put(which, One.Opacity(v));
+    }
+    if (p.icon is Some(v)) {
+        into.put(which, One.Icon1(v.id, v.color));
+        into.put(which, One.Icon2(v.stroke));
+    }
+    if (p.filter is Some(v)) {
+        into.put(which, One.Filter(v));
+    }
+    if (p.filterAmount != 0.0) {
+        into.put(which, One.FilterAmount(p.filterAmount));
+    }
+}
+
+fn takeProp(p: borrow mut Props, one: One) {
+    match (one) {
+        One.Direction(v) => { p.direction = v; }
+        One.Background(v) => { p.background = v; }
+        One.Gap(v) => { p.gap = v; }
+        One.GapX(v) => { p.gapX = v; }
+        One.GapY(v) => { p.gapY = v; }
+        One.Wrap => { p.wrap = true; }
+        One.Reverse => { p.reverse = true; }
+        One.Stretch => { p.stretch = true; }
+        One.Baseline => { p.baseline = true; }
+        One.Scroll(v) => { p.scroll = v; }
+        One.Clip => { p.clip = true; }
+        One.Aspect(v) => { p.aspect = v; }
+        One.Divide(v) => { p.divide = v; }
+        One.DivideColor(v) => { p.divideColor = v; }
+        One.PadTop(v) => { p.padTop = v; }
+        One.PadBottom(v) => { p.padBottom = v; }
+        One.PadLeft(v) => { p.padLeft = v; }
+        One.PadRight(v) => { p.padRight = v; }
+        One.MarTop(v) => { p.marTop = v; }
+        One.MarBottom(v) => { p.marBottom = v; }
+        One.MarLeft(v) => { p.marLeft = v; }
+        One.MarRight(v) => { p.marRight = v; }
+        One.Justify(v) => { p.justify = v; }
+        One.Items(v) => { p.items = v; }
+        One.AlignX(v) => { p.alignX = v; }
+        One.AlignY(v) => { p.alignY = v; }
+        One.Content(v) => { p.content = v; }
+        One.Radius1(a, b) => {
+            var v = p.radius ?? Corners.all(0.0);
+            v.topLeft = a;
+            v.topRight = b;
+            p.radius = v;
+        }
+        One.Radius2(a, b) => {
+            var v = p.radius ?? Corners.all(0.0);
+            v.bottomRight = a;
+            v.bottomLeft = b;
+            p.radius = v;
+        }
+        One.Border1(a, b) => {
+            var v = p.border ?? Border { color: CLEAR, width: BorderWidth.none() };
+            v.color = a;
+            v.width.left = b;
+            p.border = v;
+        }
+        One.Border2(a, b) => {
+            var v = p.border ?? Border { color: CLEAR, width: BorderWidth.none() };
+            v.width.right = a;
+            v.width.top = b;
+            p.border = v;
+        }
+        One.Border3(a, b) => {
+            var v = p.border ?? Border { color: CLEAR, width: BorderWidth.none() };
+            v.width.bottom = a;
+            v.width.betweenChildren = b;
+            p.border = v;
+        }
+        One.Width1(a, b) => {
+            var v = p.width ?? SizingAxis.fit();
+            v.kind = a;
+            v.min = b;
+            p.width = v;
+        }
+        One.Width2(a, b) => {
+            var v = p.width ?? SizingAxis.fit();
+            v.max = a;
+            v.percent = b;
+            p.width = v;
+        }
+        One.Height1(a, b) => {
+            var v = p.height ?? SizingAxis.fit();
+            v.kind = a;
+            v.min = b;
+            p.height = v;
+        }
+        One.Height2(a, b) => {
+            var v = p.height ?? SizingAxis.fit();
+            v.max = a;
+            v.percent = b;
+            p.height = v;
+        }
+        One.Both1(a, b) => {
+            var v = p.both ?? SizingAxis.fit();
+            v.kind = a;
+            v.min = b;
+            p.both = v;
+        }
+        One.Both2(a, b) => {
+            var v = p.both ?? SizingAxis.fit();
+            v.max = a;
+            v.percent = b;
+            p.both = v;
+        }
+        One.Basis(v) => { p.basis = v; }
+        One.NoShrink => { p.noShrink = true; }
+        One.MinW(v) => { p.minW = v; }
+        One.MaxW(v) => { p.maxW = v; }
+        One.MinH(v) => { p.minH = v; }
+        One.MaxH(v) => { p.maxH = v; }
+        One.Image(v) => { p.image = v; }
+        One.Position(v) => { p.position = v; }
+        One.Top(v) => { p.top = v; }
+        One.Left(v) => { p.left = v; }
+        One.Right(v) => { p.right = v; }
+        One.Bottom(v) => { p.bottom = v; }
+        One.InsetRight => { p.insetRight = true; }
+        One.InsetBottom => { p.insetBottom = true; }
+        One.Passthrough => { p.passthrough = true; }
+        One.Z(v) => { p.z = v; }
+        One.Tx(v) => { p.tx = v; }
+        One.Ty(v) => { p.ty = v; }
+        One.Scale(v) => { p.scale = v; }
+        One.Rotate(v) => { p.rotate = v; }
+        One.SkewX(v) => { p.skewX = v; }
+        One.SkewY(v) => { p.skewY = v; }
+        One.Shadow(v) => { p.shadow = v; }
+        One.ShadowColor(v) => { p.shadowColor = v; }
+        One.Ring1(a, b) => {
+            var v = p.ring ?? Ring { color: CLEAR, width: 0.0, offset: 0.0 };
+            v.color = a;
+            v.width = b;
+            p.ring = v;
+        }
+        One.Ring2(a) => {
+            var v = p.ring ?? Ring { color: CLEAR, width: 0.0, offset: 0.0 };
+            v.offset = a;
+            p.ring = v;
+        }
+        One.Gradient1(a, b) => {
+            var v = p.gradient ?? noGradient();
+            v.from = a;
+            v.to = b;
+            p.gradient = v;
+        }
+        One.Gradient2(a) => {
+            var v = p.gradient ?? noGradient();
+            v.via = a;
+            p.gradient = v;
+        }
+        One.Gradient3(a, b) => {
+            var v = p.gradient ?? noGradient();
+            v.dir = a;
+            v.angle = b;
+            p.gradient = v;
+        }
+        One.Gradient4(a, b) => {
+            var v = p.gradient ?? noGradient();
+            v.fromPos = a;
+            v.viaPos = b;
+            p.gradient = v;
+        }
+        One.Gradient5(a) => {
+            var v = p.gradient ?? noGradient();
+            v.toPos = a;
+            p.gradient = v;
+        }
+        One.Blend(v) => { p.blend = v; }
+        One.Opacity(v) => { p.opacity = v; }
+        One.Icon1(a, b) => {
+            var v = p.icon ?? Icon { id: 0, color: CLEAR, stroke: 0.0 };
+            v.id = a;
+            v.color = b;
+            p.icon = v;
+        }
+        One.Icon2(a) => {
+            var v = p.icon ?? Icon { id: 0, color: CLEAR, stroke: 0.0 };
+            v.stroke = a;
+            p.icon = v;
+        }
+        One.Filter(v) => { p.filter = v; }
+        One.FilterAmount(v) => { p.filterAmount = v; }
+    }
+}
