@@ -587,6 +587,20 @@ fn launchAssets(o: borrow Options, app: StringView, sdkName: StringView) -> i32 
     return 0;
 }
 
+/// Whether #RRGGBB is nearer white than black to the eye.
+fn lightColor(color: StringView) -> bool {
+    if (color.length != 7) {
+        return false;
+    }
+    var part = [0u32; 3];
+    for (k in 0usize..6) {
+        let c = color.bytes()[k + 1] as u32;
+        let digit = if (c >= 'a') c - 'a' + 10 else if (c >= 'A') c - 'A' + 10 else c - '0';
+        part[k / 2] = part[k / 2] * 16 + digit;
+    }
+    return part[0] * 299 + part[1] * 587 + part[2] * 114 >= 128 * 1000;
+}
+
 /// Android's launch screen (--launch-color, --launch-image) as resources under `stage`/res: the theme CeeUILaunch,
 /// which the activity wears. Before Android 12 its window's background is the colour with the mark centred; from 12,
 /// the system's splash screen shows the colour and the mark, inset to fit the circle it is cut to. False when they
@@ -612,9 +626,14 @@ fn launchResources(o: borrow Options, stage: StringView) -> bool {
     }
     ground.append("</layer-list>\n");
     let parent = "@android:style/Theme.DeviceDefault.NoActionBar";
+    // The status and navigation bars are drawn over the app: their icons dark on a light ground.
+    let bars = if (lightColor(
+        color,
+    )) "    <item name=\"android:windowLightStatusBar\">true</item>\n    <item name=\"android:windowLightNavigationBar\">true</item>\n"
+        else "";
     let before = cat([
         "<resources>\n  <style name=\"CeeUILaunch\" parent=\"", parent, "\">\n",
-        "    <item name=\"android:windowBackground\">@drawable/ceeui_launch</item>\n  </style>\n</resources>\n",
+        "    <item name=\"android:windowBackground\">@drawable/ceeui_launch</item>\n", bars, "  </style>\n</resources>\n",
     ]);
     var after = String.create();
     after.append("<resources>\n  <style name=\"CeeUILaunch\" parent=\"");
@@ -624,6 +643,7 @@ fn launchResources(o: borrow Options, stage: StringView) -> bool {
     if (image) {
         after.append("    <item name=\"android:windowSplashScreenAnimatedIcon\">@drawable/ceeui_launch_icon</item>\n");
     }
+    after.append(bars);
     after.append("  </style>\n</resources>\n");
     // The splash screen's icon is 288 dp, cut to a circle of 192: the mark is inset to fit inside it.
     let icon = cat([
