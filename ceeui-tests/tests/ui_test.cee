@@ -378,6 +378,40 @@ fn scrollingToTheBottomReachesWhatTheSameFrameAdded() -> Result<void, TestFailur
     return Check.isFalse(ui.needsFrame(), "nothing more to do");
 }
 
+/// Frames of the list of `rows` that sticks to its end, until nothing asks for another.
+fn stickyFrames(ui: borrow mut Ui, platform: borrow mut FakePlatform, rows: usize) -> Result<void, TestFailure> {
+    for (f in 0..3) {
+        ui.begin(mut platform);
+        rowsList(mut ui, rows);
+        ui.stickToBottom("chat");
+        finish(mut ui, mut platform)?;
+    }
+    return Ok();
+}
+
+@test
+fn aPanelThatSticksToItsEndFollowsItsContentUnlessScrolledAway() -> Result<void, TestFailure> {
+    var storage = [0u8; 524288];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, 300.0, 300.0);
+    stickyFrames(mut ui, mut platform, 10)?;
+    expect("opened at its end", ui.scrollOffset("chat").y, -150.0)?;
+    Check.isFalse(ui.needsFrame(), "nothing more to do")?;
+    stickyFrames(mut ui, mut platform, 14)?;
+    expect("its content grew: at the new end", ui.scrollOffset("chat").y, -230.0)?;
+    ui.scrollBy("chat", 0.0, 40.0);
+    stickyFrames(mut ui, mut platform, 14)?;
+    expect("scrolled away, it stays there", ui.scrollOffset("chat").y, -190.0)?;
+    stickyFrames(mut ui, mut platform, 20)?;
+    expect("also as the content grows", ui.scrollOffset("chat").y, -190.0)?;
+    // Content that fits, as a conversation's does before its photos are read, counts as at its end.
+    ui.scrollToTop("chat");
+    stickyFrames(mut ui, mut platform, 2)?;
+    stickyFrames(mut ui, mut platform, 10)?;
+    return expect("short at first, then at its end", ui.scrollOffset("chat").y, -150.0);
+}
+
 @test
 fn breakpointsThemeAndContainers() -> Result<void, TestFailure> {
     var storage = [0u8; 524288];

@@ -70,6 +70,8 @@ struct ScrollState {
     /// `scrollToBottom` was asked this frame: once the frame's layout has measured the content (which may have
     /// grown in it, a message added), the container goes to that end, and the next frame draws it there.
     toBottom: bool;
+    /// This frame asked that it stay at its end while it is there (stickToBottom).
+    sticky: bool;
 }
 
 /// How much a `Ui` holds.
@@ -241,6 +243,7 @@ public struct Ui<region r> {
             openThisFrame: false,
             noDrag: false,
             toBottom: false,
+            sticky: false,
         };
         let scrolls = memory.allocArray(capacity.scrollContainers, empty)?;
         let pressed = memory.allocArray(capacity.layout.elements, 0u32)?;
@@ -938,6 +941,17 @@ public struct Ui<region r> {
         }
     }
 
+    /// While the scroll panel `name` shows its end, keeps it there as its content grows or its box shrinks: a
+    /// conversation whose photos load after it opened, or whose box the keyboard takes part of. A panel scrolled away
+    /// from its end stays where it is; one just opened counts as at its end. Asked for in each frame, after the panel
+    /// is declared. As with `scrollToBottom`, the move shows in the next frame, which it asks for.
+    public fn stickToBottom(borrow mut this, name: StringView) {
+        match (this.scrollSlot(hashId(name))) {
+            Some(k) => { this.scrolls.items[k].sticky = true; }
+            null => {}
+        }
+    }
+
     /// A scroll panel's vertical scroll bar, while its content is taller than it: a thumb along its right edge, as long
     /// as the share of the content shown and as far down as it is scrolled, from the last frame's layout. Dragging the
     /// thumb scrolls the panel; it floats over the content (z 50: under menus, popups and a title bar).
@@ -1019,6 +1033,7 @@ public struct Ui<region r> {
                     openThisFrame: true,
                     noDrag: noDrag,
                     toBottom: false,
+                    sticky: false,
                 };
                 this.scrolls.push(fresh);
                 return Vec2.zero();
@@ -1176,7 +1191,9 @@ impl<region r> Ui<r> {
                     this.scrolls.items[k].size = e.size;
                     this.scrolls.items[k].content = e.content;
                     this.scrolls.items[k].area = e.area;
-                    if (state.toBottom) {
+                    // At its end by what the last frame measured, which is all that could be scrolled through since.
+                    let wasAtEnd = state.position.y <= 0.5 - (state.content.h - state.size.h).max(0.0);
+                    if (state.toBottom || (state.sticky && wasAtEnd)) {
                         let end = -(e.content.h - e.size.h).max(0.0);
                         if (end != this.scrolls.items[k].position.y) {
                             this.scrolls.items[k].position.y = end;
@@ -1187,6 +1204,7 @@ impl<region r> Ui<r> {
                 null => {}
             }
             this.scrolls.items[k].toBottom = false;
+            this.scrolls.items[k].sticky = false;
             k += 1;
         }
         platform.setCursor(this.cursorWanted);

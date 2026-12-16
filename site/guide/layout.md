@@ -298,6 +298,7 @@ take the name:
 | `ui.scrollBy(name, dx, dy)` | Scrolls by that many points |
 | `ui.scrollToTop(name)` | Scrolls to the start |
 | `ui.scrollToBottom(name)` | Scrolls to the end |
+| `ui.stickToBottom(name)` | Called in each frame, after the panel: while it shows its end, it stays there as its content grows or its box shrinks |
 | `ui.scrollIntoView(name, top, bottom)` | Scrolls just enough to show the span from `top` to `bottom` of the content |
 
 ```ceesafe frame

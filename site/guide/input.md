@@ -279,6 +279,7 @@ A frame reads and moves the offset by the container's name:
 | `ui.scrollIntoView(name, top, bottom)` | Scrolls as little as shows the content's rows from `top` to `bottom` |
 | `ui.scrollToTop(name)` | To the start |
 | `ui.scrollToBottom(name)` | To the end |
+| `ui.stickToBottom(name)` | Called in each frame: stays at the end, while it is there, as the content grows |
 
 `top` and `bottom` are in points from the top of the content.
 
