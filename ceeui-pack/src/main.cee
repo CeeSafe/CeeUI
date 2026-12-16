@@ -3,7 +3,7 @@
 //
 //   cd ceeui-hosts/gpu && ../../ceeui-pack/out/ceeui_pack android --name "CeeUI GPU" --id com.example.gpu
 //
-//   macos            out/pack/NAME.app, signed ad hoc (this Mac only)
+//   macos            out/pack/NAME.app, signed ad hoc (this Mac only), built for macOS 12 and later
 //   ios-simulator    out/pack/ios-simulator/NAME.app, for `xcrun simctl install`
 //   ios              out/pack/ios/NAME.app, signed for a device with a development identity and a provisioning
 //                    profile already on this Mac (Xcode makes them), for `xcrun devicectl device install app`
@@ -17,8 +17,8 @@
 //   new NAME         a new app in directory NAME, from template/ (a window with a list of tasks); `--ceeui PATH`
 //                    takes CeeUI's packages from the checkout at PATH rather than from GitHub
 //
-// `--network WHY` is for an app that uses the network: Android's INTERNET permission, and on iOS the sentence shown
-// when the app first reaches a device on the local network.
+// `--network WHY` is for an app that uses the network: Android's INTERNET permission, and on iOS and macOS the
+// sentence shown when the app first reaches a device on the local network.
 // `--contacts WHY` is for an app that reads the address book (CeeSafe ADR 0271): iOS's and the Mac's sentence, and
 // Android's READ_CONTACTS.
 // `--calls` is for an app that rings while it is not running (CeeSafe ADR 0278): iOS's `voip` and `audio` background
@@ -326,12 +326,6 @@ fn infoPlist(o: borrow Options, phone: bool) -> String {
             p.append("<key>UIImageName</key><string>LaunchImage</string>");
         }
         p.append("</dict>\n");
-        if (o.network.view().length > 0) {
-            // What iOS shows when the app first reaches a device on the local network.
-            p.append("\t<key>NSLocalNetworkUsageDescription</key><string>");
-            p.append(xml(o.network.view()).view());
-            p.append("</string>\n");
-        }
         // The camera, the microphone and Photos (CeeSafe ADR 0265): without them iOS ends an app at their first use.
         usageText(mut p, "NSCameraUsageDescription", o.camera.view());
         usageText(mut p, "NSPhotoLibraryAddUsageDescription", o.savePhotos.view());
@@ -342,9 +336,13 @@ fn infoPlist(o: borrow Options, phone: bool) -> String {
         p.append("<string>UIInterfaceOrientationLandscapeLeft</string>");
         p.append("<string>UIInterfaceOrientationLandscapeRight</string></array>\n");
     } else {
-        p.append("\t<key>LSMinimumSystemVersion</key><string>12.0</string>\n");
+        p.append("\t<key>LSMinimumSystemVersion</key><string>");
+        p.append(MAC_OLDEST);
+        p.append("</string>\n");
         p.append("\t<key>NSHighResolutionCapable</key><true/>\n");
     }
+    // What iOS, and macOS from 15 on, show when the app first reaches a device on the local network.
+    usageText(mut p, "NSLocalNetworkUsageDescription", o.network.view());
     // The address book (CeeSafe ADR 0271) and the microphone (ADRs 0265, 0272), on the phones and the Mac: without them
     // iOS ends an app that asks.
     usageText(mut p, "NSContactsUsageDescription", o.contacts.view());
@@ -437,10 +435,15 @@ fn bundle(
     return writeText(plist.view(), infoPlist(o, phone).view());
 }
 
+/// The oldest macOS a packed app runs on: its Info.plist says so, and the program is built for it. Told nothing, the
+/// compiler builds for the Mac it is on, and an older one refuses to open the app.
+const MAC_OLDEST: StringView = "12.0";
+
 fn packMac(o: borrow Options) -> i32 {
     let app = cat(["out/pack/", o.name.view(), ".app"]);
     let none = Vector<StringView>.create();
-    if (!bundle(o, app.view(), false, none.view(), "", "")) {
+    let oldest = cat(["MACOSX_DEPLOYMENT_TARGET=", MAC_OLDEST]);
+    if (!bundle(o, app.view(), false, none.view(), "", oldest.view())) {
         return fail("the app was not built");
     }
     if (!run("codesign", ["-s", "-", "-f", app.view()])) {

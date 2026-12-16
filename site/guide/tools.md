@@ -56,7 +56,7 @@ For the first four it runs `ceesafec build --windowed` for the target, writes th
 | `--identity NAME` | iOS device: the signing identity | The first "Apple Development" identity in the keychain |
 | `--profile FILE` | iOS device: the provisioning profile | The newest one on the Mac that fits the identifier and has not expired, an exact one before a wildcard |
 | `--keystore FILE`, `--keystore-pass PASS` | Android: the keystore to sign with | `~/.android/debug.keystore` |
-| `--network WHY` | The app uses the network: Android's `INTERNET` permission, and on iOS the sentence shown when the app first reaches a device on the local network | No network |
+| `--network WHY` | The app uses the network: Android's `INTERNET` permission, and on iOS and macOS the sentence shown when the app first reaches a device on the local network | No network |
 | `--bluetooth WHY` | The app prints to Bluetooth printers: Android's Bluetooth permissions, and on iOS and macOS the sentence shown when the app first uses Bluetooth | No Bluetooth |
 | `--notifications` | The app shows notifications (CeeSafe's `Notifications`): Android's `POST_NOTIFICATIONS`, which Android 13 and later ask the user for | No notifications |
 | `--launch-color #RRGGBB`, `--launch-image PNG` | iOS, Android: the launch screen, the colour with the mark centred (drawn at 3x: 960 pixels for 320 points); an asset catalog compiled by `actool` and named by `UILaunchScreen`, or the activity's theme (Android 12's splash screen, the window's background before) | The system's background |
@@ -68,6 +68,8 @@ For the first four it runs `ceesafec build --windowed` for the target, writes th
 
 What to know of each system:
 
+- **macOS.** The program is built for macOS 12 and later, as its `Info.plist` says. The app is signed for this Mac only:
+  one for others is signed again with a Developer ID and notarized.
 - **iOS.** The app is linked with a 16 MiB main thread stack, where iOS gives 1 MiB. It allows every orientation.
 - **An iOS device.** Xcode makes the identity and the profile the first time it builds an app for the device.
   `ceeui-pack` does not make a profile.
