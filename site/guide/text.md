@@ -333,7 +333,7 @@ engine.
 | Arabic | Joining forms (isolated, final, medial, initial), ZWJ and ZWNJ honoured, and cursive attachment as Nastaliq uses |
 | Indic scripts | Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada and Malayalam: syllables, reordering, half, below and post-base forms, conjuncts, two-part vowels |
 | Bidirectional text | The Unicode Bidirectional Algorithm (UAX #9) on each line: right-to-left text inside a left-to-right line, mirrored brackets |
-| Colour emoji | Bitmap emoji fonts (sbix, CBDT) and COLR fonts, versions 0 and 1; emoji sequences (ZWJ families, skin tones, flags, keycaps) |
+| Colour emoji | Bitmap emoji fonts (sbix, with a Mac's PNG pictures or an iPhone's emjc ones; CBDT) and COLR fonts, versions 0 and 1; emoji sequences (ZWJ families, skin tones, flags, keycaps) |
 | Line breaking | UAX #14 break opportunities |
 | Grapheme clusters | UAX #29: the caret, Backspace and line clamping move a whole cluster (an accented letter, a flag, an emoji sequence) |
 | Words | UAX #29 word boundaries, used by word selection and word movement |

@@ -238,10 +238,11 @@ impl<region r> Raster<r> {
     public fn hasColorBitmap(borrow this, font: u32, glyph: u32, strike: u32) -> bool =>
         this.colorRecord(font, glyph, strike) != null;
 
-    /// Supplies glyph `glyph` of loaded font `font` at `strike`: the PNG `png` from strike `ppem` (another when
-    /// `strike` lacks the glyph; empty when no strike has it), whose left edge is `left` pixels right of the glyph's
-    /// origin and top edge `top` above the baseline, in that strike's pixels; `scratch` decodes it (imageInfo's
-    /// scratchBytes). False when it does not decode or there is no room left.
+    /// Supplies glyph `glyph` of loaded font `font` at `strike`: the picture `png` (a PNG, or an iPhone's emjc) from
+    /// strike `ppem` (another when `strike` lacks the glyph; empty when no strike has it), whose left edge is `left`
+    /// pixels right of the glyph's origin and top edge `top` above the baseline, in that strike's pixels, drawn left for
+    /// right when `mirrored`; `scratch` decodes it (imageInfo's scratchBytes). False when it does not decode or there
+    /// is no room left.
     public fn addColorBitmap(
         borrow mut this,
         font: u32,
@@ -251,6 +252,7 @@ impl<region r> Raster<r> {
         png: Slice<u8>,
         left: f32,
         top: f32,
+        mirrored: bool,
         scratch: SliceMut<u8>,
     ) -> bool {
         var rec = ColorBitmapRecord {
@@ -277,8 +279,13 @@ impl<region r> Raster<r> {
                 null => { return false; }
             };
             let decoded = match (this.imagePixelsMut(handle)) {
-                Some(pixels) => match (decodeImage(png, pixels, scratch)) {
-                    Ok(_) => true,
+                Some(pixels) => match (decodeImage(png, mut pixels, scratch)) {
+                    Ok(_) => {
+                        if (mirrored) {
+                            mirrorRows(mut pixels, info.w, info.h);
+                        }
+                        true
+                    }
                     Err(_) => false,
                 },
                 null => false,
@@ -423,5 +430,18 @@ impl<region r> Raster<r> {
         };
         let kept = this.colorBitmaps.push(rec);
         return ColorGlyph { handle: handle, x: rec.left, y: 0.0 - rec.top, w: round<f32>(w), h: round<f32>(h) };
+    }
+}
+
+/// Turns each of `h` rows of `w` pixels left for right.
+fn mirrorRows(pixels: SliceMut<u32>, w: usize, h: usize) {
+    for (y in 0..h) {
+        for (x in 0..w / 2) {
+            let a = y * w + x;
+            let b = y * w + w - 1 - x;
+            let p = pixels[a];
+            pixels[a] = pixels[b];
+            pixels[b] = p;
+        }
     }
 }

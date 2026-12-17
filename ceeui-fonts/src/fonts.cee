@@ -318,7 +318,7 @@ impl SystemFonts {
                 continue;
             }
             // The strike asked for, else the nearest that has the glyph (a bigger one first).
-            var place: [f32; 3]? = null;
+            var place: BitmapPlace? = null;
             for (b in 0..this.bitmaps.length) {
                 let index = match (raster.fontIndex(this.bitmaps[b].id)) {
                     Some(i) => i,
@@ -340,6 +340,7 @@ impl SystemFonts {
                         none.view(),
                         0.0,
                         0.0,
+                        false,
                         mut scratch.viewMut(),
                     );
                     continue;
@@ -354,8 +355,18 @@ impl SystemFonts {
                     return added;
                 }
             }
-            let from = truncate<u32>(Math.round(at[2]));
-            if (raster.addColorBitmap(g.font, g.glyph, strike, from, png.view(), at[0], at[1], mut scratch.viewMut())) {
+            let kept = raster.addColorBitmap(
+                g.font,
+                g.glyph,
+                strike,
+                at.ppem,
+                png.view(),
+                at.left,
+                at.top,
+                at.mirrored,
+                mut scratch.viewMut(),
+            );
+            if (kept) {
                 added += 1;
             }
         }
@@ -838,11 +849,20 @@ fn putU32(v: borrow mut Vector<u8>, at: usize, x: usize) {
     v[at + 3] = truncate<u8>(x);
 }
 
+/// Where a glyph's bitmap goes: its left edge right of the glyph's origin and its top edge above the baseline, in the
+/// pixels of the strike it came from (`ppem`); and whether it is drawn mirrored, left for right.
+struct BitmapPlace {
+    left: f32;
+    top: f32;
+    ppem: u32;
+    mirrored: bool;
+}
+
 /// Glyph `glyph`'s bitmap in face `b` at strike `ppem`, or else at the nearest strike that has it (a bigger one
-/// first): readBitmap's offsets, and the strike it came from.
-fn readNearestBitmap(b: borrow BitmapFace, ppem: u32, glyph: u32, png: borrow mut Vector<u8>) -> [f32; 3]? {
+/// first).
+fn readNearestBitmap(b: borrow BitmapFace, ppem: u32, glyph: u32, png: borrow mut Vector<u8>) -> BitmapPlace? {
     match (readBitmap(b, ppem, glyph, png)) {
-        Some(p) => { return [p[0], p[1], round<f32>(ppem)]; }
+        Some(p) => { return p; }
         null => {}
     }
     // Bigger strikes, smallest first; then smaller ones, biggest first.
@@ -862,7 +882,7 @@ fn readNearestBitmap(b: borrow BitmapFace, ppem: u32, glyph: u32, png: borrow mu
             }
             tried = next;
             match (readBitmap(b, next, glyph, png)) {
-                Some(p) => { return [p[0], p[1], round<f32>(next)]; }
+                Some(p) => { return p; }
                 null => {}
             }
         }
@@ -872,14 +892,14 @@ fn readNearestBitmap(b: borrow BitmapFace, ppem: u32, glyph: u32, png: borrow mu
 
 /// Glyph `glyph`'s bitmap in face `b` at strike `ppem`, as PNG bytes into `png`: its left edge's offset right of the
 /// glyph's origin and its top edge's above the baseline, in the strike's pixels. Null when it has none there.
-fn readBitmap(b: borrow BitmapFace, ppem: u32, glyph: u32, png: borrow mut Vector<u8>) -> [f32; 2]? {
+fn readBitmap(b: borrow BitmapFace, ppem: u32, glyph: u32, png: borrow mut Vector<u8>) -> BitmapPlace? {
     let file = match (File.open(b.path.view())) {
         Ok(f) => f,
         Err(_) => { return null; }
     };
     for (s in 0..b.strikeAt.length) {
         if (b.strikePpem[s] == ppem) {
-            return sbixBitmap(file, b.strikeAt[s], glyph, png);
+            return sbixBitmap(file, b.strikeAt[s], ppem, glyph, png);
         }
     }
     if (b.cbdt != 0) {
@@ -888,11 +908,13 @@ fn readBitmap(b: borrow BitmapFace, ppem: u32, glyph: u32, png: borrow mut Vecto
     return null;
 }
 
-/// An sbix strike's (at `strike` in the file) PNG for `glyph`, following one 'dupe'.
-fn sbixBitmap(file: borrow File, strike: usize, glyph: u32, png: borrow mut Vector<u8>) -> [f32; 2]? {
+/// An sbix strike's (at `strike` in the file) PNG or emjc for `glyph`, following 'dupe' (another glyph's
+/// bitmap) and an iPhone's 'flip' (another glyph's, mirrored: a person walking right is the one walking left).
+fn sbixBitmap(file: borrow File, strike: usize, ppem: u32, glyph: u32, png: borrow mut Vector<u8>) -> BitmapPlace? {
     var g = glyph;
     var bytes = Vector<u8>.create();
-    for (hop in 0..2) {
+    var mirrored = false;
+    for (hop in 0..3) {
         if (!readAt(file, strike + 4 + (g as usize) * 4, mut bytes, 8)) {
             return null;
         }
@@ -902,11 +924,12 @@ fn sbixBitmap(file: borrow File, strike: usize, glyph: u32, png: borrow mut Vect
             return null;
         }
         let kind = u32be(png.view(), 4);
-        if (kind == 0x64757065) { // 'dupe': the bitmap of another glyph
+        if (kind == 0x64757065 || kind == 0x666C6970) { // 'dupe', 'flip'
+            mirrored = mirrored != (kind == 0x666C6970);
             g = u16be(png.view(), 8);
             continue;
         }
-        if (kind != 0x706E6720) { // 'png '
+        if (kind != 0x706E6720 && kind != 0x656D6A63) { // 'png ', or an iPhone's 'emjc'
             return null;
         }
         let left = i16be(png.view(), 0);
@@ -922,14 +945,20 @@ fn sbixBitmap(file: borrow File, strike: usize, glyph: u32, png: borrow mut Vect
             Ok(info) => round<f32>(info.h),
             Err(_) => { return null; }
         };
-        return [left, bottom + h];
+        return BitmapPlace { left: left, top: bottom + h, ppem: ppem, mirrored: mirrored };
     }
     return null;
 }
 
 /// A CBDT bitmap for `glyph` at strike `ppem`, found through face `b`'s CBLC (index formats 1 to 5; image formats
 /// 17, 18 and 19, the PNG ones).
-fn cbdtBitmap(file: borrow File, b: borrow BitmapFace, ppem: u32, glyph: u32, png: borrow mut Vector<u8>) -> [f32; 2]? {
+fn cbdtBitmap(
+    file: borrow File,
+    b: borrow BitmapFace,
+    ppem: u32,
+    glyph: u32,
+    png: borrow mut Vector<u8>,
+) -> BitmapPlace? {
     let c = b.cblc.view();
     if (c.length < 8) {
         return null;
@@ -1020,7 +1049,7 @@ fn cbdtBitmap(file: borrow File, b: borrow BitmapFace, ppem: u32, glyph: u32, pn
             while (png.length > n - skip) {
                 png.pop();
             }
-            return [left, top];
+            return BitmapPlace { left: left, top: top, ppem: ppem, mirrored: false };
         }
     }
     return null;

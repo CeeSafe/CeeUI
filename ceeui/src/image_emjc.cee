@@ -1,0 +1,441 @@
+// SPDX-License-Identifier: MIT
+// ---- emjc (image.cee's fourth format) ----------------------------------------------------------------------------------------------------------
+// The pictures of an iPhone's Apple Color Emoji (sbix graphics of type 'emjc'; a Mac's are PNGs). Apple documents
+// neither the format nor its rules: these were measured, against what iOS 26.5 itself draws from the font, until every
+// opaque pixel of the emoji compared was the same.
+//
+// A 16-byte header, little-endian: "emj1", a version, an unknown, the width, the height, the appendix's length, zero.
+// Then LZFSE data, which unpacks to: the alphas (w × h); a filter for each row (h); three bytes for each pixel, each a
+// difference from a prediction; and the appendix, which lists the few differences too big for a byte.
+
+/// The header's fields.
+struct EmjcHeader {
+    w: usize;
+    h: usize;
+    appendix: usize;
+}
+
+fn emjcHeader(b: Slice<u8>) -> Result<EmjcHeader, ImageError> {
+    if (b.length < 20) {
+        return Err(ImageError.Truncated);
+    }
+    let hd = EmjcHeader { w: le16(b, 8) as usize, h: le16(b, 10) as usize, appendix: le16(b, 12) as usize };
+    return if (hd.w == 0 || hd.h == 0 || hd.w > 4096 || hd.h > 4096) Err(ImageError.Corrupt) else Ok(hd);
+}
+
+fn emjcUnpacked(hd: borrow EmjcHeader) -> usize => 4 * hd.w * hd.h + hd.h + hd.appendix;
+
+/// The scratch is the unpacked bytes, then two rows of predictions (three i16 for each pixel).
+fn emjcInfo(b: Slice<u8>) -> Result<ImageInfo, ImageError> {
+    let hd = emjcHeader(b)?;
+    return Ok(ImageInfo { kind: ImageKind.Emjc, w: hd.w, h: hd.h, scratchBytes: emjcUnpacked(hd) + 12 * hd.w });
+}
+
+/// Half of `v`, rounded away from zero.
+fn halfAway(v: i32) -> i32 => if (v > 0) (v + 1) / 2 else (v - 1) / 2;
+
+fn clampByte(v: i32) -> u32 => if (v < 0) 0 else if (v > 255) 255 else truncate<u32>(v);
+
+fn readI16(b: SliceMut<u8>, at: usize) -> i32 {
+    let v = (b[at] as i32) + (b[at + 1] as i32) * 256;
+    return if (v >= 32768) v - 65536 else v;
+}
+
+fn writeI16(b: SliceMut<u8>, at: usize, v: i32) {
+    b[at] = truncate<u8>(v);
+    b[at + 1] = truncate<u8>(truncate<u32>(v) >> 8);
+}
+
+fn decodeEmjc(b: Slice<u8>, pixels: SliceMut<u32>, scratch: SliceMut<u8>) -> Result<void, ImageError> {
+    let hd = emjcHeader(b)?;
+    let count = hd.w * hd.h;
+    let unpacked = emjcUnpacked(hd);
+    if (pixels.length < count || scratch.length < unpacked + 12 * hd.w) {
+        return Err(ImageError.TooSmall);
+    }
+    if (lzfseDecode(b[16..], mut scratch[0..unpacked])? != unpacked) {
+        return Err(ImageError.Truncated);
+    }
+    let filters = count;
+    let bytes = count + hd.h;
+    let appendix = bytes + 3 * count;
+    // The appendix: each byte skips its upper six bits' count of differences, and adds its lower two bits × 128 to the
+    // next one.
+    var entry: usize = 0;
+    var bigAt: usize = 0;
+    var big: i32 = 0;
+    if (hd.appendix > 0) {
+        bigAt = (scratch[appendix] >> 2) as usize;
+        big = (scratch[appendix] & 3) as i32 * 128;
+    }
+    for (y in 0..hd.h) {
+        let filter = scratch[filters + y];
+        if (filter > 4) {
+            return Err(ImageError.Corrupt);
+        }
+        let row = unpacked + (y % 2) * 6 * hd.w;
+        let above = unpacked + ((y + 1) % 2) * 6 * hd.w;
+        for (x in 0..hd.w) {
+            let at = row + 6 * x;
+            let up = above + 6 * x;
+            // Filter 1 goes by the first channel for all three: the neighbour less like the corner between them.
+            let fromAbove =
+                x == 0 || (y > 0 && iabs(readI16(scratch, at - 6) - readI16(scratch, up - 6)) < iabs(
+                    readI16(scratch, up) - readI16(scratch, up - 6),
+                ));
+            var v = [0i32; 3];
+            for (c in 0usize..3) {
+                let left = if (x > 0) readI16(scratch, at - 6 + 2 * c) else 0;
+                let top = if (y > 0) readI16(scratch, up + 2 * c) else 0;
+                let guess = match (filter) {
+                    0 => 0,
+                    1 => if (fromAbove) top else left,
+                    2 => left,
+                    3 => top,
+                    _ => if (x > 0 && y > 0) (left + top + 1) / 2 else left + top,
+                };
+                let index = 3 * (y * hd.w + x) + c;
+                var more: i32 = 0;
+                if (entry < hd.appendix && index == bigAt) {
+                    more = big;
+                    entry += 1;
+                    if (entry < hd.appendix) {
+                        let next = scratch[appendix + entry];
+                        bigAt = index + 1 + (next >> 2) as usize;
+                        big = (next & 3) as i32 * 128;
+                    }
+                }
+                let d = scratch[bytes + index] as i32;
+                v[c] = guess + (if (d % 2 == 1) -(d / 2) - more else d / 2 + more);
+                writeI16(scratch, at + 2 * c, v[c]);
+            }
+            // The channels: a lightness, red less blue, and green less the two.
+            let base = v[0] - v[2] / 2;
+            let red = halfAway(v[1]);
+            pixels[y * hd.w + x] = packRgba(
+                clampByte(base + red), clampByte(base + v[2]), clampByte(base - (v[1] - red)),
+                scratch[y * hd.w + x] as u32,
+            );
+        }
+    }
+    return Ok();
+}
+
+// ---- LZFSE -------------------------------------------------------------------------------------------------------------
+// Apple's compression (its reference implementation is published as github.com/lzfse/lzfse): blocks, each named by four
+// letters. "bvx2": literals and (literal count, match length, distance) triples in finite state entropy codes; "bvxn":
+// LZVN, byte-aligned operations, for small data; "bvx-": bytes as they are; "bvx$": the end.
+
+const L_EXTRA: [u8; 20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 5, 8];
+const L_BASE: [u32; 20] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 20, 28, 60];
+const M_EXTRA: [u8; 20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 5, 8, 11];
+const M_BASE: [u32; 20] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 24, 56, 312];
+
+/// A distance symbol's extra bits: 0 to 15, four symbols each; and the least distance it stands for.
+fn distanceBase(symbol: u32) -> u32 => ((4 + symbol % 4) << (symbol / 4)) - 4;
+
+/// Unpacks `b` into `out`: how many bytes it gave.
+fn lzfseDecode(b: Slice<u8>, out: SliceMut<u8>) -> Result<usize, ImageError> {
+    var at: usize = 0;
+    var to: usize = 0;
+    loop {
+        if (b.length - at < 4) {
+            return Err(ImageError.Truncated);
+        }
+        let magic = le32(b, at);
+        if (magic == 0x24787662) { // "bvx$"
+            return Ok(to);
+        }
+        if (b.length - at < 12) {
+            return Err(ImageError.Truncated);
+        }
+        let raw = le32(b, at + 4) as usize;
+        if (raw > out.length - to) {
+            return Err(ImageError.Corrupt);
+        }
+        let end = to + raw;
+        if (magic == 0x2D787662) { // "bvx-"
+            if (b.length - at - 8 < raw) {
+                return Err(ImageError.Truncated);
+            }
+            for (i in 0..raw) {
+                out[to + i] = b[at + 8 + i];
+            }
+            at += 8 + raw;
+        } else if (magic == 0x6E787662) { // "bvxn"
+            let size = le32(b, at + 8) as usize;
+            if (b.length - at - 12 < size) {
+                return Err(ImageError.Truncated);
+            }
+            lzvnBlock(b[at + 12..at + 12 + size], mut out, to, end)?;
+            at += 12 + size;
+        } else if (magic == 0x32787662) { // "bvx2"
+            at += lzfseBlock(b[at..], mut out, to, end)?;
+        } else {
+            return Err(if (magic == 0x31787662) ImageError.Unsupported else ImageError.Corrupt);
+        }
+        to = end;
+    }
+}
+
+/// Copies `length` bytes from `distance` back, one at a time (they may overlap).
+fn copyBack(out: SliceMut<u8>, to: usize, end: usize, distance: usize, length: usize) -> Result<usize, ImageError> {
+    if (length > end - to || (length > 0 && (distance == 0 || distance > to))) {
+        return Err(ImageError.Corrupt);
+    }
+    for (i in 0..length) {
+        out[to + i] = out[to + i - distance];
+    }
+    return Ok(to + length);
+}
+
+/// An LZVN block's operations, writing `out` from `start` to `end`.
+fn lzvnBlock(b: Slice<u8>, out: SliceMut<u8>, start: usize, end: usize) -> Result<void, ImageError> {
+    var at: usize = 0;
+    var to = start;
+    var distance: usize = 0;
+    while (at < b.length) {
+        let op = b[at] as usize;
+        if (op == 0x06) {
+            return if (to == end) Ok() else Err(ImageError.Truncated);
+        }
+        if (op == 0x0E || op == 0x16) {
+            at += 1;
+            continue;
+        }
+        // How many bytes the operation takes, before its literals.
+        let size: usize =
+            if (op >= 0xE0) (if (op % 16 == 0) 2 else 1) else if (op / 32 == 5 || op % 8 == 7) 3 else if (op % 8 == 6) 1
+                else 2;
+        if (b.length - at < size) {
+            return Err(ImageError.Truncated);
+        }
+        var literals = op / 64;
+        var length = op / 8 % 8 + 3;
+        if (op >= 0xF0) {
+            literals = 0;
+            length = if (op == 0xF0) b[at + 1] as usize + 16 else op - 0xF0;
+        } else if (op >= 0xE0) {
+            literals = if (op == 0xE0) b[at + 1] as usize + 16 else op - 0xE0;
+            length = 0;
+        } else if (op / 32 == 5) {
+            let rest = le16(b, at + 1) as usize;
+            literals = op / 8 % 4;
+            length = op % 8 * 4 + rest % 4 + 3;
+            distance = rest / 4;
+        } else if (op / 16 == 7 || op / 16 == 13 || (op % 8 == 6 && op < 64)) {
+            return Err(ImageError.Corrupt);
+        } else if (op % 8 == 7) {
+            distance = le16(b, at + 1) as usize;
+        } else if (op % 8 != 6) {
+            distance = op % 8 * 256 + b[at + 1] as usize;
+        }
+        at += size;
+        if (b.length - at < literals || end - to < literals) {
+            return Err(ImageError.Truncated);
+        }
+        for (i in 0..literals) {
+            out[to + i] = b[at + i];
+        }
+        at += literals;
+        to = copyBack(mut out, to + literals, end, distance, length)?;
+    }
+    return Err(ImageError.Truncated);
+}
+
+/// Bits read from the end of a payload towards its start; `left` is how many remain.
+struct BackBits<region r> {
+    bytes: Slice<r, u8>;
+    left: usize;
+}
+
+/// The bits of `bytes`, whose last byte has `unused` (0 to 7) bits that are not part of them.
+fn backBits<region r>(bytes: Slice<r, u8>, unused: usize) -> Result<BackBits<r>, ImageError> =>
+    if (bytes.length * 8 < unused) Err(ImageError.Corrupt) else Ok(BackBits {
+        bytes: bytes,
+        left: bytes.length * 8 - unused,
+    });
+
+/// The next `count` bits (25 at most) as a number, the last read the lowest.
+fn pullBits<region r>(bits: borrow mut BackBits<r>, count: usize) -> Result<u32, ImageError> {
+    if (count > bits.left) {
+        return Err(ImageError.Truncated);
+    }
+    bits.left -= count;
+    var v: u32 = 0;
+    var got: usize = 0;
+    var at = bits.left / 8;
+    let skip = bits.left % 8;
+    while (got < count + skip) {
+        v |= (bits.bytes[at] as u32) << truncate<u32>(got);
+        got += 8;
+        at += 1;
+    }
+    return Ok((v >> truncate<u32>(skip)) & ((1u32 << truncate<u32>(count)) - 1));
+}
+
+/// One state of a code: its symbol, how many bits lead to the next state, and what is added to them.
+struct FseState {
+    symbol: u8;
+    bits: u8;
+    next: u16;
+}
+
+const NO_STATE: FseState = FseState { symbol: 0, bits: 0, next: 0 };
+
+/// The states of the code whose symbols have the frequencies `freq`, of `states.length` (a power of two).
+fn fseTable(freq: Slice<u16>, states: SliceMut<FseState>) -> Result<void, ImageError> {
+    let total = states.length;
+    var at: usize = 0;
+    for (s in 0..freq.length) {
+        let f = freq[s] as usize;
+        if (f == 0) {
+            continue;
+        }
+        if (f > total - at) {
+            return Err(ImageError.Corrupt);
+        }
+        var k: usize = 0;
+        while ((f << k) < total) {
+            k += 1;
+        }
+        // The first states take k bits, the others one fewer.
+        let more = ((2 * total) >> k) - f;
+        for (j in 0..f) {
+            states[at] =
+                if (j < more) FseState {
+                    symbol: truncate<u8>(s),
+                    bits: truncate<u8>(k),
+                    next: truncate<u16>(((f + j) << k) - total),
+                } else FseState {
+                    symbol: truncate<u8>(s),
+                    bits: truncate<u8>(k - 1),
+                    next: truncate<u16>((j - more) << (k - 1)),
+                };
+            at += 1;
+        }
+    }
+    return Ok();
+}
+
+/// The symbol of `state`, which moves on.
+fn fseNext<region r>(
+    table: Slice<FseState>, state: borrow mut usize, bits: borrow mut BackBits<r>,
+) -> Result<u32, ImageError> {
+    if (state >= table.length) {
+        return Err(ImageError.Corrupt);
+    }
+    let s = table[state];
+    state = s.next as usize + pullBits(mut bits, s.bits as usize)? as usize;
+    return Ok(s.symbol as u32);
+}
+
+/// The bits `from` to `from + count` of the 8 bytes at `at`.
+fn field(b: Slice<u8>, at: usize, from: u32, count: u32) -> usize {
+    let v = (le32(b, at) as u64) | ((le32(b, at + 4) as u64) << 32);
+    return ((v >> from) & ((1u64 << count) - 1)) as usize;
+}
+
+/// A "bvx2" block at the start of `b`, writing `out` from `start` to `end`: how many bytes the block takes.
+fn lzfseBlock(b: Slice<u8>, out: SliceMut<u8>, start: usize, end: usize) -> Result<usize, ImageError> {
+    if (b.length < 32) {
+        return Err(ImageError.Truncated);
+    }
+    let literalCount = field(b, 8, 0, 20);
+    let literalBytes = field(b, 8, 20, 20);
+    let matches = field(b, 8, 40, 20);
+    let literalUnused = 7 - field(b, 8, 60, 3);
+    let tripleBytes = field(b, 16, 40, 20);
+    let tripleUnused = 7 - field(b, 16, 60, 3);
+    let header = field(b, 24, 0, 32);
+    if (header < 32 || header > b.length || b.length - header < literalBytes + tripleBytes) {
+        return Err(ImageError.Truncated);
+    }
+    // The four codes' frequencies, each in 2 to 14 bits from the lowest: literal counts, match lengths, distances and
+    // literals.
+    var freq = [0u16; 360];
+    if (header > 32) {
+        var at: usize = 32;
+        var held: u32 = 0;
+        var have: u32 = 0;
+        for (i in 0..freq.length) {
+            while (have <= 24 && at < header) {
+                held |= (b[at] as u32) << have;
+                have += 8;
+                at += 1;
+            }
+            let f = frequency(held);
+            if (f.bits > have) {
+                return Err(ImageError.Truncated);
+            }
+            freq[i] = f.value;
+            held >>= f.bits;
+            have -= f.bits;
+        }
+    }
+    var ls = [NO_STATE; 64];
+    var ms = [NO_STATE; 64];
+    var ds = [NO_STATE; 256];
+    var literals = [NO_STATE; 1024];
+    fseTable(freq[0..20], mut ls[..])?;
+    fseTable(freq[20..40], mut ms[..])?;
+    fseTable(freq[40..104], mut ds[..])?;
+    fseTable(freq[104..360], mut literals[..])?;
+    // Literals come from four states in turn.
+    var literalStates = [field(b, 16, 0, 10), field(b, 16, 10, 10), field(b, 16, 20, 10), field(b, 16, 30, 10)];
+    var literalBits = backBits(b[header..header + literalBytes], literalUnused)?;
+    var bits = backBits(b[header + literalBytes..header + literalBytes + tripleBytes], tripleUnused)?;
+    var l = field(b, 24, 32, 10);
+    var m = field(b, 24, 42, 10);
+    var d = field(b, 24, 52, 10);
+    var taken: usize = 0;
+    var distance: usize = 0;
+    var to = start;
+    for (k in 0..matches) {
+        let ln = fseNext(ls[..], mut l, mut bits)? as usize;
+        let count = L_BASE[ln.min(19)] as usize + pullExtra(mut bits, L_EXTRA[ln.min(19)] as usize)?;
+        let mn = fseNext(ms[..], mut m, mut bits)? as usize;
+        let length = M_BASE[mn.min(19)] as usize + pullExtra(mut bits, M_EXTRA[mn.min(19)] as usize)?;
+        let dn = fseNext(ds[..], mut d, mut bits)?;
+        let far = distanceBase(dn) as usize + pullExtra(mut bits, (dn / 4) as usize)?;
+        if (far > 0) {
+            distance = far; // 0: the last one again
+        }
+        if (count > end - to || count > literalCount - taken) {
+            return Err(ImageError.Corrupt);
+        }
+        for (i in 0..count) {
+            let which = taken % 4;
+            out[to + i] = truncate<u8>(fseNext(literals[..], mut literalStates[which], mut literalBits)?);
+            taken += 1;
+        }
+        to = copyBack(mut out, to + count, end, distance, length)?;
+    }
+    return if (to == end) Ok(header + literalBytes + tripleBytes) else Err(ImageError.Truncated);
+}
+
+fn pullExtra<region r>(bits: borrow mut BackBits<r>, count: usize) -> Result<usize, ImageError> =>
+    Ok(pullBits(mut bits, count)? as usize);
+
+/// A frequency, and how many bits it took.
+struct Frequency {
+    value: u16;
+    bits: u32;
+}
+
+/// The frequency at the bottom of `bits`.
+fn frequency(bits: u32) -> Frequency {
+    if (bits % 2 == 0) {
+        return Frequency { value: truncate<u16>((bits >> 1) & 1), bits: 2 };
+    }
+    if ((bits & 2) == 0) {
+        return Frequency { value: truncate<u16>(2 + ((bits >> 2) & 1)), bits: 3 };
+    }
+    if ((bits & 4) == 0) {
+        return Frequency { value: truncate<u16>(4 + ((bits >> 3) & 3)), bits: 5 };
+    }
+    if ((bits & 8) == 0) {
+        return Frequency { value: truncate<u16>(8 + ((bits >> 4) & 15)), bits: 8 };
+    }
+    return Frequency { value: truncate<u16>(24 + ((bits >> 4) & 0x3FF)), bits: 14 };
+}

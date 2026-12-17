@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: MIT
+// emjc, the pictures of an iPhone's emoji font, against fixtures/make_emjc.py's made-up ones: every row filter,
+// differences over a byte, and each kind of LZFSE block. (The decoder was also compared with iOS 26.5's own drawing of
+// 619 of the font's pictures, at its four sizes: no opaque pixel and no alpha differed. They are Apple's, so not here.)
+
+import ceeui;
+import ceeui_fonts;
+
+const NAMES: [StringView; 3] = ["emjc_fse", "emjc_lzvn", "emjc_stored"];
+
+fn fixture(name: StringView, suffix: StringView) -> Vector<u8> {
+    var path = String.create();
+    path.format("fixtures/images/{}{}", name, suffix);
+    return readFile(path.view());
+}
+
+fn pixelsFor(info: ImageInfo) -> Vector<u32> {
+    var v = Vector<u32>.create();
+    for (i in 0..info.w * info.h) {
+        v.push(0)!;
+    }
+    return v;
+}
+
+@test
+fn emjcPicturesDecode() -> Result<void, TestFailure> {
+    for (name in NAMES) {
+        let bytes = fixture(name, ".emjc");
+        let want = fixture(name, ".rgba");
+        let info = imageInfo(bytes.view())!;
+        var pixels = pixelsFor(info);
+        var scratch = heap(info.scratchBytes);
+        Check.isTrue(decodeImage(bytes.view(), mut pixels.viewMut(), mut scratch.viewMut()).isOk(), name)?;
+        Check.equalU64(want.length as u64, (pixels.length * 4) as u64)?;
+        for (i in 0..pixels.length) {
+            for (c in 0usize..4) {
+                let got = (pixels[i] >> truncate<u32>(8 * c)) & 255;
+                Check.equalU64(want[4 * i + c] as u64, got as u64)?;
+            }
+        }
+    }
+    return Ok();
+}
+
+@test
+fn aDamagedEmjcIsAnErrorNotAPanic() -> Result<void, TestFailure> {
+    for (name in NAMES) {
+        var bytes = fixture(name, ".emjc");
+        let info = imageInfo(bytes.view())!;
+        var pixels = pixelsFor(info);
+        var scratch = heap(info.scratchBytes);
+        for (cut in 0..bytes.length) {
+            let r = decodeImage(bytes.view()[0..cut], mut pixels.viewMut(), mut scratch.viewMut());
+            Check.isTrue(r.isErr(), "a cut-off picture is an error")?;
+        }
+        // Every byte changed in turn, three ways: an error or wrong pixels.
+        let changes: [u8; 3] = [0xFF, 0x01, 0x80];
+        for (i in 0..bytes.length) {
+            for (change in changes) {
+                let was = bytes[i];
+                bytes[i] = was ^ change;
+                let r = decodeImage(bytes.view(), mut pixels.viewMut(), mut scratch.viewMut());
+                bytes[i] = was;
+            }
+        }
+    }
+    return Ok();
+}
+
+/// An iPhone's font keeps a person walking right as the one walking left, mirrored.
+@test
+fn aBitmapGlyphMayBeMirrored() -> Result<void, TestFailure> {
+    let arial = readFile(arialPath());
+    if (arial.length == 0) {
+        Console.writeLine("  (Arial not found: skipped)");
+        return Ok();
+    }
+    var storage = heap(134217728);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var c = RasterCapacity.of(120, 60);
+    c.imagePixels = 262144;
+    c.fontBytes = 100663296;
+    var ras = Raster.create(memory, c);
+    Check.isTrue(ras.loadFont(0, arial.view()), "Arial loads")?;
+    var fonts = SystemFonts.create();
+    let loaded = fonts.supply(mut ras, "\u{1F600}".bytes(), 0);
+    var out = [ShapedGlyph { font: 0, glyph: 0, x: 0.0, y: 0.0, cluster: 0, advance: 0.0 }; 4];
+    let run = ras.shapeRun("\u{1F600}".bytes(), 0, 40.0, 0.0, mut out[..])!;
+    let font = out[0].font;
+    if (run.count != 1 || !ras.isBitmapFont(font)) {
+        Console.writeLine("  (no colour emoji font on this system: skipped)");
+        return Ok();
+    }
+    let bytes = fixture("emjc_lzvn", ".emjc");
+    let info = imageInfo(bytes.view())!;
+    var scratch = heap(info.scratchBytes);
+    let strike = ras.bitmapStrike(font, 40.0);
+    // Two glyphs the font has no pictures of here: one as it is, one mirrored.
+    Check.isTrue(
+        ras.addColorBitmap(font, 60001, strike, strike, bytes.view(), 0.0, 9.0, false, mut scratch.viewMut()) &&
+            ras.addColorBitmap(font, 60002, strike, strike, bytes.view(), 0.0, 9.0, true, mut scratch.viewMut()),
+        "both are kept",
+    )?;
+    let plain = ras.colorBitmap(font, 60001, 40.0, 1.0)!.handle;
+    let turned = ras.colorBitmap(font, 60002, 40.0, 1.0)!.handle;
+    var rows = Vector<u32>.create();
+    rows.extend(ras.imagePixelsMut(plain)!)!;
+    let mirrored = ras.imagePixelsMut(turned)!;
+    for (y in 0..info.h) {
+        for (x in 0..info.w) {
+            Check.equalU64(rows[y * info.w + x] as u64, mirrored[y * info.w + info.w - 1 - x] as u64)?;
+        }
+    }
+    return Ok();
+}

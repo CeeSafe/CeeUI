@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Image decoding with no dependencies: BMP (1/4/8-bit palette, 16/24/32-bit, bit fields, top-down or bottom-up), PNG
 // (every color type and bit depth, palettes with tRNS, Adam7 interlacing, a full zlib inflate) and JPEG (baseline and
-// progressive, any chroma sampling, restart intervals, EXIF orientation; image_jpeg.cee). The C build loaded images
+// progressive, any chroma sampling, restart intervals, EXIF orientation; image_jpeg.cee), and emjc, the pictures of an
+// iPhone's emoji font (image_emjc.cee). The C build loaded images
 // through ThorVG's loaders; this replaces them.
 //
 // Nothing allocates: `imageInfo` reports the size and the scratch a PNG needs for its inflated rows (a JPEG for its
@@ -14,11 +15,13 @@ public enum ImageKind {
     Bmp,
     Png,
     Jpeg,
+    /// A picture of an iPhone's emoji font.
+    Emjc,
 }
 
 /// Why an image did not decode.
 public enum ImageError {
-    /// Not a BMP, a PNG or a JPEG.
+    /// Not a BMP, a PNG, a JPEG or an emjc.
     NotAnImage,
     /// The file ends early, or a chunk or row runs past its end.
     Truncated,
@@ -62,6 +65,9 @@ public fn imageInfo(bytes: Slice<u8>) -> Result<ImageInfo, ImageError> {
     if (bytes.length >= 4 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) {
         return jpegInfo(bytes);
     }
+    if (bytes.length >= 4 && bytes[0] == 'e' && bytes[1] == 'm' && bytes[2] == 'j' && bytes[3] == '1') {
+        return emjcInfo(bytes);
+    }
     return Err(ImageError.NotAnImage);
 }
 
@@ -75,6 +81,7 @@ public fn decodeImage(bytes: Slice<u8>, pixels: SliceMut<u32>, scratch: SliceMut
         ImageKind.Bmp => { decodeBmp(bytes, info, mut pixels)?; }
         ImageKind.Png => { decodePng(bytes, info, mut pixels, mut scratch)?; }
         ImageKind.Jpeg => { decodeJpeg(bytes, info, mut pixels, mut scratch)?; }
+        ImageKind.Emjc => { decodeEmjc(bytes, mut pixels, mut scratch)?; }
     }
     return Ok(info);
 }
@@ -105,6 +112,7 @@ public fn decodeImageScaled(
         ImageKind.Bmp => { decodeBmp(bytes, info, mut pixels)?; }
         ImageKind.Png => { decodePng(bytes, info, mut pixels, mut scratch)?; }
         ImageKind.Jpeg => { decodeJpegScaled(bytes, info, if (scale == 8) 8 else 1, mut pixels, mut scratch)?; }
+        ImageKind.Emjc => { decodeEmjc(bytes, mut pixels, mut scratch)?; }
     }
     return Ok(info);
 }
@@ -126,6 +134,7 @@ public fn loadImage(
                 ImageKind.Bmp => { decodeBmp(bytes, info, mut pixels)?; }
                 ImageKind.Png => { decodePng(bytes, info, mut pixels, mut scratch)?; }
                 ImageKind.Jpeg => { decodeJpeg(bytes, info, mut pixels, mut scratch)?; }
+                ImageKind.Emjc => { decodeEmjc(bytes, mut pixels, mut scratch)?; }
             }
         }
         null => { return Err(ImageError.TooSmall); }
