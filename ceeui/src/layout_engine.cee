@@ -653,10 +653,7 @@ public struct LayoutTree<region r> {
         // A link's text under the pointer is under it as its own element, inside the text's.
         for (k in 0..this.linkCount) {
             let link = this.links[k];
-            let insideClip = match (link.clipIndex) {
-                Some(c) => this.nodes.items[c].area.contains(point),
-                null => true,
-            };
+            let insideClip = insideClips(this, link.clipIndex, point);
             if (link.area.contains(point) && insideClip && !this.isPointerOver(link.id)) {
                 this.pointerOver.push(link.id);
             }
@@ -1237,6 +1234,23 @@ public struct ScrollExtent {
     public area: Rect;
 }
 
+/// Whether `point` is inside the clip at `index` and every one that is in.
+fn insideClips(l: borrow LayoutTree, index: usize?, point: Vec2) -> bool {
+    var clip = index;
+    for (depth in 0..33) {
+        match (clip) {
+            Some(c) => {
+                if (!l.nodes.items[c].area.contains(point)) {
+                    return false;
+                }
+                clip = if (l.nodes.items[c].clipIndex == Some(c)) null else l.nodes.items[c].clipIndex;
+            }
+            null => { return true; }
+        }
+    }
+    return true;
+}
+
 /// The depth-first part of `hitTest` for one subtree; true when anything in it contains the point.
 fn hitTestNode(l: borrow mut LayoutTree, index: usize, point: Vec2) -> bool {
     let node = l.nodes.items[index];
@@ -1244,10 +1258,7 @@ fn hitTestNode(l: borrow mut LayoutTree, index: usize, point: Vec2) -> bool {
         return false;
     }
     var found = false;
-    let insideClip = match (node.clipIndex) {
-        Some(c) => l.nodes.items[c].area.contains(point),
-        null => true,
-    };
+    let insideClip = insideClips(l, node.clipIndex, point);
     if (node.area.contains(point) && insideClip) {
         l.pointerOver.push(node.id);
         found = true;

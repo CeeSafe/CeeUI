@@ -1281,3 +1281,86 @@ fn whenChangesAStyleOnlyWhenItHolds() -> Result<void, TestFailure> {
     expect("whenSome(null) leaves the style", kept.layout.padding.left, 2.0)?;
     return Ok();
 }
+
+/// Where the box of colour `color` shows: its area within the clips around it. No width or height when none does.
+fn shownBox(ui: borrow Ui, color: Color) -> Rect {
+    var clips = [Rect { x: 0.0, y: 0.0, w: 10000.0, h: 10000.0 }; 16];
+    var depth: usize = 0;
+    for (k in 0..ui.commandCount()) {
+        match (ui.commandAt(k)) {
+            Command.ClipStart(area, _, _, _) => {
+                depth += 1;
+                clips[depth] = within(clips[depth - 1], area);
+            }
+            Command.ClipEnd => { depth -= 1; }
+            Command.Fill(area, fill, _) => {
+                if (fill.r == color.r && fill.g == color.g && fill.b == color.b) {
+                    return within(clips[depth], area);
+                }
+            }
+            _ => {}
+        }
+    }
+    return Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
+}
+
+fn within(a: Rect, b: Rect) -> Rect {
+    let x = a.x.max(b.x);
+    let y = a.y.max(b.y);
+    return Rect {
+        x: x, y: y, w: ((a.x + a.w).min(b.x + b.w) - x).max(0.0), h: ((a.y + a.h).min(b.y + b.h) - y).max(0.0),
+    };
+}
+
+/// A panel 100 high whose first row holds, in a box that cuts what it holds, a mark; and a menu raised on the row.
+fn markedRows(ui: borrow mut Ui) {
+    ui.open(Style.column().w(Size.fixed(200.0)).h(Size.fixed(300.0)));
+    ui.open(Style.box().h(Size.fixed(50.0)).w(Size.grow())); // a header over the panel
+    ui.close();
+    ui.open(Style.column().id("panel").w(Size.grow()).h(Size.fixed(100.0)).scroll(ScrollAxis.Vertical));
+    ui.open(Style.box().w(Size.grow()).h(Size.fixed(40.0)));
+    ui.open(Style.box().w(Size.fixed(60.0)).h(Size.fixed(40.0)).clip());
+    ui.open(Style.box().id("mark").absolute().top(10.0).w(Size.fixed(100.0)).h(Size.fixed(20.0)).bg(RED_500));
+    ui.close();
+    ui.close();
+    ui.open(Style.box().id("menu").absolute().top(30.0).z(5).w(Size.fixed(80.0)).h(Size.fixed(200.0)).bg(SKY_500));
+    ui.close();
+    ui.close();
+    ui.open(Style.box().w(Size.grow()).h(Size.fixed(400.0)));
+    ui.close();
+    ui.close();
+    ui.close();
+}
+
+@test
+fn anAbsoluteElementIsCutOffWithItsParentAndARaisedOneIsNot() -> Result<void, TestFailure> {
+    var storage = [0u8; 524288];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, 300.0, 300.0);
+    ui.begin(mut platform);
+    markedRows(mut ui);
+    finish(mut ui, mut platform)?;
+    let mark = shownBox(ui, Color.hex(RED_500));
+    expect("in view, cut by the row's own box", mark.w, 60.0)?;
+    expect("and whole in height", mark.h, 20.0)?;
+    let menu = shownBox(ui, Color.hex(SKY_500));
+    expect("the raised menu reaches past the panel", menu.h, 200.0)?;
+    // Scrolled so the mark is half over the panel's top edge, where the header is; the pointer is on its hidden half.
+    ui.scrollBy("panel", 0.0, -20.0);
+    for (f in 0..2) {
+        platform.pointerState.position = Vec2 { x: 10.0, y: 45.0 };
+        ui.begin(mut platform);
+        Check.isFalse(f == 1 && ui.hovered("mark"), "what is cut off is not under the pointer")?;
+        markedRows(mut ui);
+        finish(mut ui, mut platform)?;
+    }
+    expect("only what is in the panel shows", shownBox(ui, Color.hex(RED_500)).h, 10.0)?;
+    ui.scrollBy("panel", 0.0, -18.0);
+    for (f in 0..2) {
+        ui.begin(mut platform);
+        markedRows(mut ui);
+        finish(mut ui, mut platform)?;
+    }
+    return expect("scrolled out, nothing", shownBox(ui, Color.hex(RED_500)).h, 0.0);
+}

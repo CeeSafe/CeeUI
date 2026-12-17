@@ -106,29 +106,47 @@ fn placeRoot<M: TextMetrics>(l: borrow mut LayoutTree, root: TreeRoot, metrics: 
     if (l.nodes.items[root.index].decl.floating.isFloating()) {
         position = floatingPosition(l, root);
     }
-    var clipped = false;
-    match (root.clipIndex) {
-        Some(c) => {
-            let clipNode = l.nodes.items[c];
-            if (!isOffscreen(l, clipNode.area)) {
-                if (!emit(mut l, Command.ClipStart(
-                    clipNode.area, clipNode.decl.cornerRadius, clipNode.decl.clip.horizontal,
-                    clipNode.decl.clip.vertical,
-                ))) {
-                    return false;
-                }
-                clipped = true;
+    let before = l.commands.length();
+    let clips = match (root.clipIndex) {
+        Some(c) => openClips(mut l, c, 0) ?? { return false; },
+        null => 0,
+    };
+    let opened = l.commands.length();
+    if (!placeElement(mut l, root.index, position, metrics)) {
+        return false;
+    }
+    if (l.commands.length() == opened) {
+        // All of it was off the screen: no clip around nothing.
+        l.commands.count = before;
+        return true;
+    }
+    for (i in 0..clips) {
+        if (!emit(mut l, Command.ClipEnd)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// The clips a floating root is cut by: the one at `index`, inside those it is in itself. How many; null when the
+/// commands are full.
+fn openClips(l: borrow mut LayoutTree, index: usize, depth: usize) -> usize? {
+    let node = l.nodes.items[index];
+    var count: usize = 1;
+    match (node.clipIndex) {
+        Some(outer) => {
+            if (outer != index && depth < 32) {
+                count += openClips(mut l, outer, depth + 1)?;
             }
         }
         null => {}
     }
-    if (!placeElement(mut l, root.index, position, metrics)) {
-        return false;
+    if (!emit(mut l, Command.ClipStart(
+        node.area, node.decl.cornerRadius, node.decl.clip.horizontal, node.decl.clip.vertical,
+    ))) {
+        return null;
     }
-    if (clipped && !emit(mut l, Command.ClipEnd)) {
-        return false;
-    }
-    return true;
+    return Some(count);
 }
 
 /// Places a text element: one Text command per wrapped line.

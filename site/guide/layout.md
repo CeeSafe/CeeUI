@@ -242,6 +242,10 @@ ui.label("Saved", TextStyle.of().color(SLATE_100));
 ui.close();
 ```
 
+An `absolute()` element is cut off where its parent is: in a panel that scrolls, a badge on a row goes out of view with
+the row. One raised with `z(index)` is not, so a menu opened from a row may reach past the panel's edge. A `fixed()` one
+belongs to the window, and no panel cuts it.
+
 An offset of 0 does not anchor. `inset(right, bottom)` anchors to the right edge, the bottom edge or both with
 no offset:
 
