@@ -39,6 +39,20 @@
 // `--push` is for an app that receives push notifications (CeeSafe ADR 0244): on an iOS device the app is signed with
 // the profile's `aps-environment`, which only a profile of an explicit App ID with Push Notifications has.
 //
+// `--icon PNG` is the app's icon (iOS, Android): 1024 by 1024 pixels, square and without transparency; the system cuts
+// its corners. Android 8 and later put it on the launch colour (white without one).
+// `--build N` is the number that tells two builds of one version apart, and by which a store orders them:
+// CFBundleVersion and versionCode; 1 without it.
+// `--store` makes what a store takes rather than what a developer's device installs:
+//   ios              out/pack/ios/NAME.ipa, signed with an "Apple Distribution" identity and an App Store profile
+//   android          out/pack/NAME.aab, signed with the keystore's key (`--keystore`, which is then required); it is
+//                    built with Gradle, so it needs `--firebase`
+// `--keystore-pass-env NAME` takes the keystore's password from that environment variable, where a list of the
+// running programs does not show it; `--key-alias NAME` names the key in a keystore that has several.
+// `--iphone-only` leaves the iPad out of the devices the app is made for; `--privacy FILE` is the app's
+// PrivacyInfo.xcprivacy, which the App Store wants; `--exempt-encryption` says that the app uses no encryption but
+// what US export rules exempt (ITSAppUsesNonExemptEncryption false), which the store otherwise asks at every build.
+//
 // It runs ceesafec for the target, writes the Info.plist or AndroidManifest.xml, and runs the system's own tools
 // (xcrun, codesign, security; the NDK's clang, aapt2, zipalign, apksigner). It needs a Mac for the Apple targets, and
 // a Unix (`mkdir`, `cp`, `rm`, `zip`, `sh`) for all of them: Windows is not a host for it yet.
@@ -63,17 +77,25 @@ struct Options {
     savePhotos: String; // --save-photos, why it adds its captures to Photos (iOS)
     bluetooth: String;  // --bluetooth, why the app uses Bluetooth (CeeSafe ADR 0177 §2.2): Android's permissions and
     // Apple's NSBluetoothAlwaysUsageDescription; empty for an app that uses none
-    notifications: bool; // --notifications: Android's POST_NOTIFICATIONS (CeeSafe ADR 0243)
-    calls: bool;         // --calls: calls that ring while the app is not running (CeeSafe ADR 0278)
-    push: bool;          // --push: iOS's aps-environment, from the profile (CeeSafe ADR 0244)
-    group: String;       // --group: an App Group the app (and its extension) share (CeeSafe ADR 0246)
-    icloud: String;      // --icloud: an iCloud container the app keeps files in
-    extension: String;   // --extension: the directory of a package built as the app's notification service extension
-    firebase: String;    // --firebase: an Android app's google-services.json; the APK is then built with Gradle
-    fonts: String;       // --font, each on a line: the web target's fonts, in the app's order
-    fallbacks: String;   // --fallback, each on a line: the web target's fallback fonts, in the order they are tried
-    launchColor: String; // --launch-color, #RRGGBB: the launch screen's ground (iOS, Android); empty for the system's
-    launchImage: String; // --launch-image, a PNG: the mark centred on it, drawn at 3x (a 320-point mark: 960 pixels)
+    notifications: bool;    // --notifications: Android's POST_NOTIFICATIONS (CeeSafe ADR 0243)
+    calls: bool;            // --calls: calls that ring while the app is not running (CeeSafe ADR 0278)
+    push: bool;             // --push: iOS's aps-environment, from the profile (CeeSafe ADR 0244)
+    group: String;          // --group: an App Group the app (and its extension) share (CeeSafe ADR 0246)
+    icloud: String;         // --icloud: an iCloud container the app keeps files in
+    extension: String;      // --extension: the directory of a package built as the app's notification service extension
+    firebase: String;       // --firebase: an Android app's google-services.json; the APK is then built with Gradle
+    fonts: String;          // --font, each on a line: the web target's fonts, in the app's order
+    fallbacks: String;      // --fallback, each on a line: the web target's fallback fonts, in the order they are tried
+    launchColor: String;    // --launch-color, #RRGGBB: the launch screen's ground (iOS, Android); empty for the system's
+    build: String;          // --build, a whole number: CFBundleVersion, versionCode
+    icon: String;           // --icon, a PNG of 1024 by 1024 (iOS, Android); empty for the system's own
+    store: bool;            // --store: a build for the App Store or Google Play
+    passVariable: String;   // --keystore-pass-env: the environment variable with the keystore's password, or empty
+    keyAlias: String;       // --key-alias, or empty: the keystore's only key
+    iphoneOnly: bool;       // --iphone-only: not for the iPad
+    privacy: String;        // --privacy: the app's PrivacyInfo.xcprivacy (iOS), or empty
+    exemptEncryption: bool; // --exempt-encryption: ITSAppUsesNonExemptEncryption false (iOS)
+    launchImage: String;    // --launch-image, a PNG: the mark centred on it, drawn at 3x (a 320-point mark: 960 pixels)
 }
 
 fn fail(what: StringView) -> i32 {
@@ -307,7 +329,9 @@ fn infoPlist(o: borrow Options, phone: bool) -> String {
         p.append(xml(pairs[k * 2 + 1]).view());
         p.append("</string>\n");
     }
-    p.append("\t<key>CFBundleVersion</key><string>1</string>\n");
+    p.append("\t<key>CFBundleVersion</key><string>");
+    p.append(o.build.view());
+    p.append("</string>\n");
     if (o.bluetooth.view().length > 0) {
         // What iOS and macOS show when the app first uses Bluetooth; without it the system ends the app there.
         p.append("\t<key>NSBluetoothAlwaysUsageDescription</key><string>");
@@ -317,7 +341,26 @@ fn infoPlist(o: borrow Options, phone: bool) -> String {
     if (phone) {
         p.append("\t<key>LSRequiresIPhoneOS</key><true/>\n");
         p.append("\t<key>MinimumOSVersion</key><string>17.0</string>\n");
-        p.append("\t<key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>\n");
+        p.append("\t<key>UIDeviceFamily</key><array><integer>1</integer>");
+        if (!o.iphoneOnly) {
+            p.append("<integer>2</integer>");
+        }
+        p.append("</array>\n\t<key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>\n");
+        if (o.icon.view().length > 0) {
+            // Compiled into Assets.car by launchAssets, with the two files older parts of the system look for.
+            p.append("\t<key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict>");
+            p.append("<key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array>");
+            p.append("<key>CFBundleIconName</key><string>AppIcon</string></dict></dict>\n");
+            if (!o.iphoneOnly) {
+                p.append("\t<key>CFBundleIcons~ipad</key><dict><key>CFBundlePrimaryIcon</key><dict>");
+                p.append("<key>CFBundleIconFiles</key><array><string>AppIcon60x60</string>");
+                p.append("<string>AppIcon76x76</string></array>");
+                p.append("<key>CFBundleIconName</key><string>AppIcon</string></dict></dict>\n");
+            }
+        }
+        if (o.exemptEncryption) {
+            p.append("\t<key>ITSAppUsesNonExemptEncryption</key><false/>\n");
+        }
         // The launch screen (--launch-color, --launch-image): named in the asset catalog launchAssets compiles.
         p.append("\t<key>UILaunchScreen</key><dict>");
         if (o.launchColor.view().length > 0) {
@@ -336,6 +379,14 @@ fn infoPlist(o: borrow Options, phone: bool) -> String {
         p.append("<string>UIInterfaceOrientationPortrait</string>");
         p.append("<string>UIInterfaceOrientationLandscapeLeft</string>");
         p.append("<string>UIInterfaceOrientationLandscapeRight</string></array>\n");
+        if (!o.iphoneOnly) {
+            // All four, which the App Store requires of an app that shares an iPad's screen with others.
+            p.append("\t<key>UISupportedInterfaceOrientations~ipad</key><array>");
+            p.append("<string>UIInterfaceOrientationPortrait</string>");
+            p.append("<string>UIInterfaceOrientationPortraitUpsideDown</string>");
+            p.append("<string>UIInterfaceOrientationLandscapeLeft</string>");
+            p.append("<string>UIInterfaceOrientationLandscapeRight</string></array>\n");
+        }
     } else {
         p.append("\t<key>LSMinimumSystemVersion</key><string>");
         p.append(MAC_OLDEST);
@@ -348,11 +399,57 @@ fn infoPlist(o: borrow Options, phone: bool) -> String {
     // iOS ends an app that asks.
     usageText(mut p, "NSContactsUsageDescription", o.contacts.view());
     usageText(mut p, "NSMicrophoneUsageDescription", o.microphone.view());
+    if (phone && o.store) {
+        p.append(builtWith().view());
+    }
     if (phone && o.calls) {
         // Calls (CeeSafe ADR 0278): VoIP pushes wake the app for CallKit; a call's audio goes on with the screen locked.
         p.append("\t<key>UIBackgroundModes</key><array><string>voip</string><string>audio</string></array>\n");
     }
     p.append("</dict>\n</plist>\n");
+    return p;
+}
+
+/// The Info.plist entries that say which Xcode and SDK a bundle was made with, as Xcode writes them: the App Store
+/// refuses a build without them.
+fn builtWith() -> String {
+    let sdk = output("xcrun", ["--sdk", "iphoneos", "--show-sdk-version"]);
+    let sdkBuild = output("xcrun", ["--sdk", "iphoneos", "--show-sdk-build-version"]);
+    // "Xcode 27.2\nBuild version 27B52"; DTXcode is the version's digits, 2720 for 27.2 and 2721 for 27.2.1.
+    let xcode = output("xcodebuild", ["-version"]);
+    var digits = String.create();
+    var xcodeBuild = String.create();
+    var lines = xcode.view().split("\n");
+    loop {
+        let line = match (lines.next()) {
+            Some(l) => l.trim(),
+            null => { break; }
+        };
+        if (line.startsWith("Xcode ")) {
+            for (part in [0usize, 1, 2]) {
+                var numbers = line[6..].split(".");
+                var number: StringView = "0";
+                for (k in 0usize..part + 1) {
+                    number = numbers.next() ?? "0";
+                }
+                digits.append(number);
+            }
+        } else if (line.startsWith("Build version ")) {
+            xcodeBuild = text(line[14..]);
+        }
+    }
+    let platform = cat(["iphoneos", sdk.view()]);
+    let mac = output("sw_vers", ["-buildVersion"]);
+    var p = String.create();
+    usageText(mut p, "BuildMachineOSBuild", mac.view());
+    usageText(mut p, "DTCompiler", "com.apple.compilers.llvm.clang.1_0");
+    usageText(mut p, "DTPlatformName", "iphoneos");
+    usageText(mut p, "DTPlatformVersion", sdk.view());
+    usageText(mut p, "DTPlatformBuild", sdkBuild.view());
+    usageText(mut p, "DTSDKName", platform.view());
+    usageText(mut p, "DTSDKBuild", sdkBuild.view());
+    usageText(mut p, "DTXcode", digits.view());
+    usageText(mut p, "DTXcodeBuild", xcodeBuild.view());
     return p;
 }
 
@@ -504,6 +601,13 @@ fn packIos(o: borrow Options, simulator: bool) -> i32 {
             return built;
         }
     }
+    // Apple reads one beside each program: the app's and its extension's, which run the same code.
+    for (place in [app.view(), extensionPath.view()]) {
+        if (o.privacy.view().length > 0 && place.length > 0 &&
+            !run("cp", [o.privacy.view(), cat([place, "/PrivacyInfo.xcprivacy"]).view()])) {
+            return fail("could not copy the privacy manifest");
+        }
+    }
     if (simulator) {
         if (!run("codesign", ["-s", "-", "-f", app.view()])) {
             return fail("codesign failed");
@@ -520,9 +624,55 @@ fn packIos(o: borrow Options, simulator: bool) -> i32 {
             return signed;
         }
     }
+    if (o.store) {
+        // The archive the App Store takes: the signed app in a directory named Payload.
+        let script = cat([
+            "rm -rf out/pack/ios/Payload \"$0.ipa\" && mkdir out/pack/ios/Payload && ",
+            "cp -R \"$0.app\" out/pack/ios/Payload/ && here=$(pwd) && cd out/pack/ios && ",
+            "zip -q -r -y \"$here/$0.ipa\" Payload && rm -rf Payload",
+        ]);
+        let path = cat(["out/pack/ios/", o.name.view()]);
+        if (!run("sh", ["-c", script.view(), path.view()])) {
+            return fail("could not make the .ipa");
+        }
+        Console.write("packed ");
+        Console.write(path.view());
+        Console.writeLine(".ipa");
+        return 0;
+    }
     Console.write("packed ");
     Console.writeLine(app.view());
     return 0;
+}
+
+/// `value` is a build's number: digits, from 1 to the highest versionCode Google Play takes.
+fn isBuildNumber(value: StringView) -> bool {
+    var n: u64 = 0;
+    for (c in value.bytes()) {
+        if (c < '0' || c > '9' || n > 2100000000) {
+            return false;
+        }
+        n = n * 10 + (c - '0') as u64;
+    }
+    return n >= 1 && n <= 2100000000 && value.bytes()[0] != '0';
+}
+
+/// `path` is a PNG of 1024 by 1024 pixels in a colour type without transparency, which the App Store requires of an
+/// icon: its header, the signature and IHDR.
+fn isIcon(path: StringView) -> bool {
+    var head = [0u8; 26];
+    match (File.open(path)) {
+        Ok(f) => {
+            var file = f;
+            if (!(file.read(mut head[..]) is Ok(26))) {
+                return false;
+            }
+        }
+        Err(_) => { return false; }
+    }
+    let size = [0u8, 0, 4, 0];
+    return head[1] == 'P' && head[2] == 'N' && head[3] == 'G' && head[16..20] == size[..] &&
+        head[20..24] == size[..] && (head[25] == 2 || head[25] == 3);
 }
 
 /// `value` is a colour as #RRGGBB.
@@ -541,9 +691,10 @@ fn isColor(value: StringView) -> bool {
 }
 
 /// The launch screen's colour and image in an asset catalog (LaunchBackground, LaunchImage), compiled by actool into
-/// the app's Assets.car: what the Info.plist's UILaunchScreen names. 0 when the app gave neither, or it was done.
+/// the app's Assets.car: what the Info.plist's UILaunchScreen names; and its icon (AppIcon), which actool also makes at
+/// the sizes the Info.plist's CFBundleIcons names. 0 when the app gave none of them, or it was done.
 fn launchAssets(o: borrow Options, app: StringView, sdkName: StringView) -> i32 {
-    if (o.launchColor.view().length == 0 && o.launchImage.view().length == 0) {
+    if (o.launchColor.view().length == 0 && o.launchImage.view().length == 0 && o.icon.view().length == 0) {
         return 0;
     }
     let catalog = "out/pack/launch/Assets.xcassets";
@@ -579,14 +730,34 @@ fn launchAssets(o: borrow Options, app: StringView, sdkName: StringView) -> i32 
             return fail("could not write the launch image");
         }
     }
-    if (!run(
-        "xcrun",
-        [
-            "actool", "--compile", app, "--platform", sdkName, "--minimum-deployment-target", "17.0",
-            "--output-partial-info-plist", "out/pack/launch/partial.plist", "--errors", "--warnings", catalog,
-        ],
-    )) {
-        return fail("actool failed (the launch screen's asset catalog)");
+    if (o.icon.view().length > 0) {
+        let set = cat([catalog, "/AppIcon.appiconset"]);
+        let json = cat([
+            "{\"images\":[{\"idiom\":\"universal\",\"platform\":\"ios\",\"size\":\"1024x1024\",",
+            "\"filename\":\"icon.png\"}],", info, "}\n",
+        ]);
+        if (!run("mkdir", ["-p", set.view()]) || !run("cp", [o.icon.view(), cat([set.view(), "/icon.png"]).view()]) ||
+            !writeText(cat([set.view(), "/Contents.json"]).view(), json.view())) {
+            return fail("could not write the icon");
+        }
+    }
+    var command = Vector<StringView>.create();
+    command.extend([
+        "actool", "--compile", app, "--platform", sdkName, "--minimum-deployment-target", "17.0",
+        "--output-partial-info-plist", "out/pack/launch/partial.plist", "--errors", "--warnings", "--target-device",
+        "iphone",
+    ][..]);
+    if (!o.iphoneOnly) {
+        command.push("--target-device");
+        command.push("ipad");
+    }
+    if (o.icon.view().length > 0) {
+        command.push("--app-icon");
+        command.push("AppIcon");
+    }
+    command.push(catalog);
+    if (!(Process.run("xcrun", command) is Ok(0))) {
+        return fail("actool failed (the asset catalog of the icon and the launch screen)");
     }
     return 0;
 }
@@ -662,6 +833,39 @@ fn launchResources(o: borrow Options, stage: StringView) -> bool {
             run("cp", [o.launchImage.view(), cat([res.view(), "/drawable-xxhdpi/ceeui_launch_mark.png"]).view()])));
 }
 
+/// Android's icon (--icon) as resources under `stage`/res, ceeui_icon: the picture itself before Android 8; from 8, an
+/// adaptive icon, the launch colour (or white) with the picture on it at the size of the part that is seen, 72 of 108
+/// dp, whatever shape the launcher cuts. False when it could not be written.
+fn iconResources(o: borrow Options, stage: StringView) -> bool {
+    let res = cat([stage, "/res"]);
+    let old = cat([res.view(), "/mipmap-xxxhdpi"]);
+    let adaptive = cat([res.view(), "/mipmap-anydpi-v26"]);
+    let drawable = cat([res.view(), "/drawable"]);
+    let picture = cat([res.view(), "/drawable-xxxhdpi"]);
+    let values = cat([res.view(), "/values"]);
+    let schema = "xmlns:android=\"http://schemas.android.com/apk/res/android\"";
+    return run("mkdir", ["-p", old.view(), adaptive.view(), drawable.view(), picture.view(), values.view()]) &&
+        run("cp", [o.icon.view(), cat([old.view(), "/ceeui_icon.png"]).view()]) &&
+        run("cp", [o.icon.view(), cat([picture.view(), "/ceeui_icon_picture.png"]).view()]) && writeText(
+        cat([values.view(), "/ceeui_icon_colors.xml"]).view(),
+        cat([
+            "<resources>\n  <color name=\"ceeui_icon_ground\">",
+            if (o.launchColor.view().length > 0) o.launchColor.view() else "#FFFFFF", "</color>\n</resources>\n",
+        ]).view(),
+    ) && writeText(
+        cat([drawable.view(), "/ceeui_icon_front.xml"]).view(),
+        cat([
+            "<inset ", schema, " android:drawable=\"@drawable/ceeui_icon_picture\" android:inset=\"16.67%\"/>\n",
+        ]).view(),
+    ) && writeText(
+        cat([adaptive.view(), "/ceeui_icon.xml"]).view(),
+        cat([
+            "<adaptive-icon ", schema, ">\n  <background android:drawable=\"@color/ceeui_icon_ground\"/>\n",
+            "  <foreground android:drawable=\"@drawable/ceeui_icon_front\"/>\n</adaptive-icon>\n",
+        ]).view(),
+    );
+}
+
 /// A usage description in an Info.plist, when the app gave one.
 fn usageText(p: borrow mut String, key: StringView, why: StringView) {
     if (why.length > 0) {
@@ -725,7 +929,12 @@ fn extensionBundle(o: borrow Options, appex: StringView, flags: Slice<StringView
     // Apple requires an extension's versions to be its app's.
     p.append("</string>\n\t<key>CFBundleShortVersionString</key><string>");
     p.append(xml(o.version.view()).view());
-    p.append("</string>\n\t<key>CFBundleVersion</key><string>1</string>\n");
+    p.append("</string>\n\t<key>CFBundleVersion</key><string>");
+    p.append(o.build.view());
+    p.append("</string>\n");
+    if (o.store) {
+        p.append(builtWith().view());
+    }
     p.append("\t<key>CFBundlePackageType</key><string>XPC!</string>\n");
     p.append("\t<key>MinimumOSVersion</key><string>17.0</string>\n");
     p.append("\t<key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>\n");
@@ -783,14 +992,24 @@ fn plistDate(plist: StringView, key: StringView) -> String {
     return String.create();
 }
 
-/// A provisioning profile for `id` that has not expired: the file and its application identifier (TEAM.id or
+/// Whether a provisioning profile is for the App Store: no debugger may attach, and it names no devices.
+fn storeProfile(plist: StringView) -> bool {
+    let debugged = match (plist.indexOf("<key>get-task-allow</key>")) {
+        Some(at) => plist[at + 25..].trim().startsWith("<true/>"),
+        null => false,
+    };
+    return !debugged && !plist.contains("<key>ProvisionedDevices</key>") &&
+        !plist.contains("<key>ProvisionsAllDevices</key>");
+}
+
+/// A provisioning profile for `id` that has not expired, for the App Store or for a developer's devices: the file and its application identifier (TEAM.id or
 /// TEAM.*). An exact one before a wildcard, then the one that expires last. Empty when there is none.
 struct Profile {
     path: String;
     appId: String;
 }
 
-fn findProfile(id: StringView) -> Profile {
+fn findProfile(id: StringView, store: bool) -> Profile {
     var found = Profile { path: String.create(), appId: String.create() };
     var foundExact = false;
     var foundExpiry = String.create();
@@ -821,6 +1040,9 @@ fn findProfile(id: StringView) -> Profile {
             if (!exact && pattern != "*") {
                 continue;
             }
+            if (storeProfile(plist.view()) != store) {
+                continue;
+            }
             if (!later(expiry.view(), now.view())) {
                 continue; // expired
             }
@@ -844,13 +1066,17 @@ fn signForDevice(o: borrow Options, app: StringView, id: StringView, push: bool)
         let plist = output("security", ["cms", "-D", "-i", profilePath.view()]);
         appId = plistString(plist.view(), "application-identifier");
     } else {
-        let p = findProfile(id);
+        let p = findProfile(id, o.store);
         profilePath = text(p.path.view());
         appId = text(p.appId.view());
     }
     let dot = match (appId.view().indexOf(".")) {
         Some(d) => d,
         null => {
+            if (o.store) {
+                return fail2("no App Store provisioning profile on this Mac fits ", id) +
+                    fail("  make one at developer.apple.com (Profiles, App Store Connect) and install it");
+            }
             return fail2(
                 "no provisioning profile on this Mac fits ",
                 id,
@@ -860,7 +1086,7 @@ fn signForDevice(o: borrow Options, app: StringView, id: StringView, push: bool)
     let team = appId.view()[0..dot];
     var identity = text(o.identity.view());
     if (identity.view().length == 0) {
-        // The first "Apple Development" identity: its 40 hex digits, which name it without its owner's name.
+        // The first "Apple Development" identity ("Apple Distribution" for a store): its 40 hex digits, which name it without its owner's name.
         let listed = output("security", ["find-identity", "-v", "-p", "codesigning"]);
         var lines = listed.view().split("\n");
         loop {
@@ -868,7 +1094,7 @@ fn signForDevice(o: borrow Options, app: StringView, id: StringView, push: bool)
                 Some(l) => l.trim(),
                 null => { break; }
             };
-            if (line.contains("\"Apple Development:")) {
+            if (line.contains(if (o.store) "\"Apple Distribution:" else "\"Apple Development:")) {
                 match (line.splitOnce(") ")) {
                     Some(h) => {
                         match (h.right.splitOnce(" ")) {
@@ -883,7 +1109,10 @@ fn signForDevice(o: borrow Options, app: StringView, id: StringView, push: bool)
         }
     }
     if (identity.view().length == 0) {
-        return fail("no \"Apple Development\" signing identity in the keychain; pass --identity");
+        return fail2(
+            if (o.store) "no \"Apple Distribution\"" else "no \"Apple Development\"",
+            " signing identity in the keychain; pass --identity",
+        );
     }
     if (!run("cp", [profilePath.view(), cat([app, "/embedded.mobileprovision"]).view()])) {
         return fail("could not copy the provisioning profile");
@@ -900,6 +1129,13 @@ fn signForDevice(o: borrow Options, app: StringView, id: StringView, push: bool)
                 );
         }
     }
+    let profile = output("security", ["cms", "-D", "-i", profilePath.view()]);
+    if (storeProfile(profile.view()) != o.store) {
+        return fail2(
+            if (o.store) "--store: not an App Store profile: " else "an App Store profile, without --store: ",
+            profilePath.view(),
+        );
+    }
     let fullId = cat([team, ".", id]);
     var e = String.create();
     e.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n");
@@ -907,7 +1143,11 @@ fn signForDevice(o: borrow Options, app: StringView, id: StringView, push: bool)
     e.append(xml(fullId.view()).view());
     e.append("</string>\n\t<key>com.apple.developer.team-identifier</key><string>");
     e.append(team);
-    e.append("</string>\n\t<key>get-task-allow</key><true/>\n");
+    e.append("</string>\n\t<key>get-task-allow</key>");
+    e.append(if (o.store) "<false/>\n" else "<true/>\n");
+    if (o.store && profile.view().contains("<key>beta-reports-active</key>")) {
+        e.append("\t<key>beta-reports-active</key><true/>\n"); // TestFlight takes only a build that has it
+    }
     if (apsEnvironment.view().length > 0) {
         e.append("\t<key>aps-environment</key><string>");
         e.append(xml(apsEnvironment.view()).view());
@@ -929,6 +1169,10 @@ fn signForDevice(o: borrow Options, app: StringView, id: StringView, push: bool)
                 fail("  give the App ID iCloud with that container, and make its profile again");
         }
         e.append("\t<key>com.apple.developer.icloud-services</key><array><string>CloudDocuments</string></array>\n");
+        if (o.store) {
+            // One of the two the profile allows, as a string: the store refuses the profile's list.
+            e.append("\t<key>com.apple.developer.icloud-container-environment</key><string>Production</string>\n");
+        }
         for (key in ["icloud-container-identifiers", "ubiquity-container-identifiers"]) {
             e.append("\t<key>com.apple.developer.");
             e.append(key);
@@ -975,7 +1219,9 @@ fn androidManifest(o: borrow Options) -> String {
     } else {
         m.append(" package=\"")!;
         m.append(xml(o.id.view()).view());
-        m.append("\"\n          android:versionCode=\"1\" android:versionName=\"");
+        m.append("\"\n          android:versionCode=\"");
+        m.append(o.build.view());
+        m.append("\" android:versionName=\"");
         m.append(xml(o.version.view()).view());
         m.append("\">\n  <uses-sdk android:minSdkVersion=\"25\" android:targetSdkVersion=\"36\"/>\n")!;
     }
@@ -989,11 +1235,19 @@ fn androidManifest(o: borrow Options) -> String {
         // The code scanner's own camera (CeeSafe ADR 0274), asked at run time by CodeScanner.open; with it declared,
         // the runtime asks it before a capture too.
         m.append("  <uses-permission android:name=\"android.permission.CAMERA\"/>\n");
+        // Asked for, not needed: Google Play hides an app that asks for the camera from a device without one, and
+        // likewise for the microphone, unless the app says this.
+        for (feature in ["camera", "camera.autofocus"]) {
+            m.append("  <uses-feature android:name=\"android.hardware.");
+            m.append(feature);
+            m.append("\" android:required=\"false\"/>\n");
+        }
     }
     if (o.microphone.view().length > 0) {
         // A voice note's recording (CeeSafe ADR 0272), asked at run time by AudioRecorder.start; and a call's audio
         // (CeeSafe ADR 0277), whose AudioManager goes into communication mode and picks the speaker or the earpiece.
         m.append("  <uses-permission android:name=\"android.permission.RECORD_AUDIO\"/>\n");
+        m.append("  <uses-feature android:name=\"android.hardware.microphone\" android:required=\"false\"/>\n");
         m.append("  <uses-permission android:name=\"android.permission.MODIFY_AUDIO_SETTINGS\"/>\n");
     }
     if (o.contacts.view().length > 0) {
@@ -1023,6 +1277,9 @@ fn androidManifest(o: borrow Options) -> String {
     }
     m.append("  <application android:label=\"")!;
     m.append(xml(o.name.view()).view());
+    if (o.icon.view().length > 0) {
+        m.append("\" android:icon=\"@mipmap/ceeui_icon"); // iconResources
+    }
     // Every APK has code: the provider through which the app's files go to another app (CeeSafe ADR 0268).
     m.append("\" android:hasCode=\"true\"");
     m.append(" android:extractNativeLibs=\"true\"");
@@ -1106,7 +1363,8 @@ fn someGradle() -> String {
     return text(found.view().trim());
 }
 
-/// An APK with Firebase Messaging (`--firebase`, CeeSafe ADR 0249), built by Gradle into `base` (unsigned): a project
+/// An APK with Firebase Messaging (`--firebase`, CeeSafe ADR 0249), or with `--store` the bundle Google Play makes its
+/// APKs from, built by Gradle into `base` (unsigned): a project
 /// in out/pack/android-gradle around what packAndroid made in out/pack/android (the manifest, lib/<abi>), with the
 /// app's google-services.json, Firebase Messaging and the messaging service. Gradle merges the libraries' manifests,
 /// resources and classes, which the Gradle-free path cannot. The project is kept between builds, for Gradle's caches.
@@ -1133,15 +1391,31 @@ fn gradleBuild(o: borrow Options, sdk: StringView, base: StringView) -> i32 {
     build.append(o.id.view());
     build.append("\"\n    compileSdk = 36\n    defaultConfig {\n        applicationId = \"");
     build.append(o.id.view());
-    build.append("\"\n        minSdk = 25\n        targetSdk = 36\n        versionCode = 1\n        versionName = \"");
+    build.append("\"\n        minSdk = 25\n        targetSdk = 36\n        versionCode = ");
+    build.append(o.build.view());
+    build.append("\n        versionName = \"");
     build.append(o.version.view());
-    build.append("\"\n    }\n    buildTypes { getByName(\"release\") { isMinifyEnabled = false } }\n")!;
+    // Only the ABIs the app is built for: a library (Firebase's) with more of them would let the app install on a
+    // phone it has no program for.
+    build.append("\"\n        ndk { abiFilters.clear(); abiFilters.addAll(listOf(");
+    var abis = o.abis.view().split(",");
+    loop {
+        let abi = match (abis.next()) {
+            Some(a) => a.trim(),
+            null => { break; }
+        };
+        build.append("\"");
+        build.append(abi);
+        build.append("\", ");
+    }
+    build.append(")) }");
+    build.append("\n    }\n    buildTypes { getByName(\"release\") { isMinifyEnabled = false } }\n")!;
     build.append("    packaging { jniLibs { useLegacyPackaging = true } }\n");
     build.append("    sourceSets {\n        getByName(\"main\") {\n");
     build.append("            manifest.srcFile(\"../android/AndroidManifest.xml\")\n");
     build.append("            jniLibs.directories.add(\"../android/lib\")\n");
-    if (o.launchColor.view().length > 0 || o.launchImage.view().length > 0) {
-        build.append("            res.directories.add(\"../android/res\")\n"); // launchResources
+    if (o.launchColor.view().length > 0 || o.launchImage.view().length > 0 || o.icon.view().length > 0) {
+        build.append("            res.directories.add(\"../android/res\")\n"); // launchResources, iconResources
     }
     build.append("            java.directories.add(\"java\")\n        }\n    }\n}\n");
     build.append("dependencies {\n    implementation(\"com.google.firebase:firebase-messaging:")!;
@@ -1184,11 +1458,14 @@ fn gradleBuild(o: borrow Options, sdk: StringView, base: StringView) -> i32 {
         }
     }
     Console.writeLine("ceeui-pack: building with Gradle (Firebase Messaging)");
-    if (!run("sh", ["-c", "cd out/pack/android-gradle && ./gradlew -q assembleRelease"])) {
+    if (!run("sh", [
+        "-c", "cd out/pack/android-gradle && ./gradlew -q \"$0\"", if (o.store) "bundleRelease" else "assembleRelease",
+    ])) {
         return fail("Gradle failed (out/pack/android-gradle)");
     }
-    if (!run("cp", ["out/pack/android-gradle/build/outputs/apk/release/app-release-unsigned.apk", base])) {
-        return fail("Gradle made no APK");
+    let made = if (o.store) "bundle/release/app-release.aab" else "apk/release/app-release-unsigned.apk";
+    if (!run("cp", [cat([project, "/build/outputs/", made]).view(), base])) {
+        return fail("Gradle made no app");
     }
     return 0;
 }
@@ -1197,6 +1474,15 @@ fn packAndroid(o: borrow Options) -> i32 {
     if (o.extension.view().length > 0 && o.firebase.view().length == 0) {
         // The extension runs for a push (CeeSafe ADR 0263): only an APK with Firebase Messaging gets one.
         return fail("--extension on Android needs --firebase");
+    }
+    if (o.store && o.firebase.view().length == 0) {
+        return fail("--store on Android needs --firebase: only Gradle makes the bundle Google Play takes");
+    }
+    if (o.store && (o.keystore.view().length == 0 || o.keyAlias.view().length == 0)) {
+        return fail("--store on Android needs --keystore and --key-alias: Google Play refuses the debug key");
+    }
+    if (o.passVariable.view().length > 0 && Environment.variable(o.passVariable.view()) == null) {
+        return fail2("--keystore-pass-env: no such environment variable: ", o.passVariable.view());
     }
     let home = Environment.variable("HOME") ?? "";
     let sdk = match (Environment.variable("ANDROID_HOME")) {
@@ -1305,6 +1591,10 @@ fn packAndroid(o: borrow Options) -> i32 {
     if (launch && !launchResources(o, stage)) {
         return fail("could not write the launch screen's resources");
     }
+    if (o.icon.view().length > 0 && !iconResources(o, stage)) {
+        return fail("could not write the icon's resources");
+    }
+    let resources = launch || o.icon.view().length > 0;
     let base = cat([stage, "/base.apk"]);
     let aligned = cat([stage, "/aligned.apk"]);
     let apk = cat(["out/pack/", o.name.view(), ".apk"]);
@@ -1313,7 +1603,7 @@ fn packAndroid(o: borrow Options) -> i32 {
             return 1;
         }
     } else {
-        if (launch) {
+        if (resources) {
             let compiled = cat([stage, "/res.zip"]);
             if (!run(
                 cat([tools.view(), "/aapt2"]).view(),
@@ -1368,16 +1658,38 @@ fn packAndroid(o: borrow Options) -> i32 {
             return fail("zip failed");
         }
     }
+    let pass = if (o.passVariable.view().length > 0) cat(["env:", o.passVariable.view()])
+        else cat(["pass:", o.storePass.view()]);
+    if (o.store) {
+        // A bundle is signed as a .jar is: Google Play checks that the upload key made it, and signs the APKs itself.
+        let bundle = cat(["out/pack/", o.name.view(), ".aab"]);
+        let option = if (o.passVariable.view().length > 0) "-storepass:env" else "-storepass";
+        let password = if (o.passVariable.view().length > 0) o.passVariable.view() else o.storePass.view();
+        if (!run(
+            "jarsigner",
+            [
+                "-keystore", o.keystore.view(), option, password, "-signedjar", bundle.view(), base.view(),
+                o.keyAlias.view(),
+            ],
+        )) {
+            return fail("jarsigner failed (the keystore, its password or --key-alias)");
+        }
+        Console.write("packed ");
+        Console.writeLine(bundle.view());
+        return 0;
+    }
     if (!run(cat([tools.view(), "/zipalign"]).view(), ["-f", "-p", "4", base.view(), aligned.view()])) {
         return fail("zipalign failed");
     }
     let keystore = if (o.keystore.view().length > 0) text(o.keystore.view())
         else cat([home, "/.android/debug.keystore"]);
-    let pass = cat(["pass:", o.storePass.view()]);
-    if (!run(
-        cat([tools.view(), "/apksigner"]).view(),
-        ["sign", "--ks", keystore.view(), "--ks-pass", pass.view(), "--out", apk.view(), aligned.view()],
-    )) {
+    var sign = Vector<StringView>.create();
+    sign.extend(["sign", "--ks", keystore.view(), "--ks-pass", pass.view()][..]);
+    if (o.keyAlias.view().length > 0) {
+        sign.extend(["--ks-key-alias", o.keyAlias.view()][..]);
+    }
+    sign.extend(["--out", apk.view(), aligned.view()][..]);
+    if (!(Process.run(cat([tools.view(), "/apksigner"]).view(), sign) is Ok(0))) {
         return fail("apksigner failed (is there a keystore? Android Studio makes ~/.android/debug.keystore)");
     }
     Console.write("packed ");
@@ -1547,6 +1859,10 @@ fn usage() -> i32 {
     Console.writeErrorLine(
         "           [--launch-color #RRGGBB] [--launch-image PNG] [--font FILE]... [--fallback FILE]...",
     );
+    Console.writeErrorLine(
+        "           [--icon PNG] [--build N] [--store] [--keystore-pass-env NAME] [--key-alias NAME]",
+    );
+    Console.writeErrorLine("           [--iphone-only] [--privacy FILE] [--exempt-encryption]");
     Console.writeErrorLine("run in the app's package directory; the result is under out/pack");
     Console.writeErrorLine(
         "   or: ceeui_pack new NAME [--ceeui PATH]   a new app in directory NAME (its CeeUI",
@@ -1699,6 +2015,14 @@ fn main() -> i32 {
         fallbacks: String.create(),
         launchColor: String.create(),
         launchImage: String.create(),
+        build: text("1"),
+        icon: String.create(),
+        store: false,
+        passVariable: String.create(),
+        keyAlias: String.create(),
+        iphoneOnly: false,
+        privacy: String.create(),
+        exemptEncryption: false,
     };
     var i: usize = 2;
     while (i < Process.argumentCount()) {
@@ -1715,6 +2039,17 @@ fn main() -> i32 {
         }
         if (flag == "--push") {
             o.push = true;
+            i += 1;
+            continue;
+        }
+        if (flag == "--store" || flag == "--iphone-only" || flag == "--exempt-encryption") {
+            if (flag == "--store") {
+                o.store = true;
+            } else if (flag == "--iphone-only") {
+                o.iphoneOnly = true;
+            } else {
+                o.exemptEncryption = true;
+            }
             i += 1;
             continue;
         }
@@ -1738,6 +2073,25 @@ fn main() -> i32 {
             o.keystore = text(value);
         } else if (flag == "--keystore-pass") {
             o.storePass = text(value);
+        } else if (flag == "--keystore-pass-env") {
+            o.passVariable = text(value);
+        } else if (flag == "--key-alias") {
+            o.keyAlias = text(value);
+        } else if (flag == "--build") {
+            if (!isBuildNumber(value)) {
+                return fail2("--build is a whole number from 1 to 2100000000, not ", value);
+            }
+            o.build = text(value);
+        } else if (flag == "--icon") {
+            if (!isIcon(value)) {
+                return fail2("--icon is a PNG of 1024 by 1024 pixels without transparency, not ", value);
+            }
+            o.icon = text(value);
+        } else if (flag == "--privacy") {
+            if (!(File.kind(value) is Ok(Some(PathKind.File)))) {
+                return fail2("--privacy: no file at ", value);
+            }
+            o.privacy = text(value);
         } else if (flag == "--network") {
             o.network = text(value);
         } else if (flag == "--camera") {
@@ -1778,6 +2132,9 @@ fn main() -> i32 {
             return usage();
         }
         i += 2;
+    }
+    if (o.store && o.target.view() != "ios" && o.target.view() != "android") {
+        return fail2("--store is for ios and android, not ", o.target.view());
     }
     if (o.target.view() == "macos") {
         return packMac(o);

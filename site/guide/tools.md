@@ -56,6 +56,13 @@ For the first four it runs `ceesafec build --windowed` for the target, writes th
 | `--identity NAME` | iOS device: the signing identity | The first "Apple Development" identity in the keychain |
 | `--profile FILE` | iOS device: the provisioning profile | The newest one on the Mac that fits the identifier and has not expired, an exact one before a wildcard |
 | `--keystore FILE`, `--keystore-pass PASS` | Android: the keystore to sign with | `~/.android/debug.keystore` |
+| `--keystore-pass-env NAME`, `--key-alias NAME` | Android: the environment variable with the keystore's password, which a list of running programs does not show; the key in a keystore with several | The password `android`; the only key |
+| `--build N` | The number that orders the builds of an app: `CFBundleVersion`, `versionCode`. A store wants a higher one each time | `1` |
+| `--icon PNG` | iOS, Android: the app's icon, 1024 by 1024 pixels without transparency. Android 8 and later show it on the launch colour | The system's own |
+| `--store` | iOS, Android: a build for the App Store or Google Play (below) | A build for a developer's devices |
+| `--iphone-only` | iOS: the app is not made for the iPad | iPhone and iPad |
+| `--privacy FILE` | iOS: the app's `PrivacyInfo.xcprivacy`, copied beside it and its extension | None |
+| `--exempt-encryption` | iOS: says that the app uses no encryption but what US export rules exempt (`ITSAppUsesNonExemptEncryption`); the store asks at each build otherwise. The answer is yours to judge | Not said |
 | `--network WHY` | The app uses the network: Android's `INTERNET` permission, and on iOS and macOS the sentence shown when the app first reaches a device on the local network | No network |
 | `--bluetooth WHY` | The app prints to Bluetooth printers: Android's Bluetooth permissions, and on iOS and macOS the sentence shown when the app first uses Bluetooth | No Bluetooth |
 | `--notifications` | The app shows notifications (CeeSafe's `Notifications`): Android's `POST_NOTIFICATIONS`, which Android 13 and later ask the user for | No notifications |
@@ -79,6 +86,21 @@ What to know of each system:
   ceesafec 0.84.0 or later. The activity is kept through a rotation and the keyboard. The debug key makes an app
   that installs but is not a store build.
 - **macOS.** Signed ad hoc, for this Mac. There is no Developer ID, notarization or icon yet.
+
+### A build for a store
+
+`--store` makes the file a store takes, and signs it with the store's keys. `ceeui-pack` uploads nothing.
+
+- **`ios`** makes `out/pack/ios/NAME.ipa`. It needs an "Apple Distribution" identity in the keychain and an App Store
+  profile for the identifier (and one for the extension's), made at developer.apple.com. Upload it with Transporter.
+- **`android`** makes `out/pack/NAME.aab`, which Google Play makes its APKs from. It needs `--firebase`, since Gradle
+  builds it, and `--keystore` and `--key-alias`, the app's upload key.
+
+```sh
+ceeui_pack ios     --store --id com.example.app --version 1.2.0 --build 14 --icon icon.png
+ceeui_pack android --store --id com.example.app --version 1.2.0 --build 14 --icon icon.png \
+    --firebase google-services.json --keystore release.keystore --keystore-pass-env STORE_PASS --key-alias app
+```
 
 `ceeui-pack` needs a Mac for the Apple targets and a Unix for all of them. Windows is not a host for it yet.
 

@@ -87,7 +87,7 @@ The web host:
 Packing:
 
 - macOS: no Developer ID, notarization or icon.
-- Android: the debug key makes an app that installs but is not a store build.
+- Android: a build for Google Play (`--store`) needs Firebase, since only the Gradle build makes one.
 - Windows is not a host for `ceeui-pack`.
 
 Not ported from the C version of ClayWind:

@@ -117,7 +117,7 @@ ceesafec build
 
 Know before you start:
 
-- `ceeui-pack` makes no store builds: there is no notarization for macOS, and Android apps get the debug key.
+- `ceeui-pack --store` makes builds for the App Store and Google Play, but there is no notarization for macOS.
 - `ceeui-pack` does not run on Windows.
 - Safari cannot run the web build yet, since it lacks 64-bit WebAssembly.
 
