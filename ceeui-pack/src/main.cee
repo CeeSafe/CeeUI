@@ -67,6 +67,7 @@ struct Options {
     calls: bool;         // --calls: calls that ring while the app is not running (CeeSafe ADR 0278)
     push: bool;          // --push: iOS's aps-environment, from the profile (CeeSafe ADR 0244)
     group: String;       // --group: an App Group the app (and its extension) share (CeeSafe ADR 0246)
+    icloud: String;      // --icloud: an iCloud container the app keeps files in
     extension: String;   // --extension: the directory of a package built as the app's notification service extension
     firebase: String;    // --firebase: an Android app's google-services.json; the APK is then built with Gradle
     fonts: String;       // --font, each on a line: the web target's fonts, in the app's order
@@ -919,6 +920,23 @@ fn signForDevice(o: borrow Options, app: StringView, id: StringView, push: bool)
         e.append(xml(o.group.view()).view());
         e.append("</string></array>\n");
     }
+    if (o.icloud.view().length > 0 && id == o.id.view()) {
+        // The iCloud container (--icloud), the app's alone: its files (CloudDocuments), which iOS uploads by itself.
+        // Signing does not check the profile grants it; an app that asks for more than its profile does not install.
+        let plist = output("security", ["cms", "-D", "-i", profilePath.view()]);
+        if (!plist.view().contains(cat(["<string>", o.icloud.view(), "</string>"]).view())) {
+            return fail2("--icloud: the profile does not grant ", o.icloud.view()) +
+                fail("  give the App ID iCloud with that container, and make its profile again");
+        }
+        e.append("\t<key>com.apple.developer.icloud-services</key><array><string>CloudDocuments</string></array>\n");
+        for (key in ["icloud-container-identifiers", "ubiquity-container-identifiers"]) {
+            e.append("\t<key>com.apple.developer.");
+            e.append(key);
+            e.append("</key><array><string>");
+            e.append(xml(o.icloud.view()).view());
+            e.append("</string></array>\n");
+        }
+    }
     e.append("\t<key>keychain-access-groups</key><array><string>");
     e.append(xml(fullId.view()).view());
     e.append("</string></array>\n</dict>\n</plist>\n");
@@ -1523,7 +1541,9 @@ fn usage() -> i32 {
     Console.writeErrorLine(
         "           [--camera WHY] [--microphone WHY] [--save-photos WHY] [--contacts WHY] [--calls]",
     );
-    Console.writeErrorLine("           [--notifications] [--push] [--group ID] [--extension DIR] [--firebase FILE]");
+    Console.writeErrorLine(
+        "           [--notifications] [--push] [--group ID] [--icloud ID] [--extension DIR] [--firebase FILE]",
+    );
     Console.writeErrorLine(
         "           [--launch-color #RRGGBB] [--launch-image PNG] [--font FILE]... [--fallback FILE]...",
     );
@@ -1672,6 +1692,7 @@ fn main() -> i32 {
         calls: false,
         push: false,
         group: String.create(),
+        icloud: String.create(),
         extension: String.create(),
         firebase: String.create(),
         fonts: String.create(),
@@ -1729,6 +1750,8 @@ fn main() -> i32 {
             o.savePhotos = text(value);
         } else if (flag == "--group") {
             o.group = text(value);
+        } else if (flag == "--icloud") {
+            o.icloud = text(value);
         } else if (flag == "--extension") {
             o.extension = text(value);
         } else if (flag == "--firebase") {
