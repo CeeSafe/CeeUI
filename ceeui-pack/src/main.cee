@@ -885,10 +885,16 @@ fn extensionId(o: borrow Options) -> String => cat([o.id.view(), ".NotificationS
 /// failure's code.
 fn extensionBundle(o: borrow Options, appex: StringView, flags: Slice<StringView>, variable: StringView) -> i32 {
     let toml = readText(cat([o.extension.view(), "/ceesafe.toml"]).view());
-    let binary = tomlValue(toml.view(), "name");
-    if (binary.view().length == 0) {
+    if (tomlValue(toml.view(), "name").view().length == 0) {
         return fail2("--extension: no ceesafe.toml with a name in ", o.extension.view());
     }
+    // The executable is named after the bundle, as the App Store requires: MarivilNotifications.appex holds
+    // MarivilNotifications.
+    let slash = match (appex.lastIndexOf("/")) {
+        Some(at) => at + 1,
+        null => 0,
+    };
+    let binary = text(appex[slash..appex.length - 6]);
     if (!freshDirectory(appex)) {
         return fail("could not make the extension's bundle");
     }
@@ -926,6 +932,8 @@ fn extensionBundle(o: borrow Options, appex: StringView, flags: Slice<StringView
     p.append(xml(extensionId(o).view()).view());
     p.append("</string>\n\t<key>CFBundleName</key><string>");
     p.append(xml(binary.view()).view());
+    p.append("</string>\n\t<key>CFBundleDisplayName</key><string>");
+    p.append(xml(o.name.view()).view());
     // Apple requires an extension's versions to be its app's.
     p.append("</string>\n\t<key>CFBundleShortVersionString</key><string>");
     p.append(xml(o.version.view()).view());
@@ -936,6 +944,7 @@ fn extensionBundle(o: borrow Options, appex: StringView, flags: Slice<StringView
         p.append(builtWith().view());
     }
     p.append("\t<key>CFBundlePackageType</key><string>XPC!</string>\n");
+    p.append("\t<key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>\n");
     p.append("\t<key>MinimumOSVersion</key><string>17.0</string>\n");
     p.append("\t<key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>\n");
     p.append("\t<key>NSExtension</key><dict>\n");
