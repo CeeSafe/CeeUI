@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: MIT
+// A finger moves a text field's caret, as a phone's own field lets it: a sideways drag that starts on the focused
+// field, or a long press and then a move, takes the caret with it and selects nothing, and the page under it does not
+// scroll; an upright drag over the field still scrolls the page.
+
+import ceeui;
+
+/// Every character 10 points wide, left to right.
+struct CaretMono {
+    unused: u8;
+}
+
+impl TextMetrics for CaretMono {
+    fn measure(borrow this, utf8: Slice<u8>, config: TextConfig) -> Dims => Dims {
+        w: 10.0 * round<f32>(utf8.length),
+        h: config.fontSize,
+    };
+    fn baseline(borrow this, config: TextConfig) -> f32 => 0.8 * config.fontSize;
+    fn caretX(borrow this, utf8: Slice<u8>, config: TextConfig, offset: usize) -> f32 =>
+        10.0 * round<f32>(offset.min(utf8.length));
+    fn spans(borrow this, utf8: Slice<u8>, config: TextConfig, from: usize, to: usize, out: SliceMut<TextSpan>) -> usize {
+        var count: usize = 0;
+        for (i in from..to.min(utf8.length)) {
+            count = addTextSpan(out, count, 10.0 * round<f32>(i), 10.0 * round<f32>(i + 1));
+        }
+        return count;
+    }
+}
+
+struct CaretForm {
+    text: [u8; 32];
+    len: usize;
+    edit: TextEdit;
+}
+
+/// A page that scrolls: a text field at its top, then rows enough to scroll.
+fn caretFrame(ui: borrow mut Ui, platform: borrow mut FakePlatform, form: borrow mut CaretForm) -> Result<void, TestFailure> {
+    let metrics = CaretMono { unused: 0 };
+    ui.begin(mut platform);
+    ui.open(Style.column().id("page").w(Size.fixed(300.0)).h(Size.fixed(200.0)).scroll(ScrollAxis.Vertical));
+    ui.open(Style.column().w(Size.fixed(260.0)).p(space(4.0)));
+    let _ = Controls.textField(mut ui, metrics, "f", mut form.text[..], mut form.len, mut form.edit);
+    ui.close();
+    for (i in 0..20) {
+        ui.open(Style.row().w(Size.fixed(260.0)).h(Size.fixed(40.0)).bg(SLATE_800));
+        ui.close();
+    }
+    ui.close();
+    let ok = finish(mut ui, mut platform);
+    platform.touchCount = 0;
+    platform.touchRead = 0;
+    platform.clock += platform.dt as f64;
+    return ok;
+}
+
+fn caretTouch(platform: borrow mut FakePlatform, id: u32, phase: TouchPhase, x: f32, y: f32) {
+    platform.touches[platform.touchCount] = Touch {
+        id: id,
+        phase: phase,
+        position: Vec2 { x: x, y: y },
+        time: platform.clock,
+    };
+    platform.touchCount += 1;
+}
+
+/// "hello world", focused by a tap at its start.
+fn focusedCaretForm(ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<CaretForm, TestFailure> {
+    var form = CaretForm { text: [0u8; 32], len: 0, edit: TextEdit.at(0) };
+    let b = "hello world".bytes();
+    for (i in 0..b.length) {
+        form.text[i] = b[i];
+    }
+    form.len = b.length;
+    for (f in 0..2) {
+        caretFrame(mut ui, mut platform, mut form)?;
+    }
+    let box = ui.boxOf("f")!;
+    let y = box.y + box.h / 2.0;
+    caretTouch(mut platform, 1, TouchPhase.Began, box.x + 2.0, y);
+    caretFrame(mut ui, mut platform, mut form)?;
+    caretTouch(mut platform, 1, TouchPhase.Ended, box.x + 2.0, y);
+    caretFrame(mut ui, mut platform, mut form)?;
+    caretFrame(mut ui, mut platform, mut form)?;
+    Check.isTrue(ui.hasFocus(hashId("f")), "the tap focused the field")?;
+    return Ok(form);
+}
+
+@test
+fn aSidewaysDragMovesTheCaret() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(300.0, 200.0, -1.0, -1.0);
+    var form = focusedCaretForm(mut ui, mut platform)?;
+    let box = ui.boxOf("f")!;
+    let y = box.y + box.h / 2.0;
+    let x0 = box.x + 22.0;
+    caretTouch(mut platform, 2, TouchPhase.Began, x0, y);
+    caretFrame(mut ui, mut platform, mut form)?;
+    for (step in 1..5) {
+        caretTouch(mut platform, 2, TouchPhase.Moved, x0 + 15.0 * round<f32>(step), y + 1.0);
+        caretFrame(mut ui, mut platform, mut form)?;
+    }
+    let at = form.edit.caret;
+    Check.isTrue(at >= 7, "the caret followed the finger to the right")?;
+    Check.isFalse(form.edit.selects(), "a finger's drag selects nothing")?;
+    Check.isTrue(ui.scrollOffset("page").y == 0.0 && ui.scrollOffset("page").x == 0.0, "the page did not scroll")?;
+    caretTouch(mut platform, 2, TouchPhase.Ended, x0 + 60.0, y + 1.0);
+    caretFrame(mut ui, mut platform, mut form)?;
+    caretFrame(mut ui, mut platform, mut form)?;
+    Check.isTrue(form.edit.caret == at && !form.edit.selects(), "the lift leaves the caret where it was")?;
+    return Check.isTrue(ui.hasFocus(hashId("f")), "and the field keeps the focus");
+}
+
+@test
+fn anUprightDragOverTheFieldScrollsThePage() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(300.0, 200.0, -1.0, -1.0);
+    var form = focusedCaretForm(mut ui, mut platform)?;
+    let box = ui.boxOf("f")!;
+    let y = box.y + box.h / 2.0;
+    let x = box.x + 22.0;
+    let caret = form.edit.caret;
+    caretTouch(mut platform, 2, TouchPhase.Began, x, y + 30.0);
+    caretFrame(mut ui, mut platform, mut form)?;
+    caretTouch(mut platform, 2, TouchPhase.Moved, x + 2.0, y + 10.0);
+    caretFrame(mut ui, mut platform, mut form)?;
+    caretTouch(mut platform, 2, TouchPhase.Moved, x + 2.0, y);
+    caretFrame(mut ui, mut platform, mut form)?;
+    Check.isTrue(ui.scrollOffset("page").y < 0.0, "the page scrolled")?;
+    caretTouch(mut platform, 2, TouchPhase.Ended, x + 2.0, y);
+    caretFrame(mut ui, mut platform, mut form)?;
+    return Check.isTrue(form.edit.caret == caret, "the caret stayed");
+}
+
+@test
+fn aLongPressThenAMoveTakesTheCaret() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(300.0, 200.0, -1.0, -1.0);
+    var form = focusedCaretForm(mut ui, mut platform)?;
+    let box = ui.boxOf("f")!;
+    let y = box.y + box.h / 2.0;
+    let x0 = box.x + 22.0;
+    caretTouch(mut platform, 2, TouchPhase.Began, x0, y);
+    caretFrame(mut ui, mut platform, mut form)?;
+    platform.clock += 0.6; // held still: a long press, which selects the word and opens the field's menu
+    caretFrame(mut ui, mut platform, mut form)?;
+    caretFrame(mut ui, mut platform, mut form)?;
+    Check.isTrue(form.edit.selects(), "the long press chose the word")?;
+    for (step in 1..5) {
+        caretTouch(mut platform, 2, TouchPhase.Moved, x0 + 15.0 * round<f32>(step), y);
+        caretFrame(mut ui, mut platform, mut form)?;
+    }
+    Check.isTrue(form.edit.caret >= 7, "then the caret followed the finger")?;
+    Check.isFalse(form.edit.selects(), "with nothing selected")?;
+    caretTouch(mut platform, 2, TouchPhase.Ended, x0 + 60.0, y);
+    caretFrame(mut ui, mut platform, mut form)?;
+    return Check.isTrue(ui.scrollOffset("page").y == 0.0, "and nothing scrolled");
+}

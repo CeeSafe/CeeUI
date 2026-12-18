@@ -329,9 +329,36 @@ impl Controls {
                 Some(b) => {
                     let shift = fieldShift(metrics, buf[0..len], masked, b.w - 2.0 * padX, scrolledTo);
                     edit.caret = fieldOffsetAt(metrics, buf[0..len], masked, p.position.x - b.x - padX - shift);
+                    if (ui.touchDriven) {
+                        edit.anchor = edit.caret; // a finger moves the caret; a mouse's drag selects
+                    }
                 }
                 null => {}
             }
+        } else if (ui.touchDriven && p.secondaryDown && ui.hasFocus(h) &&
+            (ui.fieldMenuOwner() == h || edit.anchor == edit.caret)) {
+            // A long press, then the finger moved past the slop: the caret follows it, as on a phone (the word the
+            // long press chose and its menu go).
+            let from = ui.longPressPoint();
+            let dx = p.position.x - from.x;
+            let dy = p.position.y - from.y;
+            match (box) {
+                Some(b) => {
+                    let over = from.x >= b.x && from.x <= b.x + b.w && from.y >= b.y && from.y <= b.y + b.h;
+                    if (over && dx * dx + dy * dy > 100.0) {
+                        if (ui.fieldMenuOwner() == h) {
+                            ui.closeFieldMenu();
+                        }
+                        let shift = fieldShift(metrics, buf[0..len], masked, b.w - 2.0 * padX, scrolledTo);
+                        edit.caret = fieldOffsetAt(metrics, buf[0..len], masked, p.position.x - b.x - padX - shift);
+                        edit.anchor = edit.caret;
+                    }
+                }
+                null => {}
+            }
+        }
+        if (ui.touchDriven && ui.hasFocus(h)) {
+            ui.slideCaretOn(h);
         }
         if (p.released && ui.captured() == h) {
             ui.capture(0);

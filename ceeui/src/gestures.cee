@@ -132,6 +132,8 @@ struct GestureState {
     longPress: Vec2?;
     pan: Pan?;
     pinch: Pinch?;
+    /// Where the last long press was recognized; kept while it lasts.
+    longPressAt: Vec2;
 }
 
 fn distance(a: Vec2, b: Vec2) -> f32 => ((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)).sqrt();
@@ -164,6 +166,7 @@ impl GestureState {
         longPress: null,
         pan: null,
         pinch: null,
+        longPressAt: Vec2.zero(),
     };
 
     fn beginFrame(borrow mut this) {
@@ -475,6 +478,7 @@ impl GestureState {
                 Some(k) => this.down[k].position,
                 null => this.start,
             };
+            this.longPressAt = this.longPress ?? this.start;
         }
     }
 
@@ -515,6 +519,28 @@ impl<region r> Ui<r> {
             }
         }
         this.gestures.tick(this.clock);
+        // A sideways pan that starts on the focused text field moves its caret, as a phone's own field does: the field
+        // keeps the finger as its pointer (as holdOn), and nothing scrolls. An upright one scrolls the page as before.
+        match (this.gestures.pan) {
+            Some(p) => {
+                let began = match (p.phase) {
+                    GesturePhase.Began => true,
+                    _ => false,
+                };
+                let t = p.translation();
+                if (began && this.caretPan != 0 && this.held == 0 && t.x.abs() >= t.y.abs()) {
+                    var on = false;
+                    for (id in this.gestureTargets.view()) {
+                        on = on || id == this.caretPan;
+                    }
+                    if (on) {
+                        this.held = this.caretPan;
+                    }
+                }
+            }
+            null => {}
+        }
+        this.caretPan = 0;
         if (this.gestures.pressing()) {
             this.requestFrameAfter(LONG_PRESS_SECONDS - (this.clock - this.gestures.startClock));
         }
@@ -681,6 +707,14 @@ impl<region r> Ui<r> {
     public fn tap(borrow this) -> Tap? => this.gestures.tap;
     /// This frame's long press, where the finger is, wherever it began. It fires once, while the finger is held.
     public fn longPress(borrow this) -> Vec2? => this.gestures.longPress;
+
+    /// Where the long press under way was recognized (a text field moves its caret once the finger leaves it).
+    fn longPressPoint(borrow this) -> Vec2 => this.gestures.longPressAt;
+
+    /// A text field that has the focus asks for the sideways pans that start on it, for its caret (see takeTouches).
+    fn slideCaretOn(borrow mut this, id: u32) {
+        this.caretPan = id;
+    }
     /// This frame's pan, wherever it began.
     public fn pan(borrow this) -> Pan? => this.gestures.pan;
     /// This frame's pinch, wherever it began.
