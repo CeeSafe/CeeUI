@@ -36,6 +36,9 @@
 // `--extension DIR` builds the package in DIR as the app's notification service extension (iOS; CeeSafe ADR 0246),
 // PlugIns/<package>.appex, identifier <the app's>.NotificationService, signed with its own profile; `--group ID` is
 // an App Group the app and the extension share (their entitlements). With an extension the app needs the group.
+// `--keychain-group NAME` (iOS) adds the keychain access group <team>.NAME to the app's own: an app that replaces
+// another and goes on with the keys that app kept in a group of its own (Marivil's port, the MAUI app's
+// "com.murshisoft.messenger.shared", where its device key is). The profile must allow it (most allow <team>.*).
 // `--push` is for an app that receives push notifications (CeeSafe ADR 0244): on an iOS device the app is signed with
 // the profile's `aps-environment`, which only a profile of an explicit App ID with Push Notifications has.
 //
@@ -81,6 +84,7 @@ struct Options {
     calls: bool;            // --calls: calls that ring while the app is not running (CeeSafe ADR 0278)
     push: bool;             // --push: iOS's aps-environment, from the profile (CeeSafe ADR 0244)
     group: String;          // --group: an App Group the app (and its extension) share (CeeSafe ADR 0246)
+    keychainGroup: String;  // --keychain-group: another keychain access group of the app's team, the app's alone
     icloud: String;         // --icloud: an iCloud container the app keeps files in
     extension: String;      // --extension: the directory of a package built as the app's notification service extension
     firebase: String;       // --firebase: an Android app's google-services.json; the APK is then built with Gradle
@@ -1195,6 +1199,17 @@ fn signForDevice(o: borrow Options, app: StringView, id: StringView, push: bool)
     }
     e.append("\t<key>keychain-access-groups</key><array><string>");
     e.append(xml(fullId.view()).view());
+    if (o.keychainGroup.view().length > 0 && id == o.id.view()) {
+        // Another group of the team's (--keychain-group): found by the app's searches, which look in all its groups.
+        let other = cat([team, ".", o.keychainGroup.view()]);
+        let allowed = output("security", ["cms", "-D", "-i", profilePath.view()]);
+        if (!allowed.view().contains(cat(["<string>", team, ".*</string>"]).view()) &&
+            !allowed.view().contains(cat(["<string>", other.view(), "</string>"]).view())) {
+            return fail2("--keychain-group: the profile does not allow ", other.view());
+        }
+        e.append("</string><string>");
+        e.append(xml(other.view()).view());
+    }
     e.append("</string></array>\n</dict>\n</plist>\n");
     let entitlements = "out/pack/ios/entitlements.plist";
     if (!writeText(entitlements, e.view())) {
@@ -1866,7 +1881,7 @@ fn usage() -> i32 {
         "           [--camera WHY] [--microphone WHY] [--save-photos WHY] [--contacts WHY] [--calls]",
     );
     Console.writeErrorLine(
-        "           [--notifications] [--push] [--group ID] [--icloud ID] [--extension DIR] [--firebase FILE]",
+        "           [--notifications] [--push] [--group ID] [--keychain-group NAME] [--icloud ID] [--extension DIR]",
     );
     Console.writeErrorLine(
         "           [--launch-color #RRGGBB] [--launch-image PNG] [--font FILE]... [--fallback FILE]...",
@@ -1874,7 +1889,7 @@ fn usage() -> i32 {
     Console.writeErrorLine(
         "           [--icon PNG] [--build N] [--store] [--keystore-pass-env NAME] [--key-alias NAME]",
     );
-    Console.writeErrorLine("           [--iphone-only] [--privacy FILE] [--exempt-encryption]");
+    Console.writeErrorLine("           [--firebase FILE] [--iphone-only] [--privacy FILE] [--exempt-encryption]");
     Console.writeErrorLine("run in the app's package directory; the result is under out/pack");
     Console.writeErrorLine(
         "   or: ceeui_pack new NAME [--ceeui PATH]   a new app in directory NAME (its CeeUI",
@@ -2020,6 +2035,7 @@ fn main() -> i32 {
         calls: false,
         push: false,
         group: String.create(),
+        keychainGroup: String.create(),
         icloud: String.create(),
         extension: String.create(),
         firebase: String.create(),
@@ -2116,6 +2132,8 @@ fn main() -> i32 {
             o.savePhotos = text(value);
         } else if (flag == "--group") {
             o.group = text(value);
+        } else if (flag == "--keychain-group") {
+            o.keychainGroup = text(value);
         } else if (flag == "--icloud") {
             o.icloud = text(value);
         } else if (flag == "--extension") {

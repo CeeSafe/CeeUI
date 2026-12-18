@@ -70,6 +70,7 @@ For the first four it runs `ceesafec build --windowed` for the target, writes th
 | `--firebase FILE` | Android: the app's `google-services.json`; the APK is built with Gradle (a generated project in `out/pack/android-gradle`, a wrapper pinned to Gradle 9.6.0) with Firebase Messaging and a messaging service that shows a push while the app is not running (CeeSafe's `Push.register` then gives an FCM token, ADR 0249) | No Firebase: no Gradle |
 | `--extension DIR` | iOS: the package in DIR built as the app's notification service extension (CeeSafe's `NotificationExtension`), `PlugIns/<name>Notifications.appex`, identifier `<id>.NotificationService`, signed with its own profile | No extension |
 | `--group ID` | iOS: an App Group the app and its extension share, in both entitlements (CeeSafe's `AppGroup`, `Secrets.readIn`) | No group |
+| `--keychain-group NAME` | iOS: the keychain access group `<team>.NAME` besides the app's own, for keys another app of the team kept there (an app it replaces); the profile must allow it | The app's own group |
 | `--icloud ID` | iOS device: an iCloud container the app keeps files in (`iCloud.com.example.app`); its App ID must have iCloud with that container, and a profile made after | No iCloud |
 | `--push` | The app receives push notifications (CeeSafe's `Push`): on an iOS device it is signed with the profile's `aps-environment`; the profile must be an explicit App ID's with Push Notifications | No push |
 | `--font FILE`, `--fallback FILE` | `web`: the app's fonts and its fallback fonts | None |
