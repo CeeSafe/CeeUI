@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: MIT
+// A page view: a document's pages in a column, each as wide as the view at first, scrolled up and down; two fingers
+// zoom it (about the point between them), a double tap zooms in or back out, and a zoomed page scrolls sideways too.
+// The pages are raster images the program draws (Raster.addImage): a PDF's with CeeSafe's PdfDocument (ADR 0418), a
+// scan's, a photo's. The view says which pages are on the screen and how wide it draws them, so that the program
+// draws those, at that width in pixels, and no others.
+//
+//     var pages = PageView.create();
+//     ...each frame...
+//     ui.pageView(mut pages, "report", images[..]);   // a PageImage for each page: its size in points, its image
+//     for (i in pages.first..pages.end) {
+//         ...draw page i at pages.pageWidth × the screen's pixels per point, unless it is drawn at that width
+//         already, into the image images[i].handle (once the fingers lift: pages.zooming is false)...
+//     }
+
+/// One page of a document a page view shows: its size in points (only its shape counts) and the raster image it is
+/// drawn in, 0 while there is none (the page is white until then).
+public struct PageImage {
+    public width: f32;
+    public height: f32;
+    public handle: u32;
+}
+
+/// A page view's state: how far it is zoomed, and what the last frame showed.
+public struct PageView {
+    /// 1 when a page is as wide as the view, up to PAGE_MOST_ZOOM.
+    public zoom: f32;
+    /// How wide this frame draws each page, in points: what the program draws it at (times the screen's pixels per
+    /// point).
+    public pageWidth: f32;
+    /// The pages on the screen this frame, or near it (half a screen above and below): `first` to `end`, `end` not
+    /// included.
+    public first: usize;
+    public end: usize;
+    /// Whether two fingers are zooming the view now: the pages are drawn larger or smaller from the images they have,
+    /// and the program draws them at the new width when the fingers lift.
+    public zooming: bool;
+
+    public fn create() -> PageView => PageView { zoom: 1.0, pageWidth: 0.0, first: 0, end: 0, zooming: false };
+}
+
+/// The most a page view zooms: a page four times as wide as the view.
+public const PAGE_MOST_ZOOM: f32 = 4.0;
+/// The zoom a double tap gives an unzoomed view.
+const PAGE_TAP_ZOOM: f32 = 2.5;
+/// The space around and between pages, in points.
+const PAGE_GAP: f32 = 12.0;
+
+/// The column's height when its pages are `width` wide.
+fn pagesHeight(pages: Slice<PageImage>, width: f32) -> f32 {
+    var y = PAGE_GAP;
+    for (page in pages) {
+        y += pageHeight(page, width) + PAGE_GAP;
+    }
+    return y;
+}
+
+/// A page's height when it is `width` wide: a page with no size yet is as tall as A4's shape makes it.
+fn pageHeight(page: PageImage, width: f32) -> f32 =>
+    if (page.width > 0.0 && page.height > 0.0) width * page.height / page.width else width * 1.4142;
+
+impl<region r> Ui<r> {
+    /// The pages, as a page view named `name` (its id, and where it was scrolled to) that fills its parent. Zooming
+    /// keeps the point under the fingers (or the double tap) where it is.
+    public fn pageView(borrow mut this, view: borrow mut PageView, name: StringView, pages: Slice<PageImage>) {
+        let screen = this.screenSize();
+        let room = this.boxOf(name) ?? Rect { x: 0.0, y: 0.0, w: screen.w, h: screen.h };
+        let fit = (room.w - PAGE_GAP * 2.0).max(1.0);
+        if (view.zoom < 1.0 || view.zoom > PAGE_MOST_ZOOM) {
+            view.zoom = 1.0;
+        }
+        var zoom = view.zoom;
+        var anchor = Vec2 { x: room.x + room.w / 2.0, y: room.y + room.h / 2.0 };
+        view.zooming = false;
+        match (this.pinchOn(name)) {
+            Some(p) => {
+                zoom = (zoom * p.scaleDelta).max(1.0).min(PAGE_MOST_ZOOM);
+                anchor = p.center;
+                view.zooming = match (p.phase) {
+                    GesturePhase.Began => true,
+                    GesturePhase.Changed => true,
+                    _ => false,
+                };
+            }
+            null => {
+                match (this.tapOn(name)) {
+                    Some(t) => {
+                        if (t.count >= 2) {
+                            zoom = if (zoom > 1.0) 1.0 else PAGE_TAP_ZOOM;
+                            anchor = t.position;
+                        }
+                    }
+                    null => {}
+                }
+            }
+        }
+        if (zoom != view.zoom) {
+            // The content's point under the anchor stays under it: the offset grows with the pages, and is kept to
+            // the new content (this frame lays it out, so it is not clamped to the last frame's).
+            let ratio = zoom / view.zoom;
+            let at = this.scrollOffset(name);
+            let ax = anchor.x - room.x;
+            let ay = anchor.y - room.y;
+            let width = fit * zoom;
+            let tall = pagesHeight(pages, width);
+            let wide = width + PAGE_GAP * 2.0;
+            let x = ((ax - at.x - PAGE_GAP) * ratio + PAGE_GAP - ax).max(0.0).min((wide - room.w).max(0.0));
+            let y = ((ay - at.y - PAGE_GAP) * ratio + PAGE_GAP - ay).max(0.0).min((tall - room.h).max(0.0));
+            this.scrollTo(name, x, y);
+            view.zoom = zoom;
+            this.requestFrame();
+        }
+        view.pageWidth = fit * view.zoom;
+        let shownTop = 0.0 - this.scrollOffset(name).y - room.h / 2.0;
+        let shownBottom = 0.0 - this.scrollOffset(name).y + room.h * 1.5;
+        view.first = pages.length;
+        view.end = 0;
+        this.open(
+            Style.column().id(name).w(Size.grow()).h(Size.grow()).scroll(ScrollAxis.Both).p(PAGE_GAP).gap(PAGE_GAP).bg(
+                this.tone(SLATE_300),
+            ),
+        );
+        var top = PAGE_GAP;
+        for (i in 0..pages.length) {
+            let page = pages[i];
+            let h = pageHeight(page, view.pageWidth);
+            let near = top + h >= shownTop && top <= shownBottom;
+            top += h + PAGE_GAP;
+            if (near) {
+                view.first = view.first.min(i);
+                view.end = view.end.max(i + 1);
+            }
+            // A page near the screen shows its image (so a frame that draws one the raster let go names it in
+            // missingImages); the others are white, and their images may go.
+            let sheet = Style.box().w(Size.fixed(view.pageWidth)).h(Size.fixed(h)).shadow(ShadowSize.Sm);
+            this.open(if (near && page.handle != 0) sheet.image(page.handle) else sheet.bg(WHITE));
+            this.close();
+        }
+        this.close();
+        if (view.end == 0) {
+            view.first = 0;
+        }
+    }
+}

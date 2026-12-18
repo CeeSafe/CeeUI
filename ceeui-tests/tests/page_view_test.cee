@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: MIT
+// A page view: pages as wide as the view, the ones near the screen named for the program to draw; a double tap zooms
+// in about the tap and back out; two fingers zoom, and say so until they lift; scrolling moves the pages named.
+
+import ceeui;
+
+/// Three A4 pages in a view 300 by 400.
+fn pagesFrame(
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    view: borrow mut PageView,
+) -> Result<void, TestFailure> {
+    let pages = [
+        PageImage { width: 595.0, height: 842.0, handle: 7 },
+        PageImage { width: 595.0, height: 842.0, handle: 8 },
+        PageImage { width: 595.0, height: 842.0, handle: 9 },
+    ];
+    ui.begin(mut platform);
+    ui.open(Style.column().w(Size.fixed(300.0)).h(Size.fixed(400.0)));
+    ui.pageView(mut view, "pages", pages[..]);
+    ui.close();
+    let ok = finish(mut ui, mut platform);
+    platform.touchCount = 0;
+    platform.touchRead = 0;
+    platform.clock += platform.dt as f64;
+    return ok;
+}
+
+fn pagesTouch(platform: borrow mut FakePlatform, id: u32, phase: TouchPhase, x: f32, y: f32) {
+    platform.touches[platform.touchCount] = Touch {
+        id: id,
+        phase: phase,
+        position: Vec2 { x: x, y: y },
+        time: platform.clock,
+    };
+    platform.touchCount += 1;
+}
+
+@test
+fn pagesFitTheWidthAndTheNearOnesAreNamed() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(300.0, 400.0, -1.0, -1.0);
+    var view = PageView.create();
+    for (f in 0..2) {
+        pagesFrame(mut ui, mut platform, mut view)?;
+    }
+    Check.isTrue(view.zoom == 1.0, "unzoomed")?;
+    Check.isTrue(view.pageWidth == 276.0, "a page is as wide as the view less its margins")?;
+    // A page is 390 tall: the first is on the screen, the second within half a screen of it, the third not.
+    Check.isTrue(view.first == 0 && view.end == 2, "the first two pages are named")?;
+    ui.scrollBy("pages", 0.0, -800.0);
+    pagesFrame(mut ui, mut platform, mut view)?;
+    return Check.isTrue(view.first == 1 && view.end == 3, "scrolled down, the last two are");
+}
+
+@test
+fn aDoubleTapZoomsInAboutItAndBackOut() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(300.0, 400.0, -1.0, -1.0);
+    var view = PageView.create();
+    for (f in 0..2) {
+        pagesFrame(mut ui, mut platform, mut view)?;
+    }
+    for (tap in 0..2) {
+        pagesTouch(mut platform, 1, TouchPhase.Began, 200.0, 100.0);
+        pagesFrame(mut ui, mut platform, mut view)?;
+        pagesTouch(mut platform, 1, TouchPhase.Ended, 200.0, 100.0);
+        pagesFrame(mut ui, mut platform, mut view)?;
+    }
+    pagesFrame(mut ui, mut platform, mut view)?;
+    Check.isTrue(view.zoom == 2.5, "a double tap zooms in")?;
+    Check.isTrue(view.pageWidth == 690.0, "the pages are drawn wider")?;
+    // The point under the tap, (188, 88) into the first page, is 2.5 times as far into it now, and still under the
+    // tap: the view scrolled right and down by 1.5 times that.
+    let at = ui.scrollOffset("pages");
+    Check.isTrue((at.x + 282.0).abs() < 0.5, "it scrolled sideways to keep the tapped point")?;
+    Check.isTrue((at.y + 132.0).abs() < 0.5, "and down")?;
+    for (tap in 0..2) {
+        pagesTouch(mut platform, 1, TouchPhase.Began, 150.0, 200.0);
+        pagesFrame(mut ui, mut platform, mut view)?;
+        pagesTouch(mut platform, 1, TouchPhase.Ended, 150.0, 200.0);
+        pagesFrame(mut ui, mut platform, mut view)?;
+    }
+    pagesFrame(mut ui, mut platform, mut view)?;
+    Check.isTrue(view.zoom == 1.0, "another double tap zooms back out")?;
+    return Check.isTrue(ui.scrollOffset("pages").x == 0.0, "with nothing to scroll sideways");
+}
+
+@test
+fn twoFingersZoomAndSaySoUntilTheyLift() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(300.0, 400.0, -1.0, -1.0);
+    var view = PageView.create();
+    for (f in 0..2) {
+        pagesFrame(mut ui, mut platform, mut view)?;
+    }
+    pagesTouch(mut platform, 1, TouchPhase.Began, 120.0, 200.0);
+    pagesTouch(mut platform, 2, TouchPhase.Began, 180.0, 200.0);
+    pagesFrame(mut ui, mut platform, mut view)?;
+    var seenZooming = false;
+    for (step in 1..6) {
+        let spread = 30.0 + 12.0 * round<f32>(step);
+        pagesTouch(mut platform, 1, TouchPhase.Moved, 150.0 - spread, 200.0);
+        pagesTouch(mut platform, 2, TouchPhase.Moved, 150.0 + spread, 200.0);
+        pagesFrame(mut ui, mut platform, mut view)?;
+        seenZooming = seenZooming || view.zooming;
+    }
+    Check.isTrue(seenZooming, "the view said it was being zoomed")?;
+    Check.isTrue(
+        view.zoom > 2.9 && view.zoom < 3.01,
+        "spreading the fingers to three times as far zoomed it three times",
+    )?;
+    pagesTouch(mut platform, 1, TouchPhase.Ended, 60.0, 200.0);
+    pagesTouch(mut platform, 2, TouchPhase.Ended, 240.0, 200.0);
+    pagesFrame(mut ui, mut platform, mut view)?;
+    pagesFrame(mut ui, mut platform, mut view)?;
+    return Check.isFalse(view.zooming, "once the fingers lift, it is not");
+}
