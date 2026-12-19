@@ -541,3 +541,14 @@ The other gaps (I2–I8) still need CeeSafe's runtime.
   The mistake is ours: `borrow mut u32?` is an optional borrow, so `put` cannot assign to `m` (N0211 says so, and
   says to write `borrow mut (u32?)`, once the panic is out of the way). The field meant `(borrow mut(r) (u32?))?`.
   CeeUI's `.onMove(mut moved)` takes `borrow mut(r) (RowMove?)`. Reported here so the panic becomes the error.
+
+Status in ceesafec 0.95.113 (2026-12-19), which CeeUI now needs:
+
+- R1 is fixed by ADR 0424 (an enum's variants lend regions as a struct's fields do). A Stack holds a `StackBody`,
+  its block or its one view, in place of the two fields.
+- R5 is fixed by ADR 0422 (a field beside a moved one can be assigned). `Stack.draw` sets `view.look` in place.
+- R6 is fixed by ADR 0423 (a closure inside a closure captures the paths it uses). The views keep their
+  presentations' state in the Ui still: a binding beside a block that acts on all of `app`, as `app.save()` does,
+  conflicts as before, and only blocks that use other fields than the binding would gain.
+- R7 is fixed by ADR 0420: the example is N0249 ("remove 'mut'"), not a panic.
+- R2, R3 and R4 are open.
