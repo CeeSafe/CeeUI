@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: MIT
+// SwiftUI's lifecycle modifiers (lifecycle_views.cee): `.onAppear` runs once when a view comes, `.onChange` when its
+// value changes, and `ui.appeared` and `ui.disappeared` say a named view came or went. Uses ui_test.cee's
+// FakePlatform, platformAt and finish.
+
+import ceeui;
+
+struct LifeState {
+    showing: bool;
+    count: u64;
+    appeared: i32;
+    changes: i32;
+    came: i32;
+    went: i32;
+}
+
+@builder fn lifeView(app: borrow mut LifeState, ui: borrow mut Ui) {
+    if (ui.appeared("detail")) {
+        app.came += 1;
+    }
+    if (ui.disappeared("detail")) {
+        app.went += 1;
+    }
+    VStack {
+        Text("Counter").onChange(app.count) { app.changes += 1; };
+        if (app.showing) {
+            Text("Detail").id("detail").onAppear { app.appeared += 1; };
+        }
+    }
+}
+
+fn lifeFrame(app: borrow mut LifeState, ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    lifeView(mut app, mut ui);
+    return finish(mut ui, mut platform);
+}
+
+@test
+fn onAppearRunsOnceEachTimeTheViewComes() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var app = LifeState { showing: true, count: 0, appeared: 0, changes: 0, came: 0, went: 0 };
+    lifeFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.appeared == 1, "it appears the first frame")?;
+    lifeFrame(mut app, mut ui, mut platform)?;
+    lifeFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.appeared == 1, "and not again while it stays")?;
+    app.showing = false;
+    lifeFrame(mut app, mut ui, mut platform)?;
+    app.showing = true;
+    lifeFrame(mut app, mut ui, mut platform)?;
+    return Check.isTrue(app.appeared == 2, "shown again, it appears again");
+}
+
+@test
+fn onChangeRunsWhenTheValueChanges() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var app = LifeState { showing: false, count: 0, appeared: 0, changes: 0, came: 0, went: 0 };
+    lifeFrame(mut app, mut ui, mut platform)?;
+    lifeFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.changes == 0, "not for the first value")?;
+    app.count = 5;
+    lifeFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.changes == 1, "once when it changes")?;
+    lifeFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.changes == 1, "not while it stays")?;
+    app.count = 6;
+    lifeFrame(mut app, mut ui, mut platform)?;
+    return Check.isTrue(app.changes == 2, "and again at the next change");
+}
+
+@test
+fn aNamedViewSaysWhenItCameAndWent() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var app = LifeState { showing: false, count: 0, appeared: 0, changes: 0, came: 0, went: 0 };
+    lifeFrame(mut app, mut ui, mut platform)?;
+    lifeFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.came == 0 && app.went == 0, "nothing while it is not there")?;
+    app.showing = true;
+    lifeFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.needsFrame(), "a frame more, for the app to see it came")?;
+    lifeFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.came == 1, "the frame after it came, appeared says so")?;
+    lifeFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.came == 1, "once")?;
+    app.showing = false;
+    lifeFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.needsFrame(), "a frame more, for the app to see it went")?;
+    lifeFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.went == 1, "the frame after it went, disappeared says so")?;
+    lifeFrame(mut app, mut ui, mut platform)?;
+    return Check.isTrue(app.went == 1, "once");
+}

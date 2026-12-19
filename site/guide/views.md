@@ -138,6 +138,7 @@ The first four are for stacks only:
 | `scrolls()` | Scrolls what it holds vertically (stacks only) |
 | `id(name)`, `idHash(hash)` | Its id: see [Ids](#ids) |
 | `onTapGesture { … }`, `focusable()` | Presses: see [A row that is pressed](#a-row-that-is-pressed) |
+| `onAppear { … }`, `onChange(value) { … }` | Run a block when the view comes, or when a value changes: see [Appearing and changing](#appearing-and-changing) |
 | `accessibilityLabel(name)`, `accessibilityRole(role)`, `accessibilitySelected(on)`, `accessibilityHidden()` | What a screen reader is told: see [Accessibility](./accessibility#views) |
 | `styled((s) => …)` | Anything else [Style](./styles) has |
 
@@ -253,6 +254,46 @@ public struct Profile {
 
 The block runs during the frame, when its view has been drawn. What it changes shows in the views after it, and in
 the rest of the window on the next frame.
+
+## Appearing and changing
+
+The views are drawn again each frame, so CeeUI compares each frame with the one before:
+
+- `.onAppear { … }` runs its block the first frame the view is drawn. If the view goes away and comes back, the block
+  runs again.
+- `.onChange(value) { … }` runs its block when `value`, a `u64`, differs from the frame before. It does not run the
+  first frame. For a text, pass its hash, worked out before the view that edits it, as below.
+- `ui.appeared(name)` and `ui.disappeared(name)` are true for one frame, the frame after the view with that
+  [id](#ids) came or went. A view that is no longer drawn cannot run a block, so this is how to do what SwiftUI's
+  `.onDisappear` does. Ask each frame. The Ui draws one more frame when a view comes or goes, so the answer is not
+  late.
+
+```ceesafe
+import ceeui;
+
+public struct Search {
+    public query: FieldText;
+    public searches: u32;
+    public opened: u32;
+    public closed: u32;
+}
+
+@builder public fn searchView(ui: borrow mut Ui, app: borrow mut Search) {
+    if (ui.disappeared("results")) {
+        app.closed += 1;
+    }
+    let queryHash = hashBytes(app.query.bytes()) as u64;
+    VStack {
+        TextField("Search", mut app.query).onChange(queryHash) { app.searches += 1; };
+        if (app.query.view().length > 0) {
+            Text("Results").id("results").onAppear { app.opened += 1; };
+        }
+    }
+}
+```
+
+Work that takes time, as SwiftUI's `.task` starts, belongs in [background work](./app#background-work): start it in
+`.onAppear`, and stop it when `ui.disappeared` says the view went.
 
 ## Ids
 

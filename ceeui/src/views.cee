@@ -245,6 +245,21 @@ public struct Stack<region r, region u> {
         s.tap = Some(action);
         return s;
     }
+    /// Runs the block the first frame the view is drawn: when it was not drawn the frame before. SwiftUI's
+    /// `.onAppear`; for `.onDisappear`, ask `ui.disappeared(name)`.
+    public fn onAppear(this, action: borrow mut(r) fn()) -> Stack<r, u> {
+        var s = this;
+        s.presents.appear = Some(action);
+        return s;
+    }
+    /// Runs the block when `value` is not what it was the last frame the view was drawn, as SwiftUI's
+    /// `.onChange(of:)`; not the first frame. A text or a struct is watched by its hash (`hashBytes`).
+    public fn onChange(this, value: u64, action: borrow mut(r) fn()) -> Stack<r, u> {
+        var s = this;
+        s.presents.change = Some(action);
+        s.presents.changeValue = value;
+        return s;
+    }
     /// Tab reaches it, and Enter or Space taps it. With a tap gesture it is a button to a screen reader, named by the
     /// texts in it unless `.accessibilityLabel` names it.
     public fn focusable(this) -> Stack<r, u> {
@@ -493,6 +508,23 @@ public struct Stack<region r, region u> {
             }
         }
         let h = if (view.hash != 0) view.hash else ui.tree.idFor(0);
+        // .onAppear and .onChange, before what it draws, as SwiftUI's run before the view is shown.
+        match (presents.appear) {
+            Some(action) => {
+                if (ui.appearsNow(h)) {
+                    action();
+                }
+            }
+            null => {}
+        }
+        match (presents.change) {
+            Some(action) => {
+                if (ui.valueChanged(h, presents.changeValue)) {
+                    action();
+                }
+            }
+            null => {}
+        }
         view.look.elementId = h;
         if (presents.menuOnTap) {
             view.look = menuButtonLook(mut ui, view.look, h);
@@ -872,6 +904,10 @@ public struct TextView<region r> {
         boxAround(false, OneView.Text(this)).onMove(moved);
     public fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(false, OneView.Text(this)).onTapGesture(action);
+    public fn onAppear<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
+        boxAround(false, OneView.Text(this)).onAppear(action);
+    public fn onChange<region u>(this, value: u64, action: borrow mut(r) fn()) -> Stack<r, u> =>
+        boxAround(false, OneView.Text(this)).onChange(value, action);
     public fn focusable<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Text(this)).focusable();
     public fn accessibilityLabel<region u>(this, name: StringView<r>) -> Stack<r, u> =>
         boxAround(false, OneView.Text(this)).accessibilityLabel(name);
@@ -1004,6 +1040,10 @@ public struct ButtonView<region r> {
         boxAround(false, OneView.Button(this)).onMove(moved);
     public fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(false, OneView.Button(this)).onTapGesture(action);
+    public fn onAppear<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
+        boxAround(false, OneView.Button(this)).onAppear(action);
+    public fn onChange<region u>(this, value: u64, action: borrow mut(r) fn()) -> Stack<r, u> =>
+        boxAround(false, OneView.Button(this)).onChange(value, action);
     public fn focusable<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Button(this)).focusable();
     public fn accessibilityLabel<region u>(this, name: StringView<r>) -> Stack<r, u> =>
         boxAround(false, OneView.Button(this)).accessibilityLabel(name);
@@ -1167,6 +1207,10 @@ public struct ToggleView<region r> {
         boxAround(this.fills(), OneView.Toggle(this)).onMove(moved);
     public fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(this.fills(), OneView.Toggle(this)).onTapGesture(action);
+    public fn onAppear<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
+        boxAround(this.fills(), OneView.Toggle(this)).onAppear(action);
+    public fn onChange<region u>(this, value: u64, action: borrow mut(r) fn()) -> Stack<r, u> =>
+        boxAround(this.fills(), OneView.Toggle(this)).onChange(value, action);
     public fn focusable<region u>(this) -> Stack<r, u> => boxAround(this.fills(), OneView.Toggle(this)).focusable();
     public fn accessibilityLabel<region u>(this, name: StringView<r>) -> Stack<r, u> =>
         boxAround(this.fills(), OneView.Toggle(this)).accessibilityLabel(name);
@@ -1325,6 +1369,10 @@ public struct DividerView {
         boxAround(true, OneView.Divider).onMove(moved);
     public fn onTapGesture<region r, region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(true, OneView.Divider).onTapGesture(action);
+    public fn onAppear<region r, region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
+        boxAround(true, OneView.Divider).onAppear(action);
+    public fn onChange<region r, region u>(this, value: u64, action: borrow mut(r) fn()) -> Stack<r, u> =>
+        boxAround(true, OneView.Divider).onChange(value, action);
     public fn focusable<region r, region u>(this) -> Stack<r, u> => boxAround(true, OneView.Divider).focusable();
     public fn accessibilityLabel<region r, region u>(this, name: StringView<r>) -> Stack<r, u> =>
         boxAround(true, OneView.Divider).accessibilityLabel(name);

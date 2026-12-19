@@ -83,6 +83,8 @@ struct Presenting<region r> {
     selCount: usize;
     /// A row dragged by its handle, and the movable rows (move_views.cee).
     moving: Moving;
+    /// What `.onChange` watches and `ui.appeared` asks about (lifecycle_views.cee).
+    life: Lifecycle;
     /// Buttons drawn now close what holds them when pressed (an alert's, a menu's).
     buttonsDismiss: bool;
     /// A button asked to close the sheet, alert or menu around it.
@@ -148,6 +150,7 @@ struct Presenting<region r> {
         selHas: [false; 8],
         selCount: 0,
         moving: Moving.none(),
+        life: Lifecycle.none(),
         buttonsDismiss: false,
         dismissWanted: false,
         modalDepth: 0,
@@ -829,6 +832,10 @@ public struct NavigationLinkView<region r> {
         boxAround(true, OneView.NavigationLink(this)).onMove(moved);
     public fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(true, OneView.NavigationLink(this)).onTapGesture(action);
+    public fn onAppear<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).onAppear(action);
+    public fn onChange<region u>(this, value: u64, action: borrow mut(r) fn()) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).onChange(value, action);
     public fn focusable<region u>(this) -> Stack<r, u> => boxAround(true, OneView.NavigationLink(this)).focusable();
     public fn accessibilityLabel<region u>(this, name: StringView<r>) -> Stack<r, u> =>
         boxAround(true, OneView.NavigationLink(this)).accessibilityLabel(name);
@@ -950,6 +957,10 @@ struct Presents<region r, region u> {
     tag: u32;
     moved: (borrow mut(r) (RowMove?))?;
     onDelete: (borrow mut(r) fn())?;
+    /// `.onAppear`'s block, and `.onChange`'s with the value it watches.
+    appear: (borrow mut(r) fn())?;
+    change: (borrow mut(r) fn())?;
+    changeValue: u64;
     /// `.navigationTitle`.
     title: StringView<r>?;
 }
@@ -971,6 +982,9 @@ fn noPresents<region r, region u>() -> Presents<r, u> => Presents {
     tag: 0,
     moved: null,
     onDelete: null,
+    appear: null,
+    change: null,
+    changeValue: 0,
     title: null,
 };
 

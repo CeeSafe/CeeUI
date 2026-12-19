@@ -143,6 +143,10 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `GeometryReader` | `ui.containerSize("name")`: the size a named element had last frame |
 | `.animation`, `withAnimation` | A transition on the style: `.styled((s) => s.transition(TransitionSpec.all()))` ([Transitions](./styles#transitions)) |
 | `.onTapGesture { … }`, `.help("…")`, `.hidden()` | The same |
+| `.onAppear { … }` | The same |
+| `.onChange(of: value) { … }` | `.onChange(value) { … }`, `value` a `u64` (a text by its `hashBytes(…) as u64`) |
+| `.onDisappear { … }` | `if (ui.disappeared("name")) { … }`, for the view with `.id("name")` |
+| `.task { … }` | `.onAppear { … }` starting [background work](./app#background-work), stopped when `ui.disappeared` |
 | `.accessibilityLabel("…")`, `.accessibilityHidden(true)` | `.accessibilityLabel("…")`, `.accessibilityHidden()` |
 
 ## Modifiers
@@ -227,8 +231,6 @@ symbols CeeUI's renderer has: `checkmark`, `chevron.down`, `chevron.right`, `xma
 - `LazyVStack` and `Grid` as views, moving rows from the keyboard, a selection of several rows, swipe actions on the
   leading edge, and section headers that stay at the top. For thousands of rows, the
   [list and grid controls](./lists-grids-charts) draw only those on screen.
-- `.onAppear`, `.task` and `.onChange`. Work that is not drawing belongs in the frame's code or in
-  [background work](./app#background-work).
 - `withAnimation`, and transitions of views appearing and leaving. Style transitions are there.
 - `Ellipse`, paths as views, gradients as views (`Style.gradient` through `styled` draws one), `.confirmationDialog`,
   submenus, and a dialog role for screen readers.

@@ -68,6 +68,8 @@ COMMON = [
     ("tag", "value: u32", "value"),
     ("onMove", "moved: borrow mut(r) (RowMove?)", "moved"),
     ("onTapGesture", "action: borrow mut(r) fn()", "action"),
+    ("onAppear", "action: borrow mut(r) fn()", "action"),
+    ("onChange", "value: u64, action: borrow mut(r) fn()", "value, action"),
     ("focusable", "", ""),
     ("accessibilityLabel", "name: StringView<r>", "name"),
     ("accessibilityHidden", "", ""),
