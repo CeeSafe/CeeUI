@@ -138,6 +138,7 @@ The first four are for stacks only:
 | `scrolls()` | Scrolls what it holds vertically (stacks only) |
 | `id(name)`, `idHash(hash)` | Its id: see [Ids](#ids) |
 | `onTapGesture { … }`, `focusable()` | Presses: see [A row that is pressed](#a-row-that-is-pressed) |
+| `transition(t)`, `animation(spec)` | Ease the view in and out as it comes and goes, or ease its changes: see [Coming and going](#coming-and-going) |
 | `onAppear { … }`, `onChange(value) { … }` | Run a block when the view comes, or when a value changes: see [Appearing and changing](#appearing-and-changing) |
 | `accessibilityLabel(name)`, `accessibilityRole(role)`, `accessibilitySelected(on)`, `accessibilityHidden()` | What a screen reader is told: see [Accessibility](./accessibility#views) |
 | `styled((s) => …)` | Anything else [Style](./styles) has |
@@ -294,6 +295,37 @@ public struct Search {
 
 Work that takes time, as SwiftUI's `.task` starts, belongs in [background work](./app#background-work): start it in
 `.onAppear`, and stop it when `ui.disappeared` says the view went.
+
+### Coming and going
+
+`.transition(t)` eases a view in the first frame it is drawn and out after the last. `t` is a `ViewTransition`:
+`ViewTransition.opacity()`, `ViewTransition.scale(from)`, `ViewTransition.moved(edge, distance)`, or two of them
+`.combined(…)`. Each takes 0.25 s unless `.durationMs(ms)` says otherwise:
+
+```ceesafe
+import ceeui;
+
+public struct Editor {
+    public saved: bool;
+}
+
+@builder public fn editorView(ui: borrow mut Ui, app: borrow mut Editor) {
+    VStack {
+        if (app.saved) {
+            Text("Saved")
+                .padding(8.0)
+                .background(Color.green)
+                .transition(ViewTransition.opacity().combined(ViewTransition.moved(Edge.Top, 20.0)));
+        }
+        Button("Save") { app.saved = true; };
+    }
+}
+```
+
+After the view is gone from the app's code, the Ui draws what it drew last for as long as the transition takes, over
+the rest and where it was. The views around it take its room at once. `.animation(spec)` eases every change of a
+view's colour, opacity, place and size, with a [TransitionSpec](./styles#transitions):
+`.animation(TransitionSpec.all().durationMs(300.0))`.
 
 ## Ids
 

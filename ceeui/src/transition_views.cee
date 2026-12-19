@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: MIT
+// Views that come and go with a transition, as SwiftUI's `.transition(_:)`: a view with one is eased in the first
+// frame it is drawn, from faded, scaled or moved, and eased out after the last, the same way back.
+//
+//     if (app.showingBanner) {
+//         Text("Saved").transition(ViewTransition.opacity().combined(ViewTransition.moved(Edge.Top, 40.0)));
+//     }
+//
+// Coming in, the view's animation (transition.cee) starts from those values instead of snapping. Going out, the view
+// is no longer drawn, so the Ui keeps what it drew each frame, the render commands of its element and of what it
+// holds, and draws them again over the frames after it went, fading, scaling and moving, until the transition ends.
+// It is drawn over the rest, where it was.
+
+/// An edge of a view, for a transition that moves it: it comes from and goes towards that side.
+public enum Edge {
+    Top,
+    Bottom,
+    Leading,
+    Trailing,
+}
+
+/// How a view comes and goes (SwiftUI's `AnyTransition`): faded from and to nothing, scaled from and to `fromScale`
+/// of its size, and moved from and to `dx`, `dy` points away, over `seconds`.
+public struct ViewTransition {
+    public fades: bool;
+    public fromScale: f32;
+    public dx: f32;
+    public dy: f32;
+    public seconds: f32;
+
+    /// Faded in and out: `.opacity`.
+    public fn opacity() -> ViewTransition =>
+        ViewTransition { fades: true, fromScale: 1.0, dx: 0.0, dy: 0.0, seconds: 0.25 };
+    /// Grown from and shrunk to `from` of its size, about its centre: `.scale(scale:)` (SwiftUI's `.scale` is 0).
+    public fn scale(from: f32) -> ViewTransition =>
+        ViewTransition { fades: false, fromScale: from.max(0.01), dx: 0.0, dy: 0.0, seconds: 0.25 };
+    /// Moved in from and out to `distance` points past `edge`: `.move(edge:)`, which moves by the container's size.
+    public fn moved(edge: Edge, distance: f32) -> ViewTransition {
+        let d = match (edge) {
+            Edge.Top => Vec2 { x: 0.0, y: -distance },
+            Edge.Bottom => Vec2 { x: 0.0, y: distance },
+            Edge.Leading => Vec2 { x: -distance, y: 0.0 },
+            Edge.Trailing => Vec2 { x: distance, y: 0.0 },
+        };
+        return ViewTransition { fades: false, fromScale: 1.0, dx: d.x, dy: d.y, seconds: 0.25 };
+    }
+    /// Both: `.combined(with:)`. It takes the longer time.
+    public fn combined(this, other: ViewTransition) -> ViewTransition => ViewTransition {
+        fades: this.fades || other.fades,
+        fromScale: this.fromScale * other.fromScale,
+        dx: this.dx + other.dx,
+        dy: this.dy + other.dy,
+        seconds: this.seconds.max(other.seconds),
+    };
+    /// Over `ms` milliseconds (0.25 s unless set).
+    public fn durationMs(this, ms: f32) -> ViewTransition {
+        var t = this;
+        t.seconds = (ms / 1000.0).max(0.0);
+        return t;
+    }
+
+    /// The animation of the view's opacity and transform, which eases it in.
+    fn spec(this) -> TransitionSpec => TransitionSpec {
+        colors: false,
+        opacity: true,
+        transform: true,
+        duration: this.seconds,
+        delay: 0.0,
+        ease: Ease.InOut,
+    };
+}
+
+const MOST_LEAVING: usize = 8;
+/// The most commands and bytes kept for the views leaving, and for those that may: a quarter of the layout's, at most
+/// these.
+const LEAVING_COMMANDS: usize = 256;
+const LEAVING_BYTES: usize = 4096;
+
+/// What a view with a transition drew in a frame, kept to draw it as it leaves: its commands and their bytes in a
+/// buffer of the Ui's (a text's and a path's bytes by their place in the snapshot's), its box, and how far it went.
+struct LeavingView {
+    id: u32;
+    t: ViewTransition;
+    area: Rect;
+    commandsAt: usize;
+    commandCount: usize;
+    bytesAt: usize;
+    byteCount: usize;
+    elapsed: f32;
+}
+
+fn emptyLeavingView() -> LeavingView => LeavingView {
+    id: 0,
+    t: ViewTransition.opacity(),
+    area: Rect.zero(),
+    commandsAt: 0,
+    commandCount: 0,
+    bytesAt: 0,
+    byteCount: 0,
+    elapsed: 0.0,
+};
+
+/// The views with a transition drawn this frame, what they drew the frame before, and those leaving.
+struct Leaving<region r> {
+    watched: [u32; 8];
+    watchedT: [ViewTransition; 8];
+    watchedCount: usize;
+    kept: [LeavingView; 8];
+    keptCount: usize;
+    keptCommands: SliceMut<r, Command>;
+    keptBytes: SliceMut<r, u8>;
+    going: [LeavingView; 8];
+    goingCount: usize;
+    goingCommands: SliceMut<r, Command>;
+    goingBytes: SliceMut<r, u8>;
+
+    fn create(memory: borrow(r) FixedBufferAllocator, layout: LayoutCapacity) -> Result<Leaving<r>, AllocError> {
+        let commands = (layout.commands / 4).min(LEAVING_COMMANDS);
+        let bytes = (layout.textBytes / 4).min(LEAVING_BYTES);
+        return Ok(Leaving {
+            watched: [0u32; 8],
+            watchedT: [ViewTransition.opacity(); 8],
+            watchedCount: 0,
+            kept: [emptyLeavingView(); 8],
+            keptCount: 0,
+            keptCommands: memory.allocArray(commands, Command.ClipEnd)?,
+            keptBytes: memory.allocArray(bytes, 0u8)?,
+            going: [emptyLeavingView(); 8],
+            goingCount: 0,
+            goingCommands: memory.allocArray(commands, Command.ClipEnd)?,
+            goingBytes: memory.allocArray(bytes, 0u8)?,
+        });
+    }
+
+    /// Where the going snapshots' commands (`from`) and bytes (`to`) end.
+    fn goingEnds(borrow this) -> CommandSpan {
+        if (this.goingCount == 0) {
+            return CommandSpan { from: 0, to: 0 };
+        }
+        let last = this.going[this.goingCount - 1];
+        return CommandSpan { from: last.commandsAt + last.commandCount, to: last.bytesAt + last.byteCount };
+    }
+}
+
+/// `command` with its bytes at `bytesAt` and on: a text's or a path's start moved by that much.
+fn rebased(command: Command, from: usize, to: usize) -> Command => match (command) {
+    Command.Text(area, run) => {
+        var r = run;
+        r.start = r.start - from + to;
+        Command.Text(area, r)
+    }
+    Command.Path(area, look) => {
+        var p = look;
+        p.start = p.start - from + to;
+        Command.Path(area, p)
+    }
+    _ => command,
+};
+
+/// A run of places in a buffer, `from` up to `to`.
+struct CommandSpan {
+    from: usize;
+    to: usize;
+}
+
+/// The bytes a command draws: a text's or a path's; none for the rest.
+fn bytesOf(command: Command) -> CommandSpan => match (command) {
+    Command.Text(_, run) => CommandSpan { from: run.start, to: run.start + run.length },
+    Command.Path(_, look) => CommandSpan { from: look.start, to: look.start + look.length },
+    _ => CommandSpan { from: 0, to: 0 },
+};
+
+/// `r` moved by (dx, dy).
+fn movedRect(r: Rect, dx: f32, dy: f32) -> Rect => Rect { x: r.x + dx, y: r.y + dy, w: r.w, h: r.h };
+
+/// `command` drawn `dx`, `dy` away.
+fn movedCommand(command: Command, dx: f32, dy: f32) -> Command => match (command) {
+    Command.Fill(a, c, k) => Command.Fill(movedRect(a, dx, dy), c, k),
+    Command.Stroke(a, c, k, w) => Command.Stroke(movedRect(a, dx, dy), c, k, w),
+    Command.Text(a, run) => Command.Text(movedRect(a, dx, dy), run),
+    Command.Picture(a, c, k, i) => Command.Picture(movedRect(a, dx, dy), c, k, i),
+    Command.CustomDraw(a, c, k, i) => Command.CustomDraw(movedRect(a, dx, dy), c, k, i),
+    Command.Path(a, look) => Command.Path(movedRect(a, dx, dy), look),
+    Command.ClipStart(a, k, h, v) => Command.ClipStart(movedRect(a, dx, dy), k, h, v),
+    Command.TransformStart(a, t) => {
+        var moved = t;
+        moved.pivot = Vec2 { x: t.pivot.x + dx, y: t.pivot.y + dy };
+        Command.TransformStart(movedRect(a, dx, dy), moved)
+    }
+    Command.DropShadow(a, s, k) => Command.DropShadow(movedRect(a, dx, dy), s, k),
+    Command.GradientFill(a, g, k) => Command.GradientFill(movedRect(a, dx, dy), g, k),
+    Command.RingStroke(a, ring, k) => Command.RingStroke(movedRect(a, dx, dy), ring, k),
+    Command.IconDraw(a, i) => Command.IconDraw(movedRect(a, dx, dy), i),
+    Command.OpacityStart(a, o) => Command.OpacityStart(movedRect(a, dx, dy), o),
+    Command.FilterStart(a, f, amount) => Command.FilterStart(movedRect(a, dx, dy), f, amount),
+    _ => command,
+};
+
+impl<region r> Ui<r> {
+    /// View `h`, drawn now with transition `t`, is eased in if it appears now, and is kept to ease out.
+    fn transitionView(borrow mut this, h: u32, t: ViewTransition) {
+        if (this.appearsNow(h)) {
+            this.animations.enter(h, t.fades, t.fromScale, t.dx, t.dy);
+        }
+        let n = this.leaving.watchedCount;
+        if (n < MOST_LEAVING) {
+            this.leaving.watched[n] = h;
+            this.leaving.watchedT[n] = t;
+            this.leaving.watchedCount = n + 1;
+        }
+    }
+
+    /// After the layout: the views kept the frame before that went begin to leave; those leaving are drawn over the
+    /// rest and moved on; and what the views with a transition drew now is kept.
+    fn leavingAfterLayout(borrow mut this) {
+        for (k in 0..this.leaving.keptCount) {
+            let s = this.leaving.kept[k];
+            if (!this.tree.laidOutLast(s.id)) {
+                this.beginLeaving(k);
+            }
+        }
+        this.drawLeaving();
+        this.keepWatched();
+        this.leaving.watchedCount = 0;
+    }
+
+    /// Kept snapshot `k` moves to those going, unless there is no room.
+    fn beginLeaving(borrow mut this, k: usize) {
+        let s = this.leaving.kept[k];
+        let n = this.leaving.goingCount;
+        let ends = this.leaving.goingEnds();
+        let commandsAt = ends.from;
+        let bytesAt = ends.to;
+        if (n == MOST_LEAVING ||
+            commandsAt + s.commandCount > this.leaving.goingCommands.length ||
+            bytesAt + s.byteCount > this.leaving.goingBytes.length) {
+            return;
+        }
+        for (i in 0..s.commandCount) {
+            this.leaving.goingCommands[commandsAt + i] = this.leaving.keptCommands[s.commandsAt + i];
+        }
+        for (i in 0..s.byteCount) {
+            this.leaving.goingBytes[bytesAt + i] = this.leaving.keptBytes[s.bytesAt + i];
+        }
+        var going = s;
+        going.commandsAt = commandsAt;
+        going.bytesAt = bytesAt;
+        going.elapsed = 0.0;
+        this.leaving.going[n] = going;
+        this.leaving.goingCount = n + 1;
+    }
+
+    /// Draws each view leaving at the end of the frame's commands, faded, scaled and moved as far as its transition
+    /// has gone; those done are dropped, the rest ask for the next frame.
+    fn drawLeaving(borrow mut this) {
+        var k: usize = 0;
+        while (k < this.leaving.goingCount) {
+            this.leaving.going[k].elapsed += this.frameDt;
+            let g = this.leaving.going[k];
+            if (g.t.seconds <= 0.0 || g.elapsed >= g.t.seconds) {
+                this.dropLeaving(k);
+                continue;
+            }
+            let e = applyEase(Ease.InOut, g.elapsed / g.t.seconds);
+            let alpha = if (g.t.fades) (1.0 - e).max(0.001) else 1.0;
+            let scale = Math.lerp(1.0, g.t.fromScale, e);
+            let dx = g.t.dx * e;
+            let dy = g.t.dy * e;
+            let area = movedRect(g.area, dx, dy);
+            var ok = true;
+            if (g.t.fades) {
+                ok = ok && this.tree.commands.push(Command.OpacityStart(area, alpha));
+            }
+            let scaled = (scale - 1.0).abs() > 0.001;
+            if (scaled) {
+                ok = ok && this.tree.commands.push(Command.TransformStart(area, TransformData {
+                    scale: scale,
+                    rotation: 0.0,
+                    skewX: 0.0,
+                    skewY: 0.0,
+                    pivot: Vec2 { x: area.x + area.w / 2.0, y: area.y + area.h / 2.0 },
+                }));
+            }
+            for (i in 0..g.commandCount) {
+                let command = this.leaving.goingCommands[g.commandsAt + i];
+                let span = bytesOf(command);
+                let start = span.from;
+                let length = span.to - span.from;
+                let at = this.tree.bytes.length();
+                for (b in 0..length) {
+                    ok = ok && this.tree.bytes.push(this.leaving.goingBytes[g.bytesAt + start + b]);
+                }
+                let placed = rebased(command, start, at);
+                ok = ok && this.tree.commands.push(movedCommand(placed, dx, dy));
+            }
+            if (scaled) {
+                ok = ok && this.tree.commands.push(Command.TransformEnd);
+            }
+            if (g.t.fades) {
+                ok = ok && this.tree.commands.push(Command.OpacityEnd(alpha));
+            }
+            if (!ok) {
+                // No room this frame: the frame stays as the layout made it, and the view goes at once.
+                this.dropLeaving(k);
+                continue;
+            }
+            this.requestFrame();
+            k += 1;
+        }
+    }
+
+    /// Drops going snapshot `k`, moving those after it down in the buffers.
+    fn dropLeaving(borrow mut this, k: usize) {
+        let gone = this.leaving.going[k];
+        let n = this.leaving.goingCount;
+        for (j in k + 1..n) {
+            let s = this.leaving.going[j];
+            for (i in 0..s.commandCount) {
+                this.leaving.goingCommands[s.commandsAt - gone.commandCount + i] =
+                    this.leaving.goingCommands[s.commandsAt + i];
+            }
+            for (i in 0..s.byteCount) {
+                this.leaving.goingBytes[s.bytesAt - gone.byteCount + i] = this.leaving.goingBytes[s.bytesAt + i];
+            }
+            var moved = s;
+            moved.commandsAt = s.commandsAt - gone.commandCount;
+            moved.bytesAt = s.bytesAt - gone.byteCount;
+            this.leaving.going[j - 1] = moved;
+        }
+        this.leaving.goingCount = n - 1;
+    }
+
+    /// Keeps what each view with a transition drew this frame, for the frames after it goes.
+    fn keepWatched(borrow mut this) {
+        this.leaving.keptCount = 0;
+        var commandsAt: usize = 0;
+        var bytesAt: usize = 0;
+        for (w in 0..this.leaving.watchedCount) {
+            let id = this.leaving.watched[w];
+            let range = this.tree.commandRangeOf(id) ?? { continue; };
+            let area = this.tree.boxOf(id) ?? { continue; };
+            let from = range.from;
+            let to = range.to;
+            var bytes: usize = 0;
+            for (i in from..to) {
+                let span = bytesOf(this.tree.commands.items[i]);
+                bytes += span.to - span.from;
+            }
+            if (commandsAt + (to - from) > this.leaving.keptCommands.length ||
+                bytesAt + bytes > this.leaving.keptBytes.length) {
+                continue;
+            }
+            let start = commandsAt;
+            let firstByte = bytesAt;
+            for (i in from..to) {
+                let command = this.tree.commands.items[i];
+                let span = bytesOf(command);
+                let s = span.from;
+                let length = span.to - span.from;
+                for (b in 0..length) {
+                    this.leaving.keptBytes[bytesAt + b] = this.tree.bytes.items[s + b];
+                }
+                this.leaving.keptCommands[commandsAt] = rebased(command, s, bytesAt - firstByte);
+                bytesAt += length;
+                commandsAt += 1;
+            }
+            this.leaving.kept[this.leaving.keptCount] = LeavingView {
+                id: id,
+                t: this.leaving.watchedT[w],
+                area: area,
+                commandsAt: start,
+                commandCount: commandsAt - start,
+                bytesAt: firstByte,
+                byteCount: bytesAt - firstByte,
+                elapsed: 0.0,
+            };
+            this.leaving.keptCount += 1;
+        }
+    }
+
+    /// Whether a view is leaving now, drawn as it goes.
+    public fn isLeaving(borrow this) -> bool => this.leaving.goingCount > 0;
+}
+
+impl<region r> LayoutTree<r> {
+    /// The commands element `id` and what it holds drew in the last layout, from its first to after its last; null
+    /// when it was not laid out.
+    fn commandRangeOf(borrow this, id: u32) -> CommandSpan? {
+        for (i in 0..this.nodes.length()) {
+            let node = this.nodes.items[i];
+            if (node.id == id && node.placed && !node.isText) {
+                return Some(CommandSpan { from: node.commandsFrom, to: node.commandsTo });
+            }
+        }
+        return null;
+    }
+}

@@ -145,7 +145,9 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `NavigationLink("Alice", value: 7)` | `NavigationLink("Alice", 7)` |
 | `@FocusState` | `ui.hasFocusNamed("name")`, `ui.setFocus(hashId("name"))` |
 | `GeometryReader` | `ui.containerSize("name")`: the size a named element had last frame |
-| `.animation`, `withAnimation` | A transition on the style: `.styled((s) => s.transition(TransitionSpec.all()))` ([Transitions](./styles#transitions)) |
+| `.animation(.easeInOut, value: x)`, `withAnimation { … }` | `.animation(TransitionSpec.all())` on the views that change: every change of theirs is eased |
+| `.transition(.opacity)`, `.scale`, `.move(edge: .top)` | `.transition(ViewTransition.opacity())`, `ViewTransition.scale(0.0)`, `ViewTransition.moved(Edge.Top, distance)` |
+| `.transition(.opacity.combined(with: .scale))` | `ViewTransition.opacity().combined(ViewTransition.scale(0.5))` |
 | `.onTapGesture { … }`, `.help("…")`, `.hidden()` | The same |
 | `.onAppear { … }` | The same |
 | `.onChange(of: value) { … }` | `.onChange(value) { … }`, `value` a `u64` (a text by its `hashBytes(…) as u64`) |
@@ -236,7 +238,8 @@ symbols CeeUI's renderer has: `checkmark`, `chevron.down`, `chevron.right`, `xma
   that stay at the top.
 - Lazy stacks whose rows are not all one size, and grid columns that are fixed or adaptive (`GridItem(.fixed)`,
   `.adaptive`); a `LazyVGrid`'s columns are equal.
-- `withAnimation`, and transitions of views appearing and leaving. Style transitions are there.
+- `withAnimation` around a change in the app's state: CeeUI eases the views that have `.animation`, whatever changed
+  them. Spring curves, and the views around a leaving view moving into its room over time; they take it at once.
 - `Ellipse`, paths as views, gradients as views (`Style.gradient` through `styled` draws one), `.confirmationDialog`,
   submenus, and a dialog role for screen readers.
 - SF Symbols beyond the seven above.

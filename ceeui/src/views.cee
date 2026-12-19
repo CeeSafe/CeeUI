@@ -257,6 +257,20 @@ public struct Stack<region r, region u> {
         s.tap = Some(action);
         return s;
     }
+    /// Comes and goes as `t` says: eased in the first frame it is drawn, and out after the last. SwiftUI's
+    /// `.transition(_:)`.
+    public fn transition(this, t: ViewTransition) -> Stack<r, u> {
+        var s = this;
+        s.presents.transition = Some(t);
+        return s;
+    }
+    /// Eases its changes, of colour, opacity, place and size, over `spec`: SwiftUI's `.animation(_:value:)`, for
+    /// every change (TransitionSpec.all().durationMs(300.0)).
+    public fn animation(this, spec: TransitionSpec) -> Stack<r, u> {
+        var s = this;
+        s.look = s.look.transition(spec);
+        return s;
+    }
     /// Runs the block the first frame the view is drawn: when it was not drawn the frame before. SwiftUI's
     /// `.onAppear`; for `.onDisappear`, ask `ui.disappeared(name)`.
     public fn onAppear(this, action: borrow mut(r) fn()) -> Stack<r, u> {
@@ -520,6 +534,13 @@ public struct Stack<region r, region u> {
             }
         }
         let h = if (view.hash != 0) view.hash else ui.tree.idFor(0);
+        match (presents.transition) {
+            Some(t) => {
+                view.look = view.look.transition(t.spec());
+                ui.transitionView(h, t);
+            }
+            null => {}
+        }
         // .onAppear and .onChange, before what it draws, as SwiftUI's run before the view is shown.
         match (presents.appear) {
             Some(action) => {
@@ -921,6 +942,10 @@ public struct TextView<region r> {
         boxAround(false, OneView.Text(this)).onTapGesture(action);
     public fn onAppear<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(false, OneView.Text(this)).onAppear(action);
+    public fn transition<region u>(this, t: ViewTransition) -> Stack<r, u> =>
+        boxAround(false, OneView.Text(this)).transition(t);
+    public fn animation<region u>(this, spec: TransitionSpec) -> Stack<r, u> =>
+        boxAround(false, OneView.Text(this)).animation(spec);
     public fn onChange<region u>(this, value: u64, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(false, OneView.Text(this)).onChange(value, action);
     public fn focusable<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Text(this)).focusable();
@@ -1057,6 +1082,10 @@ public struct ButtonView<region r> {
         boxAround(false, OneView.Button(this)).onTapGesture(action);
     public fn onAppear<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(false, OneView.Button(this)).onAppear(action);
+    public fn transition<region u>(this, t: ViewTransition) -> Stack<r, u> =>
+        boxAround(false, OneView.Button(this)).transition(t);
+    public fn animation<region u>(this, spec: TransitionSpec) -> Stack<r, u> =>
+        boxAround(false, OneView.Button(this)).animation(spec);
     public fn onChange<region u>(this, value: u64, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(false, OneView.Button(this)).onChange(value, action);
     public fn focusable<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Button(this)).focusable();
@@ -1224,6 +1253,10 @@ public struct ToggleView<region r> {
         boxAround(this.fills(), OneView.Toggle(this)).onTapGesture(action);
     public fn onAppear<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(this.fills(), OneView.Toggle(this)).onAppear(action);
+    public fn transition<region u>(this, t: ViewTransition) -> Stack<r, u> =>
+        boxAround(this.fills(), OneView.Toggle(this)).transition(t);
+    public fn animation<region u>(this, spec: TransitionSpec) -> Stack<r, u> =>
+        boxAround(this.fills(), OneView.Toggle(this)).animation(spec);
     public fn onChange<region u>(this, value: u64, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(this.fills(), OneView.Toggle(this)).onChange(value, action);
     public fn focusable<region u>(this) -> Stack<r, u> => boxAround(this.fills(), OneView.Toggle(this)).focusable();
@@ -1386,6 +1419,10 @@ public struct DividerView {
         boxAround(true, OneView.Divider).onTapGesture(action);
     public fn onAppear<region r, region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(true, OneView.Divider).onAppear(action);
+    public fn transition<region r, region u>(this, t: ViewTransition) -> Stack<r, u> =>
+        boxAround(true, OneView.Divider).transition(t);
+    public fn animation<region r, region u>(this, spec: TransitionSpec) -> Stack<r, u> =>
+        boxAround(true, OneView.Divider).animation(spec);
     public fn onChange<region r, region u>(this, value: u64, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(true, OneView.Divider).onChange(value, action);
     public fn focusable<region r, region u>(this) -> Stack<r, u> => boxAround(true, OneView.Divider).focusable();

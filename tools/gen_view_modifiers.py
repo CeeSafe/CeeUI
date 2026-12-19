@@ -69,6 +69,8 @@ COMMON = [
     ("onMove", "moved: borrow mut(r) (RowMove?)", "moved"),
     ("onTapGesture", "action: borrow mut(r) fn()", "action"),
     ("onAppear", "action: borrow mut(r) fn()", "action"),
+    ("transition", "t: ViewTransition", "t"),
+    ("animation", "spec: TransitionSpec", "spec"),
     ("onChange", "value: u64, action: borrow mut(r) fn()", "value, action"),
     ("focusable", "", ""),
     ("accessibilityLabel", "name: StringView<r>", "name"),

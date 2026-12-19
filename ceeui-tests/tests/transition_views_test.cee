@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: MIT
+// Views that come and go with a transition (transition_views.cee): faded or moved in the first frames they are drawn,
+// and drawn fading out after they went. Uses ui_test.cee's FakePlatform, platformAt and finish.
+
+import ceeui;
+
+struct Banner {
+    show: bool;
+    moves: bool;
+}
+
+@builder fn bannerView(app: borrow mut Banner, ui: borrow mut Ui) {
+    VStack {
+        if (app.show) {
+            if (app.moves) {
+                Rectangle().fill(RED_500).frame(80.0, 30.0).id("banner")
+                    .transition(ViewTransition.moved(Edge.Top, 40.0).durationMs(200.0));
+            } else {
+                Rectangle().fill(RED_500).frame(80.0, 30.0).id("banner")
+                    .transition(ViewTransition.opacity().durationMs(200.0));
+            }
+        }
+    }
+        .padding(60.0);
+}
+
+fn bannerFrame(app: borrow mut Banner, ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    bannerView(mut app, mut ui);
+    return finish(mut ui, mut platform);
+}
+
+/// The red fill's box, and the opacity it is drawn with (1 outside any opacity), or null when it is not drawn.
+struct RedFill {
+    area: Rect;
+    opacity: f32;
+}
+
+fn redFill(ui: borrow Ui) -> RedFill? {
+    var opacity: f32 = 1.0;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.OpacityStart(_, o) => { opacity = o; }
+            Command.OpacityEnd(_) => { opacity = 1.0; }
+            Command.Fill(area, c, _) => {
+                if (c.same(Color.hex(RED_500))) {
+                    return Some(RedFill { area: area, opacity: opacity });
+                }
+            }
+            _ => {}
+        }
+    }
+    return null;
+}
+
+@test
+fn aViewFadesInAndOut() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var app = Banner { show: false, moves: false };
+    bannerFrame(mut app, mut ui, mut platform)?;
+    app.show = true;
+    bannerFrame(mut app, mut ui, mut platform)?;
+    let first = redFill(ui) ?? { return Check.fail("drawn the frame it comes"); };
+    Check.isTrue(first.opacity < 0.1, "faded at first")?;
+    bannerFrame(mut app, mut ui, mut platform)?;
+    let half = redFill(ui) ?? { return Check.fail("drawn"); };
+    Check.isTrue(half.opacity > first.opacity && half.opacity < 1.0, "coming in")?;
+    for (_ in 0..5) {
+        bannerFrame(mut app, mut ui, mut platform)?;
+    }
+    let shown = redFill(ui) ?? { return Check.fail("drawn"); };
+    Check.isTrue(shown.opacity == 1.0, "and then whole")?;
+    // Gone from the app's view, it is still drawn, fading, where it was.
+    app.show = false;
+    bannerFrame(mut app, mut ui, mut platform)?;
+    let going = redFill(ui) ?? { return Check.fail("drawn as it leaves"); };
+    Check.isTrue(going.opacity < 1.0 && going.area.y == shown.area.y, "fading where it was")?;
+    Check.isTrue(ui.needsFrame(), "with a frame more asked for")?;
+    for (_ in 0..6) {
+        bannerFrame(mut app, mut ui, mut platform)?;
+    }
+    Check.isTrue(redFill(ui) == null, "and then gone")?;
+    return Check.isFalse(ui.isLeaving(), "with nothing leaving");
+}
+
+@test
+fn aViewMovesInFromItsEdge() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var app = Banner { show: true, moves: true };
+    bannerFrame(mut app, mut ui, mut platform)?;
+    let first = redFill(ui) ?? { return Check.fail("drawn the frame it comes"); };
+    for (_ in 0..6) {
+        bannerFrame(mut app, mut ui, mut platform)?;
+    }
+    let settled = redFill(ui) ?? { return Check.fail("drawn"); };
+    Check.isTrue(first.area.y == settled.area.y - 40.0, "it comes from 40 points above")?;
+    app.show = false;
+    bannerFrame(mut app, mut ui, mut platform)?;
+    bannerFrame(mut app, mut ui, mut platform)?;
+    let going = redFill(ui) ?? { return Check.fail("drawn as it leaves"); };
+    return Check.isTrue(going.area.y < settled.area.y, "and goes back up");
+}
