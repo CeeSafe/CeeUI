@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: MIT
+// Swipe actions, as SwiftUI's `.swipeActions` and `.onDelete`: a row dragged to the left shows buttons at its end.
+//
+//     var gone: usize? = null;
+//     List {
+//         for (k in 0..app.names.length) {
+//             Text(app.names[k].view()).onDelete { gone = Some(k); };
+//         }
+//     }
+//     match (gone) { Some(k) => { app.names.remove(k); } null => {} }
+//
+// A drag past half the buttons' width leaves them open; a drag across most of the row presses the first; a press
+// anywhere else closes them. A pointer drag does what a finger's does, so a mouse swipes too. The Ui keeps which row
+// is open and how far, by the row's id.
+
+/// The swipe under way or left open: the row it is on (its id), how far it is moved, and the drag that moves it.
+struct Swiping {
+    row: u32;
+    offset: f32;
+    tracking: u32;
+    startX: f32;
+    startOffset: f32;
+    dragging: bool;
+
+    fn none() -> Swiping =>
+        Swiping { row: 0, offset: 0.0, tracking: 0, startX: 0.0, startOffset: 0.0, dragging: false };
+}
+
+/// What a row with swipe actions draws this frame: how far it is moved, whether its buttons show, and whether a full
+/// swipe presses the first.
+struct SwipeNow {
+    offset: f32;
+    show: bool;
+    fire: bool;
+}
+
+/// How far a drag goes before it is a swipe and not a click.
+const SWIPE_SLOP: f32 = 6.0;
+
+impl<region r> Ui<r> {
+    /// Follows the pointer for the row `h` whose buttons are `actions`, from what the last frame laid out.
+    fn swipeTrack(borrow mut this, h: u32, actions: u32) -> SwipeNow {
+        var s = this.presenting.swiping;
+        let p = this.pointerState;
+        var fire = false;
+        if (p.pressed) {
+            if (this.tree.isPointerOver(h)) {
+                s.tracking = h;
+                s.startX = p.position.x;
+                s.startOffset = if (s.row == h) s.offset else 0.0;
+                s.dragging = false;
+            } else if (s.row == h) {
+                s = Swiping.none(); // a press anywhere else closes it
+            }
+        }
+        if (s.tracking == h && p.down) {
+            let dx = p.position.x - s.startX;
+            if (!s.dragging && dx.abs() > SWIPE_SLOP) {
+                s.dragging = true;
+            }
+            if (s.dragging) {
+                s.row = h;
+                s.offset = (s.startOffset + dx).min(0.0);
+                this.pressedIds.clear(); // the drag's release is no click on what it began over
+                this.requestFrame();
+            }
+        }
+        if (s.tracking == h && p.released) {
+            s.tracking = 0;
+            let width = match (this.tree.boxOf(actions)) {
+                Some(b) => b.w,
+                null => 0.0,
+            };
+            let rowWidth = match (this.tree.boxOf(h)) {
+                Some(b) => b.w,
+                null => 0.0,
+            };
+            if (s.dragging) {
+                s.dragging = false;
+                if (0.0 - s.offset > rowWidth * 0.6) {
+                    fire = true; // across most of the row: the first button's action, and the row closes
+                    s.row = 0;
+                    s.offset = 0.0;
+                } else if (width > 0.0 && 0.0 - s.offset > width / 2.0) {
+                    s.offset = 0.0 - width;
+                } else {
+                    s.row = 0;
+                    s.offset = 0.0;
+                }
+                this.requestFrame();
+            } else if (s.row == h && !this.tree.isPointerOver(actions)) {
+                s.row = 0; // a tap on the row, not on its buttons, closes them
+                s.offset = 0.0;
+                this.requestFrame();
+            }
+        }
+        this.presenting.swiping = s;
+        let open = s.row == h;
+        return SwipeNow { offset: if (open) s.offset else 0.0, show: open || fire, fire: fire };
+    }
+
+    /// Closes the row `h`'s buttons, when they are open.
+    fn swipeClose(borrow mut this, h: u32) {
+        if (this.presenting.swiping.row == h) {
+            this.presenting.swiping = Swiping.none();
+            this.requestFrame();
+        }
+    }
+}
+
+/// The id of row `h`'s strip of buttons.
+fn swipeActionsId(h: u32) -> u32 => h ^ 0x73776970;
+
+/// Opens the box a row with swipe actions is drawn in, moved as far as it is swiped, before the row.
+fn swipeBegin<region u>(ui: borrow mut Ui<u>, h: u32, offset: f32) {
+    ui.open(
+        Style.row().idHash(h).w(Size.grow()).overlap().clip().alignXY(AxisAlign.End, AxisAlign.Center),
+    );
+    ui.open(Style.row().w(Size.grow()).alignXY(AxisAlign.Start, AxisAlign.Center).translate(offset, 0.0));
+}
+
+/// After the row: its buttons at its end, slid in as far as the row is moved, and the box closed.
+fn swipeEnd<region r, region u>(
+    ui: borrow mut Ui<u>,
+    h: u32,
+    now: SwipeNow,
+    actions: (borrow mut(r) fn(borrow mut Ui<u>))?,
+    onDelete: (borrow mut(r) fn())?,
+) {
+    ui.close();
+    if (now.show) {
+        let id = swipeActionsId(h);
+        let width = match (ui.tree.boxOf(id)) {
+            Some(b) => b.w,
+            null => 0.0,
+        };
+        ui.open(Style.row().idHash(id).h(Size.grow()).translate(width + now.offset, 0.0));
+        let saved = ui.aroundBegin(false, true);
+        let swipeMode = ui.presenting.swipeMode;
+        ui.presenting.swipeMode = true;
+        ui.presenting.swipeFire = now.fire;
+        match (actions) {
+            Some(draw) => { draw(mut ui); }
+            null => {
+                match (onDelete) {
+                    Some(action) => {
+                        let hit = Controls.swipeButtonHash(mut ui, id ^ 0x64656C, "Delete", true);
+                        if (hit || ui.presenting.swipeFire) {
+                            ui.presenting.swipeFire = false;
+                            action();
+                            ui.presenting.dismissWanted = true;
+                        }
+                    }
+                    null => {}
+                }
+            }
+        }
+        ui.presenting.swipeFire = false;
+        ui.presenting.swipeMode = swipeMode;
+        let chose = ui.aroundEnd(saved);
+        ui.close();
+        if (chose) {
+            ui.swipeClose(h);
+        }
+    }
+    ui.close();
+}

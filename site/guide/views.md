@@ -129,6 +129,8 @@ The first four are for stacks only:
 | `alignment(Alignment)` | Where a ZStack's children, or a box's view, go when there is room to spare |
 | `contextMenu { … }` | A menu of buttons, on a secondary click or a long press |
 | `navigationTitle(title)` | The title of the NavigationStack around, while the view is drawn |
+| `swipeActions { … }` | Buttons a drag to the left shows at the view's end |
+| `onDelete { … }` | A red Delete button a drag to the left shows |
 | `hidden()` | Not drawn, though it keeps its space: no taps, no focus, nothing for a screen reader |
 | `font(look)`, `foregroundColor(color)`, `bold()` | The look of the text inside |
 | `scrolls()` | Scrolls what it holds vertically (stacks only) |
@@ -521,6 +523,46 @@ of their row, after the title. In a List or a Form, a Button is a row in the acc
 `ListStyle.InsetGrouped` is the default.
 
 A struct of your own named `List`, `Form` or `Section` hides the view of that name. Rename the struct.
+
+### Swipe actions
+
+```ceesafe
+import ceeui;
+
+public struct Inbox {
+    public subjects: Vector<String>;
+    public pinned: u32;
+}
+
+@builder public fn inboxView(ui: borrow mut Ui, app: borrow mut Inbox) {
+    var gone: usize? = null;
+    var pin = false;
+    List {
+        for (k in 0..app.subjects.length) {
+            Text(app.subjects[k].view())
+                .swipeActions {
+                    Button("Pin") { pin = true; };
+                    Button("Delete") { gone = Some(k); }.role(ButtonRole.Destructive);
+                };
+        }
+    }
+    if (pin) {
+        app.pinned += 1;
+    }
+    match (gone) {
+        Some(k) => { let _ = app.subjects.remove(k); }
+        null => {}
+    }
+}
+```
+
+A row dragged to the left shows the buttons of its `.swipeActions { … }` at its end. A drag past half their width
+leaves them open, and a drag across most of the row presses the first. A press anywhere else, or on any of them,
+closes them. `.onDelete { … }` is the same with one red Delete button. A mouse drag swipes as a finger does, and the
+release of a swipe clicks nothing under it.
+
+The rows are read while the List is drawn, so its block cannot also remove one. Note what a button asks for in a
+variable, as here, and change the rows after the List.
 
 For a list of thousands of rows, use the [list control](./lists-grids-charts), which draws only the rows on screen.
 

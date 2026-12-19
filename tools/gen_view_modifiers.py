@@ -63,6 +63,8 @@ COMMON = [
     ("backgroundViewAt", "a: Alignment, content: borrow mut(r) @builder fn(borrow mut Ui<u>)", "a, content"),
     ("contextMenu", "content: borrow mut(r) @builder fn(borrow mut Ui<u>)", "content"),
     ("navigationTitle", "title: StringView<r>", "title"),
+    ("swipeActions", "content: borrow mut(r) @builder fn(borrow mut Ui<u>)", "content"),
+    ("onDelete", "action: borrow mut(r) fn()", "action"),
     ("onTapGesture", "action: borrow mut(r) fn()", "action"),
     ("focusable", "", ""),
     ("accessibilityLabel", "name: StringView<r>", "name"),

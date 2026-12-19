@@ -353,6 +353,20 @@ public struct Stack<region r, region u> {
         s.presents.menuOnTap = false;
         return s;
     }
+    /// Buttons a drag to the left shows at its end, as a List's rows have: `.swipeActions { Button("Pin") { … }; }`.
+    /// A drag across most of it presses the first; any of them closes them.
+    public fn swipeActions(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> {
+        var s = this;
+        s.presents.swipe = Some(content);
+        return s;
+    }
+    /// A red Delete button a drag to the left shows, which runs `action`: SwiftUI's `.onDelete`, for one row. Note
+    /// which row in a variable and remove it after the List, as its block still reads the rows.
+    public fn onDelete(this, action: borrow mut(r) fn()) -> Stack<r, u> {
+        var s = this;
+        s.presents.onDelete = Some(action);
+        return s;
+    }
     /// The title the NavigationStack around shows in its bar while this view is drawn.
     public fn navigationTitle(this, title: StringView<r>) -> Stack<r, u> {
         var s = this;
@@ -434,6 +448,14 @@ public struct Stack<region r, region u> {
         if (presents.section) {
             ui.tree.breakGroup(); // a Section is not one of a List's loose rows: it has its own card
         }
+        // A row with swipe actions is drawn in a box it slides in, its buttons beside it.
+        let swipes = presents.swipe != null || presents.onDelete != null;
+        let swipeId = if (view.hash != 0) view.hash ^ 0x726F77 else ui.tree.idFor(0);
+        let swiped = if (swipes) ui.swipeTrack(swipeId, swipeActionsId(swipeId))
+            else SwipeNow { offset: 0.0, show: false, fire: false };
+        if (swipes) {
+            swipeBegin(mut ui, swipeId, swiped.offset);
+        }
         let layered = under != null || over != null;
         if (layered) {
             // The view and what is behind and over it lie in one box (Style.overlap), which fits the view; the layers
@@ -500,6 +522,9 @@ public struct Stack<region r, region u> {
                 null => {}
             }
             ui.close();
+        }
+        if (swipes) {
+            swipeEnd(mut ui, swipeId, swiped, presents.swipe, presents.onDelete);
         }
         match (view.tip) {
             Some(text) => { Controls.tooltipHash(mut ui, h, text); }
@@ -794,6 +819,10 @@ public struct TextView<region r> {
         boxAround(false, OneView.Text(this)).contextMenu(content);
     public fn navigationTitle<region u>(this, title: StringView<r>) -> Stack<r, u> =>
         boxAround(false, OneView.Text(this)).navigationTitle(title);
+    public fn swipeActions<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        boxAround(false, OneView.Text(this)).swipeActions(content);
+    public fn onDelete<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
+        boxAround(false, OneView.Text(this)).onDelete(action);
     public fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(false, OneView.Text(this)).onTapGesture(action);
     public fn focusable<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Text(this)).focusable();
@@ -919,6 +948,10 @@ public struct ButtonView<region r> {
         boxAround(false, OneView.Button(this)).contextMenu(content);
     public fn navigationTitle<region u>(this, title: StringView<r>) -> Stack<r, u> =>
         boxAround(false, OneView.Button(this)).navigationTitle(title);
+    public fn swipeActions<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        boxAround(false, OneView.Button(this)).swipeActions(content);
+    public fn onDelete<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
+        boxAround(false, OneView.Button(this)).onDelete(action);
     public fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(false, OneView.Button(this)).onTapGesture(action);
     public fn focusable<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Button(this)).focusable();
@@ -946,6 +979,7 @@ public struct ButtonView<region r> {
         };
         // In a menu it is one of its items.
         var hit = if (ui.presenting.menuMode) Controls.menuItemHash(mut ui, h, this.title, true, destructive)
+            else if (ui.presenting.swipeMode) Controls.swipeButtonHash(mut ui, h, this.title, destructive)
             else if (ui.presenting.rowMode) Controls.rowButtonHash(mut ui, h, this.title, destructive)
             else Controls.buttonRoleHash(mut ui, h, this.title, destructive);
         if (!hit && cancel && ui.presenting.modalDepth > 0 && !ui.presenting.escapeTaken && ui.keyPressed(Key.Escape)) {
@@ -1072,6 +1106,10 @@ public struct ToggleView<region r> {
         boxAround(this.fills(), OneView.Toggle(this)).contextMenu(content);
     public fn navigationTitle<region u>(this, title: StringView<r>) -> Stack<r, u> =>
         boxAround(this.fills(), OneView.Toggle(this)).navigationTitle(title);
+    public fn swipeActions<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        boxAround(this.fills(), OneView.Toggle(this)).swipeActions(content);
+    public fn onDelete<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
+        boxAround(this.fills(), OneView.Toggle(this)).onDelete(action);
     public fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(this.fills(), OneView.Toggle(this)).onTapGesture(action);
     public fn focusable<region u>(this) -> Stack<r, u> => boxAround(this.fills(), OneView.Toggle(this)).focusable();
@@ -1220,6 +1258,13 @@ public struct DividerView {
         boxAround(true, OneView.Divider).contextMenu(content);
     public fn navigationTitle<region r, region u>(this, title: StringView<r>) -> Stack<r, u> =>
         boxAround(true, OneView.Divider).navigationTitle(title);
+    public fn swipeActions<region r, region u>(
+        this,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> =>
+        boxAround(true, OneView.Divider).swipeActions(content);
+    public fn onDelete<region r, region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
+        boxAround(true, OneView.Divider).onDelete(action);
     public fn onTapGesture<region r, region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(true, OneView.Divider).onTapGesture(action);
     public fn focusable<region r, region u>(this) -> Stack<r, u> => boxAround(true, OneView.Divider).focusable();

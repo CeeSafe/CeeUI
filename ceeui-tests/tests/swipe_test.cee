@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: MIT
+// Swipe actions (swipe_views.cee): a row dragged to the left shows its buttons, a drag across most of it presses the
+// first, a short one springs back, and a swipe's release clicks nothing. Uses ui_test.cee's FakePlatform,
+// platformAt and finish; ClayMeasure makes a byte 10 points wide.
+
+import ceeui;
+
+const SWIPE_NAMES: [StringView; 3] = ["Ada", "Bob", "Cy"];
+
+struct SwipeState {
+    gone: i32;
+    pinned: i32;
+    opened: i32;
+}
+
+fn swipeState() -> SwipeState => SwipeState { gone: -1, pinned: 0, opened: 0 };
+
+@builder fn swipeList(app: borrow mut SwipeState, ui: borrow mut Ui) {
+    var gone: usize? = null;
+    var pinned = false;
+    var opened = false;
+    List {
+        for (k in 0..3) {
+            Text(SWIPE_NAMES[k]).idHash(hashId(SWIPE_NAMES[k])).onDelete { gone = Some(k); }
+        }
+        Button("Open") { opened = true; }
+            .id("openRow")
+            .swipeActions {
+                Button("Pin") { pinned = true; }.id("pin");
+                Button("Delete") {}.id("rowDelete").role(ButtonRole.Destructive);
+            }
+    }
+    match (gone) {
+        Some(k) => { app.gone = truncate<i32>(k); }
+        null => {}
+    }
+    if (pinned) {
+        app.pinned += 1;
+    }
+    if (opened) {
+        app.opened += 1;
+    }
+}
+
+/// A frame; the press edges are spent after it.
+fn swipeFrame(
+    app: borrow mut SwipeState,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    swipeList(mut app, mut ui);
+    finish(mut ui, mut platform)?;
+    platform.pointerState.pressed = false;
+    platform.pointerState.released = false;
+    return Ok();
+}
+
+/// A press at (fromX, y), a drag to (toX, y) over two frames, and the release.
+fn swipeDrag(
+    app: borrow mut SwipeState,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    fromX: f32,
+    y: f32,
+    toX: f32,
+) -> Result<void, TestFailure> {
+    platform.pointerState.position = Vec2 { x: fromX, y: y };
+    swipeFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    swipeFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.position = Vec2 { x: (fromX + toX) / 2.0, y: y };
+    swipeFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.position = Vec2 { x: toX, y: y };
+    swipeFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    swipeFrame(mut app, mut ui, mut platform)?;
+    return swipeFrame(mut app, mut ui, mut platform);
+}
+
+/// A click in the middle of `b`.
+fn swipeClick(
+    app: borrow mut SwipeState,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    b: Rect,
+) -> Result<void, TestFailure> {
+    platform.pointerState.position = Vec2 { x: b.x + b.w / 2.0, y: b.y + b.h / 2.0 };
+    swipeFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    swipeFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    swipeFrame(mut app, mut ui, mut platform)?;
+    return swipeFrame(mut app, mut ui, mut platform);
+}
+
+@test
+fn aSwipedRowShowsItsDeleteButton() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = swipeState();
+    swipeFrame(mut app, mut ui, mut platform)?;
+    let bob = ui.boxOfHash(hashId("Bob")) ?? { return Check.fail("the second row"); };
+    let strip = hashId("Bob") ^ 0x726F77 ^ 0x73776970;
+    Check.isTrue(ui.boxOfHash(strip) == null, "no buttons before a swipe")?;
+    swipeDrag(mut app, mut ui, mut platform, 300.0, bob.y + 8.0, 200.0)?;
+    let buttons = ui.boxOfHash(strip) ?? { return Check.fail("a swipe past half the buttons leaves them open"); };
+    // "Delete" is 60 wide, and 16 on each side of it.
+    Check.isTrue(buttons.w == 92.0 && buttons.x + buttons.w == 368.0, "at the row's end")?;
+    let moved = ui.boxOfHash(hashId("Bob")) ?? { return Check.fail("the row"); };
+    Check.isTrue(moved.x == bob.x - 92.0, "the row moved aside for them")?;
+    swipeClick(mut app, mut ui, mut platform, buttons)?;
+    Check.isTrue(app.gone == 1, "Delete ran the row's onDelete")?;
+    swipeFrame(mut app, mut ui, mut platform)?; // a box is known a frame after it was last drawn
+    return Check.isTrue(ui.boxOfHash(strip) == null, "and closed the buttons");
+}
+
+@test
+fn aFullSwipePressesTheFirstAction() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = swipeState();
+    swipeFrame(mut app, mut ui, mut platform)?;
+    let row = ui.boxOf("openRow") ?? { return Check.fail("the button row"); };
+    swipeDrag(mut app, mut ui, mut platform, 360.0, row.y + 8.0, 60.0)?;
+    Check.isTrue(app.pinned == 1, "the first button, Pin, acted")?;
+    Check.isTrue(app.opened == 0, "and the row's own button did not")?;
+    swipeFrame(mut app, mut ui, mut platform)?; // a box is known a frame after it was last drawn
+    return Check.isTrue(ui.boxOf("pin") == null, "the buttons closed");
+}
+
+@test
+fn aShortSwipeSpringsBackAndClicksNothing() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = swipeState();
+    swipeFrame(mut app, mut ui, mut platform)?;
+    let row = ui.boxOf("openRow") ?? { return Check.fail("the button row"); };
+    swipeDrag(mut app, mut ui, mut platform, 200.0, row.y + 8.0, 180.0)?;
+    Check.isTrue(ui.boxOf("pin") == null, "a drag short of half the buttons closes them")?;
+    Check.isTrue(app.opened == 0 && app.pinned == 0, "and its release clicked nothing")?;
+    // A swipe that opens them, then a tap on the row, closes them without pressing it.
+    swipeDrag(mut app, mut ui, mut platform, 300.0, row.y + 8.0, 150.0)?;
+    Check.isTrue(ui.boxOf("pin") != null, "a longer one opens them")?;
+    swipeClick(mut app, mut ui, mut platform, Rect { x: 40.0, y: row.y, w: 20.0, h: row.h })?;
+    Check.isTrue(ui.boxOf("pin") == null, "a tap on the row closes them")?;
+    swipeClick(mut app, mut ui, mut platform, row)?;
+    return Check.isTrue(app.opened == 1, "and the row is a button again");
+}

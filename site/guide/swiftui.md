@@ -106,6 +106,8 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `Form { … }` | `Form { … }` |
 | `Section("Account") { … } footer: { Text("…") }` | `Section("Account") { … }.footer("…")` |
 | `.listStyle(.plain)` | `.listStyle(ListStyle.Plain)` |
+| `.swipeActions { … }` | `.swipeActions { … }` on the row |
+| `ForEach … .onDelete { offsets in … }` | `.onDelete { gone = Some(k); }` on each row, removed after the List |
 | `VStack(alignment: .leading, spacing: 4)` | `VStack { … }.leading().spacing(4.0)` |
 | `ZStack(alignment: .topLeading)` | `ZStack { … }.alignment(Alignment.TopLeading)` |
 | `.frame(width: 80, height: 30)` | `.frame(80.0, 30.0)` |
@@ -220,8 +222,8 @@ symbols CeeUI's renderer has: `checkmark`, `chevron.down`, `chevron.right`, `xma
 
 ## Not there yet
 
-- `LazyVStack` and `Grid` as views, swipe actions, `.onDelete`, `.onMove`, a selection in a List, and section
-  headers that stay at the top. For thousands of rows, the [list and grid controls](./lists-grids-charts) draw only
+- `LazyVStack` and `Grid` as views, `.onMove`, a selection in a List, swipe actions on the leading edge, and
+  section headers that stay at the top. For thousands of rows, the [list and grid controls](./lists-grids-charts) draw only
   those on screen.
 - `.onAppear`, `.task` and `.onChange`. Work that is not drawing belongs in the frame's code or in
   [background work](./app#background-work).
