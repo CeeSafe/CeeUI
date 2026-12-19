@@ -3,6 +3,8 @@
 This page covers writing a window in views, as SwiftUI is written: stacks, text, buttons, modifiers, presses, and
 views of your own. Views need ceesafec 0.95.97 or later.
 
+If you know SwiftUI, [Coming from SwiftUI](./swiftui) maps its names to CeeUI's and says where they differ.
+
 ## A window in views
 
 A view is a call with a block: `VStack { … }` is a column, `HStack { … }` a row. What stands in the block is inside
@@ -573,6 +575,7 @@ are still there.
 
 ## Next
 
+- [Coming from SwiftUI](./swiftui): SwiftUI's names, and what is written differently.
 - [Layout](./layout) and [Styles](./styles): what `styled` can reach.
 - [Text](./text): looks, and which scripts are shaped.
 - [Accessibility](./accessibility#views): what a screen reader hears of a view.

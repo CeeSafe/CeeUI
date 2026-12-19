@@ -18,6 +18,7 @@ const guide = [
     text: "Building a window",
     items: [
       { text: "Views", link: "/guide/views" },
+      { text: "Coming from SwiftUI", link: "/guide/swiftui" },
       { text: "Layout", link: "/guide/layout" },
       { text: "Styles", link: "/guide/styles" },
       { text: "Text", link: "/guide/text" },
