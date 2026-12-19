@@ -225,6 +225,13 @@ impl<region r> Ui<r> {
         return index;
     }
 
+    /// The element being built is hidden (`.hidden()`): nothing it holds takes the focus. Call it after its `open`.
+    fn hideInside(borrow mut this) {
+        if (this.hiddenDepth == 0) {
+            this.hiddenDepth = this.openDepth;
+        }
+    }
+
     /// A reader passes over the element being built and what it holds: decoration, or what its neighbours already say.
     /// Call it after its `open`.
     public fn accessHide(borrow mut this) {
@@ -419,6 +426,7 @@ impl<region r> Ui<r> {
         this.accessInside = 0;
         this.accessJoining = 0;
         this.accessHidden = 0;
+        this.hiddenDepth = 0;
         this.accessOpenCount = 0;
         this.accessNow.clear();
         for (i in 0..this.accessWaiting.length()) {
@@ -488,6 +496,9 @@ impl<region r> Ui<r> {
         }
         if (this.accessHidden != 0 && this.openDepth <= this.accessHidden) {
             this.accessHidden = 0;
+        }
+        if (this.hiddenDepth != 0 && this.openDepth <= this.hiddenDepth) {
+            this.hiddenDepth = 0;
         }
         while (this.accessOpenCount > 0 && this.openDepth <= this.accessOpenDepths[this.accessOpenCount - 1]) {
             this.accessOpenCount -= 1; // the container ends with its element

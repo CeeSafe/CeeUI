@@ -181,6 +181,8 @@ public struct Ui<region r> {
     accessJoining: usize;
     /// The depth of the open element a reader passes over, what it holds too (`accessHide`): 0 for none.
     accessHidden: u32;
+    /// The depth of the open hidden element (`.hidden()`), whose controls take no focus: 0 for none.
+    hiddenDepth: u32;
     accessNow: FixedList<r, PendingAccess>;
     accessWaiting: FixedList<r, PendingAccess>;
     // Actions (actions.cee): the bindings, this frame's keystrokes and the actions they triggered, the key contexts
@@ -338,6 +340,7 @@ public struct Ui<region r> {
             accessOpenCount: 0,
             accessJoining: 0,
             accessHidden: 0,
+            hiddenDepth: 0,
             accessNow: FixedList<PendingAccess>.over(accessNow),
             accessWaiting: FixedList<PendingAccess>.over(accessWaiting),
             bindings: FixedList<Binding>.over(bindings),
@@ -779,6 +782,9 @@ public struct Ui<region r> {
 
     /// ClayWind_RegisterFocusable: `id` takes part in Tab cycling this frame.
     public fn registerFocusable(borrow mut this, id: u32) {
+        if (this.hiddenDepth != 0) {
+            return; // inside a hidden element
+        }
         this.focusables.push(id);
         if (id == this.focusedId && id != 0) {
             this.noteFocusContexts();

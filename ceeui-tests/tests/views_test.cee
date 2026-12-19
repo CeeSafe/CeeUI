@@ -437,3 +437,65 @@ fn aModifierPutsTheViewInABox() -> Result<void, TestFailure> {
     measured(mut marks, tap.x + 2.0, tap.y + 2.0, mut ui)?;
     return Check.isTrue(marks.taps == 1, "a tap in a text's padding is the text's");
 }
+
+struct HiddenState {
+    taps: i32;
+}
+
+@builder fn hiddenView(app: borrow mut HiddenState, ui: borrow mut Ui) {
+    VStack {
+        Text("Shown").id("shown");
+        Text("Hidden").frame(80.0, 30.0).id("hiddenText").hidden();
+        Button("Press") { app.taps += 1; }.id("hiddenButton").hidden();
+        Text("Below").id("below");
+    }
+        .leading()
+        .padding(10.0);
+}
+
+fn hiddenFrame(app: borrow mut HiddenState, ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    hiddenView(mut app, mut ui);
+    finish(mut ui, mut platform)?;
+    platform.pointerState.pressed = false;
+    platform.pointerState.released = false;
+    platform.pressed = 0;
+    return Ok();
+}
+
+@test
+fn aHiddenViewKeepsItsSpaceButIsNotThere() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var app = HiddenState { taps: 0 };
+    hiddenFrame(mut app, mut ui, mut platform)?;
+    hiddenFrame(mut app, mut ui, mut platform)?;
+    let shown = ui.boxOf("shown") ?? { return Check.fail("the shown text"); };
+    let below = ui.boxOf("below") ?? { return Check.fail("the text below"); };
+    Check.isTrue(below.y >= shown.y + shown.h + 30.0, "the hidden views keep their space")?;
+    // Only the two shown texts are drawn.
+    var texts = 0;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Text(_, _) => { texts += 1; }
+            _ => {}
+        }
+    }
+    Check.isTrue(texts == 2, "the hidden text and button draw nothing")?;
+    // The hidden button takes no click and no focus.
+    let button = ui.boxOf("hiddenButton") ?? { return Check.fail("the hidden button is laid out"); };
+    platform.pointerState.position = Vec2 { x: button.x + button.w / 2.0, y: button.y + button.h / 2.0 };
+    hiddenFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    hiddenFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    hiddenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.taps == 0, "a click on the hidden button does nothing")?;
+    platform.pressed = 1u64 << (keyIndex(Key.Tab) as u64);
+    hiddenFrame(mut app, mut ui, mut platform)?;
+    return Check.isFalse(ui.hasFocusNamed("hiddenButton"), "Tab passes the hidden button");
+}
