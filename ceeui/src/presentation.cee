@@ -72,6 +72,15 @@ struct Presenting<region r> {
     swipeFire: bool;
     /// The row swiped open or being swiped, kept between frames.
     swiping: Swiping;
+    /// The List being drawn (its id, 0 for none) and the tags of its rows so far, in order (form_views.cee).
+    selectList: u32;
+    rowTags: [u32; 128];
+    rowTagCount: usize;
+    /// Kept between frames: each List's selected tag, by the List's id.
+    selLists: [u32; 8];
+    selTags: [u32; 8];
+    selHas: [bool; 8];
+    selCount: usize;
     /// Buttons drawn now close what holds them when pressed (an alert's, a menu's).
     buttonsDismiss: bool;
     /// A button asked to close the sheet, alert or menu around it.
@@ -122,6 +131,13 @@ struct Presenting<region r> {
         swipeMode: false,
         swipeFire: false,
         swiping: Swiping.none(),
+        selectList: 0,
+        rowTags: [0u32; 128],
+        rowTagCount: 0,
+        selLists: [0u32; 8],
+        selTags: [0u32; 8],
+        selHas: [false; 8],
+        selCount: 0,
         buttonsDismiss: false,
         dismissWanted: false,
         modalDepth: 0,
@@ -161,6 +177,8 @@ struct Presenting<region r> {
         this.listPlain = false;
         this.swipeMode = false;
         this.swipeFire = false;
+        this.selectList = 0;
+        this.rowTagCount = 0;
         this.buttonsDismiss = false;
         this.dismissWanted = false;
         this.modalDepth = 0;
@@ -767,6 +785,8 @@ public struct NavigationLinkView<region r> {
         boxAround(true, OneView.NavigationLink(this)).swipeActions(content);
     public fn onDelete<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(true, OneView.NavigationLink(this)).onDelete(action);
+    public fn tag<region u>(this, value: u32) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).tag(value);
     public fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(true, OneView.NavigationLink(this)).onTapGesture(action);
     public fn focusable<region u>(this) -> Stack<r, u> => boxAround(true, OneView.NavigationLink(this)).focusable();
@@ -886,6 +906,8 @@ struct Presents<region r, region u> {
     sectionHeader: StringView<r>?;
     sectionFooter: StringView<r>?;
     swipe: (borrow mut(r) fn(borrow mut Ui<u>))?;
+    tagged: bool;
+    tag: u32;
     onDelete: (borrow mut(r) fn())?;
     /// `.navigationTitle`.
     title: StringView<r>?;
@@ -904,6 +926,8 @@ fn noPresents<region r, region u>() -> Presents<r, u> => Presents {
     sectionHeader: null,
     sectionFooter: null,
     swipe: null,
+    tagged: false,
+    tag: 0,
     onDelete: null,
     title: null,
 };

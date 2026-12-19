@@ -57,6 +57,7 @@ fn listLook<region u>(ui: borrow Ui<u>, look: Style, plain: bool) -> Style {
 /// A List's content: what is not in a Section goes in cards (LayoutTree.beginGrouping), and every view in it is a row.
 fn drawList<region r, region u>(
     ui: borrow mut Ui<u>,
+    h: u32,
     content: (borrow mut(r) fn(borrow mut Ui<u>))?,
     one: OneView<r>?,
     plain: bool,
@@ -64,12 +65,92 @@ fn drawList<region r, region u>(
     let grouping = ui.tree.beginGrouping(declOf(rowsLook(ui, plain)));
     let rowMode = ui.presenting.rowMode;
     let listPlain = ui.presenting.listPlain;
+    let selectList = ui.presenting.selectList;
     ui.presenting.rowMode = true;
     ui.presenting.listPlain = plain;
+    ui.presenting.selectList = h;
+    ui.presenting.rowTagCount = 0;
     drawBody(mut ui, content, one);
+    if (ui.presenting.rowTagCount > 0) {
+        // Rows with tags make it a list Tab reaches, whose selection the arrows move.
+        ui.registerFocusable(h);
+        if (ui.hasFocus(h)) {
+            ui.moveSelection(h);
+        }
+    }
     ui.presenting.rowMode = rowMode;
     ui.presenting.listPlain = listPlain;
+    ui.presenting.selectList = selectList;
     ui.tree.restoreGrouping(grouping);
+}
+
+/// A row with a tag: as wide as the row, its ground the accent colour and its text white while it is selected.
+fn selectionLook<region u>(ui: borrow Ui<u>, look: Style, picked: bool) -> Style {
+    let row = look.w(Size.grow()).items(Items.Start).mx(-8.0).px(8.0).my(-4.0).py(4.0).rounded(Radius.Md);
+    return if (picked) row.bg(ui.palette().accent).text(TextStyle.inherit().color(WHITE)) else row;
+}
+
+impl<region r> Ui<r> {
+    /// The tag of the selected row of the List whose id is `name` (`List { … }.id(name)`), null when none is.
+    public fn selectedTag(borrow this, name: StringView) -> u32? => this.tagSelectedHash(hashId(name));
+    /// Selects the row tagged `tag` in the List whose id is `name`, or none for null.
+    public fn selectTag(borrow mut this, name: StringView, tag: u32?) {
+        this.selectTagHash(hashId(name), tag);
+    }
+
+    fn tagSelectedHash(borrow this, list: u32) -> u32? {
+        for (k in 0..this.presenting.selCount) {
+            if (this.presenting.selLists[k] == list && this.presenting.selHas[k]) {
+                return Some(this.presenting.selTags[k]);
+            }
+        }
+        return null;
+    }
+    fn selectTagHash(borrow mut this, list: u32, tag: u32?) {
+        var slot = this.presenting.selCount.min(7);
+        for (k in 0..this.presenting.selCount) {
+            if (this.presenting.selLists[k] == list) {
+                slot = k;
+            }
+        }
+        this.presenting.selLists[slot] = list;
+        this.presenting.selHas[slot] = tag != null;
+        this.presenting.selTags[slot] = tag ?? 0;
+        this.presenting.selCount = (slot + 1).max(this.presenting.selCount);
+        this.requestFrame();
+    }
+    /// A row with a tag drawn in the List being drawn.
+    fn noteRowTag(borrow mut this, tag: u32) {
+        if (this.presenting.rowTagCount < 128) {
+            this.presenting.rowTags[this.presenting.rowTagCount] = tag;
+            this.presenting.rowTagCount += 1;
+        }
+    }
+    /// Up and Down select the row before and after the selected one, among those this frame drew.
+    fn moveSelection(borrow mut this, list: u32) {
+        let up = this.keyPressed(Key.Up);
+        let down = this.keyPressed(Key.Down);
+        if (!up && !down) {
+            return;
+        }
+        let count = this.presenting.rowTagCount;
+        var at: usize? = null;
+        match (this.tagSelectedHash(list)) {
+            Some(tag) => {
+                for (k in 0..count) {
+                    if (this.presenting.rowTags[k] == tag) {
+                        at = Some(k);
+                    }
+                }
+            }
+            null => {}
+        }
+        let next = match (at) {
+            Some(k) => if (up) k.max(1) - 1 else (k + 1).min(count - 1),
+            null => if (up) count - 1 else 0,
+        };
+        this.selectTagHash(list, Some(this.presenting.rowTags[next]));
+    }
 }
 
 /// A Section's content: its header, a card of its rows, and its footer.

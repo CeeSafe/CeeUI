@@ -43,10 +43,20 @@ fn rowsState() -> RowsState => RowsState { wifi: false, signedOut: 0 };
     }
 }
 
+@builder fn pickList(app: borrow mut RowsState, ui: borrow mut Ui) {
+    List {
+        for (k in 0..3) {
+            Text(ROW_NAMES[k]).idHash(hashId(ROW_NAMES[k])).tag(truncate<u32>(k) + 1);
+        }
+    }
+        .id("picks");
+}
+
 enum RowsScene {
     People,
     Plain,
     Settings,
+    Picks,
 }
 
 /// A frame of `scene`; the press edges are spent after it.
@@ -61,6 +71,7 @@ fn rowsFrame(
         RowsScene.People => { peopleList(mut app, mut ui); }
         RowsScene.Plain => { plainList(mut app, mut ui); }
         RowsScene.Settings => { settingsForm(mut app, mut ui); }
+        RowsScene.Picks => { pickList(mut app, mut ui); }
     }
     finish(mut ui, mut platform)?;
     platform.pointerState.pressed = false;
@@ -174,4 +185,44 @@ fn aFormsSectionsHaveCardsOfTheirOwn() -> Result<void, TestFailure> {
     platform.pointerState.released = true;
     rowsFrame(mut app, mut ui, mut platform, RowsScene.Settings)?;
     return Check.isTrue(app.signedOut == 1, "the row button acts");
+}
+
+@test
+fn aClickSelectsARowAndTheArrowsMoveIt() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = rowsState();
+    rowsFrame(mut app, mut ui, mut platform, RowsScene.Picks)?;
+    Check.isTrue(ui.selectedTag("picks") == null, "nothing is selected at first")?;
+    let ada = ui.boxOfHash(hashId("Ada")) ?? { return Check.fail("the first row"); };
+    let bob = ui.boxOfHash(hashId("Bob")) ?? { return Check.fail("the second row"); };
+    // The card's padding less 8 on each side: a selected row's ground reaches nearly to the card's edge.
+    Check.isTrue(bob.x == 24.0 && bob.w == 352.0, "a selectable row is as wide as the card")?;
+    Check.isTrue(ada.y == 23.0 && bob.y - ada.y == 38.0, "its ground 4 above its text, which is where it was")?;
+    platform.pointerState.position = Vec2 { x: 100.0, y: bob.y + bob.h / 2.0 };
+    rowsFrame(mut app, mut ui, mut platform, RowsScene.Picks)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    rowsFrame(mut app, mut ui, mut platform, RowsScene.Picks)?;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    rowsFrame(mut app, mut ui, mut platform, RowsScene.Picks)?;
+    rowsFrame(mut app, mut ui, mut platform, RowsScene.Picks)?;
+    Check.isTrue(ui.selectedTag("picks") == Some(2u32), "a click selected the second row")?;
+    Check.isTrue(fillsOf(ui, 352.0) == 1, "whose ground is drawn")?;
+    platform.pressed = 1u64 << (keyIndex(Key.Down) as u64);
+    rowsFrame(mut app, mut ui, mut platform, RowsScene.Picks)?;
+    platform.pressed = 0;
+    Check.isTrue(ui.selectedTag("picks") == Some(3u32), "Down selects the next")?;
+    platform.pressed = 1u64 << (keyIndex(Key.Down) as u64);
+    rowsFrame(mut app, mut ui, mut platform, RowsScene.Picks)?;
+    platform.pressed = 0;
+    Check.isTrue(ui.selectedTag("picks") == Some(3u32), "and stays at the last")?;
+    ui.selectTag("picks", Some(1u32));
+    rowsFrame(mut app, mut ui, mut platform, RowsScene.Picks)?;
+    Check.isTrue(ui.selectedTag("picks") == Some(1u32), "selectTag selects from code")?;
+    ui.selectTag("picks", null);
+    return Check.isTrue(ui.selectedTag("picks") == null, "and clears");
 }

@@ -360,6 +360,13 @@ public struct Stack<region r, region u> {
         s.presents.swipe = Some(content);
         return s;
     }
+    /// In a List, a row that a click selects, known by `value`: `ui.selectedTag(listName)` is the selected row's.
+    public fn tag(this, value: u32) -> Stack<r, u> {
+        var s = this;
+        s.presents.tagged = true;
+        s.presents.tag = value;
+        return s;
+    }
     /// A red Delete button a drag to the left shows, which runs `action`: SwiftUI's `.onDelete`, for one row. Note
     /// which row in a variable and remove it after the List, as its block still reads the rows.
     public fn onDelete(this, action: borrow mut(r) fn()) -> Stack<r, u> {
@@ -478,6 +485,16 @@ public struct Stack<region r, region u> {
         if (presents.list) {
             look = listLook(ui, look, presents.listPlain);
         }
+        // A row with a tag in a List: chosen by a click, shown chosen.
+        let selectList = ui.presenting.selectList;
+        let selectable = presents.tagged && selectList != 0;
+        var picked = false;
+        if (selectable) {
+            picked = ui.tagSelectedHash(selectList) == Some(presents.tag);
+            ui.noteRowTag(presents.tag);
+            look = selectionLook(ui, look, picked);
+        }
+        let selected = view.selected || picked;
         ui.open(look);
         // Before the content: the text inside is then this element's own, and not read again after it.
         let usual = if (view.tap != null) AccessRole.Button else AccessRole.Group;
@@ -487,12 +504,12 @@ public struct Stack<region r, region u> {
         match (view.name) {
             Some(name) => {
                 let node = ui.access(h, view.role ?? usual, name.bytes());
-                ui.accessFlag(node, ACCESS_SELECTED, view.selected);
+                ui.accessFlag(node, ACCESS_SELECTED, selected);
             }
             null => {
                 if (view.takesFocus && view.tap != null) {
                     let node = ui.accessCombined(h, view.role ?? usual);
-                    ui.accessFlag(node, ACCESS_SELECTED, view.selected);
+                    ui.accessFlag(node, ACCESS_SELECTED, selected);
                 }
             }
         }
@@ -509,7 +526,7 @@ public struct Stack<region r, region u> {
             drawBody(mut ui, view.content, view.one);
             ui.endNavigation(h, saved);
         } else if (presents.list) {
-            drawList(mut ui, view.content, view.one, presents.listPlain);
+            drawList(mut ui, h, view.content, view.one, presents.listPlain);
         } else if (presents.section) {
             drawSection(mut ui, view.content, view.one, presents.sectionHeader, presents.sectionFooter);
         } else {
@@ -531,6 +548,10 @@ public struct Stack<region r, region u> {
             null => {}
         }
         let pressed = ui.clickedHash(h) || (view.takesFocus && ui.activatedByKey(h));
+        if (selectable && ui.clickedHash(h)) {
+            ui.selectTagHash(selectList, Some(presents.tag));
+            ui.setFocus(selectList); // the arrows move the selection from here
+        }
         match (view.tap) {
             Some(action) => {
                 if (pressed) {
@@ -823,6 +844,7 @@ public struct TextView<region r> {
         boxAround(false, OneView.Text(this)).swipeActions(content);
     public fn onDelete<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(false, OneView.Text(this)).onDelete(action);
+    public fn tag<region u>(this, value: u32) -> Stack<r, u> => boxAround(false, OneView.Text(this)).tag(value);
     public fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(false, OneView.Text(this)).onTapGesture(action);
     public fn focusable<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Text(this)).focusable();
@@ -952,6 +974,7 @@ public struct ButtonView<region r> {
         boxAround(false, OneView.Button(this)).swipeActions(content);
     public fn onDelete<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(false, OneView.Button(this)).onDelete(action);
+    public fn tag<region u>(this, value: u32) -> Stack<r, u> => boxAround(false, OneView.Button(this)).tag(value);
     public fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(false, OneView.Button(this)).onTapGesture(action);
     public fn focusable<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Button(this)).focusable();
@@ -1110,6 +1133,8 @@ public struct ToggleView<region r> {
         boxAround(this.fills(), OneView.Toggle(this)).swipeActions(content);
     public fn onDelete<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(this.fills(), OneView.Toggle(this)).onDelete(action);
+    public fn tag<region u>(this, value: u32) -> Stack<r, u> =>
+        boxAround(this.fills(), OneView.Toggle(this)).tag(value);
     public fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(this.fills(), OneView.Toggle(this)).onTapGesture(action);
     public fn focusable<region u>(this) -> Stack<r, u> => boxAround(this.fills(), OneView.Toggle(this)).focusable();
@@ -1265,6 +1290,7 @@ public struct DividerView {
         boxAround(true, OneView.Divider).swipeActions(content);
     public fn onDelete<region r, region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(true, OneView.Divider).onDelete(action);
+    public fn tag<region r, region u>(this, value: u32) -> Stack<r, u> => boxAround(true, OneView.Divider).tag(value);
     public fn onTapGesture<region r, region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(true, OneView.Divider).onTapGesture(action);
     public fn focusable<region r, region u>(this) -> Stack<r, u> => boxAround(true, OneView.Divider).focusable();

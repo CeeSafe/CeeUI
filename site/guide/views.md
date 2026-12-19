@@ -131,6 +131,7 @@ The first four are for stacks only:
 | `navigationTitle(title)` | The title of the NavigationStack around, while the view is drawn |
 | `swipeActions { … }` | Buttons a drag to the left shows at the view's end |
 | `onDelete { … }` | A red Delete button a drag to the left shows |
+| `tag(value)` | In a List, a row a click selects, known by `value` |
 | `hidden()` | Not drawn, though it keeps its space: no taps, no focus, nothing for a screen reader |
 | `font(look)`, `foregroundColor(color)`, `bold()` | The look of the text inside |
 | `scrolls()` | Scrolls what it holds vertically (stacks only) |
@@ -523,6 +524,36 @@ of their row, after the title. In a List or a Form, a Button is a row in the acc
 `ListStyle.InsetGrouped` is the default.
 
 A struct of your own named `List`, `Form` or `Section` hides the view of that name. Rename the struct.
+
+### Selection
+
+```ceesafe
+import ceeui;
+
+const CITIES: [StringView; 3] = ["Lisbon", "Oslo", "Kyoto"];
+
+@builder public fn citiesView(ui: borrow mut Ui) {
+    HStack {
+        List {
+            for (k in 0..CITIES.length) {
+                Text(CITIES[k]).tag(truncate<u32>(k));
+            }
+        }
+            .id("cities")
+            .width(200.0);
+        match (ui.selectedTag("cities")) {
+            Some(k) => { Text(CITIES[k as usize]).title2(); }
+            null => { Text("Choose a city").foregroundColor(SLATE_400); }
+        }
+    }
+        .maxHeight();
+}
+```
+
+A row with `.tag(value)` is one a click selects. The selected row is drawn on the accent colour, with white text.
+After a click the List has the focus: Up and Down move the selection, and Tab reaches the List as one stop. The Ui
+keeps each List's selection by its id: `ui.selectedTag(name)` is the selected row's tag, null when none is selected,
+and `ui.selectTag(name, tag)` selects one from code, or none for null.
 
 ### Swipe actions
 

@@ -65,6 +65,7 @@ COMMON = [
     ("navigationTitle", "title: StringView<r>", "title"),
     ("swipeActions", "content: borrow mut(r) @builder fn(borrow mut Ui<u>)", "content"),
     ("onDelete", "action: borrow mut(r) fn()", "action"),
+    ("tag", "value: u32", "value"),
     ("onTapGesture", "action: borrow mut(r) fn()", "action"),
     ("focusable", "", ""),
     ("accessibilityLabel", "name: StringView<r>", "name"),
