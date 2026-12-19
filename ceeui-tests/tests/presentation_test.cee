@@ -177,6 +177,36 @@ fn aSheetCoversThePageUntilItIsDismissed() -> Result<void, TestFailure> {
 }
 
 @test
+fn anAlertOverASheetTakesTabAndEscape() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var app = presentState();
+    // The sheet is written before the alert, beside it: the alert is drawn over it.
+    ui.present("settings");
+    ui.present("delete");
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    for (k in 0..3) {
+        sheetKey(mut platform, Key.Tab);
+        sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+        Check.isTrue(
+            ui.hasFocusNamed("alertDelete") || ui.hasFocusNamed("alertCancel"),
+            "Tab keeps to the alert's buttons, not the sheet's under it",
+        )?;
+    }
+    sheetKey(mut platform, Key.Escape);
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    Check.isTrue(app.canceled == 1 && !ui.isPresented("delete"), "Escape pressed the alert's Cancel")?;
+    Check.isTrue(ui.isPresented("settings"), "and left the sheet under it")?;
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    sheetKey(mut platform, Key.Escape);
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    return Check.isFalse(ui.isPresented("settings"), "the next Escape closes the sheet");
+}
+
+@test
 fn anAlertsButtonsActAndCloseIt() -> Result<void, TestFailure> {
     var storage = [0u8; 1048576];
     let memory = FixedBufferAllocator.over(mut storage);

@@ -95,10 +95,17 @@ struct Presenting<region r> {
     openMenu: u32;
     menuX: f32;
     menuY: f32;
-    /// The focusables of the topmost sheet or alert this frame, whose Tab stays among them.
+    /// The focusables of the topmost sheet or alert this frame, whose Tab stays among them, its z and its card.
     trapped: bool;
     trapStart: usize;
     trapEnd: usize;
+    trapZ: i32;
+    topCard: u32;
+    /// The card of the topmost sheet or alert the frame before, the one on screen when a key was pressed: only it
+    /// takes Escape and Back (0: none, then the first to finish does).
+    lastTopCard: u32;
+    /// The card of the sheet or alert being drawn now (0: none).
+    currentCard: u32;
     /// The TabView being drawn: its selection, its first tab among the titles, and the titles met, each ending at
     /// `tabEnds[k]` in `tabTitles`, with its symbol.
     tabSelected: usize;
@@ -151,6 +158,10 @@ struct Presenting<region r> {
         trapped: false,
         trapStart: 0,
         trapEnd: 0,
+        trapZ: 0,
+        topCard: 0,
+        lastTopCard: 0,
+        currentCard: 0,
         tabSelected: 0,
         tabBase: 0,
         tabCount: 0,
@@ -187,6 +198,9 @@ struct Presenting<region r> {
         this.modalDepth = 0;
         this.escapeTaken = false;
         this.trapped = false;
+        this.lastTopCard = this.topCard;
+        this.topCard = 0;
+        this.currentCard = 0;
         this.tabCount = 0;
         this.tabBase = 0;
         this.navTop = null;
@@ -222,6 +236,9 @@ struct ModalIds {
     scrim: u32;
     card: u32;
     trapStart: usize;
+    /// Its z, and the card of the modal it is drawn in (0: none).
+    z: i32;
+    outer: u32;
 }
 
 impl<region r> Ui<r> {
@@ -367,7 +384,10 @@ impl<region r> Ui<r> {
             scrim: ControlId.hashed(h).part("scrim", -1),
             card: ControlId.hashed(h).part("card", -1),
             trapStart: this.focusables.length(),
+            z: z,
+            outer: this.presenting.currentCard,
         };
+        this.presenting.currentCard = ids.card;
         let screen = this.screenSize();
         this.open(
             Style.box().idHash(ids.scrim).fixed().z(z).w(Size.grow()).h(Size.grow()).center().bg(
@@ -385,6 +405,13 @@ impl<region r> Ui<r> {
         return ids;
     }
 
+    /// Whether Escape and Back go to the modal whose card is `card`: the one on top the frame before, or, when there
+    /// was none, any (the first to finish takes them).
+    fn escapeIsFor(borrow this, card: u32) -> bool {
+        let top = this.presenting.lastTopCard;
+        return top == 0 || top == card;
+    }
+
     /// Closes what `openModal` opened; whether the modal is to close: Escape or Back (unless a modal inside took them),
     /// or a press on the backdrop outside the card.
     fn closeModal(borrow mut this, ids: ModalIds) -> bool {
@@ -392,14 +419,22 @@ impl<region r> Ui<r> {
         this.close();
         this.close();
         this.presenting.modalDepth -= 1;
-        // The topmost modal is the first to finish: one inside another is drawn in its content.
-        if (!this.presenting.trapped) {
+        this.presenting.currentCard = ids.outer;
+        // The topmost modal: the one with the higher z (an alert is over a sheet); of two with the same z, one inside
+        // the other finishes first and is on top of it, and of two side by side the later one is drawn over the
+        // earlier.
+        let beside = this.presenting.trapEnd <= ids.trapStart;
+        if (!this.presenting.trapped || ids.z > this.presenting.trapZ ||
+            (ids.z == this.presenting.trapZ && beside)) {
             this.presenting.trapped = true;
             this.presenting.trapStart = ids.trapStart;
             this.presenting.trapEnd = trapEnd;
+            this.presenting.trapZ = ids.z;
+            this.presenting.topCard = ids.card;
         }
         var keyed = false;
-        if (!this.presenting.escapeTaken && (this.keyPressed(Key.Escape) || this.keyPressed(Key.Back))) {
+        if (!this.presenting.escapeTaken && this.escapeIsFor(ids.card) &&
+            (this.keyPressed(Key.Escape) || this.keyPressed(Key.Back))) {
             this.presenting.escapeTaken = true;
             keyed = true;
         }
