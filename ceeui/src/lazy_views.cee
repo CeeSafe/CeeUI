@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: MIT
+// SwiftUI's lazy stacks and grids. A lazy stack draws only the rows in view: its block asks which, since a block takes
+// no parameter, and the stack stands spacers for the rows above and below. Its rows are each `size` points along it.
+//
+//     ScrollView {
+//         LazyVStack(app.mail.length, 44.0) {
+//             for (k in ui.lazyFirst()..ui.lazyEnd()) {
+//                 Text(app.mail[k].subject.view());
+//             }
+//         }
+//     }
+//
+// `Grid { GridRow { … } … }` lines its rows' cells up in columns, each as wide as its widest cell. `LazyVGrid(count,
+// columns, size) { … }` puts the items its block draws in `columns` equal columns, drawing only the rows in view.
+
+/// A lazy stack's or grid's rows: how many items, each row's size along the stack, its direction, and for a grid
+/// its columns (0: a stack).
+struct LazyRows {
+    count: usize;
+    size: f32;
+    horizontal: bool;
+    columns: u32;
+}
+
+/// The rows a few either side of those in view are drawn too, so that a scroll of a row shows no gap.
+const LAZY_SPARE_ROWS: f32 = 2.0;
+
+impl<region r> Ui<r> {
+    /// Inside a LazyVStack's, LazyHStack's or LazyVGrid's block: the first item to draw.
+    public fn lazyFirst(borrow this) -> usize => this.presenting.lazyFirst;
+    /// Inside a lazy stack's block: the item after the last to draw (`for (k in ui.lazyFirst()..ui.lazyEnd())`).
+    public fn lazyEnd(borrow this) -> usize => this.presenting.lazyEnd;
+}
+
+/// The row at `rows` row sizes from the stack's start, rounded up, within `count`.
+fn lazyRowAt(rows: f32, count: usize) -> usize {
+    if (rows <= 0.0) {
+        return 0;
+    }
+    let at = truncate<usize>(rows.ceil());
+    return at.min(count);
+}
+
+/// A spacer of `length` points along a lazy stack, in place of the rows not drawn.
+fn lazySpacer<region u>(ui: borrow mut Ui<u>, horizontal: bool, length: f32) {
+    if (length <= 0.0) {
+        return;
+    }
+    let look = if (horizontal) Style.box().w(Size.fixed(length)).h(Size.fixed(0.0))
+        else Style.box().w(Size.fixed(0.0)).h(Size.fixed(length));
+    ui.open(look);
+    ui.close();
+}
+
+/// A lazy stack's content: the rows in view, by where the stack was the frame before, between spacers for the rest.
+fn drawLazy<region r, region u>(ui: borrow mut Ui<u>, h: u32, body: StackBody<r, u>, lazy: LazyRows, gap: f32) {
+    let perRow = if (lazy.columns > 0) lazy.columns as usize else 1;
+    let rows = (lazy.count + perRow - 1) / perRow;
+    let pitch = lazy.size + gap;
+    let screen = ui.screenSize();
+    let extent = if (lazy.horizontal) screen.w else screen.h;
+    var firstRow: usize = 0;
+    var endRow = rows;
+    if (pitch > 0.0) {
+        let start = match (ui.tree.boxOf(h)) {
+            Some(b) => if (lazy.horizontal) b.x else b.y,
+            null => 0.0,
+        };
+        firstRow = lazyRowAt((0.0 - start) / pitch - LAZY_SPARE_ROWS, rows);
+        if (firstRow > 0) {
+            firstRow -= 1; // the row the window's edge cuts
+        }
+        endRow = lazyRowAt((extent - start) / pitch + LAZY_SPARE_ROWS, rows).max(firstRow);
+    }
+    // A spacer and the gap after it take the room of the rows before; the same after.
+    lazySpacer(mut ui, lazy.horizontal, usizeF(firstRow) * pitch - gap);
+    let savedFirst = ui.presenting.lazyFirst;
+    let savedEnd = ui.presenting.lazyEnd;
+    ui.presenting.lazyFirst = firstRow * perRow;
+    ui.presenting.lazyEnd = (endRow * perRow).min(lazy.count);
+    if (lazy.columns > 0) {
+        // The items in `columns` equal columns (Style.columns), their rows as tall as `size`.
+        let drawn = endRow - firstRow;
+        var cells = Style.row().wrap().columns(lazy.columns).w(Size.grow()).gap(gap).items(Items.Start);
+        cells = cells.h(Size.fixed((usizeF(drawn) * pitch - gap).max(0.0)));
+        ui.open(cells);
+        drawBody(mut ui, body);
+        ui.close();
+    } else {
+        drawBody(mut ui, body);
+    }
+    ui.presenting.lazyFirst = savedFirst;
+    ui.presenting.lazyEnd = savedEnd;
+    lazySpacer(mut ui, lazy.horizontal, usizeF(rows - endRow) * pitch - gap);
+}
+
+fn lazyStack<region r, region u>(
+    content: borrow mut(r) fn(borrow mut Ui<u>),
+    look: Style,
+    lazy: LazyRows,
+) -> Stack<r, u> {
+    var s = stackOf(content, look);
+    s.presents.lazy = Some(lazy);
+    return s;
+}
+
+/// A column that draws only the rows in view: `LazyVStack(count, size) { for (k in ui.lazyFirst()..ui.lazyEnd()) {
+/// … } }`, each row `size` points tall. In a ScrollView, as SwiftUI's; the rows in the window are drawn.
+public fn LazyVStack<region r, region u>(
+    count: usize,
+    size: f32,
+    content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+) -> Stack<r, u> =>
+    lazyStack(content, Style.column(), LazyRows { count: count, size: size, horizontal: false, columns: 0 });
+
+/// A row that draws only the items in view, each `size` points wide: `LazyHStack(count, size) { … }`.
+public fn LazyHStack<region r, region u>(
+    count: usize,
+    size: f32,
+    content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+) -> Stack<r, u> =>
+    lazyStack(content, Style.row(), LazyRows { count: count, size: size, horizontal: true, columns: 0 });
+
+/// SwiftUI's `LazyVGrid(columns:)` with that many flexible columns: the items its block draws (`for (k in
+/// ui.lazyFirst()..ui.lazyEnd())`) fill `columns` equal columns, row by row, each row `size` points tall; only the
+/// rows in view are drawn. `.spacing(v)` is the space between both.
+public fn LazyVGrid<region r, region u>(
+    count: usize,
+    columns: u32,
+    size: f32,
+    content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+) -> Stack<r, u> =>
+    lazyStack(
+        content,
+        Style.column().w(Size.grow()),
+        LazyRows { count: count, size: size, horizontal: false, columns: columns.max(1) },
+    );
+
+/// `Grid { GridRow { … } … }`: rows whose cells line up in columns, each as wide as its widest cell, at the start of
+/// it. `.horizontalSpacing(v)` and `.verticalSpacing(v)` set the space between columns and between rows (8 each);
+/// a view between rows that is not a GridRow (a Divider) takes the whole row.
+public fn Grid<region r, region u>(content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+    stackOf(content, Style.column().grid()).leading();
+
+/// A row of a Grid: its views are its cells, one to a column.
+public fn GridRow<region r, region u>(content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+    stackOf(content, Style.row());

@@ -269,11 +269,29 @@ fn sizeChildren(l: borrow mut LayoutTree, parent: usize, xAxis: bool) {
         return;
     }
     sizeOneParent(mut l, parent, xAxis);
+    if (xAxis && p.decl.layout.columns > 0) {
+        equalColumns(mut l, parent);
+    }
     for (k in 0..p.childCount) {
         let child = childOf(l, parent, k);
         if (!l.nodes.items[child].isText && l.nodes.items[child].childCount > 0) {
             sizeChildren(mut l, child, xAxis);
         }
+    }
+}
+
+/// A row in equal columns (Style.columns), once its width is known: each child as wide as one column, a hair less,
+/// so that `columns` of them and their gaps fit a line.
+fn equalColumns(l: borrow mut LayoutTree, parent: usize) {
+    let p = l.nodes.items[parent];
+    let layout = p.decl.layout;
+    let n = round<f32>(layout.columns);
+    let inner = p.dims.w - layout.padding.left - layout.padding.right - layout.childGap * (n - 1.0);
+    let width = (inner / n - 0.01).max(0.0);
+    for (k in 0..p.childCount) {
+        let child = childOf(l, parent, k);
+        let m = marginOf(l, child);
+        l.nodes.items[child].dims.w = (width - m.left - m.right).max(0.0);
     }
 }
 

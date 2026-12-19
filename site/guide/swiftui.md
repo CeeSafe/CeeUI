@@ -102,6 +102,10 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `@State var x` | A field of the app's state struct |
 | `@Binding var x: T` | A parameter `x: borrow mut T`; at the call, `mut app.x` |
 | `ForEach(items) { item in … }` | `for (item in items) { … }` |
+| `LazyVStack { ForEach(items) { … } }` | `LazyVStack(count, rowHeight) { for (k in ui.lazyFirst()..ui.lazyEnd()) { … } }` |
+| `LazyHStack { … }` | `LazyHStack(count, itemWidth) { … }`, as `LazyVStack` |
+| `LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4)) { … }` | `LazyVGrid(count, 4, rowHeight) { … }`, as `LazyVStack` |
+| `Grid { GridRow { … } }` | `Grid { GridRow { … } }`; `.horizontalSpacing(v)`, `.verticalSpacing(v)` |
 | `List { … }`, `List(items) { item in … }` | `List { … }`, with a `for` in it |
 | `Form { … }` | `Form { … }` |
 | `Section("Account") { … } footer: { Text("…") }` | `Section("Account") { … }.footer("…")` |
@@ -228,9 +232,10 @@ symbols CeeUI's renderer has: `checkmark`, `chevron.down`, `chevron.right`, `xma
 
 ## Not there yet
 
-- `LazyVStack` and `Grid` as views, moving rows from the keyboard, a selection of several rows, swipe actions on the
-  leading edge, and section headers that stay at the top. For thousands of rows, the
-  [list and grid controls](./lists-grids-charts) draw only those on screen.
+- Moving rows from the keyboard, a selection of several rows, swipe actions on the leading edge, and section headers
+  that stay at the top.
+- Lazy stacks whose rows are not all one size, and grid columns that are fixed or adaptive (`GridItem(.fixed)`,
+  `.adaptive`); a `LazyVGrid`'s columns are equal.
 - `withAnimation`, and transitions of views appearing and leaving. Style transitions are there.
 - `Ellipse`, paths as views, gradients as views (`Style.gradient` through `styled` draws one), `.confirmationDialog`,
   submenus, and a dialog role for screen readers.

@@ -567,6 +567,56 @@ of their row, after the title. In a List or a Form, a Button is a row in the acc
 
 A struct of your own named `List`, `Form` or `Section` hides the view of that name. Rename the struct.
 
+### Lazy stacks and grids
+
+A `LazyVStack` draws only the rows in the window, so a list of thousands costs what a screenful does. A block takes
+no parameter, so the block asks the stack which rows to draw. Each row is `size` points tall, which is how the stack
+knows where each row is and keeps the room of those it does not draw:
+
+```ceesafe
+import ceeui;
+
+public struct Mail {
+    public subjects: Vector<String>;
+}
+
+@builder public fn inboxView(ui: borrow mut Ui, app: borrow mut Mail) {
+    ScrollView {
+        LazyVStack(app.subjects.length, 44.0) {
+            for (k in ui.lazyFirst()..ui.lazyEnd()) {
+                Text(app.subjects[k].view()).frame(300.0, 44.0);
+            }
+        }
+    }
+}
+```
+
+`LazyHStack(count, size) { … }` does the same along a row. `LazyVGrid(count, columns, size) { … }` puts the items its
+block draws in `columns` equal columns, row by row, and draws only the rows in view.
+
+`Grid { GridRow { … } … }` lines its rows' cells up in columns. Each cell is as wide as the widest cell in its column,
+and starts at the column's leading edge. `.horizontalSpacing(v)` and `.verticalSpacing(v)` set the space between
+columns and between rows. A view between the rows that is not a `GridRow`, such as a `Divider`, takes the whole row:
+
+```ceesafe
+import ceeui;
+
+@builder public fn totalsView(ui: borrow mut Ui) {
+    Grid {
+        GridRow {
+            Text("Item");
+            Text("Price");
+        }
+        Divider();
+        GridRow {
+            Text("Coffee beans");
+            Text("12.50");
+        }
+    }
+        .horizontalSpacing(16.0);
+}
+```
+
 ### Selection
 
 ```ceesafe

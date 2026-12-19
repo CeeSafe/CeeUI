@@ -1227,6 +1227,9 @@ fn computeIntrinsicSize(l: borrow mut LayoutTree, index: usize) {
     let lr = layout.padding.left + layout.padding.right;
     let tb = layout.padding.top + layout.padding.bottom;
     let count = l.nodes.items[index].childCount;
+    if (layout.grid) {
+        alignGridColumns(mut l, index);
+    }
     var dims = Dims { w: 0.0, h: 0.0 };
     var mins = Dims { w: 0.0, h: 0.0 };
     // Overlapping children (a ZStack) are not laid end to end: no gaps, and the widest sets the width.
@@ -1327,6 +1330,53 @@ fn computeIntrinsicSize(l: borrow mut LayoutTree, index: usize) {
         if (!clipH) {
             l.nodes.items[index].minDims.w = width;
         }
+    }
+}
+
+/// The most columns a Grid lines up; cells past them keep their own widths.
+const MOST_GRID_COLUMNS: usize = 32;
+
+/// A Grid's rows (Style.grid), before the grid is measured: each cell is made as wide as the widest of its column,
+/// each row's gap is the grid's horizontal one, and each row is measured again. A child that is not a row (a Divider
+/// between rows) keeps its size.
+fn alignGridColumns(l: borrow mut LayoutTree, index: usize) {
+    let gapX = l.nodes.items[index].decl.layout.childGapCross;
+    let rows = l.nodes.items[index].childCount;
+    var widths = [0.0f32; 32];
+    for (r in 0..rows) {
+        let row = childOf(l, index, r);
+        if (l.nodes.items[row].isText || !l.nodes.items[row].decl.layout.isRow()) {
+            continue;
+        }
+        let cells = l.nodes.items[row].childCount.min(MOST_GRID_COLUMNS);
+        for (k in 0..cells) {
+            let cell = childOf(l, row, k);
+            let m = marginOf(l, cell);
+            widths[k] = widths[k].max(l.nodes.items[cell].dims.w + m.left + m.right);
+        }
+    }
+    for (r in 0..rows) {
+        let row = childOf(l, index, r);
+        if (l.nodes.items[row].isText || !l.nodes.items[row].decl.layout.isRow()) {
+            continue;
+        }
+        l.nodes.items[row].decl.layout.childGap = gapX;
+        let cells = l.nodes.items[row].childCount.min(MOST_GRID_COLUMNS);
+        for (k in 0..cells) {
+            let cell = childOf(l, row, k);
+            let m = marginOf(l, cell);
+            let width = widths[k] - m.left - m.right;
+            l.nodes.items[cell].dims.w = width;
+            l.nodes.items[cell].minDims.w = l.nodes.items[cell].minDims.w.max(width);
+            let sizing = l.nodes.items[cell].decl.layout.width;
+            if (!l.nodes.items[cell].isText && !(sizing.kind is SizingKind.Fixed)) {
+                l.nodes.items[cell].decl.layout.width.min = sizing.min.max(width);
+                if (l.nodes.items[cell].decl.layout.width.max < width) {
+                    l.nodes.items[cell].decl.layout.width.max = width;
+                }
+            }
+        }
+        computeIntrinsicSize(mut l, row);
     }
 }
 
