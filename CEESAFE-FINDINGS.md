@@ -521,3 +521,23 @@ The other gaps (I2–I8) still need CeeSafe's runtime.
   app.save(); } }`. Two blocks of one statement that both act on `app`, as `VStack { … }.sheet { … }`, also conflict.
   CeeUI's sheets, alerts, tab views and navigation stacks keep their state in the Ui, by name, instead. Capturing
   by path in nested closures too, as for direct uses, would allow the bindings.
+
+- **R7. `ceesafec check` panics on an optional borrow of an optional, passed on as the wrong type.** The compiler
+  stops with `ceesafe panic: index out of bounds at src/types/types.cee:400:28` instead of an error:
+
+  ```ceesafe
+  public struct Hold<region r> {
+      moved: (borrow mut(r) u32?)?;
+      public fn give(this, v: u32) {
+          match (this.moved) {
+              Some(m) => { put(mut m, v); }
+              null => {}
+          }
+      }
+  }
+  fn put(m: borrow mut u32?, v: u32) { m = Some(v); }
+  ```
+
+  The mistake is ours: `borrow mut u32?` is an optional borrow, so `put` cannot assign to `m` (N0211 says so, and
+  says to write `borrow mut (u32?)`, once the panic is out of the way). The field meant `(borrow mut(r) (u32?))?`.
+  CeeUI's `.onMove(mut moved)` takes `borrow mut(r) (RowMove?)`. Reported here so the panic becomes the error.

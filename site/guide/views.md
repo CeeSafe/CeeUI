@@ -132,6 +132,7 @@ The first four are for stacks only:
 | `swipeActions { … }` | Buttons a drag to the left shows at the view's end |
 | `onDelete { … }` | A red Delete button a drag to the left shows |
 | `tag(value)` | In a List, a row a click selects, known by `value` |
+| `onMove(mut moved)` | In a List, a handle that a drag moves the row by |
 | `hidden()` | Not drawn, though it keeps its space: no taps, no focus, nothing for a screen reader |
 | `font(look)`, `foregroundColor(color)`, `bold()` | The look of the text inside |
 | `scrolls()` | Scrolls what it holds vertically (stacks only) |
@@ -554,6 +555,38 @@ A row with `.tag(value)` is one a click selects. The selected row is drawn on th
 After a click the List has the focus: Up and Down move the selection, and Tab reaches the List as one stop. The Ui
 keeps each List's selection by its id: `ui.selectedTag(name)` is the selected row's tag, null when none is selected,
 and `ui.selectTag(name, tag)` selects one from code, or none for null.
+
+### Moving rows
+
+```ceesafe
+import ceeui;
+
+public struct Tasks {
+    public titles: Vector<String>;
+}
+
+@builder public fn tasksView(ui: borrow mut Ui, app: borrow mut Tasks) {
+    var moved: RowMove? = null;
+    List {
+        for (k in 0..app.titles.length) {
+            Text(app.titles[k].view()).onMove(mut moved);
+        }
+    }
+    match (moved) {
+        Some(m) => {
+            let title = app.titles.remove(m.from);
+            let _ = app.titles.insert(m.to, title);
+        }
+        null => {}
+    }
+}
+```
+
+A row with `.onMove(mut moved)` has a handle at its end, three short lines. A drag on the handle carries the row,
+and where it is let go `moved` gets a `RowMove`: `from` is the row's place among the List's rows with `.onMove`,
+and `to` the place it has after the move. Remove the item at `from` and insert it at `to`, after the List, as its
+block still reads the rows. Only the handle starts a move, so a drag elsewhere on the row still scrolls, swipes or
+selects.
 
 ### Swipe actions
 

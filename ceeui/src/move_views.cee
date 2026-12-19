@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: MIT
+// Rows moved by a drag, as SwiftUI's `.onMove`: each row with `.onMove(mut moved)` has a handle at its end, and a
+// drag on the handle carries the row; where it is let go, `moved` says where it went from and to.
+//
+//     var moved: RowMove? = null;
+//     List {
+//         for (k in 0..app.items.length) {
+//             Text(app.items[k].view()).onMove(mut moved);
+//         }
+//     }
+//     match (moved) {
+//         Some(m) => { let item = app.items.remove(m.from); app.items.insert(m.to, item)?; }
+//         null => {}
+//     }
+//
+// The rows are counted in the order they are drawn, among those of the List with `.onMove`. The Ui keeps the drag
+// under way, and the rows' ids from the frame before, whose boxes say where the row is let go.
+
+/// A row moved in a List: from its place among the rows with `.onMove`, to the place it has after the move.
+public struct RowMove {
+    public from: usize;
+    public to: usize;
+}
+
+/// What a row with `.onMove` draws this frame: how far it is carried, and the move a release made.
+struct MoveNow {
+    offset: f32;
+    done: RowMove?;
+}
+
+const MOST_MOVABLE: usize = 128;
+
+/// The drag of a row by its handle, and the movable rows of the List drawn last and this frame.
+struct Moving {
+    list: u32;
+    from: usize;
+    startY: f32;
+    offset: f32;
+    rows: [u32; 128];
+    count: usize;
+    rowsList: u32;
+    before: [u32; 128];
+    beforeCount: usize;
+    beforeList: u32;
+
+    fn none() -> Moving => Moving {
+        list: 0,
+        from: 0,
+        startY: 0.0,
+        offset: 0.0,
+        rows: [0u32; 128],
+        count: 0,
+        rowsList: 0,
+        before: [0u32; 128],
+        beforeCount: 0,
+        beforeList: 0,
+    };
+}
+
+impl<region r> Ui<r> {
+    /// A List starts its rows: the movable ones of the frame before are kept, to place a drop among.
+    fn moveListBegin(borrow mut this, list: u32) {
+        if (this.presenting.moving.rowsList == list) {
+            this.presenting.moving.before = this.presenting.moving.rows;
+            this.presenting.moving.beforeCount = this.presenting.moving.count;
+            this.presenting.moving.beforeList = list;
+        }
+        this.presenting.moving.rowsList = list;
+        this.presenting.moving.count = 0;
+    }
+
+    /// A movable row `row` of the List `list`: its place among them.
+    fn noteMovableRow(borrow mut this, list: u32, row: u32) -> usize {
+        if (this.presenting.moving.rowsList != list) {
+            this.moveListBegin(list);
+        }
+        let index = this.presenting.moving.count;
+        if (index < MOST_MOVABLE) {
+            this.presenting.moving.rows[index] = row;
+            this.presenting.moving.count += 1;
+        }
+        return index;
+    }
+
+    /// Follows the pointer for row `index` of `list`, whose handle is `handle`.
+    fn moveTrack(borrow mut this, list: u32, index: usize, handle: u32) -> MoveNow {
+        let p = this.pointerState;
+        if (p.pressed && this.tree.isPointerOver(handle)) {
+            this.presenting.moving.list = list;
+            this.presenting.moving.from = index;
+            this.presenting.moving.startY = p.position.y;
+            this.presenting.moving.offset = 0.0;
+        }
+        if (this.presenting.moving.list != list || this.presenting.moving.from != index) {
+            return MoveNow { offset: 0.0, done: null };
+        }
+        if (p.down) {
+            this.presenting.moving.offset = p.position.y - this.presenting.moving.startY;
+            this.requestFrame();
+        }
+        if (p.released) {
+            // Its place after the move: how many of the other rows are above where it was let go.
+            var to: usize = 0;
+            if (this.presenting.moving.beforeList == list) {
+                for (k in 0..this.presenting.moving.beforeCount) {
+                    if (k != index) {
+                        match (this.tree.boxOf(this.presenting.moving.before[k])) {
+                            Some(b) => {
+                                if (b.y + b.h / 2.0 < p.position.y) {
+                                    to += 1;
+                                }
+                            }
+                            null => {}
+                        }
+                    }
+                }
+            } else {
+                to = index;
+            }
+            this.presenting.moving.list = 0;
+            this.presenting.moving.offset = 0.0;
+            this.requestFrame();
+            return MoveNow { offset: 0.0, done: if (to != index) Some(RowMove { from: index, to: to }) else null };
+        }
+        return MoveNow { offset: this.presenting.moving.offset, done: null };
+    }
+}
+
+/// Writes a release's move to the row's `moved`.
+fn giveMove(moved: borrow mut (RowMove?), m: RowMove) {
+    moved = Some(m);
+}
+
+/// The id of a movable row's handle.
+fn moveHandleId(row: u32) -> u32 => row ^ 0x68616E64;
+
+/// Opens the box a movable row is drawn in, with its handle after it: carried `offset` down while it is dragged.
+fn moveBegin<region u>(ui: borrow mut Ui<u>, row: u32, offset: f32) {
+    var look = Style.row().idHash(row).w(Size.grow()).items(Items.Center).gap(defaultSpacing());
+    if (offset != 0.0) {
+        look = look.translate(0.0, offset).opacity(0.85);
+    }
+    ui.open(look);
+    ui.open(Style.row().w(Size.grow()).items(Items.Center));
+}
+
+/// After the row: its handle, three short lines, and the box closed.
+fn moveEnd<region u>(ui: borrow mut Ui<u>, row: u32) {
+    ui.close();
+    let handle = moveHandleId(row);
+    ui.open(Style.column().idHash(handle).gap(3.0).p(4.0).cursor(Cursor.Pointer));
+    ui.access(handle, AccessRole.Button, "Move".bytes());
+    for (line in 0..3) {
+        ui.open(Style.box().w(Size.fixed(16.0)).h(Size.fixed(2.0)).bg(ui.tone(SLATE_500)).rounded(Radius.Sm));
+        ui.close();
+    }
+    ui.close();
+    ui.close();
+}
