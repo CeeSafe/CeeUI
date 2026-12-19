@@ -237,9 +237,8 @@ a view: for SwiftUI's `Color.blue` as a view, write `Rectangle().fill(Color.blue
 ### Images do not know their size
 
 The Ui does not know how large an image is, so `Image(handle)` always fills the room it is given, as a resizable
-SwiftUI image does. Size it with `.frame`, and keep its shape with `.aspectRatio`. `SystemImage` draws the seven
-symbols CeeUI's renderer has: `checkmark`, `chevron.down`, `chevron.right`, `xmark`, `plus`, `minus` and
-`circle.fill`.
+SwiftUI image does. Size it with `.frame`, and keep its shape with `.aspectRatio`. `SystemImage` draws more than a
+hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#layers-shapes-and-images) is in Views.
 
 ## Not there yet
 
@@ -253,7 +252,8 @@ symbols CeeUI's renderer has: `checkmark`, `chevron.down`, `chevron.right`, `xma
   filled with a gradient, and a `Path` built with calls rather than SVG data (`PathBuilder` and `ui.path` draw one).
 - A dialog role for screen readers on the desktop: CeeSafe's window library has none yet, so the desktop reports a
   dialog's card as a group. The web reports it as a dialog.
-- SF Symbols beyond the seven above.
+- SF Symbols beyond CeeUI's hundred-odd, their weights and scales (`.fontWeight`, `.imageScale`), and multicolour
+  rendering. A symbol is one colour, sized by `.symbolSize`.
 
 The views stand on calls you can use directly: `ui.open(style)`, `ui.label(…)`, `Controls.button(…)`. Views and calls
 mix freely, so a part that has no view yet can be written in calls. See

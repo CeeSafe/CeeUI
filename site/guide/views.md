@@ -563,10 +563,27 @@ over an image unless `.accessibilityLabel` names it.
 Image(7).resizable().aspectRatio(16.0 / 9.0).accessibilityLabel("The harbour at dawn").frame(160.0, 90.0);
 ```
 
-`SystemImage(name)` is SwiftUI's `Image(systemName:)` for the symbols CeeUI's renderer draws: `checkmark`,
-`chevron.down`, `chevron.right`, `xmark`, `plus`, `minus` and `circle.fill` (`systemIcon(name)` says whether one is
-drawn). It is 16 points square in the text's colour; `.symbolSize(points)` and `.foregroundColor(color)` change that.
-`Label("Done", "checkmark")` is a symbol and a text in a row, SwiftUI's `Label(title, systemImage:)`.
+`SystemImage(name)` is SwiftUI's `Image(systemName:)`, by the SF Symbol's name. It is 16 points square in the text's
+colour; `.symbolSize(points)` and `.foregroundColor(color)` change that. `Label("Done", "checkmark")` is a symbol and
+a text in a row, SwiftUI's `Label(title, systemImage:)`, and a `Tab` takes the same names. CeeUI draws its own
+symbols, not Apple's, in the same spirit. They are `checkmark`, `chevron.down`, `chevron.right`, `xmark`, `plus`,
+`minus` and `circle.fill`, and these:
+
+`chevron.left`, `chevron.up`, `arrow.left`, `arrow.right`, `arrow.up`, `arrow.down`, `arrow.clockwise`,
+`arrow.uturn.backward`, `arrow.uturn.forward`, `arrow.up.arrow.down`, `repeat`, `circle`, `square`, `square.fill`,
+`star`, `star.fill`, `heart`, `heart.fill`, `checkmark.circle`, `checkmark.square`, `xmark.circle`, `plus.circle`,
+`plus.square`, `minus.circle`, `info.circle`, `questionmark.circle`, `exclamationmark.triangle`, `trash`, `pencil`,
+`square.and.pencil`, `square.and.arrow.up`, `magnifyingglass`, `gearshape`, `sun.max`, `moon`, `house`, `house.fill`,
+`person`, `person.fill`, `person.crop.circle`, `bell`, `bell.fill`, `envelope`, `folder`, `folder.fill`, `doc`,
+`doc.on.doc`, `calendar`, `clock`, `lock`, `lock.open`, `key`, `eye`, `eye.slash`, `ellipsis`, `line.3.horizontal`,
+`line.3.horizontal.decrease`, `list.bullet`, `square.grid.2x2`, `slider.horizontal.3`, `sidebar.left`, `play`,
+`play.fill`, `pause.fill`, `stop.fill`, `forward.fill`, `backward.fill`, `speaker.wave.2`, `speaker.slash`, `mic`,
+`bookmark`, `bookmark.fill`, `tag`, `paperplane`, `cart`, `creditcard`, `briefcase`, `gift`, `photo`, `camera`, `link`,
+`globe`, `cloud`, `bolt.fill`, `flag`, `mappin`, `location`, `phone`, `bubble.left`, `wifi`, `printer`, `tray`,
+`archivebox`, `chart.bar`, `lightbulb`, `chevron.left.forwardslash.chevron.right`, `rectangle.portrait.and.arrow.right`
+
+`systemIcon(name)` is 0 for a name not among them, and `symbolNameAt(k)` lists them. Each is drawn by the renderer
+from its path, so a page of them takes none of the frame's text buffer.
 
 ### Colours by name
 
@@ -709,9 +726,13 @@ public struct Mail {
 }
 
 @builder public fn mailView(ui: borrow mut Ui, app: borrow mut Mail) {
-    let chosen = ui.selectedTagCount("mail");
+    var text = [0u8; 32];
+    var w = TextWriter.create(mut text[..]);
+    w.decimal(ui.selectedTagCount("mail") as u64);
+    w.text(" chosen");
+    let chosen = StringView.fromUtf8(w.written()) ?? "";
     VStack {
-        Text("{chosen} chosen");
+        Text(chosen);
         List {
             for (k in 0..app.subjects.length) {
                 Text(app.subjects[k].view()).tag(truncate<u32>(k));
