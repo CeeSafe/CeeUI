@@ -322,3 +322,118 @@ fn aReaderIsToldWhichTabIsSelected() -> Result<void, TestFailure> {
     }
     return Ok();
 }
+
+/// Every view takes the stack's modifiers: each puts the view in a box, as SwiftUI's do.
+@builder fn modifiedView(app: borrow mut People, ui: borrow mut Ui) {
+    VStack {
+        Text("Padded").padding(8.0).background(RED_500).cornerRadius(Radius.Md);
+        Button("Go") { app.calls += 1; }.id("go").padding(4.0).border(SLATE_500, 1.0);
+        Toggle("Online", mut app.online).paddingX(12.0);
+        Divider().paddingY(6.0);
+        Spacer().height(20.0);
+        Text("End");
+    }
+        .leading()
+        .id("modified");
+}
+
+/// The same in Ui calls: a box around each view, which centres what it holds.
+fn modifiedCalls(app: borrow mut People, ui: borrow mut Ui) {
+    let one = Style.column().items(Items.Center).justify(Justify.Center);
+    ui.open(Style.column().items(Items.Center).gap(defaultSpacing()).items(Items.Start).id("modified"));
+    ui.open(one.p(8.0).bg(RED_500).rounded(Radius.Md));
+    ui.label("Padded", TextStyle.inherit());
+    ui.close();
+    ui.open(one.p(4.0).border(1.0, SLATE_500));
+    if (Controls.button(mut ui, "go", "Go")) {
+        app.calls += 1;
+    }
+    ui.close();
+    ui.open(one.w(Size.grow()).px(12.0));
+    ui.open(Style.row().w(Size.grow()).items(Items.Center).justify(Justify.Between).gap(defaultSpacing()));
+    ui.label("Online", TextStyle.inherit());
+    let _ = Controls.switchToggle(mut ui, "Online", "Online", mut app.online);
+    ui.close();
+    ui.close();
+    ui.open(one.w(Size.grow()).py(6.0));
+    ui.open(Style.box().w(Size.grow()).h(Size.fixed(1.0)).bg(ui.tone(SLATE_700)));
+    ui.close();
+    ui.close();
+    ui.open(Style.separator().h(Size.fixed(20.0)));
+    ui.close();
+    ui.label("End", TextStyle.inherit());
+    ui.close();
+}
+
+@test
+fn modifiedViewsDrawWhatTheirCallsDraw() -> Result<void, TestFailure> {
+    var viewsOut = String.create();
+    var callsOut = String.create();
+    var app = people();
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    frameOf(modifiedView, mut app, mut platform, mut viewsOut)?;
+    var platform2 = platformAt(400.0, 300.0, -1.0, -1.0);
+    frameOf(modifiedCalls, mut app, mut platform2, mut callsOut)?;
+    Check.isTrue(viewsOut.view().length > 100, "the screen draws")?;
+    return Check.isTrue(viewsOut.view() == callsOut.view(), "a modified view draws the commands of its box");
+}
+
+struct Marks {
+    online: bool;
+    taps: u32;
+}
+
+/// Boxes to measure: a text with and without padding, a toggle in a box, a fixed spacer, a hidden text, a tapped one.
+@builder fn measuredView(marks: borrow mut Marks, ui: borrow mut Ui) {
+    VStack {
+        Text("Plain").id("plain");
+        Text("Plain").padding(10.0).id("padded");
+        Toggle("Online", mut marks.online).padding(4.0).id("toggle");
+        Text("A").id("a");
+        Spacer().height(20.0);
+        Text("B").id("b");
+        Text("Hidden").frame(80.0, 30.0).hidden().id("hidden");
+        Text("Tap").padding(10.0).id("tap").onTapGesture { marks.taps += 1; };
+    }
+        .leading()
+        .spacing(0.0)
+        .maxWidth();
+}
+
+fn measured(marks: borrow mut Marks, x: f32, y: f32, ui: borrow mut Ui) -> Result<void, TestFailure> {
+    var platform = platformAt(400.0, 400.0, x, y);
+    for (phase in 0..3u32) {
+        platform.pointerState.pressed = phase == 1;
+        platform.pointerState.down = phase == 1;
+        platform.pointerState.released = phase == 2;
+        ui.begin(mut platform);
+        measuredView(mut marks, mut ui);
+        finish(mut ui, mut platform)?;
+    }
+    return Ok();
+}
+
+@test
+fn aModifierPutsTheViewInABox() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var marks = Marks { online: true, taps: 0 };
+    measured(mut marks, -1.0, -1.0, mut ui)?;
+    let plain = ui.boxOf("plain") ?? { return Check.fail("the plain text has a box"); };
+    let padded = ui.boxOf("padded") ?? { return Check.fail("the padded text has a box"); };
+    Check.isTrue(padded.w == plain.w + 20.0 && padded.h == plain.h + 20.0, "padding adds to each side")?;
+    let toggle = ui.boxOf("toggle") ?? { return Check.fail("the toggle has a box"); };
+    Check.isTrue(toggle.w == 400.0, "a toggle's box is as wide as its parent")?;
+    let a = ui.boxOf("a") ?? { return Check.fail("a"); };
+    let b = ui.boxOf("b") ?? { return Check.fail("b"); };
+    Check.isTrue(b.y - (a.y + a.h) == 20.0, "a spacer of 20 points")?;
+    let hidden = ui.boxOf("hidden") ?? { return Check.fail("a hidden view keeps its box"); };
+    Check.isTrue(hidden.w == 80.0 && hidden.h == 30.0, "a hidden view keeps its space")?;
+    for (i in 0..ui.accessCount()) {
+        Check.isTrue(ui.accessLabel(ui.accessAt(i)) != "Hidden".bytes(), "a reader is not told of a hidden view")?;
+    }
+    let tap = ui.boxOf("tap") ?? { return Check.fail("the tapped text has a box"); };
+    measured(mut marks, tap.x + 2.0, tap.y + 2.0, mut ui)?;
+    return Check.isTrue(marks.taps == 1, "a tap in a text's padding is the text's");
+}

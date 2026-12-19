@@ -72,7 +72,7 @@ empty, look for a missing `@builder`.
 | `Text(s)` | A label |
 | `Button(title) { … }` | A button, and what a press does |
 | `Toggle(title, mut value)` | A title, and at the other end of the row a switch that flips `value` |
-| `Spacer()` | Takes the space a stack has left |
+| `Spacer()` | Takes the space a stack has left; `.height(v)`, `.width(v)` or `.frame(w, h)` fix its size instead |
 | `Divider()` | A one-point line across a column |
 
 `VStack` and `HStack` centre their children across their axis and put 8 points between them, as SwiftUI's do.
@@ -80,9 +80,16 @@ empty, look for a missing `@builder`.
 
 Every other control is a call, which stands among the views: see [Controls](#controls-among-views).
 
-## Modifiers for stacks
+## Modifiers
 
-Each returns a changed copy, so they chain. These are for `VStack`, `HStack` and `ScrollView`:
+Each returns a changed copy, so they chain. Every view takes these, stacks and `Text`, `Button`, `Toggle` and
+`Divider` alike:
+
+```ceesafe view
+Text("New").padding(6.0).background(BLUE_600).cornerRadius(Radius.Md);
+```
+
+The first four are for stacks only:
 
 | Modifier | What it sets |
 |---|---|
@@ -98,8 +105,14 @@ Each returns a changed copy, so they chain. These are for `VStack`, `HStack` and
 | `cornerRadius(Radius)` | Rounded corners |
 | `border(color, width)` | A border |
 | `clipped()` | Cuts what it holds to its box, rounded corners included |
-| `font(look)`, `foregroundColor(color)` | The look of the text inside |
-| `scrolls()` | Scrolls what it holds vertically |
+| `opacity(o)` | How opaque it is, from 0 to 1 |
+| `shadow(ShadowSize)` | A shadow under it |
+| `offset(x, y)`, `rotationEffect(degrees)`, `scaleEffect(factor)` | Where it is drawn, turned or scaled; the views around it do not move |
+| `blur(radius)` | Drawn blurred |
+| `zIndex(i)` | Drawn above siblings with a lower index |
+| `hidden()` | Not drawn, though it keeps its space: no taps, no focus, nothing for a screen reader |
+| `font(look)`, `foregroundColor(color)`, `bold()` | The look of the text inside |
+| `scrolls()` | Scrolls what it holds vertically (stacks only) |
 | `id(name)`, `idHash(hash)` | Its id: see [Ids](#ids) |
 | `onTapGesture { … }`, `focusable()` | Presses: see [A row that is pressed](#a-row-that-is-pressed) |
 | `accessibilityLabel(name)`, `accessibilityRole(role)`, `accessibilitySelected(on)`, `accessibilityHidden()` | What a screen reader is told: see [Accessibility](./accessibility#views) |
@@ -111,12 +124,26 @@ Each returns a changed copy, so they chain. These are for `VStack`, `HStack` and
 VStack { Text("A raised card"); }
     .padding(16.0)
     .background(SLATE_800)
-    .styled((s) => s.mx(16.0).shadow(ShadowSize.Lg));
+    .shadow(ShadowSize.Lg)
+    .styled((s) => s.mx(16.0));
 ```
+
+### A modifier on a view that is not a stack
+
+On `Text`, `Button`, `Toggle` or `Divider`, the first of these modifiers puts the view in a box, as SwiftUI does, and
+the rest are the box's. The box fits the view and centres it, so `Text("OK").frame(80.0, 30.0)` is centred in 80 by
+30 points; a `Toggle`'s or a `Divider`'s box is as wide as its parent lets it be, as they are.
+
+What a view has of its own comes before them: `Text("x").bold().padding(4.0)`, and `Button("Go") { … }.id("go")`,
+which names the button, not its box. After them, `bold()`, `font` and `foregroundColor` are the box's, which the text
+inside takes.
+
+`Spacer` is not put in a box, which would stop it growing: it takes only `width`, `height` and `frame`.
 
 ### Where they differ from SwiftUI
 
-A modifier sets a property of its own stack; it does not wrap the view in another. So the order does not matter:
+A modifier sets a property of its own stack (or of the one box it put a view in); it does not wrap the view in
+another each time. So the order does not matter:
 `.padding(16.0).background(SLATE_800)` and `.background(SLATE_800).padding(16.0)` are the same card, filled to its edge.
 When two modifiers set one property, the last wins: `.padding(16.0).paddingTop(4.0)` has 4 points at the top.
 
@@ -330,6 +357,7 @@ focus and transitions holds for both:
 | `VStack { … }` | `ui.open(Style.column().items(Items.Center).gap(8.0)); … ui.close();` |
 | `HStack { … }` | `ui.open(Style.row().items(Items.Center).gap(8.0)); … ui.close();` |
 | `Text(s)` | `ui.label(s, TextStyle.inherit());` |
+| `Text(s).padding(8.0)` | `ui.open(Style.column().items(Items.Center).justify(Justify.Center).p(8.0)); ui.label(…); ui.close();` |
 | `Button(title) { act(); }` | `if (Controls.button(mut ui, id, title)) { act(); }` |
 | `Spacer()` | `ui.open(Style.separator()); ui.close();` |
 
