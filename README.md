@@ -130,7 +130,7 @@ library.
 
 | To | Read |
 |---|---|
-| Learn the basics | [Getting started](site/guide/getting-started.md), [A frame](site/guide/frame.md), [Views](site/guide/views.md) |
+| Learn the basics | [Getting started](site/guide/getting-started.md), [A frame](site/guide/frame.md), [Views](site/guide/views.md), [Coming from SwiftUI](site/guide/swiftui.md) |
 | Build a window | [Layout](site/guide/layout.md), [Styles](site/guide/styles.md), [Controls](site/guide/controls.md), [Input](site/guide/input.md), [Drawing](site/guide/drawing.md) |
 | Structure an app | [An app](site/guide/app.md), [A desktop host](site/guide/desktop.md), [Testing](site/guide/testing.md) |
 | Ship it | [Packing](site/guide/tools.md#packing), [Phones](site/guide/phones.md), [The web](site/guide/web.md) |

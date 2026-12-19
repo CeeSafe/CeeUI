@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: MIT
+// List, Form and Section (form_views.cee): rows in cards with a line between each two, the rows outside a Section in
+// a card of their own, buttons as rows. Uses ui_test.cee's FakePlatform, platformAt and finish; ClayMeasure makes a
+// byte 10 points wide and a line 16 tall.
+
+import ceeui;
+
+const ROW_NAMES: [StringView; 3] = ["Ada", "Bob", "Cy"];
+
+struct RowsState {
+    wifi: bool;
+    signedOut: i32;
+}
+
+fn rowsState() -> RowsState => RowsState { wifi: false, signedOut: 0 };
+
+@builder fn peopleList(app: borrow mut RowsState, ui: borrow mut Ui) {
+    List {
+        for (k in 0..3) {
+            Text(ROW_NAMES[k]).idHash(hashId(ROW_NAMES[k]));
+        }
+    }
+        .id("people");
+}
+
+@builder fn plainList(app: borrow mut RowsState, ui: borrow mut Ui) {
+    List {
+        Text("Ada").id("Ada");
+        Text("Bob").id("Bob");
+    }
+        .listStyle(ListStyle.Plain);
+}
+
+@builder fn settingsForm(app: borrow mut RowsState, ui: borrow mut Ui) {
+    Form {
+        Toggle("Wifi", mut app.wifi).id("wifi");
+        Section("Account") {
+            Text("Signed in").id("signedIn");
+            Button("Sign out") { app.signedOut += 1; }.id("signOut").role(ButtonRole.Destructive);
+        }
+            .footer("Keeps your settings.");
+        Text("Loose").id("loose");
+    }
+}
+
+@builder fn pickList(app: borrow mut RowsState, ui: borrow mut Ui) {
+    List {
+        for (k in 0..3) {
+            Text(ROW_NAMES[k]).idHash(hashId(ROW_NAMES[k])).tag(truncate<u32>(k) + 1);
+        }
+    }
+        .id("picks");
+}
+
+enum RowsScene {
+    People,
+    Plain,
+    Settings,
+    Picks,
+}
+
+/// A frame of `scene`; the press edges are spent after it.
+fn rowsFrame(
+    app: borrow mut RowsState,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    scene: RowsScene,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    match (scene) {
+        RowsScene.People => { peopleList(mut app, mut ui); }
+        RowsScene.Plain => { plainList(mut app, mut ui); }
+        RowsScene.Settings => { settingsForm(mut app, mut ui); }
+        RowsScene.Picks => { pickList(mut app, mut ui); }
+    }
+    finish(mut ui, mut platform)?;
+    platform.pointerState.pressed = false;
+    platform.pointerState.released = false;
+    return Ok();
+}
+
+/// The frame's fills `w` wide and taller than a line (a card), and those 1 point high (the lines between rows).
+fn fillsOf(ui: borrow Ui, w: f32) -> usize {
+    var n: usize = 0;
+    for (k in 0..ui.commandCount()) {
+        match (ui.commandAt(k)) {
+            Command.Fill(r, _, _) => {
+                if (r.w == w && r.h > 1.0) {
+                    n += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    return n;
+}
+fn linesOf(ui: borrow Ui) -> usize {
+    var n: usize = 0;
+    for (k in 0..ui.commandCount()) {
+        match (ui.commandAt(k)) {
+            Command.Fill(r, _, _) => {
+                if (r.h == 1.0) {
+                    n += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    return n;
+}
+
+/// Whether the frame draws the text `text`.
+fn drawsText(ui: borrow Ui, text: StringView) -> bool {
+    for (k in 0..ui.commandCount()) {
+        let c = ui.commandAt(k);
+        match (c) {
+            Command.Text(_, _) => {
+                if (StringView.fromUtf8(ui.textOf(c)) == Some(text)) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    return false;
+}
+
+@test
+fn aListsRowsLieInACardWithLinesBetween() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = rowsState();
+    rowsFrame(mut app, mut ui, mut platform, RowsScene.People)?;
+    let ada = ui.boxOfHash(hashId("Ada")) ?? { return Check.fail("the first row"); };
+    let bob = ui.boxOfHash(hashId("Bob")) ?? { return Check.fail("the second row"); };
+    let cy = ui.boxOfHash(hashId("Cy")) ?? { return Check.fail("the third row"); };
+    // The list's padding (16) and the card's (16 across, 11 down).
+    Check.isTrue(ada.x == 32.0 && ada.y == 27.0, "the first row is inside the card's padding")?;
+    Check.isTrue(bob.y - ada.y == 38.0 && cy.y - bob.y == 38.0, "rows are a line and twice the padding apart")?;
+    Check.isTrue(bob.x == ada.x && cy.x == ada.x, "all at the row's start")?;
+    Check.isTrue(fillsOf(ui, 368.0) == 1, "one card, as wide as the list inside its padding")?;
+    return Check.isTrue(linesOf(ui) == 2, "a line between each two rows");
+}
+
+@test
+fn aPlainListDrawsItsRowsEdgeToEdge() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = rowsState();
+    rowsFrame(mut app, mut ui, mut platform, RowsScene.Plain)?;
+    let ada = ui.boxOf("Ada") ?? { return Check.fail("the first row"); };
+    Check.isTrue(ada.x == 16.0 && ada.y == 11.0, "only the row's own padding")?;
+    Check.isTrue(fillsOf(ui, 400.0) == 0, "no ground and no card")?;
+    return Check.isTrue(linesOf(ui) == 1, "a line between the rows");
+}
+
+@test
+fn aFormsSectionsHaveCardsOfTheirOwn() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 500.0, -1.0, -1.0);
+    var app = rowsState();
+    rowsFrame(mut app, mut ui, mut platform, RowsScene.Settings)?;
+    let wifi = ui.boxOf("wifi") ?? { return Check.fail("the toggle"); };
+    let signedIn = ui.boxOf("signedIn") ?? { return Check.fail("the section's first row"); };
+    let signOut = ui.boxOf("signOut") ?? { return Check.fail("the section's button"); };
+    let loose = ui.boxOf("loose") ?? { return Check.fail("the row after the section"); };
+    Check.isTrue(fillsOf(ui, 368.0) == 3, "a card before the section, the section's, and one after it")?;
+    Check.isTrue(linesOf(ui) == 1, "a line only between the section's two rows")?;
+    Check.isTrue(wifi.x + wifi.w == 368.0, "the switch is at the row's end")?;
+    Check.isTrue(wifi.y < signedIn.y && signOut.y < loose.y, "in the order they are written")?;
+    Check.isTrue(drawsText(ui, "Account") && drawsText(ui, "Keeps your settings."), "the header and the footer")?;
+    Check.isTrue(signOut.x == 32.0 && signOut.w == 336.0, "a button is as wide as its row")?;
+    platform.pointerState.position = Vec2 { x: signOut.x + 4.0, y: signOut.y + signOut.h / 2.0 };
+    rowsFrame(mut app, mut ui, mut platform, RowsScene.Settings)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    rowsFrame(mut app, mut ui, mut platform, RowsScene.Settings)?;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    rowsFrame(mut app, mut ui, mut platform, RowsScene.Settings)?;
+    return Check.isTrue(app.signedOut == 1, "the row button acts");
+}
+
+@test
+fn aClickSelectsARowAndTheArrowsMoveIt() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = rowsState();
+    rowsFrame(mut app, mut ui, mut platform, RowsScene.Picks)?;
+    Check.isTrue(ui.selectedTag("picks") == null, "nothing is selected at first")?;
+    let ada = ui.boxOfHash(hashId("Ada")) ?? { return Check.fail("the first row"); };
+    let bob = ui.boxOfHash(hashId("Bob")) ?? { return Check.fail("the second row"); };
+    // The card's padding less 8 on each side: a selected row's ground reaches nearly to the card's edge.
+    Check.isTrue(bob.x == 24.0 && bob.w == 352.0, "a selectable row is as wide as the card")?;
+    Check.isTrue(ada.y == 23.0 && bob.y - ada.y == 38.0, "its ground 4 above its text, which is where it was")?;
+    platform.pointerState.position = Vec2 { x: 100.0, y: bob.y + bob.h / 2.0 };
+    rowsFrame(mut app, mut ui, mut platform, RowsScene.Picks)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    rowsFrame(mut app, mut ui, mut platform, RowsScene.Picks)?;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    rowsFrame(mut app, mut ui, mut platform, RowsScene.Picks)?;
+    rowsFrame(mut app, mut ui, mut platform, RowsScene.Picks)?;
+    Check.isTrue(ui.selectedTag("picks") == Some(2u32), "a click selected the second row")?;
+    Check.isTrue(fillsOf(ui, 352.0) == 1, "whose ground is drawn")?;
+    platform.pressed = 1u64 << (keyIndex(Key.Down) as u64);
+    rowsFrame(mut app, mut ui, mut platform, RowsScene.Picks)?;
+    platform.pressed = 0;
+    Check.isTrue(ui.selectedTag("picks") == Some(3u32), "Down selects the next")?;
+    platform.pressed = 1u64 << (keyIndex(Key.Down) as u64);
+    rowsFrame(mut app, mut ui, mut platform, RowsScene.Picks)?;
+    platform.pressed = 0;
+    Check.isTrue(ui.selectedTag("picks") == Some(3u32), "and stays at the last")?;
+    ui.selectTag("picks", Some(1u32));
+    rowsFrame(mut app, mut ui, mut platform, RowsScene.Picks)?;
+    Check.isTrue(ui.selectedTag("picks") == Some(1u32), "selectTag selects from code")?;
+    ui.selectTag("picks", null);
+    return Check.isTrue(ui.selectedTag("picks") == null, "and clears");
+}

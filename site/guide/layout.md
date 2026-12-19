@@ -49,6 +49,18 @@ a column on a phone that is a row on a tablet ([Styles](./styles#responsive-styl
 
 `reverse()` lays the children out in the opposite order.
 
+`overlap()` lays the children over one another, as SwiftUI's `ZStack` does. Each one is sized and aligned in the whole
+box, as on a stack's cross axis: `alignXY` places them, a child that grows fills the box, and the box fits the largest.
+Later children are drawn over earlier ones.
+
+```ceesafe frame
+ui.open(Style.row().overlap().center());
+ui.open(Style.box().w(Size.grow()).h(Size.grow()).bg(SKY_500).rounded(Radius.Full));
+ui.close();
+ui.label("12", TextStyle.of().bold());
+ui.close();
+```
+
 ## Sizes
 
 `w` and `h` take a size for each axis; `size` sets both.

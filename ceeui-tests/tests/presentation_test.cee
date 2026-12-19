@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: MIT
+// The views' sheets, alerts, menus, tabs and navigation (presentation.cee): what they draw, what closes them, and
+// that what is under a sheet takes neither the pointer nor the focus. Uses ui_test.cee's FakePlatform, platformAt and
+// finish.
+
+import ceeui;
+
+struct PresentState {
+    behind: i32;
+    done: i32;
+    deleted: i32;
+    canceled: i32;
+    copies: i32;
+    sorted: i32;
+    /// Set by the app; the view presents the alert for it.
+    failed: bool;
+}
+
+fn presentState() -> PresentState => PresentState {
+    behind: 0,
+    done: 0,
+    deleted: 0,
+    canceled: 0,
+    copies: 0,
+    sorted: 0,
+    failed: false,
+};
+
+@builder fn presentingView(app: borrow mut PresentState, ui: borrow mut Ui) {
+    VStack {
+        Button("Behind") { app.behind += 1; }.id("behind");
+        Text("Notes")
+            .id("notes")
+            .contextMenu {
+                Button("Copy") { app.copies += 1; }.id("copy");
+                Divider();
+                Button("Delete") { app.deleted += 1; }.id("menuDelete").role(ButtonRole.Destructive);
+            }
+        MenuButton("Sort") { Button("By name") { app.sorted += 1; }.id("byName"); }.id("sort");
+        Button("Settings") {}.id("openSettings").presents("settings");
+    }
+        .leading()
+        .padding(20.0);
+    Sheet("settings") {
+        Text("In the sheet").id("sheetText");
+        Button("Done") { app.done += 1; }.id("done").dismisses();
+    }
+    if (app.failed) {
+        ui.present("delete");
+        app.failed = false;
+    }
+    Alert("delete", "Delete?", "It cannot be undone.") {
+        Button("Delete") { app.deleted += 10; }.id("alertDelete").role(ButtonRole.Destructive);
+        Button("Cancel") { app.canceled += 1; }.id("alertCancel").role(ButtonRole.Cancel);
+    }
+}
+
+@builder fn tabsView(app: borrow mut PresentState, ui: borrow mut Ui) {
+    TabView {
+        Tab("Inbox", "plus") { Text("Inbox list").id("inboxText"); }
+        Tab("Settings", "xmark") { Text("Settings page").id("settingsText"); }
+    }
+        .id("tabs");
+}
+
+@builder fn navView(app: borrow mut PresentState, ui: borrow mut Ui) {
+    NavigationStack {
+        if (ui.navigationTop() == null) {
+            VStack { NavigationLink("Alice", 7).id("alice"); }.navigationTitle("People");
+        } else {
+            Text("Detail").id("detail").navigationTitle("Alice");
+        }
+    }
+        .id("nav");
+}
+
+/// Which of the views a frame draws.
+enum Scene {
+    Presenting,
+    Tabs,
+    Nav,
+}
+
+/// A frame of `screen`; the frame's press edges and keys are spent after it.
+fn sheetFrame(
+    app: borrow mut PresentState,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    screen: Scene,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    match (screen) {
+        Scene.Presenting => { presentingView(mut app, mut ui); }
+        Scene.Tabs => { tabsView(mut app, mut ui); }
+        Scene.Nav => { navView(mut app, mut ui); }
+    }
+    finish(mut ui, mut platform)?;
+    platform.pointerState.pressed = false;
+    platform.pointerState.released = false;
+    platform.pointerState.secondaryPressed = false;
+    platform.pressed = 0;
+    return Ok();
+}
+
+/// A click at (x, y): over it, pressed, released, and a frame after.
+fn sheetClick(
+    app: borrow mut PresentState,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    screen: Scene,
+    x: f32,
+    y: f32,
+) -> Result<void, TestFailure> {
+    platform.pointerState.position = Vec2 { x: x, y: y };
+    sheetFrame(mut app, mut ui, mut platform, screen)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    sheetFrame(mut app, mut ui, mut platform, screen)?;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    sheetFrame(mut app, mut ui, mut platform, screen)?;
+    return sheetFrame(mut app, mut ui, mut platform, screen);
+}
+
+/// A click in the middle of element `name`.
+fn sheetClickOn(
+    app: borrow mut PresentState,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    screen: Scene,
+    name: StringView,
+) -> Result<void, TestFailure> {
+    let b = ui.boxOf(name) ?? { return Check.fail(name); };
+    return sheetClick(mut app, mut ui, mut platform, screen, b.x + b.w / 2.0, b.y + b.h / 2.0);
+}
+
+fn sheetKey(platform: borrow mut FakePlatform, k: Key) {
+    platform.pressed = 1u64 << (keyIndex(k) as u64);
+}
+
+@test
+fn aSheetCoversThePageUntilItIsDismissed() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var app = presentState();
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    let behind = ui.boxOf("behind") ?? { return Check.fail("laid out"); };
+    Check.isTrue(ui.boxOf("sheetText") == null, "no sheet while it is not shown")?;
+    sheetClickOn(mut app, mut ui, mut platform, Scene.Presenting, "openSettings")?;
+    Check.isTrue(ui.isPresented("settings") && ui.boxOf("sheetText") != null, "the button presented the sheet")?;
+    // The page under it takes no click; a click beside the card closes it.
+    sheetClick(mut app, mut ui, mut platform, Scene.Presenting, behind.x + behind.w / 2.0, behind.y + behind.h / 2.0)?;
+    Check.isTrue(app.behind == 0, "the button under the sheet is not pressed")?;
+    Check.isFalse(ui.isPresented("settings"), "a press beside the card closes the sheet")?;
+    // Escape closes it.
+    ui.present("settings");
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    sheetKey(mut platform, Key.Escape);
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    Check.isFalse(ui.isPresented("settings"), "Escape closes the sheet")?;
+    // A button with .dismisses() acts, then closes it.
+    ui.present("settings");
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    // Tab stays in the sheet: the focus goes to Done, never to the page's buttons.
+    for (k in 0..3) {
+        sheetKey(mut platform, Key.Tab);
+        sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+        Check.isTrue(ui.hasFocusNamed("done"), "Tab keeps to the sheet's one button")?;
+    }
+    sheetClickOn(mut app, mut ui, mut platform, Scene.Presenting, "done")?;
+    Check.isTrue(app.done == 1, "Done acted")?;
+    return Check.isFalse(ui.isPresented("settings"), "and closed the sheet");
+}
+
+@test
+fn anAlertOverASheetTakesTabAndEscape() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var app = presentState();
+    // The sheet is written before the alert, beside it: the alert is drawn over it.
+    ui.present("settings");
+    ui.present("delete");
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    for (k in 0..3) {
+        sheetKey(mut platform, Key.Tab);
+        sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+        Check.isTrue(
+            ui.hasFocusNamed("alertDelete") || ui.hasFocusNamed("alertCancel"),
+            "Tab keeps to the alert's buttons, not the sheet's under it",
+        )?;
+    }
+    sheetKey(mut platform, Key.Escape);
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    Check.isTrue(app.canceled == 1 && !ui.isPresented("delete"), "Escape pressed the alert's Cancel")?;
+    Check.isTrue(ui.isPresented("settings"), "and left the sheet under it")?;
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    sheetKey(mut platform, Key.Escape);
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    return Check.isFalse(ui.isPresented("settings"), "the next Escape closes the sheet");
+}
+
+@test
+fn anAlertsButtonsActAndCloseIt() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var app = presentState();
+    app.failed = true; // the view presents the alert
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    var red = false;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Text(_, run) => { red = red || run.color.same(Color.hex(RED_400)); }
+            _ => {}
+        }
+    }
+    Check.isTrue(red, "the destructive button's title is red")?;
+    sheetClickOn(mut app, mut ui, mut platform, Scene.Presenting, "alertDelete")?;
+    Check.isTrue(app.deleted == 10 && !ui.isPresented("delete"), "Delete acted and closed the alert")?;
+    // Escape presses the Cancel button.
+    ui.present("delete");
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    sheetKey(mut platform, Key.Escape);
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    return Check.isTrue(
+        app.canceled == 1 && !ui.isPresented("delete"),
+        "Escape pressed Cancel, which closed the alert",
+    );
+}
+
+@test
+fn menusOpenAndTheirButtonsAreItems() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var app = presentState();
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    // A secondary press on the text opens its context menu.
+    let notes = ui.boxOf("notes") ?? { return Check.fail("laid out"); };
+    platform.pointerState.position = Vec2 { x: notes.x + 5.0, y: notes.y + 5.0 };
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    platform.pointerState.secondaryPressed = true;
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    Check.isTrue(ui.boxOf("copy") != null && ui.boxOf("menuDelete") != null, "its items are drawn")?;
+    sheetClickOn(mut app, mut ui, mut platform, Scene.Presenting, "copy")?;
+    Check.isTrue(app.copies == 1, "Copy acted")?;
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    Check.isTrue(ui.boxOf("copy") == null, "and the menu closed")?;
+    // A MenuButton opens on a click, below it.
+    sheetClickOn(mut app, mut ui, mut platform, Scene.Presenting, "sort")?;
+    sheetFrame(mut app, mut ui, mut platform, Scene.Presenting)?;
+    let sort = ui.boxOf("sort") ?? { return Check.fail("laid out"); };
+    let byName = ui.boxOf("byName") ?? { return Check.fail("the menu is open"); };
+    Check.isTrue(byName.y > sort.y + sort.h, "its menu is below it")?;
+    sheetClickOn(mut app, mut ui, mut platform, Scene.Presenting, "byName")?;
+    return Check.isTrue(app.sorted == 1, "its item acted");
+}
+
+@test
+fn aTabViewShowsTheOpenTab() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var app = presentState();
+    sheetFrame(mut app, mut ui, mut platform, Scene.Tabs)?;
+    let inbox = ui.boxOf("inboxText") ?? { return Check.fail("the first tab is open"); };
+    Check.isTrue(ui.boxOf("settingsText") == null, "the second is not drawn")?;
+    let second = ui.boxOfHash(ControlId.hashed(hashId("tabs")).part("tab", 1)) ?? { return Check.fail("a bar"); };
+    Check.isTrue(second.y < inbox.y, "the bar is above the content")?;
+    sheetClick(mut app, mut ui, mut platform, Scene.Tabs, second.x + second.w / 2.0, second.y + second.h / 2.0)?;
+    Check.isTrue(ui.selectedTab("tabs") == 1, "a press opened the second tab")?;
+    Check.isTrue(ui.boxOf("settingsText") != null && ui.boxOf("inboxText") == null, "which is drawn alone")?;
+    ui.selectTab("tabs", 0);
+    sheetFrame(mut app, mut ui, mut platform, Scene.Tabs)?;
+    sheetFrame(mut app, mut ui, mut platform, Scene.Tabs)?;
+    return Check.isTrue(ui.boxOf("inboxText") != null, "selectTab opened the first again");
+}
+
+@test
+fn aNavigationStackPushesAndGoesBack() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var app = presentState();
+    sheetFrame(mut app, mut ui, mut platform, Scene.Nav)?;
+    sheetClickOn(mut app, mut ui, mut platform, Scene.Nav, "alice")?;
+    Check.isTrue((ui.navigationPath("nav").last() ?? 0) == 7, "the link pushed its value")?;
+    Check.isTrue(ui.boxOf("detail") != null, "the detail is drawn")?;
+    var titled = false;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Text(area, _) => { titled = titled || (area.w == 50.0 && area.y < 44.0); }
+            _ => {}
+        }
+    }
+    Check.isTrue(titled, "the bar shows the detail's title, \"Alice\"")?;
+    let back = ui.boxOfHash(
+        ControlId.hashed(hashId("nav")).part("back", -1),
+    ) ?? { return Check.fail("a Back button"); };
+    sheetClick(mut app, mut ui, mut platform, Scene.Nav, back.x + back.w / 2.0, back.y + back.h / 2.0)?;
+    Check.isTrue(ui.navigationPath("nav").isEmpty() && ui.boxOf("alice") != null, "Back went to the root")?;
+    // The system's Back pops too.
+    sheetClickOn(mut app, mut ui, mut platform, Scene.Nav, "alice")?;
+    sheetKey(mut platform, Key.Back);
+    sheetFrame(mut app, mut ui, mut platform, Scene.Nav)?;
+    return Check.isTrue(ui.navigationPath("nav").isEmpty(), "the system's Back went back");
+}

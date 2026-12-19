@@ -69,6 +69,9 @@ ui.open(Style.box().size(Size.fixed(32.0)).bg(withAlpha(BLUE_500, 128))); // bg-
 ui.close();
 ```
 
+SwiftUI's colour names are there as well, as Apple's system colours: `Color.red`, `Color.blue`, `Color.clear` and the
+rest ([Views](./views#colours-by-name)).
+
 | Constants | What they are |
 |---|---|
 | `SLATE_50` ... `SLATE_950` | A family's eleven shades: 50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950 |

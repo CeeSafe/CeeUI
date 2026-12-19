@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: MIT
+// List, Form and Section, as SwiftUI writes them: a scrolling page of rows in rounded cards, a line between each two.
+//
+//     Form {
+//         Toggle("Notifications", mut app.notify);
+//         Section("Account") {
+//             TextField("Name", mut app.name);
+//             Button("Sign out") { app.signOut(); }.role(ButtonRole.Destructive);
+//         }
+//             .footer("Signing out keeps your settings.");
+//     }
+//
+// Whatever a List's block draws is a row: a `for` of Texts, controls, HStacks. The rows that are not in a Section go
+// in a card of their own (LayoutTree.beginGrouping puts them there as they are made); each Section has its own card,
+// under its header. In a List and a Form a Button is a row in the accent colour, and a menu Picker puts its value at
+// the row's end, as SwiftUI's do.
+
+/// How a List shows its rows: `.listStyle(ListStyle.Plain)`.
+public enum ListStyle {
+    /// In rounded cards on a grouped ground, with room around them: SwiftUI's `.insetGrouped`, the iOS default.
+    InsetGrouped,
+    /// Edge to edge, with lines between: SwiftUI's `.plain`.
+    Plain,
+}
+
+const ROW_PADDING_X: f32 = 16.0;
+const ROW_PADDING_Y: f32 = 11.0;
+const SECTION_GAP: f32 = 20.0;
+
+/// The Decl a Style gives, without its variants: what the layout opens around a List's loose rows.
+fn declOf(style: Style) -> Decl {
+    var d = style.began.decl();
+    applyProps(mut d, style.props);
+    return d;
+}
+
+/// The card that holds a List's rows: as wide as the list, a line in the middle of each gap between two rows.
+fn rowsLook<region u>(ui: borrow Ui<u>, plain: bool) -> Style {
+    let rows = Style.column()
+        .w(Size.grow())
+        .items(Items.Start)
+        .px(ROW_PADDING_X)
+        .py(ROW_PADDING_Y)
+        .gap(2.0 * ROW_PADDING_Y)
+        .divide(1.0, ui.tone(SLATE_800));
+    return if (plain) rows else rows.bg(ui.tone(SLATE_900)).rounded(Radius.Lg);
+}
+
+/// A List's own element: a grouped ground, unless the app gives one with `.background`.
+fn listLook<region u>(ui: borrow Ui<u>, look: Style, plain: bool) -> Style {
+    if (plain || look.props.background != null) {
+        return look;
+    }
+    return look.bg(ui.tone(SLATE_950));
+}
+
+/// A List's content: what is not in a Section goes in cards (LayoutTree.beginGrouping), and every view in it is a row.
+fn drawList<region r, region u>(
+    ui: borrow mut Ui<u>,
+    h: u32,
+    body: StackBody<r, u>,
+    plain: bool,
+) {
+    let grouping = ui.tree.beginGrouping(declOf(rowsLook(ui, plain)));
+    let rowMode = ui.presenting.rowMode;
+    let listPlain = ui.presenting.listPlain;
+    let selectList = ui.presenting.selectList;
+    ui.presenting.rowMode = true;
+    ui.presenting.listPlain = plain;
+    ui.presenting.selectList = h;
+    ui.presenting.rowTagCount = 0;
+    ui.moveListBegin(h);
+    drawBody(mut ui, body);
+    ui.moveListEnd(h);
+    if (ui.presenting.rowTagCount > 0) {
+        // Rows with tags make it a list Tab reaches, whose selection the arrows move.
+        ui.registerFocusable(h);
+        if (ui.hasFocus(h)) {
+            ui.moveSelection(h);
+        }
+    }
+    ui.presenting.rowMode = rowMode;
+    ui.presenting.listPlain = listPlain;
+    ui.presenting.selectList = selectList;
+    ui.tree.restoreGrouping(grouping);
+}
+
+/// A row with a tag: as wide as the row, its ground the accent colour and its text white while it is selected.
+fn selectionLook<region u>(ui: borrow Ui<u>, look: Style, picked: bool) -> Style {
+    let row = look.w(Size.grow()).items(Items.Start).mx(-8.0).px(8.0).my(-4.0).py(4.0).rounded(Radius.Md);
+    return if (picked) row.bg(ui.palette().accent).text(TextStyle.inherit().color(WHITE)) else row;
+}
+
+impl<region r> Ui<r> {
+    /// The tag of the selected row of the List whose id is `name` (`List { … }.id(name)`), null when none is.
+    public fn selectedTag(borrow this, name: StringView) -> u32? => this.tagSelectedHash(hashId(name));
+    /// Selects the row tagged `tag` in the List whose id is `name`, or none for null.
+    public fn selectTag(borrow mut this, name: StringView, tag: u32?) {
+        this.selectTagHash(hashId(name), tag);
+    }
+
+    fn tagSelectedHash(borrow this, list: u32) -> u32? {
+        for (k in 0..this.presenting.selCount) {
+            if (this.presenting.selLists[k] == list && this.presenting.selHas[k]) {
+                return Some(this.presenting.selTags[k]);
+            }
+        }
+        return null;
+    }
+    fn selectTagHash(borrow mut this, list: u32, tag: u32?) {
+        var slot = this.presenting.selCount.min(7);
+        for (k in 0..this.presenting.selCount) {
+            if (this.presenting.selLists[k] == list) {
+                slot = k;
+            }
+        }
+        this.presenting.selLists[slot] = list;
+        this.presenting.selHas[slot] = tag != null;
+        this.presenting.selTags[slot] = tag ?? 0;
+        this.presenting.selCount = (slot + 1).max(this.presenting.selCount);
+        this.requestFrame();
+    }
+    /// A row with a tag drawn in the List being drawn.
+    fn noteRowTag(borrow mut this, tag: u32) {
+        if (this.presenting.rowTagCount < 128) {
+            this.presenting.rowTags[this.presenting.rowTagCount] = tag;
+            this.presenting.rowTagCount += 1;
+        }
+    }
+    /// Up and Down select the row before and after the selected one, among those this frame drew.
+    fn moveSelection(borrow mut this, list: u32) {
+        let up = this.keyPressed(Key.Up);
+        let down = this.keyPressed(Key.Down);
+        if (!up && !down) {
+            return;
+        }
+        let count = this.presenting.rowTagCount;
+        var at: usize? = null;
+        match (this.tagSelectedHash(list)) {
+            Some(tag) => {
+                for (k in 0..count) {
+                    if (this.presenting.rowTags[k] == tag) {
+                        at = Some(k);
+                    }
+                }
+            }
+            null => {}
+        }
+        let next = match (at) {
+            Some(k) => if (up) k.max(1) - 1 else (k + 1).min(count - 1),
+            null => if (up) count - 1 else 0,
+        };
+        this.selectTagHash(list, Some(this.presenting.rowTags[next]));
+    }
+}
+
+/// A Section's content: its header, a card of its rows, and its footer.
+fn drawSection<region r, region u>(
+    ui: borrow mut Ui<u>,
+    body: StackBody<r, u>,
+    header: StringView<r>?,
+    footer: StringView<r>?,
+) {
+    let plain = ui.presenting.listPlain;
+    let note = TextStyle.of().size(13.0).color(ui.tone(SLATE_400));
+    match (header) {
+        Some(text) => {
+            if (text.length > 0) {
+                ui.open(Style.box().px(ROW_PADDING_X));
+                ui.label(text, note);
+                ui.close();
+            }
+        }
+        null => {}
+    }
+    ui.open(rowsLook(ui, plain));
+    let grouping = ui.tree.pauseGrouping();
+    let rowMode = ui.presenting.rowMode;
+    ui.presenting.rowMode = true;
+    drawBody(mut ui, body);
+    ui.presenting.rowMode = rowMode;
+    ui.tree.restoreGrouping(grouping);
+    ui.close();
+    match (footer) {
+        Some(text) => {
+            ui.open(Style.box().px(ROW_PADDING_X));
+            ui.label(text, note);
+            ui.close();
+        }
+        null => {}
+    }
+}
+
+/// `List { … }`: a page of rows that fills its parent and scrolls. Each view its block draws is a row, with a line
+/// between it and the next, in a rounded card; a `Section` has a card of its own, under its header. A `for` makes a
+/// row of each item, as SwiftUI's `List(items) { … }` does. `.listStyle(ListStyle.Plain)` draws the rows edge to
+/// edge.
+public fn List<region r, region u>(content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> {
+    var s = VStack(content).leading().spacing(SECTION_GAP).maxWidth().maxHeight().scrolls().padding(16.0);
+    s.look = s.look.items(Items.Stretch);
+    s.presents.list = true;
+    return s;
+}
+
+/// `Form { … }`: a List of settings. Its controls are rows: a Toggle's switch, a Stepper's value and a Picker's
+/// choice at the row's end, the title at its start.
+public fn Form<region r, region u>(content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+    List(content);
+
+/// `Section("Account") { … }`: in a List or a Form, rows in a card of their own, under `header` ("" for none).
+/// `.footer(text)` writes a note under the card.
+public fn Section<region r, region u>(
+    header: StringView<r>,
+    content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+) -> Stack<r, u> {
+    var s = VStack(content).leading().spacing(6.0).maxWidth();
+    s.look = s.look.items(Items.Stretch);
+    s.presents.section = true;
+    s.presents.sectionHeader = Some(header);
+    return s;
+}

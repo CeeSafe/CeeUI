@@ -133,6 +133,8 @@ struct Props {
     gapX: f32?;
     gapY: f32?;
     wrap: bool;
+    /// The children lie over one another (LayoutConfig.overlap).
+    overlap: bool;
     reverse: bool;
     stretch: bool;
     baseline: bool;
@@ -194,6 +196,7 @@ struct Props {
     icon: Icon?;
     filter: FilterMode?;
     filterAmount: f32;
+    invisible: bool;
 }
 
 fn noProps() -> Props => Props {
@@ -203,6 +206,7 @@ fn noProps() -> Props => Props {
     gapX: null,
     gapY: null,
     wrap: false,
+    overlap: false,
     reverse: false,
     stretch: false,
     baseline: false,
@@ -262,6 +266,7 @@ fn noProps() -> Props => Props {
     icon: null,
     filter: null,
     filterAmount: 0.0,
+    invisible: false,
 };
 
 /// The default light-gray text/icon color of renderer.h (229, 231, 235).
@@ -287,6 +292,11 @@ fn applyProps(d: borrow mut Decl, p: Props) {
     }
     if (p.wrap) {
         d.layout.wrap = true;
+    }
+    if (p.overlap) {
+        d.layout.overlap = true;
+        d.layout.direction = Direction.Row;
+        d.layout.wrap = false;
     }
     // gap-x / gap-y: horizontal / vertical whatever the direction.
     match (p.gapX) {
@@ -386,6 +396,11 @@ fn applyProps(d: borrow mut Decl, p: Props) {
         Some(o) => { d.layout.opacity = o; }
         null => {}
     }
+    if (p.invisible) {
+        d.layout.invisible = true;
+    }
+    // Among its siblings too, when it is not floating (a floating one is ordered among the roots).
+    d.layout.order = p.z;
     match (p.icon) {
         Some(i) => { d.icon = i; }
         null => {}
@@ -1126,6 +1141,13 @@ public struct Style {
     public fn wrap(this) -> Style {
         var s = this;
         s.props.wrap = true;
+        return s;
+    }
+    /// The children lie over one another, each aligned in the whole box by `alignXY`, and the box fits the largest:
+    /// SwiftUI's ZStack.
+    public fn overlap(this) -> Style {
+        var s = this;
+        s.props.overlap = true;
         return s;
     }
     /// flex-row: lays the children out in a row, whatever the style began as.

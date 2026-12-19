@@ -1,0 +1,759 @@
+// SPDX-License-Identifier: MIT
+// A text field that measures nothing while it is built: the views' TextField (control_views.cee), which has only the
+// Ui. It is the text field of text_field.cee, with what that measures done at the frame's end (Ui.endFrame), where
+// the text metrics are always given:
+//
+// - The Ui keeps the focused field's caret and selection (FieldMarks.edit), as SwiftUI's TextField keeps its own.
+// - At the frame's end the field's text is measured as it was laid out, and where each of its carets goes is kept
+//   (CaretRecord). A press, a drag and an arrow the next frame read that: the text they act on is the one drawn, since
+//   the pointer is handled before the frame's typing. An arrow after typing in the same frame steps by characters.
+// - The caret, the selection and an input method's underline are placed at the frame's end too, among the laid-out
+//   commands (LayoutTree.insertCommand), so they are where the text is drawn, in the frame it is drawn.
+// - A left-to-right text longer than the field scrolls the caret into view: the shift is measured at the frame's end
+//   and drawn the next frame, which is asked for. A right-to-left paragraph sits at the field's right by its alignment.
+
+/// The most grapheme clusters whose carets a record keeps: a FieldText's 256 bytes have at most 256.
+const RECORDED_CARETS: usize = 257;
+
+/// The most bytes of a field's text a request copies (a FieldText's), and of the text as drawn: its dots, or the
+/// text with an input method's composition.
+const REQUEST_TEXT: usize = 256;
+const REQUEST_BYTES: usize = 1024;
+
+/// Where each caret of a field's text went when it was last laid out, in window points.
+struct CaretRecord<region r> {
+    /// The field it is for; 0 for none.
+    field: u32;
+    /// hashBytes of the field's text it was measured for.
+    textHash: u32;
+    /// The byte offsets of the text's grapheme boundaries, from 0 to its length.
+    offsets: SliceMut<r, u16>;
+    /// Where the caret before each of them is drawn.
+    xs: SliceMut<r, f32>;
+    count: usize;
+
+    fn create(memory: borrow(r) FixedBufferAllocator) -> Result<CaretRecord<r>, AllocError> => Ok(CaretRecord {
+        field: 0,
+        textHash: 0,
+        offsets: memory.allocArray(RECORDED_CARETS, 0u16)?,
+        xs: memory.allocArray(RECORDED_CARETS, 0.0f32)?,
+        count: 0,
+    });
+
+    /// Whether it is for `field` with the text whose hash is `textHash`.
+    fn isFor(borrow this, field: u32, textHash: u32) -> bool =>
+        this.field != 0 && this.field == field && this.textHash == textHash && this.count > 0;
+
+    /// The boundary whose caret is nearest `x`.
+    fn offsetNearest(borrow this, x: f32) -> usize {
+        var best: usize = 0;
+        for (k in 1..this.count) {
+            if ((this.xs[k] - x).abs() < (this.xs[best] - x).abs()) {
+                best = k;
+            }
+        }
+        return this.offsets[best] as usize;
+    }
+
+    /// The index of the boundary at byte `at`, if it is one.
+    fn indexOf(borrow this, at: usize) -> usize? {
+        for (k in 0..this.count) {
+            if (this.offsets[k] as usize == at) {
+                return k;
+            }
+        }
+        return null;
+    }
+
+    /// Where the caret before byte `at` is drawn.
+    fn xAt(borrow this, at: usize) -> f32? => match (this.indexOf(at)) {
+        Some(k) => this.xs[k],
+        null => null,
+    };
+
+    /// The boundary whose caret is the next to the right (`right`) or left of the one at `at`, as text_field.cee's
+    /// visualStep chooses it: of two at one place, the one nearer `at` in the text. `at` when none is.
+    fn visualStep(borrow this, at: usize, right: bool) -> usize? {
+        let here = this.xAt(at) ?? { return null; };
+        var best = at;
+        var bestAhead: f32 = 0.0;
+        for (k in 0..this.count) {
+            let b = this.offsets[k] as usize;
+            if (b == at) {
+                continue;
+            }
+            let ahead = if (right) this.xs[k] - here else here - this.xs[k];
+            if (ahead > 0.25) {
+                let nearer = (if (b > at) b - at else at - b) < (if (best > at) best - at else at - best);
+                if (best == at || ahead < bestAhead - 0.25 || ((ahead - bestAhead).abs() <= 0.25 && nearer)) {
+                    best = b;
+                    bestAhead = ahead;
+                }
+            }
+        }
+        return best;
+    }
+}
+
+/// What a field asks to have measured at the frame's end.
+struct FieldRequest<region r> {
+    /// The field; 0 for none this frame.
+    field: u32;
+    /// The row that holds its text, whose box is where the text starts.
+    row: u32;
+    /// The field's text, and the text as drawn: the same, its dots, or with the composition spliced in.
+    text: SliceMut<r, u8>;
+    textLength: usize;
+    shown: SliceMut<r, u8>;
+    shownLength: usize;
+    masked: bool;
+    /// Whether to place its caret and selection (the focused field), or only to record its carets.
+    marks: bool;
+    showCaret: bool;
+    /// The caret and the selection's other end, in `shown`.
+    caret: usize;
+    anchor: usize;
+    /// The composition, in `shown` (equal when there is none).
+    compFrom: usize;
+    compTo: usize;
+
+    fn create(memory: borrow(r) FixedBufferAllocator) -> Result<FieldRequest<r>, AllocError> => Ok(FieldRequest {
+        field: 0,
+        row: 0,
+        text: memory.allocArray(REQUEST_TEXT, 0u8)?,
+        textLength: 0,
+        shown: memory.allocArray(REQUEST_BYTES, 0u8)?,
+        shownLength: 0,
+        masked: false,
+        marks: false,
+        showCaret: false,
+        caret: 0,
+        anchor: 0,
+        compFrom: 0,
+        compTo: 0,
+    });
+
+    fn composing(borrow this) -> bool => this.compTo > this.compFrom;
+}
+
+/// The Ui's part of the measuring text field: the focused one's caret, what was measured, and what is asked.
+struct FieldMarks<region r> {
+    /// The field whose caret and selection the Ui keeps, and they.
+    owner: u32;
+    edit: TextEdit;
+    /// How far left the owner's text is drawn, to keep its caret in view.
+    shift: f32;
+    focusedRecord: CaretRecord<r>;
+    hoveredRecord: CaretRecord<r>;
+    focused: FieldRequest<r>;
+    hovered: FieldRequest<r>;
+
+    fn create(memory: borrow(r) FixedBufferAllocator) -> Result<FieldMarks<r>, AllocError> => Ok(FieldMarks {
+        owner: 0,
+        edit: TextEdit.at(0),
+        shift: 0.0,
+        focusedRecord: CaretRecord.create(memory)?,
+        hoveredRecord: CaretRecord.create(memory)?,
+        focused: FieldRequest.create(memory)?,
+        hovered: FieldRequest.create(memory)?,
+    });
+
+    /// For `field` with the text whose hash is `textHash`, as last measured: the boundary whose caret is nearest `x`.
+    fn nearest(borrow this, field: u32, textHash: u32, x: f32) -> usize? {
+        if (this.focusedRecord.isFor(field, textHash)) {
+            return this.focusedRecord.offsetNearest(x);
+        }
+        if (this.hoveredRecord.isFor(field, textHash)) {
+            return this.hoveredRecord.offsetNearest(x);
+        }
+        return null;
+    }
+
+    /// The same: where the caret before byte `at` is drawn.
+    fn caretXOf(borrow this, field: u32, textHash: u32, at: usize) -> f32? {
+        if (this.focusedRecord.isFor(field, textHash)) {
+            return this.focusedRecord.xAt(at);
+        }
+        if (this.hoveredRecord.isFor(field, textHash)) {
+            return this.hoveredRecord.xAt(at);
+        }
+        return null;
+    }
+
+    /// The same: the boundary an arrow moves the caret at `at` to (CaretRecord.visualStep).
+    fn stepOf(borrow this, field: u32, textHash: u32, at: usize, right: bool) -> usize? {
+        if (this.focusedRecord.isFor(field, textHash)) {
+            return this.focusedRecord.visualStep(at, right);
+        }
+        if (this.hoveredRecord.isFor(field, textHash)) {
+            return this.hoveredRecord.visualStep(at, right);
+        }
+        return null;
+    }
+}
+
+/// Copies `from` into `into`, as much as fits; the bytes copied.
+fn copyInto(into: SliceMut<u8>, from: Slice<u8>) -> usize {
+    let n = from.length.min(into.length);
+    for (i in 0..n) {
+        into[i] = from[i];
+    }
+    return n;
+}
+
+impl<region r> FieldRequest<r> {
+    /// Asks for `field`'s text to be measured at the frame's end, with its marks when `marks`; `composition` is the
+    /// input method's, with its caret at `compositionCaret`.
+    fn ask(
+        borrow mut this,
+        field: u32,
+        row: u32,
+        text: Slice<u8>,
+        masked: bool,
+        marks: bool,
+        showCaret: bool,
+        edit: TextEdit,
+        composition: Slice<u8>,
+        compositionCaret: usize,
+    ) {
+        let composing = marks && !masked && composition.length > 0;
+        this.field = field;
+        this.row = row;
+        this.masked = masked;
+        this.marks = marks;
+        this.showCaret = showCaret || composing;
+        this.textLength = copyInto(this.text, text);
+        this.compFrom = 0;
+        this.compTo = 0;
+        if (masked) {
+            var dots = [0u8; 1020];
+            let n = maskInto(text, mut dots);
+            this.shownLength = copyInto(this.shown, dots[0..n]);
+            this.caret = maskedAt(text, edit.caret);
+            this.anchor = maskedAt(text, edit.anchor);
+        } else if (composing) {
+            // The text with the composition spliced in at the caret, as the field draws it.
+            let before = edit.caret.min(REQUEST_BYTES);
+            let n = composition.length.min(REQUEST_BYTES - before);
+            let after = (text.length - edit.caret).min(REQUEST_BYTES - before - n);
+            for (i in 0..before) {
+                this.shown[i] = text[i];
+            }
+            for (i in 0..n) {
+                this.shown[before + i] = composition[i];
+            }
+            for (i in 0..after) {
+                this.shown[before + n + i] = text[edit.caret + i];
+            }
+            this.shownLength = before + n + after;
+            this.compFrom = before;
+            this.compTo = before + n;
+            this.caret = before + compositionCaret.min(n);
+            this.anchor = this.caret;
+        } else {
+            this.shownLength = copyInto(this.shown, text);
+            this.caret = edit.caret;
+            this.anchor = edit.anchor;
+        }
+    }
+}
+
+/// The inks the marks are drawn in.
+struct MarkInks {
+    selection: Color;
+    caret: Color;
+    underline: Color;
+}
+
+/// What placing a field's marks found: where its caret is, and the shift that keeps it in view.
+struct Placed {
+    caret: Rect;
+    shift: f32;
+}
+
+/// Measures `req`'s field as its text was laid out in `tree`: keeps where its carets go in `record`, and for the
+/// focused field places its caret, selection and composition among the commands. `shift` is how far its text was
+/// moved left; the result has its caret and the shift the next frame wants.
+fn placeRequest<region r, M: TextMetrics>(
+    tree: borrow mut LayoutTree,
+    metrics: borrow M,
+    req: borrow FieldRequest<r>,
+    record: borrow mut CaretRecord<r>,
+    shift: f32,
+    inks: MarkInks,
+) -> Placed? {
+    if (req.field == 0) {
+        return null;
+    }
+    record.field = 0;
+    let fieldBox = tree.boxOf(req.field) ?? { return null; };
+    let row = tree.boxOf(req.row) ?? { return null; };
+    // The text's command, the first drawn where the row starts inside the field's clip, and its font. The search
+    // ends with the clip: an empty field draws no text, and the next text at the same x is another field's.
+    var textAt: usize? = null;
+    var clipAt: usize? = null;
+    var depth: usize = 0;
+    var config = TextConfig.of(FIELD_TEXT);
+    var top = row.y;
+    var height = FIELD_TEXT;
+    for (i in 0..tree.commandCount()) {
+        if (clipAt != null && depth == 0) {
+            break;
+        }
+        match (tree.command(i)) {
+            Command.ClipStart(area, _, _, _) => {
+                if (clipAt != null) {
+                    depth += 1;
+                } else if ((area.x - fieldBox.x).abs() < 0.5 && (area.y - fieldBox.y).abs() < 0.5) {
+                    clipAt = i;
+                    depth = 1;
+                }
+            }
+            Command.ClipEnd => {
+                if (clipAt != null) {
+                    depth -= 1;
+                }
+            }
+            Command.Text(area, run) => {
+                if (textAt == null && clipAt != null && (area.x - row.x).abs() < 0.5) {
+                    textAt = i;
+                    config.fontId = run.fontId;
+                    config.fontSize = run.fontSize;
+                    config.letterSpacing = run.letterSpacing;
+                    top = area.y;
+                    height = area.h;
+                }
+            }
+            _ => {}
+        }
+    }
+    let shown = req.shown[0..req.shownLength];
+    let text = req.text[0..req.textLength];
+    // Where each caret of the field's text goes (not while composing: the composition is not its text).
+    if (!req.composing()) {
+        var at: usize = 0;
+        var k: usize = 0;
+        while (k < RECORDED_CARETS) {
+            let inShown = if (req.masked) 3 * k else at;
+            record.offsets[k] = truncate<u16>(at);
+            record.xs[k] = row.x + (if (shown.length > 0) metrics.caretX(shown, config, inShown) else 0.0);
+            k += 1;
+            if (at >= text.length) {
+                break;
+            }
+            at = graphemeEnd(text, at);
+        }
+        record.count = k;
+        record.field = req.field;
+        record.textHash = hashBytes(text);
+    }
+    if (!req.marks) {
+        return null;
+    }
+    let caretX = if (shown.length > 0) metrics.caretX(shown, config, req.caret) else 0.0;
+    let caret = Rect { x: row.x + caretX, y: top, w: 2.0, h: height };
+    // The caret in view the next frame: a left-to-right text longer than the field moves left, as far as the caret
+    // is past its right edge. (A right-to-left paragraph sits at the right by the field's alignment.)
+    let inner = fieldBox.w - 2.0 * space(3.0);
+    let unshifted = row.x - shift - fieldBox.x - space(3.0) + caretX;
+    let wanted = if (inner <= 0.0 || (!req.masked && bidiParagraphRtl(shown))) {
+        0.0
+    } else if (unshifted > inner - 2.0) {
+        inner - 2.0 - unshifted
+    } else {
+        0.0
+    };
+    let none = Corners.all(0.0);
+    // The selection behind the text, just before it (after the field's own fill); without text, just inside the
+    // field's clip, past its fill.
+    var at = match (textAt) {
+        Some(t) => t,
+        null => match (clipAt) {
+            Some(c) => (c + 2).min(tree.commandCount()),
+            null => { return Placed { caret: caret, shift: wanted }; }
+        },
+    };
+    var after = if (textAt != null) at + 1 else at;
+    if (req.caret != req.anchor) {
+        var spans = [TextSpan { left: 0.0, right: 0.0 }; 8];
+        let count = metrics.spans(shown, config, req.caret.min(req.anchor), req.caret.max(req.anchor), mut spans[..]);
+        for (k in 0..count) {
+            let s = spans[k];
+            let area = Rect { x: row.x + s.left, y: top, w: s.right - s.left, h: height };
+            if (tree.insertCommand(at, Command.Fill(area, inks.selection, none))) {
+                at += 1;
+                after += 1;
+            }
+        }
+    }
+    // The composition's underline and the caret, over the text.
+    if (req.composing()) {
+        let u0 = metrics.caretX(shown, config, req.compFrom);
+        let u1 = metrics.caretX(shown, config, req.compTo);
+        let line = Rect { x: row.x + u0.min(u1), y: top + height, w: (u1 - u0).abs(), h: 1.0 };
+        if (tree.insertCommand(after, Command.Fill(line, inks.underline, none))) {
+            after += 1;
+        }
+    }
+    if (req.showCaret) {
+        let _ = tree.insertCommand(after, Command.Fill(caret, inks.caret, none));
+    }
+    return Placed { caret: caret, shift: wanted };
+}
+
+impl<region r> Ui<r> {
+    /// At the frame's end, after the layout: measures the fields that asked, as their text was laid out (placeRequest),
+    /// and keeps the focused one's caret for the input method and the shift that keeps it in view the next frame.
+    fn placeFieldMarks<M: TextMetrics>(borrow mut this, metrics: borrow M) {
+        let inks = MarkInks {
+            selection: Color.hex((this.palette().accent & 0xFFFFFF00) | 0x66), // the accent at 40 %
+            caret: Color.hex(this.tone(SLATE_200)),
+            underline: Color.hex(this.tone(SLATE_100)),
+        };
+        let shift = this.fieldMarks.shift;
+        let owner = this.fieldMarks.owner;
+        let focusedField = this.fieldMarks.focused.field;
+        let placed = placeRequest(
+            mut this.tree,
+            metrics,
+            this.fieldMarks.focused,
+            mut this.fieldMarks.focusedRecord,
+            shift,
+            inks,
+        );
+        let _ = placeRequest(
+            mut this.tree,
+            metrics,
+            this.fieldMarks.hovered,
+            mut this.fieldMarks.hoveredRecord,
+            0.0,
+            inks,
+        );
+        match (placed) {
+            Some(p) => {
+                this.caretArea = p.caret;
+                if (owner == focusedField && (p.shift - shift).abs() > 0.25) {
+                    this.fieldMarks.shift = p.shift;
+                    this.requestFrame();
+                }
+            }
+            null => {}
+        }
+        this.fieldMarks.focused.field = 0;
+        this.fieldMarks.hovered.field = 0;
+    }
+}
+
+impl Controls {
+    /// The views' text field: text_field.cee's, with what it measures done at the frame's end (see the top of this
+    /// file), so it takes no text metrics. Its caret and selection are the Ui's. `name` is what a screen reader calls
+    /// it, `placeholder` is shown dimmed while it is empty, and `masked` shows a dot for each character.
+    public fn textFieldHash(
+        ui: borrow mut Ui,
+        h: u32,
+        name: StringView,
+        placeholder: StringView,
+        masked: bool,
+        buf: SliceMut<u8>,
+        len: borrow mut usize,
+    ) -> bool {
+        ui.registerFocusable(h);
+        let row = ControlId.hashed(h).part("text", -1);
+        // The caret and selection the Ui keeps for the focused field; a field focused anew starts with its caret at
+        // the end.
+        var edit = if (ui.fieldMarks.owner == h) ui.fieldMarks.edit else TextEdit.at(len);
+        if (ui.hasFocus(h) && ui.fieldMarks.owner != h) {
+            ui.fieldMarks.owner = h;
+            ui.fieldMarks.shift = 0.0;
+        }
+        var changed = false;
+        edit.caret = edit.caret.min(len);
+        edit.anchor = edit.anchor.min(len);
+        let before = hashBytes(buf[0..len]);
+        let p = ui.pointer();
+        let box = ui.boxOfHash(h);
+        // The pointer, on the text as it was drawn (nothing has edited it yet this frame): the caret nearest it, or the
+        // end before the field was measured.
+        let pointed = ui.fieldMarks.nearest(h, before, p.position.x) ?? len;
+        if (ui.pressedOn(h)) {
+            ui.setFocus(h);
+            ui.capture(h);
+            if (ui.fieldMarks.owner != h) {
+                ui.fieldMarks.owner = h;
+                ui.fieldMarks.shift = 0.0;
+            }
+            edit.caret = pointed;
+            if (!ui.shiftDown()) {
+                edit.anchor = edit.caret;
+            }
+            // A double click selects the word, a triple click everything.
+            if (ui.pressCount() == 2 && !masked) {
+                let w = wordAround(buf[0..len], edit.caret);
+                edit.anchor = w[0];
+                edit.caret = w[1];
+            } else if (ui.pressCount() >= 2) {
+                edit.anchor = 0;
+                edit.caret = len;
+            }
+        } else if (ui.hasFocus(h) && ui.releasedOutside(h) && ui.fieldMenuChoice != h &&
+            !(ui.fieldMenuOwner() == h && ui.overHash(hashId("ceeui-field-menu")))) {
+            ui.leaveFocus(h);
+        } else if (ui.captured() == h && p.down && ui.pressCount() < 2) {
+            edit.caret = pointed;
+            if (ui.touchDriven) {
+                edit.anchor = edit.caret; // a finger moves the caret; a mouse's drag selects
+            }
+        } else if (ui.touchDriven && p.secondaryDown && ui.hasFocus(h) &&
+            (ui.fieldMenuOwner() == h || edit.anchor == edit.caret)) {
+            // A long press, then the finger moved past the slop: the caret follows it, as on a phone.
+            let from = ui.longPressPoint();
+            let dx = p.position.x - from.x;
+            let dy = p.position.y - from.y;
+            match (box) {
+                Some(b) => {
+                    let over = from.x >= b.x && from.x <= b.x + b.w && from.y >= b.y && from.y <= b.y + b.h;
+                    if (over && dx * dx + dy * dy > 100.0) {
+                        if (ui.fieldMenuOwner() == h) {
+                            ui.closeFieldMenu();
+                        }
+                        edit.caret = pointed;
+                        edit.anchor = edit.caret;
+                    }
+                }
+                null => {}
+            }
+        }
+        if (ui.touchDriven && ui.hasFocus(h)) {
+            ui.slideCaretOn(h);
+        }
+        if (p.released && ui.captured() == h) {
+            ui.capture(0);
+        }
+        if (p.released && ui.fieldMenuChoice == h) {
+            ui.fieldMenuChoice = 0;
+        }
+        // Its edit menu: a secondary click, or a long press on a touch screen, which first selects the word under the
+        // finger when nothing is selected.
+        if (ui.secondaryPressedOn(h)) {
+            ui.setFocus(h);
+            if (ui.touchDriven && edit.anchor == edit.caret && !masked) {
+                let w = wordAround(buf[0..len], edit.caret);
+                var word = false;
+                for (b in buf[w[0]..w[1]]) {
+                    word = word || (b != ' ' && b != '\t');
+                }
+                if (word) {
+                    edit.anchor = w[0];
+                    edit.caret = w[1];
+                }
+            }
+            var mx = p.position.x;
+            var my = p.position.y;
+            if (ui.touchDriven) {
+                match (box) {
+                    Some(b) => {
+                        mx = b.x;
+                        my = if (b.y >= 200.0) b.y - 194.0 else b.y + b.h + 4.0;
+                    }
+                    null => {}
+                }
+            }
+            ui.openFieldMenu(h, mx, my);
+        }
+        // A word the input method was still composing here when the focus left is the field's text.
+        let handed = ui.handoverFor(h);
+        if (handed.length > 0) {
+            var bytes = [0u8; 1024];
+            let n = handed.length.min(1024);
+            for (i in 0..n) {
+                bytes[i] = handed[i];
+            }
+            changed = replaceSelection(buf, mut len, mut edit, bytes[0..n]) || changed;
+        }
+        let focused = ui.hasFocus(h);
+        if (focused) {
+            if (ui.commanded(EditCommand.SelectAll)) {
+                edit.anchor = 0;
+                edit.caret = len;
+            }
+            if ((ui.commanded(EditCommand.Copy) || ui.commanded(EditCommand.Cut)) && edit.selects() && !masked) {
+                ui.copyText(buf[edit.from()..edit.to()]);
+                if (ui.commanded(EditCommand.Cut)) {
+                    let none = [0u8; 1];
+                    changed = replaceSelection(buf, mut len, mut edit, none[0..0]) || changed;
+                }
+            }
+            if (ui.commanded(EditCommand.Delete) && edit.selects()) {
+                let none = [0u8; 1];
+                changed = replaceSelection(buf, mut len, mut edit, none[0..0]) || changed;
+            }
+            if (ui.commanded(EditCommand.Paste)) {
+                var pasted = [0u8; 1024];
+                let text = ui.pastedText();
+                let n = text.length.min(1024);
+                for (i in 0..n) {
+                    pasted[i] = text[i];
+                }
+                changed = replaceSelection(buf, mut len, mut edit, pasted[0..n]) || changed;
+            }
+            loop {
+                let c = ui.nextChar();
+                if (c == 0) {
+                    break;
+                }
+                var bytes = [0u8; 4];
+                let n = encodeUtf8(c, mut bytes);
+                changed = replaceSelection(buf, mut len, mut edit, bytes[0..n]) || changed;
+            }
+            if (ui.keyHit(Key.Backspace) && (edit.selects() || edit.caret > 0)) {
+                if (!edit.selects()) {
+                    edit.anchor = graphemeBefore(buf[0..len], edit.caret);
+                }
+                let none = [0u8; 1];
+                changed = replaceSelection(buf, mut len, mut edit, none[0..0]) || changed;
+            }
+            if (ui.keyHit(Key.Delete) && (edit.selects() || edit.caret < len)) {
+                if (!edit.selects()) {
+                    edit.anchor = graphemeEnd(buf[0..len], edit.caret);
+                }
+                let none = [0u8; 1];
+                changed = replaceSelection(buf, mut len, mut edit, none[0..0]) || changed;
+            }
+            // The arrows move the caret as the text is drawn, by the carets measured last frame; after typing in the
+            // same frame, by characters in the paragraph's direction.
+            let shift = ui.shiftDown();
+            let text = buf[0..len];
+            let rtl = bidiParagraphRtl(text);
+            for (right in [false, true]) {
+                if (!ui.keyHit(if (right) Key.Right else Key.Left)) {
+                    continue;
+                }
+                // Measured last frame, for the text as it was then: not after typing in this one.
+                let measured = !changed;
+                if (ui.wordModifierDown() && !masked) {
+                    let forward = right != rtl;
+                    edit.caret = if (forward) wordForward(text, edit.caret) else wordBackward(text, edit.caret);
+                } else if (!shift && edit.selects()) {
+                    let a = if (measured) ui.fieldMarks.caretXOf(h, before, edit.from()) else null;
+                    let b = if (measured) ui.fieldMarks.caretXOf(h, before, edit.to()) else null;
+                    let leftFirst = if (a != null && b != null) a! <= b! else !rtl;
+                    edit.caret = if (leftFirst == right) edit.to() else edit.from();
+                } else {
+                    let stepped = if (measured) ui.fieldMarks.stepOf(h, before, edit.caret, right) else null;
+                    edit.caret = stepped ?? {
+                        if (right != rtl) graphemeEnd(text, edit.caret) else graphemeBefore(text, edit.caret)
+                    };
+                }
+                if (!shift) {
+                    edit.anchor = edit.caret;
+                }
+            }
+            if (ui.keyPressed(Key.Home)) {
+                edit.caret = 0;
+                if (!shift) {
+                    edit.anchor = 0;
+                }
+            }
+            if (ui.keyPressed(Key.End)) {
+                edit.caret = len;
+                if (!shift) {
+                    edit.anchor = len;
+                }
+            }
+            if (ui.keyPressed(Key.Enter)) {
+                ui.clearFocus();
+            }
+        }
+        if (ui.fieldMarks.owner == h) {
+            ui.fieldMarks.edit = edit;
+        }
+        let rtl = !masked && bidiParagraphRtl(buf[0..len]);
+        // A right-to-left paragraph sits at the field's right, as it reads.
+        var look = Controls.fieldStyle(ui, h, focused);
+        if (rtl) {
+            look = look.alignXY(AxisAlign.End, AxisAlign.Center);
+        }
+        ui.open(look);
+        let node = ui.access(h, AccessRole.TextField, (if (placeholder.length > 0) placeholder else name).bytes());
+        var dots = [0u8; 1020];
+        let dotCount = if (masked) maskInto(buf[0..len], mut dots) else 0;
+        if (masked) {
+            ui.accessValue(node, dots[0..dotCount]);
+            ui.accessFlag(node, ACCESS_SECURE, true);
+            ui.accessCaret(node, maskedAt(buf[0..len], edit.caret), maskedAt(buf[0..len], edit.anchor));
+            if (focused) {
+                ui.reportTextKind(TextKind.Password);
+            }
+        } else {
+            ui.accessValue(node, buf[0..len]);
+            ui.accessCaret(node, edit.caret, edit.anchor);
+        }
+        let composing = focused && !masked && ui.composition().length > 0;
+        let shift = if (focused && ui.fieldMarks.owner == h && !rtl) ui.fieldMarks.shift else 0.0;
+        ui.open(Style.row().idHash(row).ml(shift).alignXY(AxisAlign.Start, AxisAlign.Center));
+        if (composing) {
+            // The text with the composition spliced in at the caret; its underline and the caret are placed at the
+            // frame's end.
+            var line = [0u8; 1024];
+            let comp = ui.composition();
+            let at = edit.caret.min(1024);
+            let n = comp.length.min(1024 - at);
+            let after = (len - edit.caret).min(1024 - at - n);
+            for (i in 0..at) {
+                line[i] = buf[i];
+            }
+            for (i in 0..n) {
+                line[at + i] = comp[i];
+            }
+            for (i in 0..after) {
+                line[at + n + i] = buf[edit.caret + i];
+            }
+            ui.labelBytes(line[0..at + n + after], TextStyle.of().color(ui.tone(SLATE_100)).wrap(TextWrap.None));
+        } else if (masked && dotCount > 0) {
+            ui.labelBytes(dots[0..dotCount], TextStyle.of().color(ui.tone(SLATE_100)).wrap(TextWrap.None));
+        } else if (len > 0) {
+            ui.labelBytes(buf[0..len], TextStyle.of().color(ui.tone(SLATE_100)).wrap(TextWrap.None));
+        } else if (placeholder.length > 0) {
+            ui.label(placeholder, TextStyle.of().color(ui.tone(SLATE_500)).wrap(TextWrap.None));
+        }
+        ui.close();
+        ui.close();
+        if (focused) {
+            let blinkOn = (truncate<u64>((ui.time() * 2.0).floor()) & 1) == 0;
+            var comp = [0u8; 1024];
+            let compLength = copyInto(mut comp[..], ui.composition());
+            let compCaret = ui.compositionCaret();
+            ui.fieldMarks.focused.ask(h, row, buf[0..len], masked, true, blinkOn, edit, comp[0..compLength], compCaret);
+            // Where the input method's window goes: last frame's caret now, placed exactly at the frame's end.
+            match (box) {
+                Some(b) => {
+                    let x = ui.fieldMarks.caretXOf(h, hashBytes(buf[0..len]), edit.caret) ?? (b.x + space(3.0));
+                    ui.reportCaret(Rect { x: x, y: b.y + space(2.0), w: 2.0, h: FIELD_TEXT });
+                }
+                null => {}
+            }
+        } else if (ui.overHash(h)) {
+            // Under the pointer: measured, so that a press next frame lands on the caret it points at.
+            let none = [0u8; 1];
+            ui.fieldMarks.hovered.ask(h, row, buf[0..len], masked, false, false, edit, none[0..0], 0);
+        }
+        if (ui.fieldMenuOwner() == h) {
+            var open = ui.hasFocus(h);
+            let chose = Controls.editMenu(
+                mut ui,
+                "ceeui-field-menu",
+                mut open,
+                ui.fieldMenuX,
+                ui.fieldMenuY,
+                edit.selects() && !masked,
+            );
+            if (chose) {
+                ui.fieldMenuChoice = h;
+            }
+            if (!open) {
+                ui.closeFieldMenu();
+            }
+        }
+        return changed;
+    }
+}

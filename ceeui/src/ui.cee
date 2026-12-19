@@ -136,6 +136,12 @@ public struct Ui<region r> {
     fieldMenuY: f32;
     /// The field whose menu took a choice: it keeps the focus through that press's release (a phone keeps its keyboard).
     fieldMenuChoice: u32;
+    /// The view `Picker` whose list is open (0: none): one is open at a time, so the app keeps no flag for it.
+    openPicker: u32;
+    /// The views' text field: the focused one's caret and selection, and what it measures at the frame's end.
+    fieldMarks: FieldMarks<r>;
+    /// The views' sheets, alerts, menus, tabs and navigation: what is drawn now is inside (presentation.cee).
+    presenting: Presenting<r>;
     /// Set when a menu that offers Paste opened: the host reads the clipboard for it (takeClipboardWanted).
     clipboardWanted: bool;
     pasted: SliceMut<r, u8>;
@@ -175,6 +181,8 @@ public struct Ui<region r> {
     accessJoining: usize;
     /// The depth of the open element a reader passes over, what it holds too (`accessHide`): 0 for none.
     accessHidden: u32;
+    /// The depth of the open hidden element (`.hidden()`), whose controls take no focus: 0 for none.
+    hiddenDepth: u32;
     accessNow: FixedList<r, PendingAccess>;
     accessWaiting: FixedList<r, PendingAccess>;
     // Actions (actions.cee): the bindings, this frame's keystrokes and the actions they triggered, the key contexts
@@ -265,6 +273,8 @@ public struct Ui<region r> {
         let copied = memory.allocArray(capacity.textBytes, 0u8)?;
         let composing = memory.allocArray(capacity.textBytes, 0u8)?;
         let handover = memory.allocArray(capacity.textBytes, 0u8)?;
+        let fieldMarks = FieldMarks.create(memory)?;
+        let presenting = Presenting.create(memory)?;
         var ui = Ui {
             tree: tree,
             animations: animations,
@@ -298,6 +308,9 @@ public struct Ui<region r> {
             fieldMenuX: 0.0,
             fieldMenuY: 0.0,
             fieldMenuChoice: 0,
+            openPicker: 0,
+            fieldMarks: fieldMarks,
+            presenting: presenting,
             clipboardWanted: false,
             pasted: pasted,
             pastedLength: 0,
@@ -327,6 +340,7 @@ public struct Ui<region r> {
             accessOpenCount: 0,
             accessJoining: 0,
             accessHidden: 0,
+            hiddenDepth: 0,
             accessNow: FixedList<PendingAccess>.over(accessNow),
             accessWaiting: FixedList<PendingAccess>.over(accessWaiting),
             bindings: FixedList<Binding>.over(bindings),
@@ -414,6 +428,7 @@ public struct Ui<region r> {
         }
         this.inputSeen = this.inputSeen || this.chars.length() > 0;
         this.focusables.clear();
+        this.presenting.begin();
         this.commands = 0;
         this.pastedLength = 0;
         this.hasCopied = false;
@@ -767,6 +782,9 @@ public struct Ui<region r> {
 
     /// ClayWind_RegisterFocusable: `id` takes part in Tab cycling this frame.
     public fn registerFocusable(borrow mut this, id: u32) {
+        if (this.hiddenDepth != 0) {
+            return; // inside a hidden element
+        }
         this.focusables.push(id);
         if (id == this.focusedId && id != 0) {
             this.noteFocusContexts();
@@ -1190,6 +1208,8 @@ impl<region r> Ui<r> {
         this.endTextFocus();
         this.drawInspector();
         let result = this.tree.endLayout(metrics);
+        // The views' text fields, measured as their text was laid out: their caret, selection and where carets go.
+        this.placeFieldMarks(metrics);
         // Scroll containers that were declared this frame record their size and content; the rest go away.
         var k: usize = 0;
         while (k < this.scrolls.length()) {
@@ -1224,11 +1244,24 @@ impl<region r> Ui<r> {
         platform.setCursor(this.cursorWanted);
         platform.setBackWanted(this.backWanted);
         // ClayWind_EndControls: Tab / Shift-Tab move focus through the controls registered this frame.
-        let count = this.focusables.length();
+        // Under a sheet or an alert, only what is in it: the focus outside goes, and Tab stays inside.
+        var first: usize = 0;
+        var count = this.focusables.length();
+        if (this.presenting.trapped) {
+            first = this.presenting.trapStart;
+            count = this.presenting.trapEnd - first;
+            var inside = false;
+            for (i in 0..count) {
+                inside = inside || this.focusables.get(first + i) == this.focusedId;
+            }
+            if (!inside && this.focusedId != 0) {
+                this.clearFocus();
+            }
+        }
         if (this.keyPressed(Key.Tab) && count > 0) {
             var index: usize? = null;
             for (i in 0..count) {
-                if (this.focusables.get(i) == this.focusedId) {
+                if (this.focusables.get(first + i) == this.focusedId) {
                     index = i;
                     break;
                 }
@@ -1238,7 +1271,7 @@ impl<region r> Ui<r> {
                 Some(i) => if (back) (i + count - 1) % count else (i + 1) % count,
                 null => if (back) count - 1 else 0,
             };
-            this.focusedId = this.focusables.get(next);
+            this.focusedId = this.focusables.get(first + next);
         }
         return result;
     }

@@ -491,3 +491,64 @@ The other gaps (I2–I8) still need CeeSafe's runtime.
   Fixed: ceesafec 0.85.0 keeps every function that takes or returns more than 1 KiB by value out of line, and adds
   `@outOfLine`. ClayWind's CI with it (run 44899965736): macOS 14.0 s, headless 0.69 MB, desktop 0.84 MB; Windows
   16.9 s, 0.98 and 1.16 MB, below 0.78.0's numbers; the budgets are back to their old values.
+
+## R. Found while making the views more like SwiftUI's (2026-12-19, ceesafec 0.95.112)
+
+- **R1. ADR 0357 §2.6's lent regions see through a struct's fields, not an enum's.** A `Stack<r, u>` that holds its
+  content in `enum StackContent<r, u> { Block(borrow mut(r) fn(borrow mut Ui<u>)), Text(TextView<r>), … }` is N0272
+  at every `VStack { … }` ("stores a value borrowed from a temporary value into what 'ui' refers to"); the same
+  closure in a field of its own, `content: (borrow mut(r) fn(borrow mut Ui<u>))?`, checks. An enum variant's payload
+  names `u` only in a function type's parameters, as the field does, so the region is lent there too. views.cee keeps
+  the closure and the one boxed view (`OneView<r>`) in two fields instead.
+- **R2. No interface can give the views their modifiers.** An interface method takes no region (N0216), so `Text`,
+  `Button`, `Toggle` and each control view have one-line copies of the 37 modifiers that put them in a box,
+  written by tools/gen_view_modifiers.py. A default method on an interface, or a way to forward a set of methods to
+  a conversion (`Text(…).padding(8)` as `boxAround(…).padding(8)`), would remove the 820 generated lines, for
+  13 views.
+- **R3. `String` has no `truncate`.** Backspace in a field that edits a `String` would rebuild it from its prefix,
+  an allocation per key. (The views' `TextField` edits a fixed `FieldText` instead, since the library is freestanding
+  and has no `String`.)
+- **R4. No overloading, so SwiftUI's two `.background`s cannot share a name.** `.background(color)` is a fill and
+  the view form is `.backgroundView { … }`; `.overlay(alignment:)` is `.overlayAt(a) { … }`, since a trailing block is
+  the last argument and there are no default arguments either.
+- **R5. Moving one field out of a struct value forbids assigning to its other fields after (N0250).** `Stack.draw`
+  takes its two layer closures out (`let under = view.under;`) and then could not set `view.look.elementId`; it
+  copies `look` into a local instead. Reading the other fields stays allowed, so only the assignment needs the copy.
+- **R6. A closure inside a closure captures the whole variable.** `hold(mut app.shown) { app.count += 1; }` checks,
+  since the block captures only `app.count`. `hold(mut app.shown) { twice { app.count += 1; } }` does not (N0241):
+  the outer block then borrows all of `app`. Every SwiftUI presentation with a binding falls to this, because the
+  sheet's block holds buttons whose actions act on `app`: `.sheet(isPresented: $app.showing) { Button("Save") {
+  app.save(); } }`. Two blocks of one statement that both act on `app`, as `VStack { … }.sheet { … }`, also conflict.
+  CeeUI's sheets, alerts, tab views and navigation stacks keep their state in the Ui, by name, instead. Capturing
+  by path in nested closures too, as for direct uses, would allow the bindings.
+
+- **R7. `ceesafec check` panics on an optional borrow of an optional, passed on as the wrong type.** The compiler
+  stops with `ceesafe panic: index out of bounds at src/types/types.cee:400:28` instead of an error:
+
+  ```ceesafe
+  public struct Hold<region r> {
+      moved: (borrow mut(r) u32?)?;
+      public fn give(this, v: u32) {
+          match (this.moved) {
+              Some(m) => { put(mut m, v); }
+              null => {}
+          }
+      }
+  }
+  fn put(m: borrow mut u32?, v: u32) { m = Some(v); }
+  ```
+
+  The mistake is ours: `borrow mut u32?` is an optional borrow, so `put` cannot assign to `m` (N0211 says so, and
+  says to write `borrow mut (u32?)`, once the panic is out of the way). The field meant `(borrow mut(r) (u32?))?`.
+  CeeUI's `.onMove(mut moved)` takes `borrow mut(r) (RowMove?)`. Reported here so the panic becomes the error.
+
+Status in ceesafec 0.95.113 (2026-12-19), which CeeUI now needs:
+
+- R1 is fixed by ADR 0424 (an enum's variants lend regions as a struct's fields do). A Stack holds a `StackBody`,
+  its block or its one view, in place of the two fields.
+- R5 is fixed by ADR 0422 (a field beside a moved one can be assigned). `Stack.draw` sets `view.look` in place.
+- R6 is fixed by ADR 0423 (a closure inside a closure captures the paths it uses). The views keep their
+  presentations' state in the Ui still: a binding beside a block that acts on all of `app`, as `app.save()` does,
+  conflicts as before, and only blocks that use other fields than the binding would gain.
+- R7 is fixed by ADR 0420: the example is N0249 ("remove 'mut'"), not a panic.
+- R2, R3 and R4 are open.

@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: MIT
+// Rows moved by their handles (move_views.cee): a drag carries the row, and its release says where it went from and
+// to. Uses ui_test.cee's FakePlatform, platformAt and finish.
+
+import ceeui;
+
+const MOVE_NAMES: [StringView; 4] = ["Ada", "Bob", "Cy", "Dee"];
+
+struct MoveState {
+    from: usize;
+    to: usize;
+    moves: i32;
+}
+
+@builder fn movingList(app: borrow mut MoveState, ui: borrow mut Ui) {
+    var moved: RowMove? = null;
+    List {
+        for (k in 0..4) {
+            Text(MOVE_NAMES[k]).idHash(hashId(MOVE_NAMES[k])).onMove(mut moved);
+        }
+    }
+    match (moved) {
+        Some(m) => {
+            app.from = m.from;
+            app.to = m.to;
+            app.moves += 1;
+        }
+        null => {}
+    }
+}
+
+fn moveFrame(
+    app: borrow mut MoveState,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    movingList(mut app, mut ui);
+    finish(mut ui, mut platform)?;
+    platform.pointerState.pressed = false;
+    platform.pointerState.released = false;
+    return Ok();
+}
+
+/// The handle of the row named `name`.
+fn handleOf(ui: borrow Ui, name: StringView) -> Rect? => ui.boxOfHash(hashId(name) ^ 0x6D6F76 ^ 0x68616E64);
+
+/// A press on `at`, a drag to height `toY` over two frames, and the release there.
+fn moveDrag(
+    app: borrow mut MoveState,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    at: Rect,
+    toY: f32,
+) -> Result<void, TestFailure> {
+    let x = at.x + at.w / 2.0;
+    let y = at.y + at.h / 2.0;
+    platform.pointerState.position = Vec2 { x: x, y: y };
+    moveFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    moveFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.position = Vec2 { x: x, y: (y + toY) / 2.0 };
+    moveFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.position = Vec2 { x: x, y: toY };
+    moveFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    moveFrame(mut app, mut ui, mut platform)?;
+    return moveFrame(mut app, mut ui, mut platform);
+}
+
+@test
+fn aRowDraggedByItsHandleMoves() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = MoveState { from: 0, to: 0, moves: 0 };
+    moveFrame(mut app, mut ui, mut platform)?;
+    moveFrame(mut app, mut ui, mut platform)?;
+    let handle = handleOf(ui, "Ada") ?? { return Check.fail("a handle on the first row"); };
+    Check.isTrue(handle.x + handle.w == 368.0, "at the row's end")?;
+    let cy = ui.boxOfHash(hashId("Cy")) ?? { return Check.fail("the third row"); };
+    // Carried while it is dragged.
+    platform.pointerState.position = Vec2 { x: handle.x + 4.0, y: handle.y + 4.0 };
+    moveFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    moveFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.position = Vec2 { x: handle.x + 4.0, y: handle.y + 34.0 };
+    moveFrame(mut app, mut ui, mut platform)?;
+    moveFrame(mut app, mut ui, mut platform)?;
+    let carried = handleOf(ui, "Ada") ?? { return Check.fail("the dragged handle"); };
+    Check.isTrue(carried.y == handle.y + 30.0, "the row follows the pointer")?;
+    platform.pointerState.position = Vec2 { x: handle.x + 4.0, y: cy.y + cy.h };
+    moveFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    moveFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.moves == 1 && app.from == 0 && app.to == 2, "let go below the third, it is the third")?;
+    moveFrame(mut app, mut ui, mut platform)?;
+    let back = handleOf(ui, "Ada") ?? { return Check.fail("the handle"); };
+    Check.isTrue(back.y == handle.y, "and the row is drawn where the app puts it")?;
+    // Up to the top.
+    let dee = handleOf(ui, "Dee") ?? { return Check.fail("the last handle"); };
+    moveDrag(mut app, mut ui, mut platform, dee, 2.0)?;
+    Check.isTrue(app.moves == 2 && app.from == 3 && app.to == 0, "the last, let go at the top, is the first")?;
+    // A drag that ends where it began moves nothing.
+    moveDrag(mut app, mut ui, mut platform, handle, handle.y + handle.h / 2.0 + 3.0)?;
+    return Check.isTrue(app.moves == 2, "a row let go in its place moved nothing");
+}
+
+const OTHER_NAMES: [StringView; 3] = ["Eve", "Fay", "Gus"];
+
+/// Two Lists with movable rows, and a third without, in one column: each says its own moves.
+@builder fn twoMovingLists(app: borrow mut MoveState, other: borrow mut MoveState, ui: borrow mut Ui) {
+    var moved: RowMove? = null;
+    var otherMoved: RowMove? = null;
+    VStack {
+        List {
+            for (k in 0..4) {
+                Text(MOVE_NAMES[k]).idHash(hashId(MOVE_NAMES[k])).onMove(mut moved);
+            }
+        }.id("first");
+        List {
+            for (k in 0..3) {
+                Text(OTHER_NAMES[k]).idHash(hashId(OTHER_NAMES[k])).onMove(mut otherMoved);
+            }
+        }.id("second");
+        List {
+            Text("Still");
+        }.id("third");
+    }
+    match (moved) {
+        Some(m) => {
+            app.from = m.from;
+            app.to = m.to;
+            app.moves += 1;
+        }
+        null => {}
+    }
+    match (otherMoved) {
+        Some(m) => {
+            other.from = m.from;
+            other.to = m.to;
+            other.moves += 1;
+        }
+        null => {}
+    }
+}
+
+fn twoListsFrame(
+    app: borrow mut MoveState,
+    other: borrow mut MoveState,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    twoMovingLists(mut app, mut other, mut ui);
+    finish(mut ui, mut platform)?;
+    platform.pointerState.pressed = false;
+    platform.pointerState.released = false;
+    return Ok();
+}
+
+/// moveDrag, with the two Lists drawn.
+fn twoListsDrag(
+    app: borrow mut MoveState,
+    other: borrow mut MoveState,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    at: Rect,
+    toY: f32,
+) -> Result<void, TestFailure> {
+    let x = at.x + at.w / 2.0;
+    let y = at.y + at.h / 2.0;
+    platform.pointerState.position = Vec2 { x: x, y: y };
+    twoListsFrame(mut app, mut other, mut ui, mut platform)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    twoListsFrame(mut app, mut other, mut ui, mut platform)?;
+    platform.pointerState.position = Vec2 { x: x, y: toY };
+    twoListsFrame(mut app, mut other, mut ui, mut platform)?;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    twoListsFrame(mut app, mut other, mut ui, mut platform)?;
+    return twoListsFrame(mut app, mut other, mut ui, mut platform);
+}
+
+@test
+fn rowsMoveInEachOfTwoLists() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(96));
+    var platform = platformAt(400.0, 800.0, -1.0, -1.0);
+    var app = MoveState { from: 0, to: 0, moves: 0 };
+    var other = MoveState { from: 0, to: 0, moves: 0 };
+    twoListsFrame(mut app, mut other, mut ui, mut platform)?;
+    twoListsFrame(mut app, mut other, mut ui, mut platform)?;
+    // The first List's last row, let go above its first.
+    let dee = handleOf(ui, "Dee") ?? { return Check.fail("the first List's last handle"); };
+    let ada = ui.boxOfHash(hashId("Ada")) ?? { return Check.fail("the first List's first row"); };
+    twoListsDrag(mut app, mut other, mut ui, mut platform, dee, ada.y + 2.0)?;
+    Check.isTrue(app.moves == 1 && app.from == 3 && app.to == 0, "a row of the first List moves")?;
+    Check.isTrue(other.moves == 0, "and none of the second")?;
+    // The second List's first row, let go below its last.
+    let eve = handleOf(ui, "Eve") ?? { return Check.fail("the second List's first handle"); };
+    let gus = ui.boxOfHash(hashId("Gus")) ?? { return Check.fail("the second List's last row"); };
+    twoListsDrag(mut app, mut other, mut ui, mut platform, eve, gus.y + gus.h - 2.0)?;
+    Check.isTrue(other.moves == 1 && other.from == 0 && other.to == 2, "a row of the second List moves")?;
+    return Check.isTrue(app.moves == 1, "and none of the first");
+}

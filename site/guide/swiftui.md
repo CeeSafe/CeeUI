@@ -1,0 +1,239 @@
+# Coming from SwiftUI
+
+CeeUI's [views](./views) read as SwiftUI does: `VStack { … }`, `Text("Hi").bold()`, `Button("Save") { … }`,
+`.padding`, `.sheet`, `NavigationStack`. This page is for someone who knows SwiftUI. It covers what is the same, what
+is written differently, and why.
+
+## One screen, both ways
+
+In SwiftUI:
+
+```swift
+struct SettingsView: View {
+    @State private var name = ""
+    @State private var volume = 0.5
+    @State private var notify = true
+    @State private var showingAbout = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                TextField("Name", text: $name)
+                Slider(value: $volume, in: 0...1)
+                Toggle("Notifications", isOn: $notify)
+                Button("About") { showingAbout = true }
+            }
+            .padding()
+            .navigationTitle("Settings")
+        }
+        .sheet(isPresented: $showingAbout) {
+            Text("CeeUI")
+        }
+    }
+}
+```
+
+In CeeUI:
+
+```ceesafe
+import ceeui;
+
+public struct Settings {
+    public name: FieldText;
+    public volume: f32;
+    public notify: bool;
+}
+
+@builder public fn settingsView(ui: borrow mut Ui, app: borrow mut Settings) {
+    NavigationStack {
+        VStack {
+            TextField("Name", mut app.name);
+            Slider("Volume", mut app.volume, 0.0, 1.0);
+            Toggle("Notifications", mut app.notify);
+            Button("About") {}.presents("about");
+        }
+            .leading()
+            .spacing(12.0)
+            .padding(16.0)
+            .navigationTitle("Settings");
+    }
+    Sheet("about") {
+        Text("CeeUI");
+        Button("Done") {}.dismisses();
+    }
+}
+```
+
+The differences in this example are the ones you will meet most:
+
+- The view is a function marked `@builder`, not a struct with a `body`. Its state is a struct of the app's, passed
+  in, so there is no `@State`.
+- `mut app.volume` is the binding (`$volume`). A control edits the field in place.
+- Arguments SwiftUI names are modifiers: `VStack(alignment: .leading, spacing: 12)` is `VStack { … }.leading()
+  .spacing(12.0)`.
+- Modifiers have no default arguments: `.padding()` is `.padding(16.0)`.
+- The sheet is a statement of its own, presented by name. The reason is under
+  [Bindings that cannot be written](#bindings-that-cannot-be-written).
+- Each statement ends with `;` unless it ends with a block, and each number is a float literal: `12.0`, not `12`.
+
+## It is immediate mode
+
+SwiftUI keeps a tree of views and works out what changed. CeeUI keeps no tree: the host calls the function each frame
+something changed, and the function draws the whole window again from the app's state. In practice:
+
+- **State is a plain struct** you own. Nothing has to be `@Observable`, `@Published` or wrapped: the next frame reads
+  the struct again. See [State, actions and menus](./app#state-is-a-struct).
+- **A binding is `borrow mut`.** A view of your own takes `value: borrow mut T` where SwiftUI takes `@Binding`.
+- **The environment is `ui`.** What SwiftUI reads from `@Environment`, CeeUI's views ask the `Ui` for, and so can your
+  code: `ui.isDarkMode()`, `ui.screenSize()`, `ui.navigationTop()`.
+- **`if`, `match` and `for` are the language's.** There is no `ForEach`, no `Group` and no `@ViewBuilder` type: a
+  `for` over the rows draws a view for each.
+- **Identity is by place**, as SwiftUI's structural identity is. Give `.id("name")` to a view whose place changes
+  while it has the focus or is scrolled, or that code asks for by name. See [Ids](./views#ids).
+
+What CeeUI does keep between frames is small and kept by id: the focus, scroll positions, transitions under way, a
+text field's caret, and which sheets are up, which tab is open and each navigation's path.
+
+## Name by name
+
+| SwiftUI | CeeUI |
+|---|---|
+| `struct V: View { var body … }` | `@builder fn v(ui: borrow mut Ui, …) { … }`, or a struct with a `draw` method for modifiers of its own ([Views of your own](./views#views-of-your-own)) |
+| `@State var x` | A field of the app's state struct |
+| `@Binding var x: T` | A parameter `x: borrow mut T`; at the call, `mut app.x` |
+| `ForEach(items) { item in … }` | `for (item in items) { … }` |
+| `List { … }`, `List(items) { item in … }` | `List { … }`, with a `for` in it |
+| `Form { … }` | `Form { … }` |
+| `Section("Account") { … } footer: { Text("…") }` | `Section("Account") { … }.footer("…")` |
+| `.listStyle(.plain)` | `.listStyle(ListStyle.Plain)` |
+| `.swipeActions { … }` | `.swipeActions { … }` on the row |
+| `List(selection: $sel) { … .tag(x) }` | `List { … .tag(x) }.id("name")`, `ui.selectedTag("name")` |
+| `ForEach … .onMove { from, to in … }` | `.onMove(mut moved)` on each row; `moved` is a `RowMove` after the List |
+| `ForEach … .onDelete { offsets in … }` | `.onDelete { gone = Some(k); }` on each row, removed after the List |
+| `VStack(alignment: .leading, spacing: 4)` | `VStack { … }.leading().spacing(4.0)` |
+| `ZStack(alignment: .topLeading)` | `ZStack { … }.alignment(Alignment.TopLeading)` |
+| `.frame(width: 80, height: 30)` | `.frame(80.0, 30.0)` |
+| `.frame(maxWidth: .infinity)` | `.maxWidth()` |
+| `.padding()` | `.padding(16.0)` |
+| `.font(.title2)`, `.font(.caption)` | `.title2()`, `.caption()` |
+| `.foregroundStyle(.red)` | `.foregroundColor(Color.red)` |
+| `.background(.blue)` | `.background(Color.blue)` |
+| `.background { RoundedRectangle(…) }` | `.backgroundView { RoundedRectangle(8.0).fill(…); }` |
+| `.overlay(alignment: .topTrailing) { … }` | `.overlayAt(Alignment.TopTrailing) { … }` |
+| `.clipShape(RoundedRectangle(cornerRadius: 8))` | `.cornerRadius(Radius.Md).clipped()` |
+| `Text("\(count) items")` | Text written with a `TextWriter` ([below](#text-with-values-in-it)) |
+| `TextField("Name", text: $name)` | `TextField("Name", mut app.name)`, `name` a `FieldText` |
+| `Slider(value: $v, in: 0...1)` | `Slider("Volume", mut app.v, 0.0, 1.0)` |
+| `Stepper("Copies", value: $n, in: 1...99)` | `Stepper("Copies", mut app.n, 1, 99)` |
+| `Picker("Size", selection: $s) { ForEach … }` | `Picker("Size", mut app.s, SIZES[..])` |
+| `Image(systemName: "plus")` | `SystemImage("plus")` |
+| `Image("photo").resizable()` | `Image(handle)` |
+| `Label("Add", systemImage: "plus")` | `Label("Add", "plus")` |
+| `Button("Delete", role: .destructive)` | `Button("Delete") { … }.role(ButtonRole.Destructive)` |
+| `.sheet(isPresented: $show) { … }` | `Sheet("name") { … }`, shown by `.presents("name")` or `ui.present("name")` |
+| `.alert("Title", isPresented: $show) { … } message: { … }` | `Alert("name", "Title", "Message") { … }` |
+| `@Environment(\.dismiss)` | `.dismisses()` on the button that dismisses |
+| `Menu("Sort") { … }` | `MenuButton("Sort") { … }` |
+| `.contextMenu { … }` | `.contextMenu { … }` |
+| `TabView(selection: $tab) { … .tabItem { … } }` | `TabView { Tab("Inbox", "plus") { … } }.id("tabs")`, `ui.selectedTab("tabs")` |
+| `NavigationStack(path: $path) { … }` | `NavigationStack { … }.id("nav")`, `ui.navigationPath("nav")` |
+| `.navigationDestination(for: Int.self) { id in … }` | `if (ui.navigationTop() == null) { … } else { … }` in the stack's block |
+| `NavigationLink("Alice", value: 7)` | `NavigationLink("Alice", 7)` |
+| `@FocusState` | `ui.hasFocusNamed("name")`, `ui.setFocus(hashId("name"))` |
+| `GeometryReader` | `ui.containerSize("name")`: the size a named element had last frame |
+| `.animation`, `withAnimation` | A transition on the style: `.styled((s) => s.transition(TransitionSpec.all()))` ([Transitions](./styles#transitions)) |
+| `.onTapGesture { … }`, `.help("…")`, `.hidden()` | The same |
+| `.accessibilityLabel("…")`, `.accessibilityHidden(true)` | `.accessibilityLabel("…")`, `.accessibilityHidden()` |
+
+## Modifiers
+
+Every view takes the common modifiers. On a view that is not a stack, the first of them puts the view in a box, as
+SwiftUI does, and the rest are the box's. Where they differ:
+
+- **The order does not matter.** A modifier sets a property of its stack; it does not wrap the view again. So
+  `.padding(16.0).background(SLATE_800)` and `.background(SLATE_800).padding(16.0)` are the same card, filled to its
+  edge. When two set one property, the last wins.
+- **Space outside the background** (SwiftUI's padding after a background) is a margin: `.styled((s) => s.mt(10.0))`.
+- **What a view has of its own comes first**: `Text("x").bold().padding(4.0)`. After the box is made, `bold()`,
+  `font` and `foregroundColor` are the box's, which the text inside takes.
+- **`.styled((s) => …)` reaches everything else** a [Style](./styles) has: margins, gradients, rings, hover and focus
+  looks, responsive sizes.
+
+## Written differently, because of CeeSafe
+
+### No named arguments, no default arguments, no overloading
+
+A modifier says what SwiftUI's argument labels say (`.spacing(12.0)`, `.alignment(…)`, `.step(5)`), and every
+argument is given. Where SwiftUI has one name for two things, CeeUI has two names:
+
+- `.background(color)` is a fill, and `.backgroundView { … }` draws views behind.
+- `.overlay { … }` is centred, and `.overlayAt(alignment) { … }` places what it draws.
+- `Image(handle)` is a picture, and `SystemImage(name)` a symbol.
+
+### Text with values in it
+
+There is no string interpolation. Write the text into a buffer with a `TextWriter`, and show what it wrote:
+
+```ceesafe
+import ceeui;
+
+@builder public fn itemsView(ui: borrow mut Ui, count: u64) {
+    var bytes = [0u8; 32];
+    var w = TextWriter.create(mut bytes[..]);
+    w.decimal(count);
+    w.text(" items");
+    Text(StringView.fromUtf8(w.written()) ?? "");
+}
+```
+
+### Bindings that cannot be written
+
+SwiftUI hands a sheet its flag: `.sheet(isPresented: $app.showing) { Button("Save") { app.save() } }`. In CeeSafe a
+block whose buttons act on `app` borrows all of `app`, so the statement cannot also lend `app.showing` to the sheet.
+For the same reason, a `VStack { … }` and a sheet block beside it cannot both act on `app`.
+
+So CeeUI keeps these states itself, by name, as SwiftUI does for a `TabView` or a `NavigationStack` given no binding:
+
+- A sheet or an alert is a statement, `Sheet("name") { … }`, presented by `Button(…).presents("name")` or
+  `ui.present("name")`. `.dismisses()` stands for `dismiss()`.
+- A `TabView` keeps its open tab and a `NavigationStack` its path. Read and set them with `ui.selectedTab`,
+  `ui.selectTab`, `ui.navigationPath` and `ui.setNavigationPath`.
+- To present from the app's own logic, set a flag in the state and present from the view:
+  `if (app.failed) { ui.present("error"); app.failed = false; }`.
+
+The controls take bindings as SwiftUI's do (`Toggle("Online", mut app.online)`), since they have no block.
+
+### A press and the view it is on
+
+A press's block and the view's own block are alive at once, so one cannot change what the other reads (N0241). Note
+the press in a variable and act after the view, as
+[When the row and its press use the same state](./views#when-the-row-and-its-press-use-the-same-state) shows.
+
+### Colours are numbers
+
+A colour is a `u32`, `0xRRGGBBAA`. `Color.red`, `Color.blue` and the rest of Apple's system colours are there by name,
+and so is Tailwind's palette (`BLUE_500`, `SLATE_800`). `ui.tone(…)` follows the dark or light theme. A colour is not
+a view: for SwiftUI's `Color.blue` as a view, write `Rectangle().fill(Color.blue)`.
+
+### Images do not know their size
+
+The Ui does not know how large an image is, so `Image(handle)` always fills the room it is given, as a resizable
+SwiftUI image does. Size it with `.frame`, and keep its shape with `.aspectRatio`. `SystemImage` draws the seven
+symbols CeeUI's renderer has: `checkmark`, `chevron.down`, `chevron.right`, `xmark`, `plus`, `minus` and
+`circle.fill`.
+
+## Not there yet
+
+- `LazyVStack` and `Grid` as views, moving rows from the keyboard, a selection of several rows, swipe actions on the
+  leading edge, and section headers that stay at the top. For thousands of rows, the
+  [list and grid controls](./lists-grids-charts) draw only those on screen.
+- `.onAppear`, `.task` and `.onChange`. Work that is not drawing belongs in the frame's code or in
+  [background work](./app#background-work).
+- `withAnimation`, and transitions of views appearing and leaving. Style transitions are there.
+- `Ellipse`, paths as views, gradients as views (`Style.gradient` through `styled` draws one), `.confirmationDialog`,
+  submenus, and a dialog role for screen readers.
+- SF Symbols beyond the seven above.
+
+The views stand on calls you can use directly: `ui.open(style)`, `ui.label(…)`, `Controls.button(…)`. Views and calls
+mix freely, so a part that has no view yet can be written in calls. See
+[What a view stands for](./views#what-a-view-stands-for).
