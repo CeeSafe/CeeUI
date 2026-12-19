@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Writes the modifiers every view takes into ceeui/src/views.cee and control_views.cee, so that each view has the
-same list.
+"""Writes the modifiers every view takes into ceeui/src/views.cee, control_views.cee and shape_views.cee, so that each
+view has the same list.
 
 SwiftUI puts any view in a box with `.padding`, `.background` or `.frame`. CeeUI does the same: a view's modifier puts
 it in a Stack (`boxAround`) and calls the Stack's modifier of that name, which leaves a Stack to chain on. CeeSafe has
@@ -11,9 +11,10 @@ one-line copies. They are written here, between two marker lines in those files:
     ...                                   written by this tool
     // end of modifiers
 
-The words after `modifiers:` are the view's OneView variant; `text`, `fills` or `own`: the box fits the view, or is as
-wide as its parent lets it be (for a view that fills its row), or the view's `fills()` says which; then the extra
-modifiers it takes.
+The words after `modifiers:` are the view's OneView variant; `text`, `fills`, `own` or `both`: the box fits the view,
+or is as wide as its parent lets it be (for a view that fills its row), or the view's `fills()` says which, or it takes
+all the room it is given (a shape, an image); then the extra modifiers it takes, and `-name` for a common one the
+view has its own of.
 
 usage: python3 tools/gen_view_modifiers.py [--check]
 """
@@ -23,7 +24,7 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FILES = [os.path.join(ROOT, "ceeui", "src", name) for name in ("views.cee", "control_views.cee")]
+FILES = [os.path.join(ROOT, "ceeui", "src", name) for name in ("views.cee", "control_views.cee", "shape_views.cee")]
 
 # The modifiers of every view, as Stack has them: (name, parameters, arguments).
 COMMON = [
@@ -52,6 +53,11 @@ COMMON = [
     ("zIndex", "index: i32", "index"),
     ("hidden", "", ""),
     ("help", "text: StringView<r>", "text"),
+    ("alignment", "a: Alignment", "a"),
+    ("overlay", "content: borrow mut(r) @builder fn(borrow mut Ui<u>)", "content"),
+    ("overlayAt", "a: Alignment, content: borrow mut(r) @builder fn(borrow mut Ui<u>)", "a, content"),
+    ("backgroundView", "content: borrow mut(r) @builder fn(borrow mut Ui<u>)", "content"),
+    ("backgroundViewAt", "a: Alignment, content: borrow mut(r) @builder fn(borrow mut Ui<u>)", "a, content"),
     ("onTapGesture", "action: borrow mut(r) fn()", "action"),
     ("focusable", "", ""),
     ("accessibilityLabel", "name: StringView<r>", "name"),
@@ -70,31 +76,60 @@ EXTRA = {
     "bold": ("bold", "", ""),
 }
 
+# Views with no region of their own: their methods take the box's. DividerView is also a variant with no value.
+NO_REGION = {"Divider", "Shape", "Symbol"}
+UNIT = {"Divider"}
+
 BEGIN = re.compile(r"^(\s*)// modifiers: (.*)$")
 END = re.compile(r"^\s*// end of modifiers$")
 WIDTH = 120
 
 
+def split_params(params):
+    """`params` split at its top-level commas: a closure type's own parameters stay whole."""
+    parts, depth, start = [], 0, 0
+    for k, c in enumerate(params):
+        if c in "(<":
+            depth += 1
+        elif c in ")>":
+            depth -= 1
+        elif c == "," and depth == 0:
+            parts.append(params[start:k].strip())
+            start = k + 1
+    parts.append(params[start:].strip())
+    return [part for part in parts if part]
+
+
 def modifiers(indent, words):
     """The lines between a view's markers."""
-    variant, size, extra = words[0], words[1], words[2:]
-    fills = {"text": "false", "fills": "true", "own": "this.fills()"}.get(size)
-    if fills is None:
-        sys.exit(f"gen_view_modifiers: '{size}' is not 'text', 'fills' or 'own'")
-    # A view with no region of its own (DividerView) takes the box's region as the method's.
-    has_region = variant != "Divider"
-    regions = "<region u>" if has_region else "<region r, region u>"
-    one = f"OneView.{variant}(this)" if has_region else f"OneView.{variant}"
-    # `fills` first: `this.fills()` is read before `this` is moved into the OneView.
-    box = f"boxAround({fills}, {one})"
+    variant, size = words[0], words[1]
+    extra = [w for w in words[2:] if not w.startswith("-")]
+    own = {w[1:] for w in words[2:] if w.startswith("-")}
+    regions = "<region r, region u>" if variant in NO_REGION else "<region u>"
+    one = f"OneView.{variant}" if variant in UNIT else f"OneView.{variant}(this)"
+    if size == "both":
+        box = f"boxFilling({one})"
+    else:
+        fills = {"text": "false", "fills": "true", "own": "this.fills()"}.get(size)
+        if fills is None:
+            sys.exit(f"gen_view_modifiers: '{size}' is not 'text', 'fills', 'own' or 'both'")
+        # `fills` first: `this.fills()` is read before `this` is moved into the OneView.
+        box = f"boxAround({fills}, {one})"
     lines = []
-    for name, params, args in COMMON + [EXTRA[e] for e in extra]:
+    for name, params, args in [c for c in COMMON if c[0] not in own] + [EXTRA[e] for e in extra]:
         head = f"{indent}public fn {name}{regions}(this{', ' + params if params else ''}) -> Stack<r, u> =>"
         body = f"{box}.{name}({args});"
         if len(head) + 1 + len(body) <= WIDTH:
             lines.append(f"{head} {body}")
-        else:
+        elif len(head) <= WIDTH:
             lines.append(head)
+            lines.append(f"{indent}    {body}")
+        else:
+            # As `ceesafec fmt` writes a head too long for a line: a parameter a line, each with its comma.
+            lines.append(f"{indent}public fn {name}{regions}(")
+            for param in ["this"] + split_params(params):
+                lines.append(f"{indent}    {param},")
+            lines.append(f"{indent}) -> Stack<r, u> =>")
             lines.append(f"{indent}    {body}")
     return lines
 

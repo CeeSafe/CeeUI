@@ -466,6 +466,10 @@ fn positionChildren<M: TextMetrics>(
         return placeWrapped(mut l, index, area, scroll, metrics);
     }
 
+    if (layout.overlap) {
+        return placeOverlapped(mut l, index, area, scroll, metrics);
+    }
+
     // On-axis alignment.
     var mainUsed: f32 = 0.0;
     var crossUsed: f32 = 0.0;
@@ -550,6 +554,55 @@ fn positionChildren<M: TextMetrics>(
     }
     return true;
 }
+
+/// The children of an overlapping container (a ZStack), each aligned in the whole inner box by alignX and alignY and
+/// placed in declaration order, so later ones are drawn over earlier ones.
+fn placeOverlapped<M: TextMetrics>(
+    l: borrow mut LayoutTree,
+    index: usize,
+    area: Rect,
+    scroll: Vec2,
+    metrics: borrow M,
+) -> bool {
+    let node = l.nodes.items[index];
+    let layout = node.decl.layout;
+    let pad = layout.padding;
+    let innerW = node.dims.w - pad.left - pad.right;
+    let innerH = node.dims.h - pad.top - pad.bottom;
+    var used = Dims { w: 0.0, h: 0.0 };
+    for (k in 0..node.childCount) {
+        let child = childOf(l, index, k);
+        let m = marginOf(l, child);
+        let cd = l.nodes.items[child].dims;
+        used.w = used.w.max(cd.w + m.left + m.right);
+        used.h = used.h.max(cd.h + m.top + m.bottom);
+    }
+    l.nodes.items[index].contentSize = Dims { w: used.w + pad.left + pad.right, h: used.h + pad.top + pad.bottom };
+    for (k in 0..node.childCount) {
+        let child = childOf(l, index, k);
+        let m = marginOf(l, child);
+        let cd = l.nodes.items[child].dims;
+        let spareX = innerW - m.left - m.right - cd.w;
+        let spareY = innerH - m.top - m.bottom - cd.h;
+        let x = pad.left + m.left + overlapShare(layout.alignX, spareX);
+        let y = pad.top + m.top + overlapShare(layout.alignY, spareY);
+        let t = translateOf(l, child);
+        let position = Vec2 { x: area.x + x + scroll.x + t.x, y: area.y + y + scroll.y + t.y };
+        if (!placeElement(mut l, child, position, metrics)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// How much of `spare` comes before a child aligned by `align` in an overlapping container: the distributing
+/// alignments have one child to place, so they centre it.
+fn overlapShare(align: AxisAlign, spare: f32) -> f32 => match (align) {
+    AxisAlign.Start => 0.0,
+    AxisAlign.Baseline => 0.0,
+    AxisAlign.End => spare,
+    _ => spare / 2.0,
+};
 
 /// Line-by-line placement of a wrapping container (flex-wrap). Children are placed (and so painted) in
 /// declaration order; `reverse` flips their positions within each line.

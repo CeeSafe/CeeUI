@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: MIT
+// ZStack, overlays and backgrounds, shapes, images, symbols, labels and SwiftUI's colour names (shape_views.cee,
+// views.cee), and the layout they stand on (Style.overlap). ClayMeasure sets each byte 10 points wide and a line 16
+// tall. Uses ui_test.cee's platformAt and finish.
+
+import ceeui;
+
+/// One frame of `view` in a 400 by 300 window.
+fn layeredFrame(ui: borrow mut Ui, view: borrow fn(borrow mut Ui)) -> Result<void, TestFailure> {
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    view(mut ui);
+    return finish(mut ui, mut platform);
+}
+
+fn about(a: f32, b: f32) -> bool => (a - b).abs() < 0.5;
+
+/// The box of the first command of `kind` (0 Text, 1 Picture, 2 IconDraw), and for an icon its id.
+fn firstOf(ui: borrow Ui, kind: u32) -> Rect? {
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Text(area, _) => {
+                if (kind == 0) {
+                    return area;
+                }
+            }
+            Command.Picture(area, _, _, _) => {
+                if (kind == 1) {
+                    return area;
+                }
+            }
+            Command.IconDraw(area, _) => {
+                if (kind == 2) {
+                    return area;
+                }
+            }
+            _ => {}
+        }
+    }
+    return null;
+}
+
+@test
+fn overlappingChildrenShareTheBoxThatFitsTheLargest() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    ui.open(Style.row().id("z").overlap().center().p(4.0));
+    ui.open(Style.box().id("wide").w(Size.fixed(100.0)).h(Size.fixed(20.0)));
+    ui.close();
+    ui.open(Style.box().id("tall").w(Size.fixed(30.0)).h(Size.fixed(60.0)));
+    ui.close();
+    ui.open(Style.box().id("fill").w(Size.grow()).h(Size.grow()));
+    ui.close();
+    ui.close();
+    finish(mut ui, mut platform)?;
+    let z = ui.boxOf("z") ?? { return Check.fail("laid out"); };
+    let wide = ui.boxOf("wide") ?? { return Check.fail("laid out"); };
+    let tall = ui.boxOf("tall") ?? { return Check.fail("laid out"); };
+    let fill = ui.boxOf("fill") ?? { return Check.fail("laid out"); };
+    Check.isTrue(about(z.w, 108.0) && about(z.h, 68.0), "as large as the largest of each axis, with its padding")?;
+    Check.isTrue(about(wide.x, z.x + 4.0) && about(wide.y, z.y + 24.0), "the wide child is centred down")?;
+    Check.isTrue(about(tall.x, z.x + 39.0) && about(tall.y, z.y + 4.0), "the tall child is centred across")?;
+    return Check.isTrue(
+        about(fill.w, 100.0) && about(fill.h, 60.0) && about(fill.x, z.x + 4.0),
+        "a growing child fills it",
+    );
+}
+
+@builder fn badgeView(ui: borrow mut Ui) {
+    VStack {
+        ZStack {
+            Rectangle().fill(Color.blue).id("plate");
+            Text("Hello").id("hello");
+        }
+            .id("z");
+        ZStack {
+            Rectangle().frame(100.0, 50.0);
+            Text("Hi").id("corner");
+        }
+            .alignment(Alignment.TopLeading)
+            .id("z2");
+        Text("Inbox")
+            .padding(8.0)
+            .id("inbox")
+            .overlayAt(Alignment.TopTrailing) { Circle().fill(Color.red).frame(8.0, 8.0).id("dot"); }
+        Text("Card")
+            .padding(10.0)
+            .id("card")
+            .backgroundView { RoundedRectangle(6.0).fill(Color.green).id("cardBack"); }
+    }
+        .leading();
+}
+
+@test
+fn aZStackAnOverlayAndABackgroundLieOverTheirView() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    layeredFrame(mut ui, badgeView)?;
+    // A shape in a ZStack is as large as the text beside it, and the text is drawn over it.
+    let z = ui.boxOf("z") ?? { return Check.fail("laid out"); };
+    let plate = ui.boxOf("plate") ?? { return Check.fail("laid out"); };
+    let hello = ui.boxOf("hello") ?? { return Check.fail("laid out"); };
+    Check.isTrue(about(z.w, 50.0) && about(z.h, 16.0), "the ZStack fits its text")?;
+    Check.isTrue(about(plate.w, z.w) && about(plate.h, z.h) && about(plate.x, z.x), "the shape fills it")?;
+    Check.isTrue(about(hello.x, z.x) && about(hello.y, z.y), "the text lies on it")?;
+    var plateAt: usize? = null;
+    var textAt: usize? = null;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Fill(area, color, _) => {
+                if (plateAt == null && color.same(Color.hex(Color.blue)) && about(area.x, plate.x)) {
+                    plateAt = i;
+                }
+            }
+            Command.Text(_, _) => {
+                if (textAt == null) {
+                    textAt = i;
+                }
+            }
+            _ => {}
+        }
+    }
+    Check.isTrue(plateAt != null && textAt != null && plateAt! < textAt!, "the blue plate is drawn before the text")?;
+    // `.alignment` places the children.
+    let z2 = ui.boxOf("z2") ?? { return Check.fail("laid out"); };
+    let corner = ui.boxOf("corner") ?? { return Check.fail("laid out"); };
+    Check.isTrue(about(z2.w, 100.0) && about(z2.h, 50.0), "the framed shape sizes the ZStack")?;
+    Check.isTrue(about(corner.x, z2.x) && about(corner.y, z2.y), "the text is at its top left")?;
+    // An overlay at the top trailing corner, which leaves the view its size.
+    let inbox = ui.boxOf("inbox") ?? { return Check.fail("laid out"); };
+    let dot = ui.boxOf("dot") ?? { return Check.fail("laid out"); };
+    Check.isTrue(about(inbox.w, 66.0) && about(inbox.h, 32.0), "the padded text keeps its size")?;
+    Check.isTrue(about(dot.x + dot.w, inbox.x + inbox.w) && about(dot.y, inbox.y), "the dot is at its top right")?;
+    Check.isTrue(about(dot.w, 8.0) && about(dot.h, 8.0), "the dot is as framed")?;
+    // A background shape as large as the view.
+    let card = ui.boxOf("card") ?? { return Check.fail("laid out"); };
+    let back = ui.boxOf("cardBack") ?? { return Check.fail("laid out"); };
+    return Check.isTrue(
+        about(back.x, card.x) && about(back.y, card.y) && about(back.w, card.w) && about(back.h, card.h),
+        "the rounded rectangle is behind the whole card",
+    );
+}
+
+@builder fn picturesView(ui: borrow mut Ui) {
+    VStack {
+        Image(7).resizable().frame(160.0, 90.0).id("photo");
+        SystemImage("plus").foregroundColor(Color.orange);
+        Label("Add", "checkmark").id("add");
+        Circle().fill(Color.purple).frame(40.0, 40.0).id("ball");
+        Capsule().stroke(Color.gray, 2.0).frame(80.0, 24.0).id("pill");
+    }
+        .leading();
+}
+
+@test
+fn shapesImagesAndSymbolsDrawWhatSwiftUIsDraw() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    layeredFrame(mut ui, picturesView)?;
+    let picture = firstOf(ui, 1) ?? { return Check.fail("the image is drawn"); };
+    Check.isTrue(about(picture.w, 160.0) && about(picture.h, 90.0), "the image fills its frame")?;
+    var plus = false;
+    var check = false;
+    var round = false;
+    var outlined = false;
+    let ball = ui.boxOf("ball") ?? { return Check.fail("laid out"); };
+    let pill = ui.boxOf("pill") ?? { return Check.fail("laid out"); };
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.IconDraw(area, icon) => {
+                plus = plus || (icon.id == ICON_PLUS && icon.color.same(
+                    Color.hex(Color.orange),
+                ) && about(area.w, 16.0));
+                check = check || icon.id == ICON_CHECK;
+            }
+            Command.Fill(area, color, corners) => {
+                if (color.same(Color.hex(Color.purple)) && about(area.w, 40.0)) {
+                    round = corners.topLeft >= 20.0;
+                }
+            }
+            Command.Stroke(area, color, _, width) => {
+                outlined = outlined || (color.same(Color.hex(Color.gray)) && about(area.w, pill.w) && width.top == 2.0);
+            }
+            _ => {}
+        }
+    }
+    Check.isTrue(about(ball.w, 40.0) && about(ball.h, 40.0), "the circle is as framed")?;
+    Check.isTrue(plus, "SystemImage(\"plus\") is the plus icon, 16 points, in orange")?;
+    Check.isTrue(check, "the label's symbol is drawn")?;
+    Check.isTrue(round, "the circle is round")?;
+    Check.isTrue(outlined, "the capsule is outlined in gray")?;
+    // The label's text follows its symbol in a row.
+    let add = ui.boxOf("add") ?? { return Check.fail("laid out"); };
+    return Check.isTrue(about(add.w, 16.0 + 6.0 + 30.0), "a 16-point symbol, 6 points, then \"Add\"");
+}
+
+@test
+fn swiftUIsColourNamesAreItsSystemColours() -> Result<void, TestFailure> {
+    Check.isTrue(Color.red == 0xFF3B30FF && Color.blue == 0x007AFFFF, "red and blue")?;
+    Check.isTrue(Color.clear == 0 && Color.white == WHITE && Color.black == BLACK, "clear, white and black")?;
+    return Check.isTrue(systemIcon("xmark") == ICON_CLOSE && systemIcon("star") == 0, "symbols CeeUI draws, and not");
+}

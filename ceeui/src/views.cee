@@ -43,6 +43,12 @@ public struct Stack<region r, region u> {
     unread: bool;
     /// A tip shown beside the pointer while it is over the view (`.help`).
     tip: StringView<r>?;
+    /// Views drawn behind it and over it, as large as it is (`.backgroundView { … }`, `.overlay { … }`), and where
+    /// in it what they draw goes.
+    under: (borrow mut(r) fn(borrow mut Ui<u>))?;
+    over: (borrow mut(r) fn(borrow mut Ui<u>))?;
+    underAlign: Alignment;
+    overAlign: Alignment;
 
     /// The space between children, in points.
     public fn spacing(this, v: f32) -> Stack<r, u> {
@@ -317,6 +323,42 @@ public struct Stack<region r, region u> {
         s.tip = Some(text);
         return s;
     }
+    /// Where its children go when it has room to spare, across and down: a ZStack's (SwiftUI's
+    /// `ZStack(alignment:)`), or a box's that a modifier made (`.frame`).
+    public fn alignment(this, a: Alignment) -> Stack<r, u> {
+        var s = this;
+        s.look.props.alignX = a.x();
+        s.look.props.alignY = a.y();
+        s.look.props.items = null;
+        s.look.props.justify = null;
+        return s;
+    }
+    /// What the block draws, over it and in its middle: a badge, a shape's outline. It is laid out in a box as large
+    /// as the view, and does not make the view larger unless it is larger itself.
+    public fn overlay(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        this.overlayAt(Alignment.Center, content);
+    /// The same, placed in the view by `a`: SwiftUI's `.overlay(alignment: .topTrailing) { … }`.
+    public fn overlayAt(this, a: Alignment, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> {
+        var s = this;
+        s.over = Some(content);
+        s.overAlign = a;
+        return s;
+    }
+    /// What the block draws, behind it: SwiftUI's `.background { … }` (`.background(color)` is a fill). A shape in it
+    /// is as large as the view: `.backgroundView { RoundedRectangle(8.0).fill(Color.blue); }`.
+    public fn backgroundView(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        this.backgroundViewAt(Alignment.Center, content);
+    /// The same, placed in the view by `a`.
+    public fn backgroundViewAt(
+        this,
+        a: Alignment,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> {
+        var s = this;
+        s.under = Some(content);
+        s.underAlign = a;
+        return s;
+    }
     /// The text inside in bold.
     public fn bold(this) -> Stack<r, u> {
         var s = this;
@@ -332,9 +374,30 @@ public struct Stack<region r, region u> {
 
     public fn draw(this, ui: borrow mut Ui<u>) {
         var view = this;
+        let width = view.look.props.width;
+        let height = view.look.props.height;
+        // The layers, taken first.
+        let under = view.under;
+        let over = view.over;
+        let underAlign = view.underAlign;
+        let overAlign = view.overAlign;
+        let layered = under != null || over != null;
+        if (layered) {
+            // The view and what is behind and over it lie in one box (Style.overlap), which fits the view; the layers
+            // fill it. It fills its parent where the view does.
+            var layers = Style.row().overlap().alignXY(AxisAlign.Center, AxisAlign.Center);
+            layers.props.width = growingOf(width);
+            layers.props.height = growingOf(height);
+            ui.open(layers);
+            match (under) {
+                Some(layer) => { drawLayer(mut ui, layer, underAlign); }
+                null => {}
+            }
+        }
         let h = if (view.hash != 0) view.hash else ui.tree.idFor(0);
-        view.look.elementId = h;
-        ui.open(view.look);
+        var look = view.look;
+        look.elementId = h;
+        ui.open(look);
         // Before the content: the text inside is then this element's own, and not read again after it.
         let usual = if (view.tap != null) AccessRole.Button else AccessRole.Group;
         if (view.unread) {
@@ -369,9 +432,20 @@ public struct Stack<region r, region u> {
             Some(OneView.Stepper(stepper)) => { stepper.draw(mut ui); }
             Some(OneView.Picker(picker)) => { picker.draw(mut ui); }
             Some(OneView.Progress(progress)) => { progress.draw(mut ui); }
+            Some(OneView.Shape(shape)) => { shape.draw(mut ui); }
+            Some(OneView.Image(image)) => { image.draw(mut ui); }
+            Some(OneView.Symbol(symbol)) => { symbol.draw(mut ui); }
+            Some(OneView.Label(label)) => { label.draw(mut ui); }
             null => {}
         }
         ui.close();
+        if (layered) {
+            match (over) {
+                Some(layer) => { drawLayer(mut ui, layer, overAlign); }
+                null => {}
+            }
+            ui.close();
+        }
         match (view.tip) {
             Some(text) => { Controls.tooltipHash(mut ui, h, text); }
             null => {}
@@ -401,6 +475,10 @@ enum OneView<region r> {
     Stepper(StepperView<r>),
     Picker(PickerView<r>),
     Progress(ProgressViewView<r>),
+    Shape(ShapeView),
+    Image(ImageView<r>),
+    Symbol(SymbolView),
+    Label(LabelView<r>),
 }
 
 fn stackOf<region r, region u>(content: borrow mut(r) fn(borrow mut Ui<u>), look: Style) -> Stack<r, u> =>
@@ -414,6 +492,28 @@ fn boxAround<region r, region u>(fills: bool, view: OneView<r>) -> Stack<r, u> {
         look.props.width = Size.grow();
     }
     return stackAround(null, Some(view), look);
+}
+
+/// The box a modifier puts a shape or an image in: it takes all the room it is given, as they do.
+fn boxFilling<region r, region u>(view: OneView<r>) -> Stack<r, u> {
+    var look = Style.column().items(Items.Center).justify(Justify.Center);
+    look.props.width = Size.grow();
+    look.props.height = Size.grow();
+    return stackAround(null, Some(view), look);
+}
+
+/// A layered box's sizing on an axis: it grows where the view in it does, and fits it otherwise.
+fn growingOf(size: SizingAxis?) -> SizingAxis? => match (size) {
+    Some(s) => if (s.isGrow()) Some(s) else null,
+    null => null,
+};
+
+/// A layer behind or over a view (`.backgroundView`, `.overlay`): a box as large as the view, with what `content`
+/// draws placed in it by `a`.
+fn drawLayer<region u>(ui: borrow mut Ui<u>, content: borrow mut fn(borrow mut Ui<u>), a: Alignment) {
+    ui.open(Style.column().w(Size.grow()).h(Size.grow()).alignXY(a.x(), a.y()));
+    content(mut ui);
+    ui.close();
 }
 
 fn stackAround<region r, region u>(
@@ -432,6 +532,10 @@ fn stackAround<region r, region u>(
     selected: false,
     unread: false,
     tip: null,
+    under: null,
+    over: null,
+    underAlign: Alignment.Center,
+    overAlign: Alignment.Center,
 };
 
 /// A column: `VStack { … }`.
@@ -441,6 +545,11 @@ public fn VStack<region r, region u>(content: borrow mut(r) @builder fn(borrow m
 /// A row: `HStack { … }`.
 public fn HStack<region r, region u>(content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
     stackOf(content, Style.row());
+
+/// Views over one another: `ZStack { … }`, the later over the earlier, each centred in a box that fits the largest,
+/// unless `.alignment(a)` places them. A shape in it is as large as the rest.
+public fn ZStack<region r, region u>(content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+    stackAround(Some(content), null, Style.row().overlap().alignXY(AxisAlign.Center, AxisAlign.Center));
 
 /// A column that fills its parent and scrolls vertically: `ScrollView { … }`. Its children start at its top left with
 /// no space between them, unless `.spacing(v)` and the alignments say otherwise.
@@ -559,6 +668,24 @@ public struct TextView<region r> {
     public fn hidden<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Text(this)).hidden();
     public fn help<region u>(this, text: StringView<r>) -> Stack<r, u> =>
         boxAround(false, OneView.Text(this)).help(text);
+    public fn alignment<region u>(this, a: Alignment) -> Stack<r, u> =>
+        boxAround(false, OneView.Text(this)).alignment(a);
+    public fn overlay<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        boxAround(false, OneView.Text(this)).overlay(content);
+    public fn overlayAt<region u>(
+        this,
+        a: Alignment,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> =>
+        boxAround(false, OneView.Text(this)).overlayAt(a, content);
+    public fn backgroundView<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        boxAround(false, OneView.Text(this)).backgroundView(content);
+    public fn backgroundViewAt<region u>(
+        this,
+        a: Alignment,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> =>
+        boxAround(false, OneView.Text(this)).backgroundViewAt(a, content);
     public fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(false, OneView.Text(this)).onTapGesture(action);
     public fn focusable<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Text(this)).focusable();
@@ -638,6 +765,24 @@ public struct ButtonView<region r> {
     public fn hidden<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Button(this)).hidden();
     public fn help<region u>(this, text: StringView<r>) -> Stack<r, u> =>
         boxAround(false, OneView.Button(this)).help(text);
+    public fn alignment<region u>(this, a: Alignment) -> Stack<r, u> =>
+        boxAround(false, OneView.Button(this)).alignment(a);
+    public fn overlay<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        boxAround(false, OneView.Button(this)).overlay(content);
+    public fn overlayAt<region u>(
+        this,
+        a: Alignment,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> =>
+        boxAround(false, OneView.Button(this)).overlayAt(a, content);
+    public fn backgroundView<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        boxAround(false, OneView.Button(this)).backgroundView(content);
+    public fn backgroundViewAt<region u>(
+        this,
+        a: Alignment,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> =>
+        boxAround(false, OneView.Button(this)).backgroundViewAt(a, content);
     public fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(false, OneView.Button(this)).onTapGesture(action);
     public fn focusable<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Button(this)).focusable();
@@ -747,6 +892,24 @@ public struct ToggleView<region r> {
     public fn hidden<region u>(this) -> Stack<r, u> => boxAround(this.fills(), OneView.Toggle(this)).hidden();
     public fn help<region u>(this, text: StringView<r>) -> Stack<r, u> =>
         boxAround(this.fills(), OneView.Toggle(this)).help(text);
+    public fn alignment<region u>(this, a: Alignment) -> Stack<r, u> =>
+        boxAround(this.fills(), OneView.Toggle(this)).alignment(a);
+    public fn overlay<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        boxAround(this.fills(), OneView.Toggle(this)).overlay(content);
+    public fn overlayAt<region u>(
+        this,
+        a: Alignment,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> =>
+        boxAround(this.fills(), OneView.Toggle(this)).overlayAt(a, content);
+    public fn backgroundView<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        boxAround(this.fills(), OneView.Toggle(this)).backgroundView(content);
+    public fn backgroundViewAt<region u>(
+        this,
+        a: Alignment,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> =>
+        boxAround(this.fills(), OneView.Toggle(this)).backgroundViewAt(a, content);
     public fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(this.fills(), OneView.Toggle(this)).onTapGesture(action);
     public fn focusable<region u>(this) -> Stack<r, u> => boxAround(this.fills(), OneView.Toggle(this)).focusable();
@@ -867,6 +1030,27 @@ public struct DividerView {
     public fn hidden<region r, region u>(this) -> Stack<r, u> => boxAround(true, OneView.Divider).hidden();
     public fn help<region r, region u>(this, text: StringView<r>) -> Stack<r, u> =>
         boxAround(true, OneView.Divider).help(text);
+    public fn alignment<region r, region u>(this, a: Alignment) -> Stack<r, u> =>
+        boxAround(true, OneView.Divider).alignment(a);
+    public fn overlay<region r, region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        boxAround(true, OneView.Divider).overlay(content);
+    public fn overlayAt<region r, region u>(
+        this,
+        a: Alignment,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> =>
+        boxAround(true, OneView.Divider).overlayAt(a, content);
+    public fn backgroundView<region r, region u>(
+        this,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> =>
+        boxAround(true, OneView.Divider).backgroundView(content);
+    public fn backgroundViewAt<region r, region u>(
+        this,
+        a: Alignment,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> =>
+        boxAround(true, OneView.Divider).backgroundViewAt(a, content);
     public fn onTapGesture<region r, region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(true, OneView.Divider).onTapGesture(action);
     public fn focusable<region r, region u>(this) -> Stack<r, u> => boxAround(true, OneView.Divider).focusable();

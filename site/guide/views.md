@@ -74,12 +74,16 @@ empty, look for a missing `@builder`.
 | `Toggle(title, mut value)` | A title, and at the other end of the row a switch that flips `value` |
 | `Spacer()` | Takes the space a stack has left; `.height(v)`, `.width(v)` or `.frame(w, h)` fix its size instead |
 | `Divider()` | A one-point line across a column |
+| `ZStack { … }` | Views over one another, the later over the earlier |
+| `Rectangle()`, `RoundedRectangle(radius)`, `Circle()`, `Capsule()` | A shape that takes the room it is given |
+| `Image(handle)` | An image of the Raster |
+| `SystemImage(name)`, `Label(title, systemImage)` | A symbol, and a symbol with a text |
 
 `VStack` and `HStack` centre their children across their axis and put 8 points between them, as SwiftUI's do.
 `ScrollView` starts its children at the top left with no space between them.
 
 The controls are views too: `TextField`, `SecureField`, `Slider`, `Stepper`, `Picker` and `ProgressView`. See
-[Controls](#controls).
+[Controls](#controls). Shapes, images and layers are in [Layers, shapes and images](#layers-shapes-and-images).
 
 ## Modifiers
 
@@ -112,6 +116,9 @@ The first four are for stacks only:
 | `blur(radius)` | Drawn blurred |
 | `zIndex(i)` | Drawn above siblings with a lower index |
 | `help(text)` | A tip beside the pointer while it is over the view |
+| `overlay { … }`, `overlayAt(alignment) { … }` | Views over it, in a box as large as it is |
+| `backgroundView { … }`, `backgroundViewAt(alignment) { … }` | Views behind it, in a box as large as it is |
+| `alignment(Alignment)` | Where a ZStack's children, or a box's view, go when there is room to spare |
 | `hidden()` | Not drawn, though it keeps its space: no taps, no focus, nothing for a screen reader |
 | `font(look)`, `foregroundColor(color)`, `bold()` | The look of the text inside |
 | `scrolls()` | Scrolls what it holds vertically (stacks only) |
@@ -405,6 +412,61 @@ public struct Kinds {
 The other way works too. A function that uses `ui.open` and `ui.close` can call a `@builder` function between them, so a
 window moves to views one part at a time.
 
+## Layers, shapes and images
+
+`ZStack` lays its children over one another, each centred in a box that fits the largest; `.alignment(a)` places them
+somewhere else, with an `Alignment`: `TopLeading`, `Top`, `TopTrailing`, `Leading`, `Center`, `Trailing`,
+`BottomLeading`, `Bottom` or `BottomTrailing`. A shape takes all the room it is given, as in SwiftUI, so a shape in a
+ZStack is as large as the rest:
+
+```ceesafe view
+ZStack {
+    Circle().fill(Color.blue);
+    Text("12").bold().foregroundColor(Color.white);
+}
+    .frame(32.0, 32.0);
+```
+
+`.overlay { … }` and `.backgroundView { … }` lay views over a view and behind it, in a box as large as the view; they
+do not make it larger unless what they draw is larger. `.overlayAt(a) { … }` and `.backgroundViewAt(a) { … }` place
+what they draw, as SwiftUI's `alignment:` argument does:
+
+```ceesafe view
+Text("Inbox")
+    .padding(8.0)
+    .backgroundView { RoundedRectangle(8.0).fill(SLATE_800); }
+    .overlayAt(Alignment.TopTrailing) { Circle().fill(Color.red).frame(8.0, 8.0); };
+```
+
+SwiftUI's `.background(Color.red)` and `.background { … }` are one name there; CeeSafe has no overloading, so the view
+form is `backgroundView`, and `.background(color)` stays a fill.
+
+A shape is filled with the theme's ink unless `.fill(color)` (or `.foregroundColor(color)`) says otherwise.
+`.stroke(color, lineWidth)` outlines it instead, and with `.fill` too, both. A `Circle` stays as tall as it is wide;
+`Capsule` is a pill.
+
+`Image(handle)` draws image `handle` of the Raster (see [Drawing](./drawing#images)). The Ui does not know how large an
+image is, so a CeeUI image always fills the room it is given, as a SwiftUI image with `.resizable()` does: `.frame`
+sizes it and `.aspectRatio(w / h)` keeps its shape. `.resizable()` is there and changes nothing. A screen reader passes
+over an image unless `.accessibilityLabel` names it.
+
+```ceesafe view
+Image(7).resizable().aspectRatio(16.0 / 9.0).accessibilityLabel("The harbour at dawn").frame(160.0, 90.0);
+```
+
+`SystemImage(name)` is SwiftUI's `Image(systemName:)` for the symbols CeeUI's renderer draws: `checkmark`,
+`chevron.down`, `chevron.right`, `xmark`, `plus`, `minus` and `circle.fill` (`systemIcon(name)` says whether one is
+drawn). It is 16 points square in the text's colour; `.symbolSize(points)` and `.foregroundColor(color)` change that.
+`Label("Done", "checkmark")` is a symbol and a text in a row, SwiftUI's `Label(title, systemImage:)`.
+
+### Colours by name
+
+`Color.red`, `Color.orange`, `Color.yellow`, `Color.green`, `Color.mint`, `Color.teal`, `Color.cyan`, `Color.blue`,
+`Color.indigo`, `Color.purple`, `Color.pink`, `Color.brown`, `Color.gray`, `Color.black`, `Color.white` and
+`Color.clear` are Apple's system colours, as `u32` values, so every modifier that takes a colour takes them:
+`.foregroundColor(Color.red)`. They are the light screen's colours; the palette constants (`BLUE_500`, `SLATE_800`) and
+`ui.tone` are for a look that follows the theme ([Styles](./styles#colours)).
+
 ## What a view stands for
 
 A view opens and closes the same elements as the calls you would write, so everything in this guide about layout, ids,
@@ -418,6 +480,8 @@ focus and transitions holds for both:
 | `Text(s).padding(8.0)` | `ui.open(Style.column().items(Items.Center).justify(Justify.Center).p(8.0)); ui.label(…); ui.close();` |
 | `Button(title) { act(); }` | `if (Controls.button(mut ui, id, title)) { act(); }` |
 | `Spacer()` | `ui.open(Style.separator()); ui.close();` |
+| `ZStack { … }` | `ui.open(Style.row().overlap().center()); … ui.close();` |
+| `Rectangle().fill(c)` | `ui.open(Style.box().w(Size.grow()).h(Size.grow()).bg(c)); ui.close();` |
 
 Views are values on the stack, and a frame in views allocates nothing for them. They cost a little more than the calls:
 a contacts screen moved to views took 12 % more instructions a frame. In a part that is drawn thousands of times, calls

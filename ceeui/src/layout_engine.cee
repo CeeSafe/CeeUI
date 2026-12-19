@@ -1135,7 +1135,8 @@ fn computeIntrinsicSize(l: borrow mut LayoutTree, index: usize) {
     let count = l.nodes.items[index].childCount;
     var dims = Dims { w: 0.0, h: 0.0 };
     var mins = Dims { w: 0.0, h: 0.0 };
-    let gaps = if (count > 0) usizeF(count - 1) * layout.childGap else 0.0;
+    // Overlapping children (a ZStack) are not laid end to end: no gaps, and the widest sets the width.
+    let gaps = if (count > 0 && !layout.overlap) usizeF(count - 1) * layout.childGap else 0.0;
 
     if (layout.isRow()) {
         dims.w = lr;
@@ -1147,11 +1148,15 @@ fn computeIntrinsicSize(l: borrow mut LayoutTree, index: usize) {
             // A child's margins are part of the room it takes, as the later passes (layout_size.cee) count them: a
             // fit parent holds them (a menu's separator with my(4) left the popup short of its last item).
             let m = marginOf(l, child);
-            dims.w += c.dims.w + m.left + m.right;
+            if (layout.overlap) {
+                dims.w = dims.w.max(lr + c.dims.w + m.left + m.right);
+            } else {
+                dims.w += c.dims.w + m.left + m.right;
+            }
             dims.h = dims.h.max(c.dims.h + m.top + m.bottom + tb);
             if (!clipH) {
                 let childMin = flexMinMain(l, child, true);
-                if (layout.wrap) {
+                if (layout.wrap || layout.overlap) {
                     mins.w = mins.w.max(lr + childMin + m.left + m.right);
                 } else {
                     mins.w += childMin + m.left + m.right;
