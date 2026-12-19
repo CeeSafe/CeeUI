@@ -491,3 +491,19 @@ The other gaps (I2–I8) still need CeeSafe's runtime.
   Fixed: ceesafec 0.85.0 keeps every function that takes or returns more than 1 KiB by value out of line, and adds
   `@outOfLine`. ClayWind's CI with it (run 44899965736): macOS 14.0 s, headless 0.69 MB, desktop 0.84 MB; Windows
   16.9 s, 0.98 and 1.16 MB, below 0.78.0's numbers; the budgets are back to their old values.
+
+## R. Found while making the views more like SwiftUI's (2026-12-19, ceesafec 0.95.112)
+
+- **R1. ADR 0357 §2.6's lent regions see through a struct's fields, not an enum's.** A `Stack<r, u>` that holds its
+  content in `enum StackContent<r, u> { Block(borrow mut(r) fn(borrow mut Ui<u>)), Text(TextView<r>), … }` is N0272
+  at every `VStack { … }` ("stores a value borrowed from a temporary value into what 'ui' refers to"); the same
+  closure in a field of its own, `content: (borrow mut(r) fn(borrow mut Ui<u>))?`, checks. An enum variant's payload
+  names `u` only in a function type's parameters, as the field does, so the region is lent there too. views.cee keeps
+  the closure and the one boxed view (`OneView<r>`) in two fields instead.
+- **R2. No interface can give the views their modifiers.** An interface method takes no region (N0216), so `Text`,
+  `Button`, `Toggle` and each control view have one-line copies of the thirty modifiers that put them in a box,
+  written by tools/gen_view_modifiers.py. A default method on an interface, or a way to forward a set of methods to
+  a conversion (`Text(…).padding(8)` as `boxAround(…).padding(8)`), would remove about 300 generated lines.
+- **R3. `String` has no `truncate`.** Backspace in a field that edits a `String` would rebuild it from its prefix,
+  an allocation per key. (The views' `TextField` edits a fixed `FieldText` instead, since the library is freestanding
+  and has no `String`.)

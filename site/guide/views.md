@@ -78,7 +78,8 @@ empty, look for a missing `@builder`.
 `VStack` and `HStack` centre their children across their axis and put 8 points between them, as SwiftUI's do.
 `ScrollView` starts its children at the top left with no space between them.
 
-Every other control is a call, which stands among the views: see [Controls](#controls-among-views).
+The controls are views too: `TextField`, `SecureField`, `Slider`, `Stepper`, `Picker` and `ProgressView`. See
+[Controls](#controls).
 
 ## Modifiers
 
@@ -110,6 +111,7 @@ The first four are for stacks only:
 | `offset(x, y)`, `rotationEffect(degrees)`, `scaleEffect(factor)` | Where it is drawn, turned or scaled; the views around it do not move |
 | `blur(radius)` | Drawn blurred |
 | `zIndex(i)` | Drawn above siblings with a lower index |
+| `help(text)` | A tip beside the pointer while it is over the view |
 | `hidden()` | Not drawn, though it keeps its space: no taps, no focus, nothing for a screen reader |
 | `font(look)`, `foregroundColor(color)`, `bold()` | The look of the text inside |
 | `scrolls()` | Scrolls what it holds vertically (stacks only) |
@@ -317,28 +319,80 @@ public fn MenuRow<region r>(title: StringView<r>, action: borrow mut(r) fn()) ->
 }
 ```
 
-## Controls among views
+## Controls
 
-A control without a view of its own is the call it always was, inside a stack or outside:
+The controls are views, named as SwiftUI names them. Each edits a field of the app's state through `mut`, as
+SwiftUI's take a binding (`$app.volume`):
 
 ```ceesafe
 import ceeui;
 
-public struct Login {
-    public name: [u8; 64];
-    public nameLength: usize;
+const SIZES: [StringView; 3] = ["Small", "Medium", "Large"];
+
+public struct Order {
+    public name: FieldText;
+    public password: FieldText;
     public volume: f32;
-    public remember: bool;
+    public copies: i32;
+    public size: usize;
+    public gift: bool;
+    public sent: f32;
 }
 
-@builder public fn loginView(ui: borrow mut Ui, app: borrow mut Login) {
+@builder public fn orderView(ui: borrow mut Ui, app: borrow mut Order) {
     VStack {
-        Text("Name").caption();
-        let _ = Controls.textInput(mut ui, "name", mut app.name[..], mut app.nameLength);
-        let _ = Controls.slider(mut ui, "volume", mut app.volume, 0.0, 1.0, 200.0);
-        if (Controls.checkbox(mut ui, "remember", "Remember me", mut app.remember)) {
-            app.volume = 0.5;
-        }
+        TextField("Name", mut app.name);
+        SecureField("Password", mut app.password);
+        Slider("Volume", mut app.volume, 0.0, 1.0);
+        Stepper("Copies", mut app.copies, 1, 99);
+        Picker("Size", mut app.size, SIZES[..]);
+        Picker("Size", mut app.size, SIZES[..]).pickerStyle(PickerStyle.Segmented);
+        Toggle("Gift wrap", mut app.gift).toggleStyle(ToggleStyle.Checkbox);
+        ProgressView().value(app.sent);
+    }
+        .leading()
+        .padding(16.0);
+}
+```
+
+| View | What it is |
+|---|---|
+| `TextField(title, mut text)` | A one-line field, showing `title` dimmed while it is empty. `text` is a `FieldText` |
+| `SecureField(title, mut text)` | The same, showing a dot for each character |
+| `Slider(title, mut value, min, max)` | A track as wide as its parent, filled to `value`; a press or a drag sets it |
+| `Stepper(title, mut value, min, max)` | Its title, and a value with - and +; `.step(n)` steps by `n` |
+| `Picker(title, mut selection, items)` | One of `items`, its index in `selection`: a button that opens a list of them |
+| `Toggle(…).toggleStyle(ToggleStyle.Checkbox)` | A checkbox instead of a switch |
+| `ProgressView()` | A turning ring; `.value(f)` makes it a bar filled to `f`, 0 to 1 |
+
+- `.pickerStyle(PickerStyle.Segmented)` shows a picker's choices in a row, and `PickerStyle.Radio` in a column with
+  a round mark at the chosen one.
+- A picker's list stays open until a choice or a press outside closes it. CeeUI keeps that, so the app keeps no flag.
+- A slider's and a stepper's `title` is what a screen reader calls them. A slider does not draw its title.
+- `ProgressView().label("Upload")` is what a reader hears instead of "Loading".
+
+A `FieldText` holds up to `FIELD_TEXT_CAPACITY` (256) bytes: `FieldText.of("Ada")`, `FieldText.empty()`,
+`text.view()`, `text.set("…")`, `text.clear()`. A `TextField` edits at its end: typing adds, Backspace takes a
+character away, and Enter leaves it. For a caret that moves, a selection and the clipboard, use the text field of
+[Editing](./editing#the-text-field).
+
+A view is known by its place, as a button is. `.id(name)` gives a control the ids its call has, so
+`Stepper(…).id("qty")` has the buttons `"qty~dec"` and `"qty~inc"`, which a test can press. Give `.id` before the
+modifiers that put it in a box.
+
+Every other control is the call it always was, inside a stack or outside:
+
+```ceesafe
+import ceeui;
+
+public struct Kinds {
+    public kind: usize;
+}
+
+@builder public fn kindsView(ui: borrow mut Ui, app: borrow mut Kinds) {
+    VStack {
+        Text("Kind").caption();
+        let _ = Controls.listbox(mut ui, "kinds", ["Bug", "Idea"][..], mut app.kind, Size.fixed(80.0));
     }
         .leading();
 }

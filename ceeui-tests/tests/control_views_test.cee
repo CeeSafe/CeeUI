@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: MIT
+// The controls as views (control_views.cee): each draws what the Controls call it stands for draws, a named one has
+// that call's ids ("copies~inc"), and they are worked as the calls are: typing, a stepper's buttons, a picker's list
+// (whose open flag CeeUI keeps), a checkbox. Uses ui_test.cee's FakePlatform, platformAt and finish, and
+// controls_test.cee's centerOf and typeChars.
+
+import ceeui;
+
+const SETTING_SIZES: [StringView; 3] = ["Small", "Medium", "Large"];
+
+struct Settings {
+    name: FieldText;
+    secret: FieldText;
+    volume: f32;
+    copies: i32;
+    size: usize;
+    style: usize;
+    agree: bool;
+}
+
+fn settings() -> Settings => Settings {
+    name: FieldText.of("Ada"),
+    secret: FieldText.of("abc"),
+    volume: 0.25,
+    copies: 3,
+    size: 0,
+    style: 1,
+    agree: false,
+};
+
+/// Settings in views, each named so that its calls can be written beside it.
+@builder fn settingsView(app: borrow mut Settings, ui: borrow mut Ui) {
+    VStack {
+        TextField("Name", mut app.name).id("name");
+        Slider("Volume", mut app.volume, 0.0, 1.0).id("volume");
+        Stepper("Copies", mut app.copies, 1, 9).id("copies");
+        Picker("Size", mut app.size, SETTING_SIZES[..]).id("size");
+        Picker("Style", mut app.style, SETTING_SIZES[..]).id("style").pickerStyle(PickerStyle.Segmented);
+        Toggle("Agree", mut app.agree).id("agree").toggleStyle(ToggleStyle.Checkbox);
+    }
+        .leading()
+        .padding(16.0)
+        .id("form");
+}
+
+/// The same settings in Controls calls.
+fn settingsCalls(app: borrow mut Settings, ui: borrow mut Ui) {
+    ui.open(Style.column().items(Items.Center).gap(defaultSpacing()).items(Items.Start).p(16.0).id("form"));
+    var name = [0u8; 256];
+    var nameLength = app.name.bytes().length;
+    for (k in 0..nameLength) {
+        name[k] = app.name.bytes()[k];
+    }
+    let _ = Controls.textInputHash(mut ui, hashId("name"), "Name", "Name", false, mut name[..], mut nameLength);
+    let _ = Controls.sliderHash(mut ui, hashId("volume"), "Volume", mut app.volume, 0.0, 1.0, null);
+    ui.open(Style.row().w(Size.grow()).items(Items.Center).justify(Justify.Between).gap(defaultSpacing()));
+    ui.label("Copies", TextStyle.inherit());
+    let _ = Controls.spinInput(mut ui, "copies", mut app.copies, 1, 9, 1);
+    ui.close();
+    ui.open(Style.row().w(Size.grow()).items(Items.Center).gap(defaultSpacing()));
+    ui.label("Size", TextStyle.inherit());
+    var open = false;
+    let _ = Controls.dropdown(mut ui, "size", SETTING_SIZES[..], mut app.size, mut open);
+    ui.close();
+    let _ = Controls.tabs(mut ui, "style", SETTING_SIZES[..], mut app.style);
+    let _ = Controls.checkbox(mut ui, "agree", "Agree", mut app.agree);
+    ui.close();
+}
+
+/// A command as text: its kind and its box, and a text run's bytes.
+fn said(ui: borrow Ui, out: borrow mut String) {
+    for (i in 0..ui.commandCount()) {
+        let c = ui.commandAt(i);
+        let area = match (c) {
+            Command.Fill(r, _, _) => { out.append("fill ")!; r }
+            Command.Stroke(r, _, _, _) => { out.append("stroke ")!; r }
+            Command.Text(r, _) => {
+                out.append("text ")!;
+                out.append(StringView.fromUtf8(ui.textOf(c)) ?? "?")!;
+                out.append(" ")!;
+                r
+            }
+            Command.ClipStart(r, _, _, _) => { out.append("clip ")!; r }
+            _ => { out.append("other ")!; Rect.zero() }
+        };
+        out.format("{} {} {} {}\n", area.x, area.y, area.w, area.h);
+    }
+}
+
+/// One frame of `draw` at the pointer's place, pressed on `phase` 1 and released on 2 when `clicks`; what it drew.
+fn settingsFrames(
+    draw: borrow fn(borrow mut Settings, borrow mut Ui),
+    app: borrow mut Settings,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    clicks: bool,
+) -> Result<void, TestFailure> {
+    let phases: u32 = if (clicks) 3 else 1;
+    for (phase in 0..phases) {
+        platform.pointerState.pressed = clicks && phase == 1;
+        platform.pointerState.down = clicks && phase == 1;
+        platform.pointerState.released = clicks && phase == 2;
+        ui.begin(mut platform);
+        draw(mut app, mut ui);
+        finish(mut ui, mut platform)?;
+        platform.typedCount = 0;
+        platform.typedRead = 0;
+        platform.pressed = 0;
+    }
+    platform.pointerState.released = false;
+    return Ok();
+}
+
+@test
+fn controlViewsDrawWhatTheirCallsDraw() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var app = settings();
+    var viewsOut = String.create();
+    var platform = platformAt(500.0, 500.0, -1.0, -1.0);
+    settingsFrames(settingsView, mut app, mut ui, mut platform, false)?;
+    said(ui, mut viewsOut);
+    var callsOut = String.create();
+    var platform2 = platformAt(500.0, 500.0, -1.0, -1.0);
+    settingsFrames(settingsCalls, mut app, mut ui, mut platform2, false)?;
+    said(ui, mut callsOut);
+    Check.isTrue(viewsOut.view().length > 200, "the settings draw")?;
+    return Check.isTrue(viewsOut.view() == callsOut.view(), "the views draw the commands of their calls");
+}
+
+@test
+fn controlViewsAreWorkedAsTheirCalls() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var app = settings();
+    var platform = platformAt(500.0, 500.0, -1.0, -1.0);
+    settingsFrames(settingsView, mut app, mut ui, mut platform, false)?;
+
+    // A named stepper has its call's ids: "copies~inc" is its +.
+    platform.pointerState.position = centerOf(ui, "copies~inc");
+    settingsFrames(settingsView, mut app, mut ui, mut platform, true)?;
+    Check.isTrue(app.copies == 4, "the stepper's + adds one")?;
+
+    // Typing into the focused field lands in the app's FieldText.
+    platform.pointerState.position = centerOf(ui, "name");
+    settingsFrames(settingsView, mut app, mut ui, mut platform, true)?;
+    typeChars(mut platform, " L");
+    settingsFrames(settingsView, mut app, mut ui, mut platform, false)?;
+    Check.isTrue(app.name.view() == "Ada L", app.name.view())?;
+
+    // The picker's list opens on a press, with no flag of the app's, and a choice closes it.
+    platform.pointerState.position = centerOf(ui, "size");
+    settingsFrames(settingsView, mut app, mut ui, mut platform, true)?;
+    let choice = ui.boxOf("size~2") ?? { return Check.fail("the picker's list is open"); };
+    platform.pointerState.position = Vec2 { x: choice.x + choice.w / 2.0, y: choice.y + choice.h / 2.0 };
+    settingsFrames(settingsView, mut app, mut ui, mut platform, true)?;
+    Check.equalU64(2, app.size as u64)?;
+    // A box is known for a frame after its element was last drawn (boxOf), so two frames pass first.
+    settingsFrames(settingsView, mut app, mut ui, mut platform, false)?;
+    settingsFrames(settingsView, mut app, mut ui, mut platform, false)?;
+    Check.isTrue(ui.boxOf("size~2").isNull(), "a choice closes the list")?;
+
+    // The segmented picker and the checkbox.
+    platform.pointerState.position = centerOf(ui, "style~0");
+    settingsFrames(settingsView, mut app, mut ui, mut platform, true)?;
+    Check.equalU64(0, app.style as u64)?;
+    platform.pointerState.position = centerOf(ui, "agree");
+    settingsFrames(settingsView, mut app, mut ui, mut platform, true)?;
+    return Check.isTrue(app.agree, "the checkbox is ticked");
+}
+
+struct Shown {
+    empty: FieldText;
+    secret: FieldText;
+}
+
+/// Views without ids: an empty field shows its placeholder, a secure one dots, a bar its share, a stack its tip.
+@builder fn shownView(app: borrow mut Shown, ui: borrow mut Ui) {
+    VStack {
+        TextField("Search", mut app.empty);
+        SecureField("Password", mut app.secret);
+        ProgressView().value(0.5).width(200.0).id("bar");
+        ProgressView();
+        HStack { Text("?"); }.id("tipped").help("A tip");
+    }
+        .leading()
+        .maxWidth();
+}
+
+fn textDrawn(ui: borrow Ui, want: StringView) -> bool {
+    for (i in 0..ui.commandCount()) {
+        let c = ui.commandAt(i);
+        match (c) {
+            Command.Text(_, _) => {
+                if (ui.textOf(c) == want.bytes()) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    return false;
+}
+
+fn shownAt(app: borrow mut Shown, ui: borrow mut Ui, x: f32, y: f32) -> Result<void, TestFailure> {
+    var platform = platformAt(400.0, 400.0, x, y);
+    ui.begin(mut platform);
+    shownView(mut app, mut ui);
+    return finish(mut ui, mut platform);
+}
+
+@test
+fn controlViewsShowWhatSwiftUIsShow() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var app = Shown { empty: FieldText.empty(), secret: FieldText.of("abc") };
+    shownAt(mut app, mut ui, -1.0, -1.0)?;
+    Check.isTrue(textDrawn(ui, "Search"), "an empty field shows its placeholder")?;
+    Check.isTrue(textDrawn(ui, "•••"), "a secure field shows a dot for each character")?;
+    Check.isTrue(!textDrawn(ui, "abc"), "and not the secret")?;
+    Check.isTrue(!textDrawn(ui, "A tip"), "no tip before the pointer is over it")?;
+    let bar = ui.boxOf("bar") ?? { return Check.fail("the bar's box"); };
+    Check.isTrue(bar.w == 200.0, "the bar's box is as wide as asked")?;
+    let tipped = ui.boxOf("tipped") ?? { return Check.fail("the tipped stack"); };
+    shownAt(mut app, mut ui, tipped.x + 1.0, tipped.y + 1.0)?;
+    shownAt(mut app, mut ui, tipped.x + 1.0, tipped.y + 1.0)?;
+    return Check.isTrue(textDrawn(ui, "A tip"), "the tip shows while the pointer is over it");
+}
+
+@test
+fn fieldTextKeepsWholeCharacters() -> Result<void, TestFailure> {
+    var long = String.create();
+    for (k in 0..FIELD_TEXT_CAPACITY - 1) {
+        long.append(if (k % 2 == 0) "a" else "b")!;
+    }
+    long.append("é")!; // two bytes, the second past the capacity
+    let t = FieldText.of(long.view());
+    Check.equalU64((FIELD_TEXT_CAPACITY - 1) as u64, t.bytes().length as u64)?;
+    return Check.isTrue(StringView.fromUtf8(t.bytes()).isSome(), "cut at a character's end");
+}

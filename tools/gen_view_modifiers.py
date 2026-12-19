@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""Writes the modifiers every view takes into ceeui/src/views.cee, so that each view has the same list.
+"""Writes the modifiers every view takes into ceeui/src/views.cee and control_views.cee, so that each view has the
+same list.
 
 SwiftUI puts any view in a box with `.padding`, `.background` or `.frame`. CeeUI does the same: a view's modifier puts
 it in a Stack (`boxAround`) and calls the Stack's modifier of that name, which leaves a Stack to chain on. CeeSafe has
 no interface a view could take these from (an interface method takes no region, N0216), so each view has its own
-one-line copies. They are written here, between two marker lines in views.cee:
+one-line copies. They are written here, between two marker lines in those files:
 
     // modifiers: Text text id idHash
     ...                                   written by this tool
     // end of modifiers
 
-The words after `modifiers:` are the view's OneView variant, `text` or `fills` (the box fits the view, or is as wide
-as its parent lets it be, for a view that fills its row), then the extra modifiers it takes.
+The words after `modifiers:` are the view's OneView variant; `text`, `fills` or `own`: the box fits the view, or is as
+wide as its parent lets it be (for a view that fills its row), or the view's `fills()` says which; then the extra
+modifiers it takes.
 
 usage: python3 tools/gen_view_modifiers.py [--check]
 """
@@ -21,7 +23,7 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-VIEWS = os.path.join(ROOT, "ceeui", "src", "views.cee")
+FILES = [os.path.join(ROOT, "ceeui", "src", name) for name in ("views.cee", "control_views.cee")]
 
 # The modifiers of every view, as Stack has them: (name, parameters, arguments).
 COMMON = [
@@ -49,6 +51,7 @@ COMMON = [
     ("blur", "radius: f32", "radius"),
     ("zIndex", "index: i32", "index"),
     ("hidden", "", ""),
+    ("help", "text: StringView<r>", "text"),
     ("onTapGesture", "action: borrow mut(r) fn()", "action"),
     ("focusable", "", ""),
     ("accessibilityLabel", "name: StringView<r>", "name"),
@@ -75,13 +78,15 @@ WIDTH = 120
 def modifiers(indent, words):
     """The lines between a view's markers."""
     variant, size, extra = words[0], words[1], words[2:]
-    if size not in ("text", "fills"):
-        sys.exit(f"gen_view_modifiers: '{size}' is not 'text' or 'fills'")
+    fills = {"text": "false", "fills": "true", "own": "this.fills()"}.get(size)
+    if fills is None:
+        sys.exit(f"gen_view_modifiers: '{size}' is not 'text', 'fills' or 'own'")
     # A view with no region of its own (DividerView) takes the box's region as the method's.
     has_region = variant != "Divider"
     regions = "<region u>" if has_region else "<region r, region u>"
     one = f"OneView.{variant}(this)" if has_region else f"OneView.{variant}"
-    box = f"boxAround({one}, {'true' if size == 'fills' else 'false'})"
+    # `fills` first: `this.fills()` is read before `this` is moved into the OneView.
+    box = f"boxAround({fills}, {one})"
     lines = []
     for name, params, args in COMMON + [EXTRA[e] for e in extra]:
         head = f"{indent}public fn {name}{regions}(this{', ' + params if params else ''}) -> Stack<r, u> =>"
@@ -114,16 +119,20 @@ def rewrite(text):
 
 
 def main():
-    with open(VIEWS, encoding="utf-8") as f:
-        text = f.read()
-    written = rewrite(text)
-    if "--check" in sys.argv[1:]:
-        if written != text:
-            sys.exit("gen_view_modifiers: views.cee's modifiers are not as this tool writes them; run it")
-        return
-    if written != text:
-        with open(VIEWS, "w", encoding="utf-8", newline="\n") as f:
-            f.write(written)
+    stale = []
+    for path in FILES:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        written = rewrite(text)
+        if written == text:
+            continue
+        if "--check" in sys.argv[1:]:
+            stale.append(os.path.basename(path))
+        else:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(written)
+    if stale:
+        sys.exit(f"gen_view_modifiers: the modifiers of {', '.join(stale)} are not as this tool writes them; run it")
 
 
 if __name__ == "__main__":
