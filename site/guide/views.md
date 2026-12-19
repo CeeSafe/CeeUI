@@ -80,6 +80,7 @@ empty, look for a missing `@builder`.
 | `Rectangle()`, `RoundedRectangle(radius)`, `Circle()`, `Capsule()` | A shape that takes the room it is given |
 | `Image(handle)` | An image of the Raster |
 | `SystemImage(name)`, `Label(title, systemImage)` | A symbol, and a symbol with a text |
+| `List { … }`, `Form { … }`, `Section(header) { … }` | Rows in cards, with a line between each two |
 | `Sheet(name) { … }`, `Alert(name, title, message) { … }` | A sheet or an alert, while it is presented |
 | `MenuButton(title) { … }` | A button that opens a menu |
 | `TabView { Tab(title, systemImage) { … } }` | Tabs, and the open one's content |
@@ -475,6 +476,53 @@ drawn). It is 16 points square in the text's colour; `.symbolSize(points)` and `
 `Color.clear` are Apple's system colours, as `u32` values, so every modifier that takes a colour takes them:
 `.foregroundColor(Color.red)`. They are the light screen's colours; the palette constants (`BLUE_500`, `SLATE_800`) and
 `ui.tone` are for a look that follows the theme ([Styles](./styles#colours)).
+
+## Lists and forms
+
+```ceesafe
+import ceeui;
+
+const PEOPLE: [StringView; 3] = ["Ada", "Grace", "Linus"];
+
+public struct Prefs {
+    public notify: bool;
+    public name: FieldText;
+    public signedOut: bool;
+}
+
+@builder public fn prefsView(ui: borrow mut Ui, app: borrow mut Prefs) {
+    Form {
+        Toggle("Notifications", mut app.notify);
+        Section("Account") {
+            TextField("Name", mut app.name);
+            Button("Sign out") { app.signedOut = true; }.role(ButtonRole.Destructive);
+        }
+            .footer("Signing out keeps your settings.");
+        Section("People") {
+            for (person in PEOPLE) {
+                Text(person);
+            }
+        }
+    }
+}
+```
+
+`List { … }` fills its parent and scrolls, on a grouped ground. Every view its block draws is a row: a `Text`, a
+control, an `HStack`, one for each turn of a `for`. Rows go in a rounded card, with a line between each two. A
+`Section(header) { … }` has a card of its own under its header (`""` for none), and `.footer(text)` writes a note
+under it. Rows outside any Section go in a card of their own, so a Form can start with a few rows before its first
+Section, as SwiftUI's do.
+
+`Form { … }` is a List for settings. A Toggle's switch, a Stepper's value and a menu Picker's choice sit at the end
+of their row, after the title. In a List or a Form, a Button is a row in the accent colour, red with
+`.role(ButtonRole.Destructive)`, and a `NavigationLink` is a row with a chevron.
+
+`.listStyle(ListStyle.Plain)` draws the rows edge to edge, with no cards, no ground and no room around them.
+`ListStyle.InsetGrouped` is the default.
+
+A struct of your own named `List`, `Form` or `Section` hides the view of that name. Rename the struct.
+
+For a list of thousands of rows, use the [list control](./lists-grids-charts), which draws only the rows on screen.
 
 ## Sheets, menus, tabs and navigation
 

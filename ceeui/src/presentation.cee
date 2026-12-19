@@ -64,6 +64,9 @@ public struct NavigationPath {
 struct Presenting<region r> {
     /// Buttons drawn now are a menu's items: they look like them.
     menuMode: bool;
+    /// In a List or a Form: buttons and pickers draw as rows (form_views.cee); `listPlain` with no cards.
+    rowMode: bool;
+    listPlain: bool;
     /// Buttons drawn now close what holds them when pressed (an alert's, a menu's).
     buttonsDismiss: bool;
     /// A button asked to close the sheet, alert or menu around it.
@@ -109,6 +112,8 @@ struct Presenting<region r> {
 
     fn create(memory: borrow(r) FixedBufferAllocator) -> Result<Presenting<r>, AllocError> => Ok(Presenting {
         menuMode: false,
+        rowMode: false,
+        listPlain: false,
         buttonsDismiss: false,
         dismissWanted: false,
         modalDepth: 0,
@@ -144,6 +149,8 @@ struct Presenting<region r> {
     /// A new frame: nothing is drawn around anything yet.
     fn begin(borrow mut this) {
         this.menuMode = false;
+        this.rowMode = false;
+        this.listPlain = false;
         this.buttonsDismiss = false;
         this.dismissWanted = false;
         this.modalDepth = 0;
@@ -166,6 +173,7 @@ struct Around {
     menuMode: bool;
     buttonsDismiss: bool;
     dismissWanted: bool;
+    rowMode: bool;
 }
 
 /// What a TabView or a NavigationStack saves while its content is drawn.
@@ -302,7 +310,9 @@ impl<region r> Ui<r> {
             menuMode: this.presenting.menuMode,
             buttonsDismiss: this.presenting.buttonsDismiss,
             dismissWanted: this.presenting.dismissWanted,
+            rowMode: this.presenting.rowMode,
         };
+        this.presenting.rowMode = false;
         this.presenting.menuMode = menuMode;
         this.presenting.buttonsDismiss = buttonsDismiss;
         this.presenting.dismissWanted = false;
@@ -315,6 +325,7 @@ impl<region r> Ui<r> {
         this.presenting.menuMode = saved.menuMode;
         this.presenting.buttonsDismiss = saved.buttonsDismiss;
         this.presenting.dismissWanted = saved.dismissWanted;
+        this.presenting.rowMode = saved.rowMode;
         return wanted;
     }
 
@@ -855,6 +866,11 @@ struct Presents<region r, region u> {
     tabTitle: StringView<r>?;
     tabSymbol: u32;
     nav: bool;
+    list: bool;
+    listPlain: bool;
+    section: bool;
+    sectionHeader: StringView<r>?;
+    sectionFooter: StringView<r>?;
     /// `.navigationTitle`.
     title: StringView<r>?;
 }
@@ -866,6 +882,11 @@ fn noPresents<region r, region u>() -> Presents<r, u> => Presents {
     tabTitle: null,
     tabSymbol: 0,
     nav: false,
+    list: false,
+    listPlain: false,
+    section: false,
+    sectionHeader: null,
+    sectionFooter: null,
     title: null,
 };
 

@@ -315,6 +315,8 @@ public struct LayoutTree<region r> {
     useHeightHints: bool;
     hasBaselineMetric: bool;
     cullingEnabled: bool;
+    /// The element whose children are grouped as they are made, if any (beginGrouping).
+    grouping: Grouping;
 
     public fn create(
         memory: borrow(r) FixedBufferAllocator,
@@ -372,6 +374,7 @@ public struct LayoutTree<region r> {
             useHeightHints: false,
             hasBaselineMetric: false,
             cullingEnabled: true,
+            grouping: Grouping.none(),
         });
     }
 
@@ -396,6 +399,7 @@ public struct LayoutTree<region r> {
         this.linkCount = 0;
         this.failed = false;
         this.relayoutCandidates = false;
+        this.grouping = Grouping.none();
         this.frame += 1;
         this.screen = Dims { w: width, h: height };
         var root = emptyNode();
@@ -413,6 +417,9 @@ public struct LayoutTree<region r> {
         if (this.failed || this.openStack.length() == 0) {
             this.failed = true;
             return;
+        }
+        if (!decl.floating.isFloating()) {
+            this.groupIfDue();
         }
         let index = this.nodes.length();
         let parent = this.openStack.last();
@@ -504,6 +511,7 @@ public struct LayoutTree<region r> {
             this.failed = true;
             return;
         }
+        this.groupIfDue();
         let parent = this.openStack.last();
         let start = this.bytes.length();
         for (b in utf8) {
@@ -557,6 +565,74 @@ public struct LayoutTree<region r> {
         let index = this.nodes.length() - 1;
         this.nodes.items[index].stylesStart = first;
         this.nodes.items[index].stylesCount = this.styles.length() - first;
+    }
+
+    // ---- grouping ----------------------------------------------------------------------------------------------------
+
+    /// Groups the children of the element open now: the first one opens an element configured by `decl` around
+    /// itself, and those after it go in that too, until `breakGroup`, `endGroup` or `restoreGrouping`. A List's rows go
+    /// in a card so, whatever draws them. Returns the grouping it replaces, for `restoreGrouping`.
+    public fn beginGrouping(borrow mut this, decl: Decl) -> Grouping {
+        let saved = this.grouping;
+        this.grouping = Grouping {
+            parent: if (this.openStack.length() > 0) Some(this.openStack.last()) else null,
+            decl: decl,
+            open: false,
+            node: 0,
+            skip: false,
+        };
+        return saved;
+    }
+
+    /// No grouping until `restoreGrouping`: inside a Section's card, whose rows are its own.
+    public fn pauseGrouping(borrow mut this) -> Grouping {
+        let saved = this.grouping;
+        this.grouping = Grouping.none();
+        return saved;
+    }
+
+    /// Closes the group open now, if any; the element opened next is not grouped (a Section), and those after it
+    /// start a new group.
+    public fn breakGroup(borrow mut this) {
+        this.endGroup();
+        this.grouping.skip = true;
+    }
+
+    /// Closes the group open now, if any.
+    public fn endGroup(borrow mut this) {
+        if (this.grouping.open && this.openStack.length() > 0 && this.openStack.last() == this.grouping.node) {
+            this.close();
+        }
+        this.grouping.open = false;
+    }
+
+    /// Closes the group open now and goes back to the grouping `beginGrouping` or `pauseGrouping` returned.
+    public fn restoreGrouping(borrow mut this, saved: Grouping) {
+        this.endGroup();
+        this.grouping = saved;
+    }
+
+    /// Opens the group around the element about to be made, when it is the grouped element's child and none is open.
+    fn groupIfDue(borrow mut this) {
+        let parent = this.grouping.parent;
+        match (parent) {
+            Some(p) => {
+                if (this.grouping.open || this.openStack.last() != p) {
+                    return;
+                }
+                if (this.grouping.skip) {
+                    this.grouping.skip = false;
+                    return;
+                }
+                this.grouping.open = true;
+                this.grouping.node = this.nodes.length();
+                // Not the id the element after it would take there (Ui.idFor foretells that one, for a row).
+                let count = this.nodes.items[p].childCount + this.nodes.items[p].floatingCount;
+                let decl = this.grouping.decl;
+                this.open(derivedId(this.nodes.items[p].id ^ 0x67726F75, count), decl);
+            }
+            null => {}
+        }
     }
 
     // ---- results ---------------------------------------------------------------------------------------------------
@@ -891,6 +967,17 @@ fn emptyNode() -> Node => Node {
 };
 
 /// An anonymous element's id from its parent's id and position (Clay__HashNumber).
+/// The children of an element that are put in a group around them as they are made (LayoutTree.beginGrouping).
+public struct Grouping {
+    parent: usize?;
+    decl: Decl;
+    open: bool;
+    node: usize;
+    skip: bool;
+
+    fn none() -> Grouping => Grouping { parent: null, decl: Decl.of(), open: false, node: 0, skip: false };
+}
+
 fn derivedId(parent: u32, offset: usize) -> u32 {
     var h = parent ^ 0x9E3779B9;
     h = (h ^ truncate<u32>(offset)).wrappingMul(16777619);

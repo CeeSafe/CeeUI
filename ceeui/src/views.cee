@@ -212,6 +212,26 @@ public struct Stack<region r, region u> {
         s.hash = hash;
         return s;
     }
+    /// A List's or a Form's look: `ListStyle.Plain` draws its rows edge to edge, with no cards and no room around them.
+    public fn listStyle(this, style: ListStyle) -> Stack<r, u> {
+        var s = this;
+        match (style) {
+            ListStyle.Plain => {
+                s.presents.listPlain = true;
+                s.look = s.look.p(0.0).gap(0.0);
+            }
+            ListStyle.InsetGrouped => {
+                s.presents.listPlain = false;
+            }
+        }
+        return s;
+    }
+    /// A Section's note under its card: `Section("Sync") { … }.footer("Changes reach your other devices.")`.
+    public fn footer(this, text: StringView<r>) -> Stack<r, u> {
+        var s = this;
+        s.presents.sectionFooter = Some(text);
+        return s;
+    }
     /// Scrolls its content vertically (`ScrollView { … }` is a column that does, and fills its parent). Where it was scrolled
     /// to is kept by its `.id`, or by its place without one.
     public fn scrolls(this) -> Stack<r, u> {
@@ -411,6 +431,9 @@ public struct Stack<region r, region u> {
             Some(title) => { ui.giveNavigationTitle(title.bytes()); }
             null => {}
         }
+        if (presents.section) {
+            ui.tree.breakGroup(); // a Section is not one of a List's loose rows: it has its own card
+        }
         let layered = under != null || over != null;
         if (layered) {
             // The view and what is behind and over it lie in one box (Style.overlap), which fits the view; the layers
@@ -429,6 +452,9 @@ public struct Stack<region r, region u> {
         look.elementId = h;
         if (presents.menuOnTap) {
             look = menuButtonLook(mut ui, look, h);
+        }
+        if (presents.list) {
+            look = listLook(ui, look, presents.listPlain);
         }
         ui.open(look);
         // Before the content: the text inside is then this element's own, and not read again after it.
@@ -460,6 +486,10 @@ public struct Stack<region r, region u> {
             let saved = ui.beginNavigation(h);
             drawBody(mut ui, view.content, view.one);
             ui.endNavigation(h, saved);
+        } else if (presents.list) {
+            drawList(mut ui, view.content, view.one, presents.listPlain);
+        } else if (presents.section) {
+            drawSection(mut ui, view.content, view.one, presents.sectionHeader, presents.sectionFooter);
         } else {
             drawBody(mut ui, view.content, view.one);
         }
@@ -916,6 +946,7 @@ public struct ButtonView<region r> {
         };
         // In a menu it is one of its items.
         var hit = if (ui.presenting.menuMode) Controls.menuItemHash(mut ui, h, this.title, true, destructive)
+            else if (ui.presenting.rowMode) Controls.rowButtonHash(mut ui, h, this.title, destructive)
             else Controls.buttonRoleHash(mut ui, h, this.title, destructive);
         if (!hit && cancel && ui.presenting.modalDepth > 0 && !ui.presenting.escapeTaken && ui.keyPressed(Key.Escape)) {
             hit = true;

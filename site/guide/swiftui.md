@@ -102,6 +102,10 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `@State var x` | A field of the app's state struct |
 | `@Binding var x: T` | A parameter `x: borrow mut T`; at the call, `mut app.x` |
 | `ForEach(items) { item in … }` | `for (item in items) { … }` |
+| `List { … }`, `List(items) { item in … }` | `List { … }`, with a `for` in it |
+| `Form { … }` | `Form { … }` |
+| `Section("Account") { … } footer: { Text("…") }` | `Section("Account") { … }.footer("…")` |
+| `.listStyle(.plain)` | `.listStyle(ListStyle.Plain)` |
 | `VStack(alignment: .leading, spacing: 4)` | `VStack { … }.leading().spacing(4.0)` |
 | `ZStack(alignment: .topLeading)` | `ZStack { … }.alignment(Alignment.TopLeading)` |
 | `.frame(width: 80, height: 30)` | `.frame(80.0, 30.0)` |
@@ -216,8 +220,9 @@ symbols CeeUI's renderer has: `checkmark`, `chevron.down`, `chevron.right`, `xma
 
 ## Not there yet
 
-- `List`, `Form`, `Section`, `LazyVStack` and `Grid` as views. A `ScrollView` of rows does for a short list; the
-  [list and grid controls](./lists-grids-charts) are for long ones.
+- `LazyVStack` and `Grid` as views, swipe actions, `.onDelete`, `.onMove`, a selection in a List, and section
+  headers that stay at the top. For thousands of rows, the [list and grid controls](./lists-grids-charts) draw only
+  those on screen.
 - `.onAppear`, `.task` and `.onChange`. Work that is not drawing belongs in the frame's code or in
   [background work](./app#background-work).
 - `withAnimation`, and transitions of views appearing and leaving. Style transitions are there.
