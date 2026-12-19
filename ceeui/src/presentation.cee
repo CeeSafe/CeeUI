@@ -1,0 +1,876 @@
+// SPDX-License-Identifier: MIT
+// SwiftUI's presentations and navigation as views (views.cee): `Sheet(name) { … }`, `Alert(name, title, message)
+// { … }`, `.contextMenu { … }`, `MenuButton(title) { … }`, `TabView { Tab(…) { … } }` and `NavigationStack { … }`
+// with `NavigationLink(title, value)` and `.navigationTitle(title)`.
+//
+// The Ui keeps what is presented, which tab is open and each navigation's path, as SwiftUI keeps a TabView's and a
+// NavigationStack's when no binding is given. A binding to the app's state (`.sheet(isPresented: $app.shown)`) cannot
+// be written in CeeSafe: a block whose buttons act on `app` captures all of `app`, so the statement could not also lend
+// `app.shown` to the sheet. What the views ask goes through the Ui instead, as SwiftUI's environment carries
+// `dismiss`: `Button(…).presents(name)` or `ui.present(name)` shows a sheet or an alert, a Button with `.dismisses()`
+// closes its sheet, every Button of an alert or a menu closes it, a NavigationLink pushes its value, and a
+// NavigationStack's block reads its top with `ui.navigationTop()`.
+
+/// The most tabs a TabView shows, and bytes of their titles.
+const MOST_TABS: usize = 12;
+const TAB_TITLE_BYTES: usize = 384;
+/// The most bytes of a navigation title.
+const NAV_TITLE_BYTES: usize = 128;
+/// Where sheets and alerts are drawn: above the page, below a dropdown's list (200) and a popup (300).
+const SHEET_Z: i32 = 100;
+const ALERT_Z: i32 = 150;
+
+/// What a Button is to SwiftUI's alerts and menus: `.role(ButtonRole.Destructive)` is red, and a `Cancel` button is
+/// pressed by Escape in a sheet or an alert.
+public enum ButtonRole {
+    Destructive,
+    Cancel,
+}
+
+/// A NavigationStack's path: the values pushed on its root, the last on top (SwiftUI's `NavigationPath`, of `u32`s
+/// the app gives meaning to: a contact's id, a screen's number). It holds 16.
+public struct NavigationPath {
+    values: [u32; 16];
+    count: usize;
+
+    /// No value: the stack shows its root.
+    public fn create() -> NavigationPath => NavigationPath { values: [0u32; 16], count: 0 };
+    /// Pushes `value`; false when the path is full.
+    public fn append(borrow mut this, value: u32) -> bool {
+        if (this.count >= 16) {
+            return false;
+        }
+        this.values[this.count] = value;
+        this.count += 1;
+        return true;
+    }
+    /// Pops the top value, if there is one.
+    public fn removeLast(borrow mut this) {
+        if (this.count > 0) {
+            this.count -= 1;
+        }
+    }
+    /// Pops every value: back to the root.
+    public fn removeAll(borrow mut this) {
+        this.count = 0;
+    }
+    /// The top value; null at the root.
+    public fn last(borrow this) -> u32? => if (this.count > 0) this.values[this.count - 1] else null;
+    public fn length(borrow this) -> usize => this.count;
+    public fn isEmpty(borrow this) -> bool => this.count == 0;
+}
+
+/// The Ui's part of the presentations: what the views drawn now are inside, and what they asked.
+struct Presenting<region r> {
+    /// Buttons drawn now are a menu's items: they look like them.
+    menuMode: bool;
+    /// Buttons drawn now close what holds them when pressed (an alert's, a menu's).
+    buttonsDismiss: bool;
+    /// A button asked to close the sheet, alert or menu around it.
+    dismissWanted: bool;
+    /// How many sheets and alerts are being drawn around what is drawn now.
+    modalDepth: usize;
+    /// A sheet or an alert took this frame's Escape or Back.
+    escapeTaken: bool;
+    /// The open menu's view (0: none), and where it opens.
+    openMenu: u32;
+    menuX: f32;
+    menuY: f32;
+    /// The focusables of the topmost sheet or alert this frame, whose Tab stays among them.
+    trapped: bool;
+    trapStart: usize;
+    trapEnd: usize;
+    /// The TabView being drawn: its selection, its first tab among the titles, and the titles met, each ending at
+    /// `tabEnds[k]` in `tabTitles`, with its symbol.
+    tabSelected: usize;
+    tabBase: usize;
+    tabCount: usize;
+    tabEnds: [usize; 12];
+    tabSymbols: [u32; 12];
+    tabTitles: SliceMut<r, u8>;
+    /// The NavigationStack being drawn: its top value (null at its root), a push or a pop its views asked, and the
+    /// title its view gave.
+    navTop: u32?;
+    navPush: u32?;
+    navPop: bool;
+    navTitle: SliceMut<r, u8>;
+    navTitleLength: usize;
+    /// Kept between frames: the sheets and alerts shown, by their names' hashes; each TabView's open tab, by its id;
+    /// and each NavigationStack's path, by its id (16 values each, from `navValues[16 * k]`).
+    presented: [u32; 8];
+    presentedCount: usize;
+    tabIds: [u32; 8];
+    tabOpen: [usize; 8];
+    tabViews: usize;
+    navIds: [u32; 4];
+    navValues: [u32; 64];
+    navLengths: [usize; 4];
+    navStacks: usize;
+
+    fn create(memory: borrow(r) FixedBufferAllocator) -> Result<Presenting<r>, AllocError> => Ok(Presenting {
+        menuMode: false,
+        buttonsDismiss: false,
+        dismissWanted: false,
+        modalDepth: 0,
+        escapeTaken: false,
+        openMenu: 0,
+        menuX: 0.0,
+        menuY: 0.0,
+        trapped: false,
+        trapStart: 0,
+        trapEnd: 0,
+        tabSelected: 0,
+        tabBase: 0,
+        tabCount: 0,
+        tabEnds: [0usize; 12],
+        tabSymbols: [0u32; 12],
+        tabTitles: memory.allocArray(TAB_TITLE_BYTES, 0u8)?,
+        navTop: null,
+        navPush: null,
+        navPop: false,
+        navTitle: memory.allocArray(NAV_TITLE_BYTES, 0u8)?,
+        navTitleLength: 0,
+        presented: [0u32; 8],
+        presentedCount: 0,
+        tabIds: [0u32; 8],
+        tabOpen: [0usize; 8],
+        tabViews: 0,
+        navIds: [0u32; 4],
+        navValues: [0u32; 64],
+        navLengths: [0usize; 4],
+        navStacks: 0,
+    });
+
+    /// A new frame: nothing is drawn around anything yet.
+    fn begin(borrow mut this) {
+        this.menuMode = false;
+        this.buttonsDismiss = false;
+        this.dismissWanted = false;
+        this.modalDepth = 0;
+        this.escapeTaken = false;
+        this.trapped = false;
+        this.tabCount = 0;
+        this.tabBase = 0;
+        this.navTop = null;
+        this.navPush = null;
+        this.navPop = false;
+        this.navTitleLength = 0;
+    }
+
+    /// Where the titles end now.
+    fn titlesEnd(borrow this) -> usize => if (this.tabCount > 0) this.tabEnds[this.tabCount - 1] else 0;
+}
+
+/// What a button, a menu or a modal saves of the Ui's presentation state and puts back after its content.
+struct Around {
+    menuMode: bool;
+    buttonsDismiss: bool;
+    dismissWanted: bool;
+}
+
+/// What a TabView or a NavigationStack saves while its content is drawn.
+struct ContainerSaved {
+    tabSelected: usize;
+    tabBase: usize;
+    navTop: u32?;
+    navPush: u32?;
+    navPop: bool;
+    navTitleLength: usize;
+}
+
+/// The ids of a modal's backdrop and card.
+struct ModalIds {
+    scrim: u32;
+    card: u32;
+    trapStart: usize;
+}
+
+impl<region r> Ui<r> {
+    /// Inside a NavigationStack's block: the value on top of its path, which the block shows; null at its root.
+    public fn navigationTop(borrow this) -> u32? => this.presenting.navTop;
+
+    /// Shows the Sheet or Alert named `name` from the next frame, until it is dismissed: SwiftUI's
+    /// `isPresented = true`. A builder body may call it (`if (app.failed) { ui.present("error"); }`), or a Button do it
+    /// with `.presents(name)`.
+    public fn present(borrow mut this, name: StringView) {
+        this.presentHash(hashId(name));
+    }
+    /// Closes the Sheet or Alert named `name`.
+    public fn dismiss(borrow mut this, name: StringView) {
+        this.dismissHash(hashId(name));
+    }
+    /// Whether the Sheet or Alert named `name` is shown.
+    public fn isPresented(borrow this, name: StringView) -> bool => this.isPresentedHash(hashId(name));
+
+    fn presentHash(borrow mut this, h: u32) {
+        if (!this.isPresentedHash(h) && this.presenting.presentedCount < 8) {
+            this.presenting.presented[this.presenting.presentedCount] = h;
+            this.presenting.presentedCount += 1;
+        }
+        this.requestFrame();
+    }
+    fn dismissHash(borrow mut this, h: u32) {
+        var k: usize = 0;
+        while (k < this.presenting.presentedCount) {
+            if (this.presenting.presented[k] == h) {
+                for (j in k + 1..this.presenting.presentedCount) {
+                    this.presenting.presented[j - 1] = this.presenting.presented[j];
+                }
+                this.presenting.presentedCount -= 1;
+            } else {
+                k += 1;
+            }
+        }
+        this.requestFrame();
+    }
+    fn isPresentedHash(borrow this, h: u32) -> bool {
+        for (k in 0..this.presenting.presentedCount) {
+            if (this.presenting.presented[k] == h) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// The open tab of the TabView whose id is `name` (`TabView { … }.id(name)`): its index, in the order its tabs are
+    /// drawn; 0 until one is chosen.
+    public fn selectedTab(borrow this, name: StringView) -> usize => this.tabOpenOf(hashId(name));
+    /// Opens tab `index` of the TabView whose id is `name`, from the next frame.
+    public fn selectTab(borrow mut this, name: StringView, index: usize) {
+        this.setTabOpen(hashId(name), index);
+    }
+    fn tabOpenOf(borrow this, h: u32) -> usize {
+        for (k in 0..this.presenting.tabViews) {
+            if (this.presenting.tabIds[k] == h) {
+                return this.presenting.tabOpen[k];
+            }
+        }
+        return 0;
+    }
+    fn setTabOpen(borrow mut this, h: u32, index: usize) {
+        for (k in 0..this.presenting.tabViews) {
+            if (this.presenting.tabIds[k] == h) {
+                this.presenting.tabOpen[k] = index;
+                this.requestFrame();
+                return;
+            }
+        }
+        // A TabView not met before takes the next place, or the last one's when all eight are taken.
+        let k = this.presenting.tabViews.min(7);
+        this.presenting.tabIds[k] = h;
+        this.presenting.tabOpen[k] = index;
+        this.presenting.tabViews = (k + 1).max(this.presenting.tabViews);
+        this.requestFrame();
+    }
+
+    /// The path of the NavigationStack whose id is `name` (`NavigationStack { … }.id(name)`).
+    public fn navigationPath(borrow this, name: StringView) -> NavigationPath => this.navPathOf(hashId(name));
+    /// Sets the path of the NavigationStack whose id is `name`: to go to a page from code, or back to the root
+    /// (`NavigationPath.create()`). The stack shows it from the next frame.
+    public fn setNavigationPath(borrow mut this, name: StringView, path: NavigationPath) {
+        this.setNavPath(hashId(name), path);
+    }
+    fn navPathOf(borrow this, h: u32) -> NavigationPath {
+        var path = NavigationPath.create();
+        for (k in 0..this.presenting.navStacks) {
+            if (this.presenting.navIds[k] == h) {
+                for (j in 0..this.presenting.navLengths[k]) {
+                    let _ = path.append(this.presenting.navValues[16 * k + j]);
+                }
+            }
+        }
+        return path;
+    }
+    fn setNavPath(borrow mut this, h: u32, path: NavigationPath) {
+        var slot = this.presenting.navStacks.min(3);
+        for (k in 0..this.presenting.navStacks) {
+            if (this.presenting.navIds[k] == h) {
+                slot = k;
+            }
+        }
+        this.presenting.navIds[slot] = h;
+        this.presenting.navLengths[slot] = path.count;
+        for (j in 0..path.count) {
+            this.presenting.navValues[16 * slot + j] = path.values[j];
+        }
+        this.presenting.navStacks = (slot + 1).max(this.presenting.navStacks);
+        this.requestFrame();
+    }
+
+    fn aroundBegin(borrow mut this, menuMode: bool, buttonsDismiss: bool) -> Around {
+        let saved = Around {
+            menuMode: this.presenting.menuMode,
+            buttonsDismiss: this.presenting.buttonsDismiss,
+            dismissWanted: this.presenting.dismissWanted,
+        };
+        this.presenting.menuMode = menuMode;
+        this.presenting.buttonsDismiss = buttonsDismiss;
+        this.presenting.dismissWanted = false;
+        return saved;
+    }
+
+    /// Puts back what `aroundBegin` saved; whether a button asked to close what was drawn.
+    fn aroundEnd(borrow mut this, saved: Around) -> bool {
+        let wanted = this.presenting.dismissWanted;
+        this.presenting.menuMode = saved.menuMode;
+        this.presenting.buttonsDismiss = saved.buttonsDismiss;
+        this.presenting.dismissWanted = saved.dismissWanted;
+        return wanted;
+    }
+
+    /// Opens a modal's backdrop, which covers the window above the page and takes the pointer from it, and its card,
+    /// at least `width` wide (exactly, when `fixed`).
+    fn openModal(borrow mut this, h: u32, z: i32, width: f32, fixed: bool, name: StringView) -> ModalIds {
+        let ids = ModalIds {
+            scrim: ControlId.hashed(h).part("scrim", -1),
+            card: ControlId.hashed(h).part("card", -1),
+            trapStart: this.focusables.length(),
+        };
+        let screen = this.screenSize();
+        this.open(
+            Style.box().idHash(ids.scrim).fixed().z(z).w(Size.grow()).h(Size.grow()).center().bg(
+                withAlpha(BLACK, 0x99),
+            ),
+        );
+        var card = Style.column().idHash(ids.card).bg(this.tone(SLATE_900)).rounded(Radius.Xl).p(20.0).gap(12.0)
+            .border(1.0, this.tone(SLATE_700)).shadow(ShadowSize.Xl).maxW((screen.w - 32.0).max(width))
+            .maxH((screen.h - 32.0).max(80.0));
+        card = if (fixed) card.w(Size.fixed(width)) else card.minW(width);
+        this.open(card);
+        let _ = this.access(ids.card, AccessRole.Group, name.bytes());
+        this.wantBack();
+        this.presenting.modalDepth += 1;
+        return ids;
+    }
+
+    /// Closes what `openModal` opened; whether the modal is to close: Escape or Back (unless a modal inside took them),
+    /// or a press on the backdrop outside the card.
+    fn closeModal(borrow mut this, ids: ModalIds) -> bool {
+        let trapEnd = this.focusables.length();
+        this.close();
+        this.close();
+        this.presenting.modalDepth -= 1;
+        // The topmost modal is the first to finish: one inside another is drawn in its content.
+        if (!this.presenting.trapped) {
+            this.presenting.trapped = true;
+            this.presenting.trapStart = ids.trapStart;
+            this.presenting.trapEnd = trapEnd;
+        }
+        var keyed = false;
+        if (!this.presenting.escapeTaken && (this.keyPressed(Key.Escape) || this.keyPressed(Key.Back))) {
+            this.presenting.escapeTaken = true;
+            keyed = true;
+        }
+        let outside = this.pressedOn(ids.scrim) && !this.overHash(ids.card);
+        return keyed || outside;
+    }
+
+    /// A TabView's Tab arrived: its index, and whether it is the shown one.
+    fn tabArrived(borrow mut this, title: Slice<u8>, symbol: u32) -> bool {
+        let count = this.presenting.tabCount;
+        let index = count - this.presenting.tabBase;
+        if (count < MOST_TABS) {
+            let start = this.presenting.titlesEnd();
+            let n = title.length.min(TAB_TITLE_BYTES - start);
+            for (i in 0..n) {
+                this.presenting.tabTitles[start + i] = title[i];
+            }
+            this.presenting.tabEnds[count] = start + n;
+            this.presenting.tabSymbols[count] = symbol;
+            this.presenting.tabCount += 1;
+        }
+        return index == this.presenting.tabSelected;
+    }
+
+    fn containerSave(borrow this) -> ContainerSaved => ContainerSaved {
+        tabSelected: this.presenting.tabSelected,
+        tabBase: this.presenting.tabBase,
+        navTop: this.presenting.navTop,
+        navPush: this.presenting.navPush,
+        navPop: this.presenting.navPop,
+        navTitleLength: this.presenting.navTitleLength,
+    };
+
+    fn containerRestore(borrow mut this, saved: ContainerSaved) {
+        this.presenting.tabSelected = saved.tabSelected;
+        this.presenting.tabBase = saved.tabBase;
+        this.presenting.navTop = saved.navTop;
+        this.presenting.navPush = saved.navPush;
+        this.presenting.navPop = saved.navPop;
+        this.presenting.navTitleLength = saved.navTitleLength;
+    }
+
+    /// A TabView's content begins: its Tabs report to it.
+    fn beginTabs(borrow mut this, h: u32) -> ContainerSaved {
+        let saved = this.containerSave();
+        this.presenting.tabSelected = this.tabOpenOf(h);
+        this.presenting.tabBase = this.presenting.tabCount;
+        return saved;
+    }
+
+    /// A TabView's content ended: its bar of the tabs that arrived, drawn last in its reversed column so that it is on
+    /// top; a press opens a tab, and with the focus on the open one, Left and Right open the one beside it.
+    fn endTabs(borrow mut this, h: u32, saved: ContainerSaved) {
+        let selection = this.presenting.tabSelected;
+        let base = this.presenting.tabBase;
+        let n = this.presenting.tabCount - base;
+        let id = ControlId.hashed(h);
+        var chosen: usize = selection;
+        this.open(
+            Style.row().w(Size.grow()).justify(Justify.Center).gap(4.0).p(6.0).borderB(1.0, this.tone(SLATE_700)),
+        );
+        let _ = this.access(id.part("bar", -1), AccessRole.TabList, "".bytes());
+        if (n > 0 && selection < n && this.hasFocus(id.part("tab", truncate<i64>(selection)))) {
+            let step = if (this.keyHit(Key.Right)) 1 else if (this.keyHit(Key.Left)) n - 1 else 0;
+            if (step != 0) {
+                chosen = (selection + step) % n;
+                this.setFocus(id.part("tab", truncate<i64>(chosen)));
+            }
+        }
+        for (i in 0..n) {
+            let tab = id.part("tab", truncate<i64>(i));
+            let on = i == selection;
+            if (on) {
+                this.registerFocusable(tab);
+            }
+            var look = Style.row().idHash(tab).px(12.0).py(6.0).gap(6.0).alignXY(AxisAlign.Start, AxisAlign.Center)
+                .rounded(Radius.Md).cursor(Cursor.Pointer).isFocused(this.hasFocus(tab)).focus(
+                Style.of().ring(2.0, this.palette().ring, 2.0),
+            );
+            look = if (on) look.bg(this.tone(SLATE_700)) else look.hover(Style.of().bg(this.tone(SLATE_800)));
+            this.open(look);
+            let k = base + i;
+            let start = if (k > 0) this.presenting.tabEnds[k - 1] else 0;
+            let end = this.presenting.tabEnds[k];
+            var title = [0u8; 384];
+            let length = end - start;
+            for (j in 0..length) {
+                title[j] = this.presenting.tabTitles[start + j];
+            }
+            let node = this.access(tab, AccessRole.Tab, title[0..length]);
+            this.accessFlag(node, ACCESS_SELECTED, on);
+            let ink = if (on) this.tone(SLATE_100) else this.tone(SLATE_400);
+            let symbol = this.presenting.tabSymbols[k];
+            if (symbol != 0) {
+                this.open(Style.box().size(Size.fixed(14.0)).icon(symbol, ink, 0.0));
+                this.accessHide();
+                this.close();
+            }
+            this.labelBytes(title[0..length], TextStyle.of().color(ink));
+            this.close();
+            if (this.pressedOn(tab)) {
+                chosen = i;
+                this.setFocus(tab);
+            }
+        }
+        this.close();
+        this.presenting.tabCount = base;
+        this.containerRestore(saved);
+        if (chosen != selection) {
+            this.setTabOpen(h, chosen); // the tab it opened is drawn the next frame
+        }
+    }
+
+    /// A NavigationStack's content begins: it shows the path's top.
+    fn beginNavigation(borrow mut this, h: u32) -> ContainerSaved {
+        let saved = this.containerSave();
+        this.presenting.navTop = this.navPathOf(h).last();
+        this.presenting.navPush = null;
+        this.presenting.navPop = false;
+        this.presenting.navTitleLength = 0;
+        return saved;
+    }
+
+    /// A NavigationStack's content ended: its bar, drawn last in its reversed column so that it is on top, with a Back
+    /// button below the root and the title its view gave; then the push or pop its views asked, or the system's Back.
+    fn endNavigation(borrow mut this, h: u32, saved: ContainerSaved) {
+        var path = this.navPathOf(h);
+        let id = ControlId.hashed(h);
+        let deep = !path.isEmpty();
+        this.open(
+            Style.row().w(Size.grow()).h(Size.fixed(44.0)).alignXY(AxisAlign.Start, AxisAlign.Center).gap(8.0).px(8.0)
+                .borderB(1.0, this.tone(SLATE_700)),
+        );
+        var pop = this.presenting.navPop;
+        if (deep) {
+            let back = id.part("back", -1);
+            this.registerFocusable(back);
+            this.open(
+                Style.row().idHash(back).gap(4.0).px(6.0).py(4.0).alignXY(AxisAlign.Start, AxisAlign.Center)
+                    .rounded(Radius.Md).cursor(Cursor.Pointer).hover(Style.of().bg(this.tone(SLATE_800)))
+                    .isFocused(this.hasFocus(back)).focus(Style.of().ring(2.0, this.palette().ring, 2.0)),
+            );
+            let _ = this.access(back, AccessRole.Button, "Back".bytes());
+            this.open(
+                Style.box().size(Size.fixed(14.0)).icon(ICON_CHEVRON_RIGHT, this.palette().accent, 0.0).rotate(180.0),
+            );
+            this.close();
+            this.label("Back", TextStyle.of().color(this.palette().accent));
+            this.close();
+            pop = pop || this.clickedHash(back) || this.activatedByKey(back);
+            // Back goes back a page; at the root it is the system's (ui.wantBack).
+            this.wantBack();
+            if (this.modalDepth() == 0 && !this.presenting.escapeTaken && this.keyPressed(Key.Back)) {
+                pop = true;
+            }
+        }
+        let length = this.presenting.navTitleLength;
+        var title = [0u8; 128];
+        for (j in 0..length) {
+            title[j] = this.presenting.navTitle[j];
+        }
+        this.labelBytes(title[0..length], TextStyle.of().bold().color(this.tone(SLATE_100)));
+        this.close();
+        let push = this.presenting.navPush;
+        this.containerRestore(saved);
+        var moved = false;
+        if (pop && deep) {
+            path.removeLast();
+            moved = true;
+        }
+        match (push) {
+            Some(value) => { moved = path.append(value) || moved; }
+            null => {}
+        }
+        if (moved) {
+            this.setNavPath(h, path); // the page it moved to is drawn the next frame
+        }
+    }
+
+    fn modalDepth(borrow this) -> usize => this.presenting.modalDepth;
+
+    /// The title of the NavigationStack around: `.navigationTitle`.
+    fn giveNavigationTitle(borrow mut this, title: Slice<u8>) {
+        let n = title.length.min(NAV_TITLE_BYTES);
+        for (i in 0..n) {
+            this.presenting.navTitle[i] = title[i];
+        }
+        this.presenting.navTitleLength = n;
+    }
+
+    /// The menu of view `h`, while it is the open one: a popup at the place it opened, whose buttons are menu items
+    /// that close it.
+    fn presentMenu(borrow mut this, h: u32, content: borrow mut fn(borrow mut Ui<r>)) {
+        if (this.presenting.openMenu != h) {
+            return;
+        }
+        let pop = ControlId.hashed(h).part("menu", -1);
+        var open = true;
+        if (!Controls.popupHash(mut this, pop, mut open, this.presenting.menuX, this.presenting.menuY)) {
+            return;
+        }
+        let saved = this.aroundBegin(true, true);
+        this.open(Style.column().minW(180.0));
+        let _ = this.access(ControlId.hashed(h).part("items", -1), AccessRole.Menu, "".bytes());
+        content(mut this);
+        this.close();
+        let chose = this.aroundEnd(saved);
+        Controls.popupEndHash(mut this, pop, mut open);
+        if (this.keyPressed(Key.Escape)) {
+            this.presenting.escapeTaken = true; // the menu's, not a sheet's under it
+        }
+        if (chose || !open) {
+            this.presenting.openMenu = 0;
+        }
+    }
+
+    /// Opens view `h`'s menu at (x, y).
+    fn openMenuAt(borrow mut this, h: u32, x: f32, y: f32) {
+        this.presenting.openMenu = h;
+        this.presenting.menuX = x;
+        this.presenting.menuY = y;
+        this.requestFrame();
+    }
+}
+
+/// The sheet named by `h` while it is presented: a card in the middle of a dimmed window, holding what `content`
+/// draws. Escape, Back, a press beside the card, or a Button with `.dismisses()` in it closes it.
+fn presentSheet<region u>(ui: borrow mut Ui<u>, h: u32, content: borrow mut fn(borrow mut Ui<u>)) {
+    if (!ui.isPresentedHash(h)) {
+        return;
+    }
+    let saved = ui.aroundBegin(false, false);
+    let ids = ui.openModal(h, SHEET_Z, 320.0, false, "");
+    content(mut ui);
+    let closing = ui.closeModal(ids);
+    if (ui.aroundEnd(saved) || closing) {
+        ui.dismissHash(h);
+    }
+}
+
+/// The alert named by `h` while it is presented: `title`, `message` (none when empty) and the buttons `actions` draws,
+/// in a row at its end; any of them closes it, as Escape and Back do.
+fn presentAlert<region u>(
+    ui: borrow mut Ui<u>,
+    h: u32,
+    title: StringView,
+    message: StringView,
+    actions: borrow mut fn(borrow mut Ui<u>),
+) {
+    if (!ui.isPresentedHash(h)) {
+        return;
+    }
+    let ids = ui.openModal(h, ALERT_Z, 300.0, true, title);
+    ui.label(title, TextStyle.of().bold().color(ui.tone(SLATE_100)));
+    if (message.length > 0) {
+        ui.label(message, TextStyle.of().color(ui.tone(SLATE_300)));
+    }
+    ui.open(Style.row().w(Size.grow()).justify(Justify.End).gap(8.0).mt(8.0));
+    let saved = ui.aroundBegin(false, true);
+    actions(mut ui);
+    let chose = ui.aroundEnd(saved);
+    ui.close();
+    let closing = ui.closeModal(ids);
+    if (chose || closing) {
+        ui.dismissHash(h);
+    }
+}
+
+/// `Sheet("settings") { … }`: SwiftUI's `.sheet(isPresented:)`, a statement of its own. While it is presented
+/// (`Button("Settings") { }.presents("settings")`, `ui.present("settings")`), a card over the dimmed page holds what
+/// its block draws; Escape, Back, a press beside it, or a Button in it with `.dismisses()` closes it. Where it is
+/// written does not matter: it is drawn above the page.
+public struct SheetView<region r, region u> {
+    hash: u32;
+    content: borrow mut(r) fn(borrow mut Ui<u>);
+
+    public fn draw(this, ui: borrow mut Ui<u>) {
+        presentSheet(mut ui, this.hash, this.content);
+    }
+}
+
+public fn Sheet<region r, region u>(
+    name: StringView,
+    content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+) -> SheetView<r, u> =>
+    SheetView { hash: hashId(name), content: content };
+
+/// `Alert("delete", "Delete?", "It cannot be undone.") { Button("Delete") { … }.role(ButtonRole.Destructive);
+/// Button("Cancel") {}.role(ButtonRole.Cancel); }`: SwiftUI's `.alert`, a statement of its own. While it is presented
+/// (`.presents("delete")`, `ui.present("delete")`), it shows its title, its message ("" for none) and the buttons its
+/// block draws, any of which closes it; Escape presses a Cancel button.
+public struct AlertView<region r, region u> {
+    hash: u32;
+    title: StringView<r>;
+    message: StringView<r>;
+    actions: borrow mut(r) fn(borrow mut Ui<u>);
+
+    public fn draw(this, ui: borrow mut Ui<u>) {
+        presentAlert(mut ui, this.hash, this.title, this.message, this.actions);
+    }
+}
+
+public fn Alert<region r, region u>(
+    name: StringView,
+    title: StringView<r>,
+    message: StringView<r>,
+    actions: borrow mut(r) @builder fn(borrow mut Ui<u>),
+) -> AlertView<r, u> => AlertView { hash: hashId(name), title: title, message: message, actions: actions };
+
+/// `NavigationLink("Alice", 7)`: a row that pushes `value` on the NavigationStack around it, with a chevron at its
+/// end. The stack's block shows the new top (`ui.navigationTop()`) from the next frame.
+public struct NavigationLinkView<region r> {
+    title: StringView<r>;
+    value: u32;
+
+    // The modifiers every view takes (tools/gen_view_modifiers.py): each puts the link in a box as wide as its parent
+    // lets it be, and is the box's.
+    // modifiers: NavigationLink fills id idHash
+    public fn padding<region u>(this, v: f32) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).padding(v);
+    public fn paddingX<region u>(this, v: f32) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).paddingX(v);
+    public fn paddingY<region u>(this, v: f32) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).paddingY(v);
+    public fn paddingTop<region u>(this, v: f32) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).paddingTop(v);
+    public fn paddingBottom<region u>(this, v: f32) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).paddingBottom(v);
+    public fn paddingLeading<region u>(this, v: f32) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).paddingLeading(v);
+    public fn paddingTrailing<region u>(this, v: f32) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).paddingTrailing(v);
+    public fn frame<region u>(this, width: f32, height: f32) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).frame(width, height);
+    public fn width<region u>(this, v: f32) -> Stack<r, u> => boxAround(true, OneView.NavigationLink(this)).width(v);
+    public fn height<region u>(this, v: f32) -> Stack<r, u> => boxAround(true, OneView.NavigationLink(this)).height(v);
+    public fn maxWidth<region u>(this) -> Stack<r, u> => boxAround(true, OneView.NavigationLink(this)).maxWidth();
+    public fn maxHeight<region u>(this) -> Stack<r, u> => boxAround(true, OneView.NavigationLink(this)).maxHeight();
+    public fn background<region u>(this, color: u32) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).background(color);
+    public fn cornerRadius<region u>(this, radius: Radius) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).cornerRadius(radius);
+    public fn border<region u>(this, color: u32, width: f32) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).border(color, width);
+    public fn clipped<region u>(this) -> Stack<r, u> => boxAround(true, OneView.NavigationLink(this)).clipped();
+    public fn opacity<region u>(this, o: f32) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).opacity(o);
+    public fn shadow<region u>(this, size: ShadowSize) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).shadow(size);
+    public fn offset<region u>(this, x: f32, y: f32) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).offset(x, y);
+    public fn rotationEffect<region u>(this, degrees: f32) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).rotationEffect(degrees);
+    public fn scaleEffect<region u>(this, factor: f32) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).scaleEffect(factor);
+    public fn blur<region u>(this, radius: f32) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).blur(radius);
+    public fn zIndex<region u>(this, index: i32) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).zIndex(index);
+    public fn hidden<region u>(this) -> Stack<r, u> => boxAround(true, OneView.NavigationLink(this)).hidden();
+    public fn help<region u>(this, text: StringView<r>) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).help(text);
+    public fn alignment<region u>(this, a: Alignment) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).alignment(a);
+    public fn overlay<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).overlay(content);
+    public fn overlayAt<region u>(
+        this,
+        a: Alignment,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).overlayAt(a, content);
+    public fn backgroundView<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).backgroundView(content);
+    public fn backgroundViewAt<region u>(
+        this,
+        a: Alignment,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).backgroundViewAt(a, content);
+    public fn contextMenu<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).contextMenu(content);
+    public fn navigationTitle<region u>(this, title: StringView<r>) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).navigationTitle(title);
+    public fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).onTapGesture(action);
+    public fn focusable<region u>(this) -> Stack<r, u> => boxAround(true, OneView.NavigationLink(this)).focusable();
+    public fn accessibilityLabel<region u>(this, name: StringView<r>) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).accessibilityLabel(name);
+    public fn accessibilityHidden<region u>(this) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).accessibilityHidden();
+    public fn accessibilityRole<region u>(this, role: AccessRole) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).accessibilityRole(role);
+    public fn accessibilitySelected<region u>(this, on: bool) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).accessibilitySelected(on);
+    public fn styled<region u>(this, change: borrow fn(Style) -> Style) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).styled(change);
+    public fn id<region u>(this, name: StringView) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).id(name);
+    public fn idHash<region u>(this, hash: u32) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).idHash(hash);
+    // end of modifiers
+
+    public fn draw<region u>(this, ui: borrow mut Ui<u>) {
+        let h = ui.tree.idFor(0);
+        ui.registerFocusable(h);
+        ui.open(
+            Style.row().idHash(h).w(Size.grow()).px(12.0).py(10.0).gap(8.0).alignXY(AxisAlign.Start, AxisAlign.Center)
+                .rounded(Radius.Md).cursor(Cursor.Pointer).hover(Style.of().bg(ui.tone(SLATE_800)))
+                .isFocused(ui.hasFocus(h)).focus(Style.of().ring(2.0, ui.palette().ring, 2.0)),
+        );
+        let _ = ui.access(h, AccessRole.Button, this.title.bytes());
+        ui.label(this.title, TextStyle.of().color(ui.tone(SLATE_100)));
+        ui.open(Style.separator());
+        ui.close();
+        ui.open(Style.box().size(Size.fixed(12.0)).icon(ICON_CHEVRON_RIGHT, ui.tone(SLATE_500), 0.0));
+        ui.close();
+        ui.close();
+        if (ui.clickedHash(h) || ui.activatedByKey(h)) {
+            ui.presenting.navPush = this.value;
+        }
+    }
+}
+
+public fn NavigationLink<region r>(title: StringView<r>, value: u32) -> NavigationLinkView<r> =>
+    NavigationLinkView { title: title, value: value };
+
+/// A MenuButton's face: its title and a chevron, in the button its stack is.
+fn drawMenuLabel<region u>(ui: borrow mut Ui<u>, title: StringView) {
+    ui.label(title, TextStyle.of().color(ui.tone(SLATE_100)));
+    ui.open(Style.box().size(Size.fixed(12.0)).icon(ICON_CHEVRON_DOWN, ui.tone(SLATE_400), 0.0));
+    ui.close();
+}
+
+/// `MenuButton("Sort") { Button("Name") { … }; … }`: SwiftUI's `Menu`, a button that opens a menu of the buttons its
+/// block draws, below it. (CeeSafe's standard library has a `Menu`, the system's menus, which the name would hide.)
+public fn MenuButton<region r, region u>(
+    title: StringView<r>,
+    content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+) -> Stack<r, u> {
+    var s = stackAround(null, Some(OneView.MenuLabel(title)), Style.row().gap(6.0).px(16.0).py(8.0));
+    s.takesFocus = true;
+    s.name = title;
+    s.role = AccessRole.Button;
+    s.presents.menu = Some(content);
+    s.presents.menuOnTap = true;
+    return s;
+}
+
+/// `TabView { Tab("Inbox", "tray") { … }; Tab("Settings", "gear") { … } }`: a bar of its tabs on top, and the open
+/// one's content below, filling it. The Ui keeps which is open, by the TabView's id: `ui.selectedTab(name)` and
+/// `ui.selectTab(name, index)` read and set it.
+public fn TabView<region r, region u>(content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> {
+    var look = Style.column().reverse();
+    look.props.width = Size.grow();
+    look.props.height = Size.grow();
+    var s = stackAround(Some(content), null, look);
+    s.presents.tabs = true;
+    return s;
+}
+
+/// A tab of a TabView: its `title` and symbol (SystemImage's names) in the bar, and its content, a VStack filling the
+/// TabView, drawn while it is the open one.
+public fn Tab<region r, region u>(
+    title: StringView<r>,
+    systemImage: StringView,
+    content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+) -> Stack<r, u> {
+    var s = stackOf(content, Style.column());
+    s.look.props.width = Size.grow();
+    s.look.props.height = Size.grow();
+    s.presents.tabTitle = title;
+    s.presents.tabSymbol = systemIcon(systemImage);
+    return s;
+}
+
+/// `NavigationStack { … }`: a bar with the title and, below the root, a Back button, over what its block draws for its
+/// path's top (`ui.navigationTop()`, null at the root). A NavigationLink pushes; Back, the bar's or the system's, pops.
+/// The Ui keeps the path, by the stack's id: `ui.navigationPath(name)` and `ui.setNavigationPath(name, path)`.
+public fn NavigationStack<region r, region u>(content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> {
+    var look = Style.column().reverse();
+    look.props.width = Size.grow();
+    look.props.height = Size.grow();
+    var s = stackAround(Some(content), null, look);
+    s.presents.nav = true;
+    return s;
+}
+
+/// What a Stack presents (a menu) or is (a TabView, a Tab, a NavigationStack), beyond its own element.
+struct Presents<region r, region u> {
+    /// Its menu's block, and whether a press opens it (a MenuButton) or a secondary press does (a context menu).
+    menu: (borrow mut(r) fn(borrow mut Ui<u>))?;
+    menuOnTap: bool;
+    tabs: bool;
+    tabTitle: StringView<r>?;
+    tabSymbol: u32;
+    nav: bool;
+    /// `.navigationTitle`.
+    title: StringView<r>?;
+}
+
+fn noPresents<region r, region u>() -> Presents<r, u> => Presents {
+    menu: null,
+    menuOnTap: false,
+    tabs: false,
+    tabTitle: null,
+    tabSymbol: 0,
+    nav: false,
+    title: null,
+};
+
+/// A MenuButton's stack looks as a button does.
+fn menuButtonLook<region u>(ui: borrow mut Ui<u>, look: Style, h: u32) -> Style =>
+    look.bg(ui.tone(SLATE_700)).rounded(Radius.Md).cursor(Cursor.Pointer).alignXY(AxisAlign.Start, AxisAlign.Center)
+        .hover(Style.of().bg(ui.tone(SLATE_600))).isFocused(ui.hasFocus(h))
+        .focus(Style.of().ring(2.0, ui.palette().ring, 2.0));

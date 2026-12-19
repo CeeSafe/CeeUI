@@ -140,6 +140,8 @@ public struct Ui<region r> {
     openPicker: u32;
     /// The views' text field: the focused one's caret and selection, and what it measures at the frame's end.
     fieldMarks: FieldMarks<r>;
+    /// The views' sheets, alerts, menus, tabs and navigation: what is drawn now is inside (presentation.cee).
+    presenting: Presenting<r>;
     /// Set when a menu that offers Paste opened: the host reads the clipboard for it (takeClipboardWanted).
     clipboardWanted: bool;
     pasted: SliceMut<r, u8>;
@@ -270,6 +272,7 @@ public struct Ui<region r> {
         let composing = memory.allocArray(capacity.textBytes, 0u8)?;
         let handover = memory.allocArray(capacity.textBytes, 0u8)?;
         let fieldMarks = FieldMarks.create(memory)?;
+        let presenting = Presenting.create(memory)?;
         var ui = Ui {
             tree: tree,
             animations: animations,
@@ -305,6 +308,7 @@ public struct Ui<region r> {
             fieldMenuChoice: 0,
             openPicker: 0,
             fieldMarks: fieldMarks,
+            presenting: presenting,
             clipboardWanted: false,
             pasted: pasted,
             pastedLength: 0,
@@ -421,6 +425,7 @@ public struct Ui<region r> {
         }
         this.inputSeen = this.inputSeen || this.chars.length() > 0;
         this.focusables.clear();
+        this.presenting.begin();
         this.commands = 0;
         this.pastedLength = 0;
         this.hasCopied = false;
@@ -1233,11 +1238,24 @@ impl<region r> Ui<r> {
         platform.setCursor(this.cursorWanted);
         platform.setBackWanted(this.backWanted);
         // ClayWind_EndControls: Tab / Shift-Tab move focus through the controls registered this frame.
-        let count = this.focusables.length();
+        // Under a sheet or an alert, only what is in it: the focus outside goes, and Tab stays inside.
+        var first: usize = 0;
+        var count = this.focusables.length();
+        if (this.presenting.trapped) {
+            first = this.presenting.trapStart;
+            count = this.presenting.trapEnd - first;
+            var inside = false;
+            for (i in 0..count) {
+                inside = inside || this.focusables.get(first + i) == this.focusedId;
+            }
+            if (!inside && this.focusedId != 0) {
+                this.clearFocus();
+            }
+        }
         if (this.keyPressed(Key.Tab) && count > 0) {
             var index: usize? = null;
             for (i in 0..count) {
-                if (this.focusables.get(i) == this.focusedId) {
+                if (this.focusables.get(first + i) == this.focusedId) {
                     index = i;
                     break;
                 }
@@ -1247,7 +1265,7 @@ impl<region r> Ui<r> {
                 Some(i) => if (back) (i + count - 1) % count else (i + 1) % count,
                 null => if (back) count - 1 else 0,
             };
-            this.focusedId = this.focusables.get(next);
+            this.focusedId = this.focusables.get(first + next);
         }
         return result;
     }

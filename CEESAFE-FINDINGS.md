@@ -514,3 +514,10 @@ The other gaps (I2–I8) still need CeeSafe's runtime.
 - **R5. Moving one field out of a struct value forbids assigning to its other fields after (N0250).** `Stack.draw`
   takes its two layer closures out (`let under = view.under;`) and then could not set `view.look.elementId`; it
   copies `look` into a local instead. Reading the other fields stays allowed, so only the assignment needs the copy.
+- **R6. A closure inside a closure captures the whole variable.** `hold(mut app.shown) { app.count += 1; }` checks,
+  since the block captures only `app.count`. `hold(mut app.shown) { twice { app.count += 1; } }` does not (N0241):
+  the outer block then borrows all of `app`. Every SwiftUI presentation with a binding falls to this, because the
+  sheet's block holds buttons whose actions act on `app`: `.sheet(isPresented: $app.showing) { Button("Save") {
+  app.save(); } }`. Two blocks of one statement that both act on `app`, as `VStack { … }.sheet { … }`, also conflict.
+  CeeUI's sheets, alerts, tab views and navigation stacks keep their state in the Ui, by name, instead. Capturing
+  by path in nested closures too, as for direct uses, would allow the bindings.

@@ -37,8 +37,10 @@ public struct ControlId<region r> {
     /// The id that is the hash `h` (a view's, `ui.tree.idFor(0)`).
     public fn hashed(h: u32) -> ControlId<r> => ControlId { name: null, hash: h };
 
-    /// The id of its part `suffix`/`index`: `subId`'s for a named one.
-    fn part(this, suffix: StringView, index: i64) -> u32 => match (this.name) {
+    /// The id of its part `suffix`/`index` (-1 for none): `subId`'s for a named one. A view's parts are known by
+    /// these: a TabView's tab k is `ControlId.hashed(hashId("tabs")).part("tab", k)`, a NavigationStack's Back button
+    /// `part("back", -1)`, for `ui.boxOfHash`.
+    public fn part(this, suffix: StringView, index: i64) -> u32 => match (this.name) {
         Some(base) => subId(base, suffix, index),
         null => {
             var buffer = [0u8; 64];
@@ -62,7 +64,11 @@ public struct Controls {
         Controls.buttonHash(mut ui, hashId(id), label);
 
     /// `button` for an id that is made and not written.
-    public fn buttonHash(ui: borrow mut Ui, h: u32, label: StringView) -> bool {
+    public fn buttonHash(ui: borrow mut Ui, h: u32, label: StringView) -> bool =>
+        Controls.buttonRoleHash(mut ui, h, label, false);
+
+    /// `buttonHash` whose label is red when `destructive` (Delete), as SwiftUI's `role: .destructive` is.
+    public fn buttonRoleHash(ui: borrow mut Ui, h: u32, label: StringView, destructive: bool) -> bool {
         ui.registerFocusable(h); // Tab reaches it, and Enter or Space presses it
         let focused = ui.hasFocus(h);
         ui.open(
@@ -76,7 +82,7 @@ public struct Controls {
         // off it does nothing, and a window the button opens is not sent behind by the release).
         let hit = ui.clickedHash(h) || ui.activatedByKey(h);
         ui.access(h, AccessRole.Button, label.bytes());
-        ui.label(label, TextStyle.of().color(ui.tone(SLATE_100)));
+        ui.label(label, TextStyle.of().color(if (destructive) RED_400 else ui.tone(SLATE_100)));
         ui.close();
         return hit;
     }
@@ -626,11 +632,14 @@ public struct Controls {
     /// first frame it is open it is drawn transparent and another frame is asked for: it is never seen elsewhere.
     /// Whether it is open (then call `popupEnd`). The caller opens it, typically on a secondary press or a long press
     /// (`ui.secondaryPressedOn(id)`, which a long press on a touch screen is too) at the pointer.
-    public fn popup(ui: borrow mut Ui, id: StringView, open: borrow mut bool, x: f32, y: f32) -> bool {
+    public fn popup(ui: borrow mut Ui, id: StringView, open: borrow mut bool, x: f32, y: f32) -> bool =>
+        Controls.popupHash(mut ui, hashId(id), mut open, x, y);
+
+    /// `popup` for an id that is made and not written.
+    public fn popupHash(ui: borrow mut Ui, h: u32, open: borrow mut bool, x: f32, y: f32) -> bool {
         if (!open) {
             return false;
         }
-        let h = hashId(id);
         let screen = ui.screenSize();
         let safe = ui.safeArea();
         let margin = space(2.0);
@@ -665,8 +674,13 @@ public struct Controls {
 
     /// Closes the popup `popup` opened: a press outside it, or Escape, closes it.
     public fn popupEnd(ui: borrow mut Ui, id: StringView, open: borrow mut bool) {
+        Controls.popupEndHash(mut ui, hashId(id), mut open);
+    }
+
+    /// `popupEnd` for a popup opened by `popupHash`.
+    public fn popupEndHash(ui: borrow mut Ui, h: u32, open: borrow mut bool) {
         ui.close();
-        if (open && (ui.pressedOutside(hashId(id), 0) || ui.keyPressed(Key.Escape))) {
+        if (open && (ui.pressedOutside(h, 0) || ui.keyPressed(Key.Escape))) {
             open = false;
         }
     }
@@ -681,8 +695,10 @@ public struct Controls {
         label: StringView,
         enabled: bool,
         destructive: bool,
-    ) -> bool {
-        let row = menuItemId(menuId, index);
+    ) -> bool => Controls.menuItemHash(mut ui, menuItemId(menuId, index), label, enabled, destructive);
+
+    /// `menuItem` for an id that is made and not written: a view's (a Button in a `.contextMenu`).
+    public fn menuItemHash(ui: borrow mut Ui, row: u32, label: StringView, enabled: bool, destructive: bool) -> bool {
         let look = Style.box().idHash(row).w(Size.grow()).px(space(3.0)).py(space(2.0)).rounded(Radius.Sm);
         ui.open(
             if (enabled) look.cursor(Cursor.Pointer).hover(

@@ -78,12 +78,17 @@ empty, look for a missing `@builder`.
 | `Rectangle()`, `RoundedRectangle(radius)`, `Circle()`, `Capsule()` | A shape that takes the room it is given |
 | `Image(handle)` | An image of the Raster |
 | `SystemImage(name)`, `Label(title, systemImage)` | A symbol, and a symbol with a text |
+| `Sheet(name) { … }`, `Alert(name, title, message) { … }` | A sheet or an alert, while it is presented |
+| `MenuButton(title) { … }` | A button that opens a menu |
+| `TabView { Tab(title, systemImage) { … } }` | Tabs, and the open one's content |
+| `NavigationStack { … }`, `NavigationLink(title, value)` | Pages pushed and popped, with a bar and Back |
 
 `VStack` and `HStack` centre their children across their axis and put 8 points between them, as SwiftUI's do.
 `ScrollView` starts its children at the top left with no space between them.
 
 The controls are views too: `TextField`, `SecureField`, `Slider`, `Stepper`, `Picker` and `ProgressView`. See
-[Controls](#controls). Shapes, images and layers are in [Layers, shapes and images](#layers-shapes-and-images).
+[Controls](#controls). Shapes, images and layers are in [Layers, shapes and images](#layers-shapes-and-images), and sheets, menus, tabs and
+navigation in [Sheets, menus, tabs and navigation](#sheets-menus-tabs-and-navigation).
 
 ## Modifiers
 
@@ -119,6 +124,8 @@ The first four are for stacks only:
 | `overlay { … }`, `overlayAt(alignment) { … }` | Views over it, in a box as large as it is |
 | `backgroundView { … }`, `backgroundViewAt(alignment) { … }` | Views behind it, in a box as large as it is |
 | `alignment(Alignment)` | Where a ZStack's children, or a box's view, go when there is room to spare |
+| `contextMenu { … }` | A menu of buttons, on a secondary click or a long press |
+| `navigationTitle(title)` | The title of the NavigationStack around, while the view is drawn |
 | `hidden()` | Not drawn, though it keeps its space: no taps, no focus, nothing for a screen reader |
 | `font(look)`, `foregroundColor(color)`, `bold()` | The look of the text inside |
 | `scrolls()` | Scrolls what it holds vertically (stacks only) |
@@ -466,6 +473,83 @@ drawn). It is 16 points square in the text's colour; `.symbolSize(points)` and `
 `Color.clear` are Apple's system colours, as `u32` values, so every modifier that takes a colour takes them:
 `.foregroundColor(Color.red)`. They are the light screen's colours; the palette constants (`BLUE_500`, `SLATE_800`) and
 `ui.tone` are for a look that follows the theme ([Styles](./styles#colours)).
+
+## Sheets, menus, tabs and navigation
+
+```ceesafe
+import ceeui;
+
+public struct Mail {
+    public archived: i32;
+    public failed: bool;
+}
+
+@builder public fn mailView(ui: borrow mut Ui, app: borrow mut Mail) {
+    NavigationStack {
+        if (ui.navigationTop() == null) {
+            VStack {
+                NavigationLink("Inbox", 1);
+                NavigationLink("Archive", 2);
+                Button("Settings") {}.presents("settings");
+            }
+                .navigationTitle("Mail");
+        } else {
+            Text("A mailbox")
+                .navigationTitle("Inbox")
+                .contextMenu {
+                    Button("Archive") { app.archived += 1; };
+                    Divider();
+                    Button("Delete") {}.role(ButtonRole.Destructive);
+                };
+        }
+    }
+        .id("mail");
+    Sheet("settings") {
+        Text("Settings").bold();
+        Button("Done") {}.dismisses();
+    }
+    if (app.failed) {
+        ui.present("failed");
+        app.failed = false;
+    }
+    Alert("failed", "Not sent", "The server did not answer.") {
+        Button("OK") {};
+    }
+}
+```
+
+`Sheet(name) { … }` and `Alert(name, title, message) { … }` are statements of their own, drawn above the page, so it
+does not matter where they are written. They show while they are presented: `Button(…).presents(name)` presents one
+when it is pressed, and a builder body can call `ui.present(name)`, `ui.dismiss(name)` and `ui.isPresented(name)`.
+A sheet is a card in the middle of the dimmed window. Escape, Back, a press beside it, or a Button in it with
+`.dismisses()` closes it. Every button of an alert closes it, after its action. While a sheet or an alert is up, the
+page under it takes no presses, and Tab goes only through what is in it.
+
+`.role(ButtonRole.Destructive)` makes a button's title red, and Escape presses a `ButtonRole.Cancel` button in a sheet
+or an alert.
+
+`.contextMenu { … }` opens a menu at the pointer on a secondary click, or a long press on a touch screen.
+`MenuButton(title) { … }` is a button that opens one below it. Their buttons are menu items, each closing the menu
+after its action, and a `Divider` separates them.
+
+`TabView { … }` shows a bar of its `Tab`s and the open one's content, which fills it. `Tab(title, systemImage) { … }`
+takes `SystemImage`'s names. `ui.selectedTab(name)` and `ui.selectTab(name, index)` read and set the open tab of the
+TabView whose id is `name`.
+
+`NavigationStack { … }` keeps a path of `u32` values, which the app gives meaning to: a mailbox's number, a contact's
+id. Its block draws the page for the top of the path, `ui.navigationTop()`, which is null at the root.
+`NavigationLink(title, value)` pushes `value`, and Back pops: the bar's button, or the system's on a phone. The bar
+shows the `.navigationTitle` of the page drawn. `ui.navigationPath(name)` and `ui.setNavigationPath(name, path)` read
+and set the path from code, `NavigationPath.create()` being the root.
+
+### Why there are no bindings here
+
+SwiftUI writes `.sheet(isPresented: $app.showing)` and `TabView(selection: $app.tab)`. In CeeSafe a block whose
+buttons act on `app` borrows all of `app`. So one statement cannot also lend `app.showing` to the sheet, and a
+`VStack { … }` cannot have a sheet block beside it that acts on `app` too. CeeUI keeps these states itself, by name,
+as SwiftUI does for a TabView or a NavigationStack given no binding. `.contextMenu` is a modifier, and the same rule
+holds there: on a stack whose own block reads `app`, give the menu's buttons what they need through locals made
+before the statement.
 
 ## What a view stands for
 

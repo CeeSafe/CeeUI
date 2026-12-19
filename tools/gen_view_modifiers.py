@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Writes the modifiers every view takes into ceeui/src/views.cee, control_views.cee and shape_views.cee, so that each
-view has the same list.
+"""Writes the modifiers every view takes into ceeui/src/views.cee, control_views.cee, shape_views.cee and
+presentation.cee, so that each view has the same list.
 
 SwiftUI puts any view in a box with `.padding`, `.background` or `.frame`. CeeUI does the same: a view's modifier puts
 it in a Stack (`boxAround`) and calls the Stack's modifier of that name, which leaves a Stack to chain on. CeeSafe has
@@ -24,7 +24,10 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FILES = [os.path.join(ROOT, "ceeui", "src", name) for name in ("views.cee", "control_views.cee", "shape_views.cee")]
+FILES = [
+    os.path.join(ROOT, "ceeui", "src", name)
+    for name in ("views.cee", "control_views.cee", "shape_views.cee", "presentation.cee")
+]
 
 # The modifiers of every view, as Stack has them: (name, parameters, arguments).
 COMMON = [
@@ -58,6 +61,8 @@ COMMON = [
     ("overlayAt", "a: Alignment, content: borrow mut(r) @builder fn(borrow mut Ui<u>)", "a, content"),
     ("backgroundView", "content: borrow mut(r) @builder fn(borrow mut Ui<u>)", "content"),
     ("backgroundViewAt", "a: Alignment, content: borrow mut(r) @builder fn(borrow mut Ui<u>)", "a, content"),
+    ("contextMenu", "content: borrow mut(r) @builder fn(borrow mut Ui<u>)", "content"),
+    ("navigationTitle", "title: StringView<r>", "title"),
     ("onTapGesture", "action: borrow mut(r) fn()", "action"),
     ("focusable", "", ""),
     ("accessibilityLabel", "name: StringView<r>", "name"),

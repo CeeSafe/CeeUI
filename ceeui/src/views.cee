@@ -49,6 +49,8 @@ public struct Stack<region r, region u> {
     over: (borrow mut(r) fn(borrow mut Ui<u>))?;
     underAlign: Alignment;
     overAlign: Alignment;
+    /// What it presents (a sheet, an alert, a menu), or is (a TabView, a Tab, a NavigationStack): presentation.cee.
+    presents: Presents<r, u>;
 
     /// The space between children, in points.
     public fn spacing(this, v: f32) -> Stack<r, u> {
@@ -323,6 +325,20 @@ public struct Stack<region r, region u> {
         s.tip = Some(text);
         return s;
     }
+    /// A menu of the buttons the block draws, opened by a secondary click or a long press on it, at the pointer: each
+    /// is a menu item that closes the menu, and a Divider separates them.
+    public fn contextMenu(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> {
+        var s = this;
+        s.presents.menu = Some(content);
+        s.presents.menuOnTap = false;
+        return s;
+    }
+    /// The title the NavigationStack around shows in its bar while this view is drawn.
+    public fn navigationTitle(this, title: StringView<r>) -> Stack<r, u> {
+        var s = this;
+        s.presents.title = Some(title);
+        return s;
+    }
     /// Where its children go when it has room to spare, across and down: a ZStack's (SwiftUI's
     /// `ZStack(alignment:)`), or a box's that a modifier made (`.frame`).
     public fn alignment(this, a: Alignment) -> Stack<r, u> {
@@ -376,11 +392,25 @@ public struct Stack<region r, region u> {
         var view = this;
         let width = view.look.props.width;
         let height = view.look.props.height;
-        // The layers, taken first.
+        // What is taken out of the view first: its layers and what it presents.
         let under = view.under;
         let over = view.over;
         let underAlign = view.underAlign;
         let overAlign = view.overAlign;
+        let presents = view.presents;
+        // A Tab of a TabView reports to it, and is drawn only while it is the open one.
+        match (presents.tabTitle) {
+            Some(title) => {
+                if (!ui.tabArrived(title.bytes(), presents.tabSymbol)) {
+                    return;
+                }
+            }
+            null => {}
+        }
+        match (presents.title) {
+            Some(title) => { ui.giveNavigationTitle(title.bytes()); }
+            null => {}
+        }
         let layered = under != null || over != null;
         if (layered) {
             // The view and what is behind and over it lie in one box (Style.overlap), which fits the view; the layers
@@ -397,6 +427,9 @@ public struct Stack<region r, region u> {
         let h = if (view.hash != 0) view.hash else ui.tree.idFor(0);
         var look = view.look;
         look.elementId = h;
+        if (presents.menuOnTap) {
+            look = menuButtonLook(mut ui, look, h);
+        }
         ui.open(look);
         // Before the content: the text inside is then this element's own, and not read again after it.
         let usual = if (view.tap != null) AccessRole.Button else AccessRole.Group;
@@ -418,25 +451,17 @@ public struct Stack<region r, region u> {
         if (view.takesFocus) {
             ui.registerFocusable(h);
         }
-        match (view.content) {
-            Some(content) => { content(mut ui); }
-            null => {}
-        }
-        match (view.one) {
-            Some(OneView.Text(text)) => { text.draw(mut ui); }
-            Some(OneView.Button(button)) => { button.draw(mut ui); }
-            Some(OneView.Toggle(toggle)) => { toggle.draw(mut ui); }
-            Some(OneView.Divider) => { Divider().draw(mut ui); }
-            Some(OneView.TextField(field)) => { field.draw(mut ui); }
-            Some(OneView.Slider(slider)) => { slider.draw(mut ui); }
-            Some(OneView.Stepper(stepper)) => { stepper.draw(mut ui); }
-            Some(OneView.Picker(picker)) => { picker.draw(mut ui); }
-            Some(OneView.Progress(progress)) => { progress.draw(mut ui); }
-            Some(OneView.Shape(shape)) => { shape.draw(mut ui); }
-            Some(OneView.Image(image)) => { image.draw(mut ui); }
-            Some(OneView.Symbol(symbol)) => { symbol.draw(mut ui); }
-            Some(OneView.Label(label)) => { label.draw(mut ui); }
-            null => {}
+        // A TabView's and a NavigationStack's content is drawn inside what they tell their Tabs and links.
+        if (presents.tabs) {
+            let saved = ui.beginTabs(h);
+            drawBody(mut ui, view.content, view.one);
+            ui.endTabs(h, saved);
+        } else if (presents.nav) {
+            let saved = ui.beginNavigation(h);
+            drawBody(mut ui, view.content, view.one);
+            ui.endNavigation(h, saved);
+        } else {
+            drawBody(mut ui, view.content, view.one);
         }
         ui.close();
         if (layered) {
@@ -456,6 +481,22 @@ public struct Stack<region r, region u> {
                 if (pressed) {
                     action();
                 }
+            }
+            null => {}
+        }
+        // Its menu: a MenuButton's opens below it when it is pressed, a context menu at the pointer on a secondary press.
+        match (presents.menu) {
+            Some(menu) => {
+                if (presents.menuOnTap && pressed) {
+                    match (ui.boxOfHash(h)) {
+                        Some(b) => { ui.openMenuAt(h, b.x, b.y + b.h + 4.0); }
+                        null => {}
+                    }
+                } else if (!presents.menuOnTap && ui.secondaryPressedOn(h)) {
+                    let at = ui.pointer().position;
+                    ui.openMenuAt(h, at.x, at.y);
+                }
+                ui.presentMenu(h, menu);
             }
             null => {}
         }
@@ -479,6 +520,8 @@ enum OneView<region r> {
     Image(ImageView<r>),
     Symbol(SymbolView),
     Label(LabelView<r>),
+    MenuLabel(StringView<r>),
+    NavigationLink(NavigationLinkView<r>),
 }
 
 fn stackOf<region r, region u>(content: borrow mut(r) fn(borrow mut Ui<u>), look: Style) -> Stack<r, u> =>
@@ -492,6 +535,36 @@ fn boxAround<region r, region u>(fills: bool, view: OneView<r>) -> Stack<r, u> {
         look.props.width = Size.grow();
     }
     return stackAround(null, Some(view), look);
+}
+
+/// What a stack holds: its block's views, or the one view a modifier put in it.
+fn drawBody<region r, region u>(
+    ui: borrow mut Ui<u>,
+    content: (borrow mut(r) fn(borrow mut Ui<u>))?,
+    one: OneView<r>?,
+) {
+    match (content) {
+        Some(c) => { c(mut ui); }
+        null => {}
+    }
+    match (one) {
+        Some(OneView.Text(text)) => { text.draw(mut ui); }
+        Some(OneView.Button(button)) => { button.draw(mut ui); }
+        Some(OneView.Toggle(toggle)) => { toggle.draw(mut ui); }
+        Some(OneView.Divider) => { Divider().draw(mut ui); }
+        Some(OneView.TextField(field)) => { field.draw(mut ui); }
+        Some(OneView.Slider(slider)) => { slider.draw(mut ui); }
+        Some(OneView.Stepper(stepper)) => { stepper.draw(mut ui); }
+        Some(OneView.Picker(picker)) => { picker.draw(mut ui); }
+        Some(OneView.Progress(progress)) => { progress.draw(mut ui); }
+        Some(OneView.Shape(shape)) => { shape.draw(mut ui); }
+        Some(OneView.Image(image)) => { image.draw(mut ui); }
+        Some(OneView.Symbol(symbol)) => { symbol.draw(mut ui); }
+        Some(OneView.Label(label)) => { label.draw(mut ui); }
+        Some(OneView.MenuLabel(title)) => { drawMenuLabel(mut ui, title); }
+        Some(OneView.NavigationLink(link)) => { link.draw(mut ui); }
+        null => {}
+    }
 }
 
 /// The box a modifier puts a shape or an image in: it takes all the room it is given, as they do.
@@ -536,6 +609,7 @@ fn stackAround<region r, region u>(
     over: null,
     underAlign: Alignment.Center,
     overAlign: Alignment.Center,
+    presents: noPresents(),
 };
 
 /// A column: `VStack { … }`.
@@ -686,6 +760,10 @@ public struct TextView<region r> {
         content: borrow mut(r) @builder fn(borrow mut Ui<u>),
     ) -> Stack<r, u> =>
         boxAround(false, OneView.Text(this)).backgroundViewAt(a, content);
+    public fn contextMenu<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        boxAround(false, OneView.Text(this)).contextMenu(content);
+    public fn navigationTitle<region u>(this, title: StringView<r>) -> Stack<r, u> =>
+        boxAround(false, OneView.Text(this)).navigationTitle(title);
     public fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(false, OneView.Text(this)).onTapGesture(action);
     public fn focusable<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Text(this)).focusable();
@@ -718,10 +796,34 @@ public struct ButtonView<region r> {
     title: StringView<r>;
     hash: u32;
     action: borrow mut(r) fn();
+    buttonRole: ButtonRole?;
+    dismissing: bool;
+    /// The Sheet or Alert it shows when pressed (its name's hash), 0 for none.
+    presenting: u32;
 
     public fn id(this, name: StringView) -> ButtonView<r> {
         var s = this;
         s.hash = hashId(name);
+        return s;
+    }
+    /// What it is to an alert or a menu: `ButtonRole.Destructive` is red, and a `Cancel` button is pressed by Escape
+    /// in a sheet or an alert (SwiftUI's `Button(…, role:)`).
+    public fn role(this, role: ButtonRole) -> ButtonView<r> {
+        var s = this;
+        s.buttonRole = role;
+        return s;
+    }
+    /// Pressed, it shows the Sheet or Alert named `name`, after its action: `Button("Settings") {}.presents("settings")`.
+    public fn presents(this, name: StringView) -> ButtonView<r> {
+        var s = this;
+        s.presenting = hashId(name);
+        return s;
+    }
+    /// Pressed, it closes the sheet it is in, after its action: SwiftUI's `dismiss()` (a sheet's block cannot set the
+    /// flag the sheet holds). An alert's and a menu's buttons close them without it.
+    public fn dismisses(this) -> ButtonView<r> {
+        var s = this;
+        s.dismissing = true;
         return s;
     }
 
@@ -783,6 +885,10 @@ public struct ButtonView<region r> {
         content: borrow mut(r) @builder fn(borrow mut Ui<u>),
     ) -> Stack<r, u> =>
         boxAround(false, OneView.Button(this)).backgroundViewAt(a, content);
+    public fn contextMenu<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        boxAround(false, OneView.Button(this)).contextMenu(content);
+    public fn navigationTitle<region u>(this, title: StringView<r>) -> Stack<r, u> =>
+        boxAround(false, OneView.Button(this)).navigationTitle(title);
     public fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(false, OneView.Button(this)).onTapGesture(action);
     public fn focusable<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Button(this)).focusable();
@@ -800,15 +906,36 @@ public struct ButtonView<region r> {
 
     public fn draw<region u>(this, ui: borrow mut Ui<u>) {
         let h = if (this.hash != 0) this.hash else ui.tree.idFor(0);
-        if (Controls.buttonHash(mut ui, h, this.title)) {
+        let destructive = match (this.buttonRole) {
+            Some(ButtonRole.Destructive) => true,
+            _ => false,
+        };
+        let cancel = match (this.buttonRole) {
+            Some(ButtonRole.Cancel) => true,
+            _ => false,
+        };
+        // In a menu it is one of its items.
+        var hit = if (ui.presenting.menuMode) Controls.menuItemHash(mut ui, h, this.title, true, destructive)
+            else Controls.buttonRoleHash(mut ui, h, this.title, destructive);
+        if (!hit && cancel && ui.presenting.modalDepth > 0 && !ui.presenting.escapeTaken && ui.keyPressed(Key.Escape)) {
+            hit = true;
+            ui.presenting.escapeTaken = true;
+        }
+        if (hit) {
             (this.action)();
+            if (this.dismissing || ui.presenting.buttonsDismiss) {
+                ui.presenting.dismissWanted = true;
+            }
+            if (this.presenting != 0) {
+                ui.presentHash(this.presenting);
+            }
         }
     }
 }
 
 /// A button: `Button("Save") { save(); }`.
 public fn Button<region r>(title: StringView<r>, action: borrow mut(r) fn()) -> ButtonView<r> =>
-    ButtonView { title: title, hash: 0, action: action };
+    ButtonView { title: title, hash: 0, action: action, buttonRole: null, dismissing: false, presenting: 0 };
 
 /// How a `Toggle` is drawn, as SwiftUI's `.toggleStyle`.
 public enum ToggleStyle {
@@ -910,6 +1037,10 @@ public struct ToggleView<region r> {
         content: borrow mut(r) @builder fn(borrow mut Ui<u>),
     ) -> Stack<r, u> =>
         boxAround(this.fills(), OneView.Toggle(this)).backgroundViewAt(a, content);
+    public fn contextMenu<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        boxAround(this.fills(), OneView.Toggle(this)).contextMenu(content);
+    public fn navigationTitle<region u>(this, title: StringView<r>) -> Stack<r, u> =>
+        boxAround(this.fills(), OneView.Toggle(this)).navigationTitle(title);
     public fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(this.fills(), OneView.Toggle(this)).onTapGesture(action);
     public fn focusable<region u>(this) -> Stack<r, u> => boxAround(this.fills(), OneView.Toggle(this)).focusable();
@@ -1051,6 +1182,13 @@ public struct DividerView {
         content: borrow mut(r) @builder fn(borrow mut Ui<u>),
     ) -> Stack<r, u> =>
         boxAround(true, OneView.Divider).backgroundViewAt(a, content);
+    public fn contextMenu<region r, region u>(
+        this,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> =>
+        boxAround(true, OneView.Divider).contextMenu(content);
+    public fn navigationTitle<region r, region u>(this, title: StringView<r>) -> Stack<r, u> =>
+        boxAround(true, OneView.Divider).navigationTitle(title);
     public fn onTapGesture<region r, region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(true, OneView.Divider).onTapGesture(action);
     public fn focusable<region r, region u>(this) -> Stack<r, u> => boxAround(true, OneView.Divider).focusable();
@@ -1067,6 +1205,10 @@ public struct DividerView {
     // end of modifiers
 
     public fn draw<region u>(this, ui: borrow mut Ui<u>) {
+        if (ui.presenting.menuMode) {
+            Controls.menuSeparator(mut ui); // between a menu's items
+            return;
+        }
         ui.open(Style.box().w(Size.grow()).h(Size.fixed(1.0)).bg(ui.tone(SLATE_700)));
         ui.close();
     }
