@@ -499,3 +499,54 @@ fn aHiddenViewKeepsItsSpaceButIsNotThere() -> Result<void, TestFailure> {
     hiddenFrame(mut app, mut ui, mut platform)?;
     return Check.isFalse(ui.hasFocusNamed("hiddenButton"), "Tab passes the hidden button");
 }
+
+@builder fn layeredView(raise: bool, ui: borrow mut Ui) {
+    ZStack {
+        Rectangle().fill(RED_500).frame(80.0, 80.0).zIndex(if (raise) 1 else 0);
+        Rectangle().fill(BLUE_500).frame(80.0, 80.0);
+    }
+        .padding(10.0);
+    VStack {
+        Rectangle().fill(GREEN_500).frame(80.0, 40.0).zIndex(if (raise) 2 else 0);
+        Rectangle().fill(AMBER_500).frame(80.0, 40.0).offset(0.0, -20.0);
+    }
+        .padding(10.0);
+}
+
+/// The fills of `color` in the order they are drawn: the index of the first.
+fn fillIndex(ui: borrow Ui, color: u32) -> usize? {
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Fill(_, c, _) => {
+                if (c.same(Color.hex(color))) {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    return null;
+}
+
+@test
+fn zIndexDrawsASiblingOverTheOthers() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    layeredView(false, mut ui);
+    finish(mut ui, mut platform)?;
+    let red = fillIndex(ui, RED_500) ?? { return Check.fail("red"); };
+    let blue = fillIndex(ui, BLUE_500) ?? { return Check.fail("blue"); };
+    Check.isTrue(red < blue, "without zIndex the later is drawn over the earlier")?;
+    ui.begin(mut platform);
+    layeredView(true, mut ui);
+    finish(mut ui, mut platform)?;
+    let raisedRed = fillIndex(ui, RED_500) ?? { return Check.fail("red"); };
+    let underBlue = fillIndex(ui, BLUE_500) ?? { return Check.fail("blue"); };
+    Check.isTrue(raisedRed > underBlue, "in a ZStack, zIndex(1) is drawn over a later sibling")?;
+    let green = fillIndex(ui, GREEN_500) ?? { return Check.fail("green"); };
+    let amber = fillIndex(ui, AMBER_500) ?? { return Check.fail("amber"); };
+    return Check.isTrue(green > amber, "in a VStack too, where it lies");
+}

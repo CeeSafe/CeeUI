@@ -512,49 +512,59 @@ fn positionChildren<M: TextMetrics>(
         }
         AxisAlign.Baseline => { extra = 0.0; }
     }
-    var nextX = layout.padding.left;
-    var nextY = layout.padding.top;
+    var startX = layout.padding.left;
+    var startY = layout.padding.top;
     if (row) {
-        nextX += extra;
+        startX += extra;
     } else {
-        nextY += extra;
+        startY += extra;
     }
 
-    for (j in 0..count) {
-        let k = if (layout.reverse) count - 1 - j else j;
-        let child = childOf(l, index, k);
-        let m = marginOf(l, child);
-        let cd = l.nodes.items[child].dims;
-        if (row) {
-            nextY = layout.padding.top + m.top;
-            let whiteSpace = node.dims.h - layout.padding.top - layout.padding.bottom - m.top - m.bottom - cd.h;
-            match (layout.alignY) {
-                AxisAlign.Center => { nextY += whiteSpace / 2.0; }
-                AxisAlign.End => { nextY += whiteSpace; }
-                AxisAlign.Baseline => { nextY += maxBaseline - elementBaseline(l, child, metrics); }
-                _ => {}
+    // Children with a zIndex are drawn over those with a lower one, where they lie: a pass for each order.
+    var pass = firstOrder(l, index);
+    while (true) {
+        var nextX = startX;
+        var nextY = startY;
+        for (j in 0..count) {
+            let k = if (layout.reverse) count - 1 - j else j;
+            let child = childOf(l, index, k);
+            let m = marginOf(l, child);
+            let cd = l.nodes.items[child].dims;
+            if (row) {
+                nextY = layout.padding.top + m.top;
+                let whiteSpace = node.dims.h - layout.padding.top - layout.padding.bottom - m.top - m.bottom - cd.h;
+                match (layout.alignY) {
+                    AxisAlign.Center => { nextY += whiteSpace / 2.0; }
+                    AxisAlign.End => { nextY += whiteSpace; }
+                    AxisAlign.Baseline => { nextY += maxBaseline - elementBaseline(l, child, metrics); }
+                    _ => {}
+                }
+                nextX += m.left;
+            } else {
+                nextX = layout.padding.left + m.left;
+                let whiteSpace = node.dims.w - layout.padding.left - layout.padding.right - m.left - m.right - cd.w;
+                match (layout.alignX) {
+                    AxisAlign.Center => { nextX += whiteSpace / 2.0; }
+                    AxisAlign.End => { nextX += whiteSpace; }
+                    AxisAlign.Baseline => { nextX += maxBaseline - elementBaseline(l, child, metrics); }
+                    _ => {}
+                }
+                nextY += m.top;
             }
-            nextX += m.left;
-        } else {
-            nextX = layout.padding.left + m.left;
-            let whiteSpace = node.dims.w - layout.padding.left - layout.padding.right - m.left - m.right - cd.w;
-            match (layout.alignX) {
-                AxisAlign.Center => { nextX += whiteSpace / 2.0; }
-                AxisAlign.End => { nextX += whiteSpace; }
-                AxisAlign.Baseline => { nextX += maxBaseline - elementBaseline(l, child, metrics); }
-                _ => {}
+            let t = translateOf(l, child);
+            let position = Vec2 { x: area.x + nextX + scroll.x + t.x, y: area.y + nextY + scroll.y + t.y };
+            if (drawsIn(l, child, pass) && !placeElement(mut l, child, position, metrics)) {
+                return false;
             }
-            nextY += m.top;
+            if (row) {
+                nextX += cd.w + m.right + layout.childGap + betweenSpace;
+            } else {
+                nextY += cd.h + m.bottom + layout.childGap + betweenSpace;
+            }
         }
-        let t = translateOf(l, child);
-        let position = Vec2 { x: area.x + nextX + scroll.x + t.x, y: area.y + nextY + scroll.y + t.y };
-        if (!placeElement(mut l, child, position, metrics)) {
-            return false;
-        }
-        if (row) {
-            nextX += cd.w + m.right + layout.childGap + betweenSpace;
-        } else {
-            nextY += cd.h + m.bottom + layout.childGap + betweenSpace;
+        pass = afterOrder(l, index, pass);
+        if (pass == null) {
+            break;
         }
     }
     return true;
@@ -583,22 +593,70 @@ fn placeOverlapped<M: TextMetrics>(
         used.h = used.h.max(cd.h + m.top + m.bottom);
     }
     l.nodes.items[index].contentSize = Dims { w: used.w + pad.left + pad.right, h: used.h + pad.top + pad.bottom };
-    for (k in 0..node.childCount) {
-        let child = childOf(l, index, k);
-        let m = marginOf(l, child);
-        let cd = l.nodes.items[child].dims;
-        let spareX = innerW - m.left - m.right - cd.w;
-        let spareY = innerH - m.top - m.bottom - cd.h;
-        let x = pad.left + m.left + overlapShare(layout.alignX, spareX);
-        let y = pad.top + m.top + overlapShare(layout.alignY, spareY);
-        let t = translateOf(l, child);
-        let position = Vec2 { x: area.x + x + scroll.x + t.x, y: area.y + y + scroll.y + t.y };
-        if (!placeElement(mut l, child, position, metrics)) {
-            return false;
+    var pass = firstOrder(l, index);
+    while (true) {
+        for (k in 0..node.childCount) {
+            let child = childOf(l, index, k);
+            if (!drawsIn(l, child, pass)) {
+                continue;
+            }
+            let m = marginOf(l, child);
+            let cd = l.nodes.items[child].dims;
+            let spareX = innerW - m.left - m.right - cd.w;
+            let spareY = innerH - m.top - m.bottom - cd.h;
+            let x = pad.left + m.left + overlapShare(layout.alignX, spareX);
+            let y = pad.top + m.top + overlapShare(layout.alignY, spareY);
+            let t = translateOf(l, child);
+            let position = Vec2 { x: area.x + x + scroll.x + t.x, y: area.y + y + scroll.y + t.y };
+            if (!placeElement(mut l, child, position, metrics)) {
+                return false;
+            }
+        }
+        pass = afterOrder(l, index, pass);
+        if (pass == null) {
+            break;
         }
     }
     return true;
 }
+
+/// The first drawing pass over `index`'s children: null, one pass for all, when none has an order (`.zIndex()`);
+/// else the lowest order.
+fn firstOrder(l: borrow LayoutTree, index: usize) -> i32? {
+    var lowest: i32? = null;
+    var any = false;
+    for (k in 0..l.nodes.items[index].childCount) {
+        let order = l.nodes.items[childOf(l, index, k)].decl.layout.order;
+        any = any || order != 0;
+        lowest = Some(match (lowest) {
+            Some(o) => o.min(order),
+            null => order,
+        });
+    }
+    return if (any) lowest else null;
+}
+
+/// The pass after `pass`: the next higher order among `index`'s children, null when there is none.
+fn afterOrder(l: borrow LayoutTree, index: usize, pass: i32?) -> i32? {
+    let now = pass ?? { return null; };
+    var next: i32? = null;
+    for (k in 0..l.nodes.items[index].childCount) {
+        let order = l.nodes.items[childOf(l, index, k)].decl.layout.order;
+        if (order > now) {
+            next = Some(match (next) {
+                Some(o) => o.min(order),
+                null => order,
+            });
+        }
+    }
+    return next;
+}
+
+/// Whether `child` is drawn in `pass` (null: every child is).
+fn drawsIn(l: borrow LayoutTree, child: usize, pass: i32?) -> bool => match (pass) {
+    Some(order) => l.nodes.items[child].decl.layout.order == order,
+    null => true,
+};
 
 /// How much of `spare` comes before a child aligned by `align` in an overlapping container: the distributing
 /// alignments have one child to place, so they centre it.
