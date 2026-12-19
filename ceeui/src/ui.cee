@@ -138,6 +138,8 @@ public struct Ui<region r> {
     fieldMenuChoice: u32;
     /// The view `Picker` whose list is open (0: none): one is open at a time, so the app keeps no flag for it.
     openPicker: u32;
+    /// The views' text field: the focused one's caret and selection, and what it measures at the frame's end.
+    fieldMarks: FieldMarks<r>;
     /// Set when a menu that offers Paste opened: the host reads the clipboard for it (takeClipboardWanted).
     clipboardWanted: bool;
     pasted: SliceMut<r, u8>;
@@ -267,6 +269,7 @@ public struct Ui<region r> {
         let copied = memory.allocArray(capacity.textBytes, 0u8)?;
         let composing = memory.allocArray(capacity.textBytes, 0u8)?;
         let handover = memory.allocArray(capacity.textBytes, 0u8)?;
+        let fieldMarks = FieldMarks.create(memory)?;
         var ui = Ui {
             tree: tree,
             animations: animations,
@@ -301,6 +304,7 @@ public struct Ui<region r> {
             fieldMenuY: 0.0,
             fieldMenuChoice: 0,
             openPicker: 0,
+            fieldMarks: fieldMarks,
             clipboardWanted: false,
             pasted: pasted,
             pastedLength: 0,
@@ -1193,6 +1197,8 @@ impl<region r> Ui<r> {
         this.endTextFocus();
         this.drawInspector();
         let result = this.tree.endLayout(metrics);
+        // The views' text fields, measured as their text was laid out: their caret, selection and where carets go.
+        this.placeFieldMarks(metrics);
         // Scroll containers that were declared this frame record their size and content; the rest go away.
         var k: usize = 0;
         while (k < this.scrolls.length()) {

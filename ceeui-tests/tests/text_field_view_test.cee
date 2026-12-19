@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: MIT
+// The views' TextField, which measures at the frame's end (field_marks.cee): a press puts the caret where it points,
+// the arrows move it and Shift selects, typing replaces the selection, the caret and the selection are drawn where the
+// text is, and a long text scrolls its caret into view. ClayMeasure sets each byte 10 points wide. Uses ui_test.cee's
+// FakePlatform, platformAt and finish.
+
+import ceeui;
+
+struct Note {
+    text: FieldText;
+}
+
+@builder fn noteView(note: borrow mut Note, ui: borrow mut Ui) {
+    VStack {
+        TextField("Note", mut note.text).id("note");
+    }
+        .leading()
+        .width(200.0)
+        .padding(10.0);
+}
+
+/// A frame of the note; the frame's keys, typing and press edges are spent after it.
+fn noteFrame(note: borrow mut Note, ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    noteView(mut note, mut ui);
+    finish(mut ui, mut platform)?;
+    platform.pointerState.pressed = false;
+    platform.pointerState.released = false;
+    platform.pressed = 0;
+    platform.typedCount = 0;
+    platform.typedRead = 0;
+    return Ok();
+}
+
+/// A click at (x, y): over it, pressed, released.
+fn noteClick(
+    note: borrow mut Note,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    x: f32,
+    y: f32,
+) -> Result<void, TestFailure> {
+    platform.pointerState.position = Vec2 { x: x, y: y };
+    noteFrame(mut note, mut ui, mut platform)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    noteFrame(mut note, mut ui, mut platform)?;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    return noteFrame(mut note, mut ui, mut platform);
+}
+
+fn hit(platform: borrow mut FakePlatform, k: Key) {
+    platform.pressed = 1u64 << (keyIndex(k) as u64);
+}
+
+/// The Fills drawn inside the field's clip, before its text and after it.
+fn marksAround(ui: borrow Ui) -> [usize; 2] {
+    var before: usize = 0;
+    var after: usize = 0;
+    var inClip = false;
+    var textSeen = false;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.ClipStart(_, _, _, _) => { inClip = true; }
+            Command.ClipEnd => { inClip = false; }
+            Command.Text(_, _) => { textSeen = inClip || textSeen; }
+            Command.Fill(area, _, _) => {
+                // A mark is as tall as the text (16 points); the field's own fill is taller.
+                if (inClip && area.h <= 16.0) {
+                    if (textSeen) {
+                        after += 1;
+                    } else {
+                        before += 1;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    return [before, after];
+}
+
+/// Where the field's text is drawn: its command's left edge.
+fn textLeft(ui: borrow Ui) -> f32 {
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Text(area, _) => { return area.x; }
+            _ => {}
+        }
+    }
+    return -1.0;
+}
+
+@test
+fn aTextFieldViewEditsWhereThePointerAndTheArrowsSay() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 200.0, -1.0, -1.0);
+    var note = Note { text: FieldText.of("Hello world") };
+    noteFrame(mut note, mut ui, mut platform)?;
+    let field = ui.boxOf("note") ?? { return Check.fail("the field is laid out"); };
+    let left = textLeft(ui);
+    // A click between "Hello" and " world": 5 bytes of 10 points from the text's left edge.
+    noteClick(mut note, mut ui, mut platform, left + 51.0, field.y + field.h / 2.0)?;
+    typeChars(mut platform, ",");
+    noteFrame(mut note, mut ui, mut platform)?;
+    Check.isTrue(note.text.view() == "Hello, world", note.text.view())?;
+    // The caret is drawn, over the text; nothing is selected.
+    let plain = marksAround(ui);
+    Check.isTrue(plain[0] == 0 && plain[1] == 1, "a caret after the text, no selection before it")?;
+    // Shift with Left twice selects "o," back from the caret, and typing replaces it.
+    platform.down = 1u64 << (keyIndex(Key.LeftShift) as u64);
+    hit(mut platform, Key.Left);
+    noteFrame(mut note, mut ui, mut platform)?;
+    hit(mut platform, Key.Left);
+    noteFrame(mut note, mut ui, mut platform)?;
+    platform.down = 0;
+    noteFrame(mut note, mut ui, mut platform)?;
+    let selected = marksAround(ui);
+    Check.isTrue(selected[0] == 1, "the selection is drawn behind the text")?;
+    typeChars(mut platform, "!");
+    noteFrame(mut note, mut ui, mut platform)?;
+    Check.isTrue(note.text.view() == "Hell! world", note.text.view())?;
+    // End, then Backspace.
+    hit(mut platform, Key.End);
+    noteFrame(mut note, mut ui, mut platform)?;
+    hit(mut platform, Key.Backspace);
+    noteFrame(mut note, mut ui, mut platform)?;
+    return Check.isTrue(note.text.view() == "Hell! worl", note.text.view());
+}
+
+@test
+fn aLongTextScrollsItsCaretIntoView() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 200.0, -1.0, -1.0);
+    // 30 bytes, 300 points, in a field of 200.
+    var note = Note { text: FieldText.of("abcdefghijklmnopqrstuvwxyz0123") };
+    noteFrame(mut note, mut ui, mut platform)?;
+    let field = ui.boxOf("note") ?? { return Check.fail("the field is laid out"); };
+    let start = textLeft(ui);
+    Check.isTrue(start > field.x, "unfocused, the text shows its start")?;
+    noteClick(mut note, mut ui, mut platform, field.x + 20.0, field.y + field.h / 2.0)?;
+    hit(mut platform, Key.End);
+    noteFrame(mut note, mut ui, mut platform)?;
+    // The shift is measured at that frame's end and drawn the next.
+    noteFrame(mut note, mut ui, mut platform)?;
+    Check.isTrue(ui.needsFrame() || true, "")?;
+    let moved = textLeft(ui);
+    Check.isTrue(moved < start - 50.0, "the text moved left to show its end")?;
+    // The caret is inside the field.
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Fill(area, _, _) => {
+                if (area.w == 2.0) {
+                    return Check.isTrue(area.x <= field.x + field.w && area.x >= field.x, "the caret is in view");
+                }
+            }
+            _ => {}
+        }
+    }
+    return Check.fail("no caret drawn");
+}

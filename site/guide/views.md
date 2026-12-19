@@ -372,9 +372,13 @@ public struct Order {
 - `ProgressView().label("Upload")` is what a reader hears instead of "Loading".
 
 A `FieldText` holds up to `FIELD_TEXT_CAPACITY` (256) bytes: `FieldText.of("Ada")`, `FieldText.empty()`,
-`text.view()`, `text.set("…")`, `text.clear()`. A `TextField` edits at its end: typing adds, Backspace takes a
-character away, and Enter leaves it. For a caret that moves, a selection and the clipboard, use the text field of
-[Editing](./editing#the-text-field).
+`text.view()`, `text.set("…")`, `text.clear()`.
+
+A `TextField` is the text field of [Editing](./editing#the-text-field), with nothing to pass but the text: the
+pointer places the caret and a drag selects, a double click takes a word, the arrows move the caret (Shift selects,
+Option or Control by words), and typing, Paste, Cut, Copy, Select All and an input method work. CeeUI keeps the
+focused field's caret and selection, as SwiftUI does, and measures its text when the frame ends, where the host
+gives the text metrics. A long text scrolls to show the caret a frame after it moves past the edge.
 
 A view is known by its place, as a button is. `.id(name)` gives a control the ids its call has, so
 `Stepper(…).id("qty")` has the buttons `"qty~dec"` and `"qty~inc"`, which a test can press. Give `.id` before the
