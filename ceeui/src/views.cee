@@ -29,9 +29,8 @@ public fn defaultSpacing() -> f32 => 8.0;
 ///
 /// A Style is large, so the modifiers set its fields in place: calling Style's own methods copies it again each time.
 public struct Stack<region r, region u> {
-    /// A stack's block; null when the stack is the box a modifier put `one` in.
-    content: (borrow mut(r) fn(borrow mut Ui<u>))?;
-    one: OneView<r>?;
+    /// Its block, or the one view a modifier put it around.
+    body: StackBody<r, u>;
     look: Style;
     hash: u32;
     tap: (borrow mut(r) fn())?;
@@ -535,18 +534,18 @@ public struct Stack<region r, region u> {
         // A TabView's and a NavigationStack's content is drawn inside what they tell their Tabs and links.
         if (presents.tabs) {
             let saved = ui.beginTabs(h);
-            drawBody(mut ui, view.content, view.one);
+            drawBody(mut ui, view.body);
             ui.endTabs(h, saved);
         } else if (presents.nav) {
             let saved = ui.beginNavigation(h);
-            drawBody(mut ui, view.content, view.one);
+            drawBody(mut ui, view.body);
             ui.endNavigation(h, saved);
         } else if (presents.list) {
-            drawList(mut ui, h, view.content, view.one, presents.listPlain);
+            drawList(mut ui, h, view.body, presents.listPlain);
         } else if (presents.section) {
-            drawSection(mut ui, view.content, view.one, presents.sectionHeader, presents.sectionFooter);
+            drawSection(mut ui, view.body, presents.sectionHeader, presents.sectionFooter);
         } else {
-            drawBody(mut ui, view.content, view.one);
+            drawBody(mut ui, view.body);
         }
         ui.close();
         if (layered) {
@@ -628,8 +627,14 @@ enum OneView<region r> {
     NavigationLink(NavigationLinkView<r>),
 }
 
+/// What a stack holds: the views its block draws, or the one view a modifier put it around.
+enum StackBody<region r, region u> {
+    Block(borrow mut(r) fn(borrow mut Ui<u>)),
+    One(OneView<r>),
+}
+
 fn stackOf<region r, region u>(content: borrow mut(r) fn(borrow mut Ui<u>), look: Style) -> Stack<r, u> =>
-    stackAround(Some(content), null, look.items(Items.Center).gap(defaultSpacing()));
+    stackAround(StackBody.Block(content), look.items(Items.Center).gap(defaultSpacing()));
 
 /// The box a modifier puts one view in: it fits the view and centres it, as SwiftUI's `.frame` does; for a view that
 /// fills its row (a toggle, a divider) it is as wide as the parent lets it be.
@@ -638,36 +643,28 @@ fn boxAround<region r, region u>(fills: bool, view: OneView<r>) -> Stack<r, u> {
     if (fills) {
         look.props.width = Size.grow();
     }
-    return stackAround(null, Some(view), look);
+    return stackAround(StackBody.One(view), look);
 }
 
 /// What a stack holds: its block's views, or the one view a modifier put in it.
-fn drawBody<region r, region u>(
-    ui: borrow mut Ui<u>,
-    content: (borrow mut(r) fn(borrow mut Ui<u>))?,
-    one: OneView<r>?,
-) {
-    match (content) {
-        Some(c) => { c(mut ui); }
-        null => {}
-    }
-    match (one) {
-        Some(OneView.Text(text)) => { text.draw(mut ui); }
-        Some(OneView.Button(button)) => { button.draw(mut ui); }
-        Some(OneView.Toggle(toggle)) => { toggle.draw(mut ui); }
-        Some(OneView.Divider) => { Divider().draw(mut ui); }
-        Some(OneView.TextField(field)) => { field.draw(mut ui); }
-        Some(OneView.Slider(slider)) => { slider.draw(mut ui); }
-        Some(OneView.Stepper(stepper)) => { stepper.draw(mut ui); }
-        Some(OneView.Picker(picker)) => { picker.draw(mut ui); }
-        Some(OneView.Progress(progress)) => { progress.draw(mut ui); }
-        Some(OneView.Shape(shape)) => { shape.draw(mut ui); }
-        Some(OneView.Image(image)) => { image.draw(mut ui); }
-        Some(OneView.Symbol(symbol)) => { symbol.draw(mut ui); }
-        Some(OneView.Label(label)) => { label.draw(mut ui); }
-        Some(OneView.MenuLabel(title)) => { drawMenuLabel(mut ui, title); }
-        Some(OneView.NavigationLink(link)) => { link.draw(mut ui); }
-        null => {}
+fn drawBody<region r, region u>(ui: borrow mut Ui<u>, body: StackBody<r, u>) {
+    match (body) {
+        StackBody.Block(c) => { c(mut ui); }
+        StackBody.One(OneView.Text(text)) => { text.draw(mut ui); }
+        StackBody.One(OneView.Button(button)) => { button.draw(mut ui); }
+        StackBody.One(OneView.Toggle(toggle)) => { toggle.draw(mut ui); }
+        StackBody.One(OneView.Divider) => { Divider().draw(mut ui); }
+        StackBody.One(OneView.TextField(field)) => { field.draw(mut ui); }
+        StackBody.One(OneView.Slider(slider)) => { slider.draw(mut ui); }
+        StackBody.One(OneView.Stepper(stepper)) => { stepper.draw(mut ui); }
+        StackBody.One(OneView.Picker(picker)) => { picker.draw(mut ui); }
+        StackBody.One(OneView.Progress(progress)) => { progress.draw(mut ui); }
+        StackBody.One(OneView.Shape(shape)) => { shape.draw(mut ui); }
+        StackBody.One(OneView.Image(image)) => { image.draw(mut ui); }
+        StackBody.One(OneView.Symbol(symbol)) => { symbol.draw(mut ui); }
+        StackBody.One(OneView.Label(label)) => { label.draw(mut ui); }
+        StackBody.One(OneView.MenuLabel(title)) => { drawMenuLabel(mut ui, title); }
+        StackBody.One(OneView.NavigationLink(link)) => { link.draw(mut ui); }
     }
 }
 
@@ -676,7 +673,7 @@ fn boxFilling<region r, region u>(view: OneView<r>) -> Stack<r, u> {
     var look = Style.column().items(Items.Center).justify(Justify.Center);
     look.props.width = Size.grow();
     look.props.height = Size.grow();
-    return stackAround(null, Some(view), look);
+    return stackAround(StackBody.One(view), look);
 }
 
 /// A layered box's sizing on an axis: it grows where the view in it does, and fits it otherwise.
@@ -693,13 +690,8 @@ fn drawLayer<region u>(ui: borrow mut Ui<u>, content: borrow mut fn(borrow mut U
     ui.close();
 }
 
-fn stackAround<region r, region u>(
-    content: (borrow mut(r) fn(borrow mut Ui<u>))?,
-    one: OneView<r>?,
-    look: Style,
-) -> Stack<r, u> => Stack {
-    content: content,
-    one: one,
+fn stackAround<region r, region u>(body: StackBody<r, u>, look: Style) -> Stack<r, u> => Stack {
+    body: body,
     look: look,
     hash: 0,
     tap: null,
@@ -727,7 +719,7 @@ public fn HStack<region r, region u>(content: borrow mut(r) @builder fn(borrow m
 /// Views over one another: `ZStack { … }`, the later over the earlier, each centred in a box that fits the largest,
 /// unless `.alignment(a)` places them. A shape in it is as large as the rest.
 public fn ZStack<region r, region u>(content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-    stackAround(Some(content), null, Style.row().overlap().alignXY(AxisAlign.Center, AxisAlign.Center));
+    stackAround(StackBody.Block(content), Style.row().overlap().alignXY(AxisAlign.Center, AxisAlign.Center));
 
 /// A column that fills its parent and scrolls vertically: `ScrollView { … }`. Its children start at its top left with
 /// no space between them, unless `.spacing(v)` and the alignments say otherwise.
