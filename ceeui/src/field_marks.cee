@@ -288,17 +288,30 @@ fn placeRequest<region r, M: TextMetrics>(
     record.field = 0;
     let fieldBox = tree.boxOf(req.field) ?? { return null; };
     let row = tree.boxOf(req.row) ?? { return null; };
-    // The text's command, the first drawn where the row starts inside the field's clip, and its font.
+    // The text's command, the first drawn where the row starts inside the field's clip, and its font. The search
+    // ends with the clip: an empty field draws no text, and the next text at the same x is another field's.
     var textAt: usize? = null;
     var clipAt: usize? = null;
+    var depth: usize = 0;
     var config = TextConfig.of(FIELD_TEXT);
     var top = row.y;
     var height = FIELD_TEXT;
     for (i in 0..tree.commandCount()) {
+        if (clipAt != null && depth == 0) {
+            break;
+        }
         match (tree.command(i)) {
             Command.ClipStart(area, _, _, _) => {
-                if (clipAt == null && (area.x - fieldBox.x).abs() < 0.5 && (area.y - fieldBox.y).abs() < 0.5) {
+                if (clipAt != null) {
+                    depth += 1;
+                } else if ((area.x - fieldBox.x).abs() < 0.5 && (area.y - fieldBox.y).abs() < 0.5) {
                     clipAt = i;
+                    depth = 1;
+                }
+            }
+            Command.ClipEnd => {
+                if (clipAt != null) {
+                    depth -= 1;
                 }
             }
             Command.Text(area, run) => {

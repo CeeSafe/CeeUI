@@ -164,3 +164,66 @@ fn aLongTextScrollsItsCaretIntoView() -> Result<void, TestFailure> {
     }
     return Check.fail("no caret drawn");
 }
+
+struct TwoNotes {
+    first: FieldText;
+    second: FieldText;
+}
+
+/// Two fields one above the other at the same x: the first empty, with no placeholder.
+@builder fn twoNotesView(notes: borrow mut TwoNotes, ui: borrow mut Ui) {
+    VStack {
+        TextField("", mut notes.first).id("first");
+        TextField("", mut notes.second).id("second");
+    }
+        .leading()
+        .width(200.0)
+        .padding(10.0);
+}
+
+fn twoNotesFrame(
+    notes: borrow mut TwoNotes,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    twoNotesView(mut notes, mut ui);
+    finish(mut ui, mut platform)?;
+    platform.pointerState.pressed = false;
+    platform.pointerState.released = false;
+    return Ok();
+}
+
+@test
+fn anEmptyFieldsCaretIsInIt() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 200.0, -1.0, -1.0);
+    var notes = TwoNotes { first: FieldText.of(""), second: FieldText.of("Second") };
+    twoNotesFrame(mut notes, mut ui, mut platform)?;
+    let first = ui.boxOf("first") ?? { return Check.fail("the first field is laid out"); };
+    platform.pointerState.position = Vec2 { x: first.x + 20.0, y: first.y + first.h / 2.0 };
+    twoNotesFrame(mut notes, mut ui, mut platform)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    twoNotesFrame(mut notes, mut ui, mut platform)?;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    twoNotesFrame(mut notes, mut ui, mut platform)?;
+    twoNotesFrame(mut notes, mut ui, mut platform)?;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Fill(area, _, _) => {
+                if (area.w == 2.0) {
+                    return Check.isTrue(
+                        area.y >= first.y && area.y + area.h <= first.y + first.h,
+                        "the caret is in the empty field, not beside the next field's text",
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    return Check.fail("no caret drawn");
+}
