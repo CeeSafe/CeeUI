@@ -46,9 +46,17 @@ enum ShapeKind {
     Rounded,
     Circle,
     Capsule,
+    Ellipse,
 }
 
-/// `Rectangle()`, `RoundedRectangle(radius)`, `Circle()`, `Capsule()`: a shape that takes all the room it is given,
+/// A gradient a shape is filled with: `from` to `to` along `dir` (GradientDir.Radial: from its centre out).
+struct ShapeGradient {
+    from: u32;
+    to: u32;
+    dir: GradientDir;
+}
+
+/// `Rectangle()`, `RoundedRectangle(radius)`, `Circle()`, `Capsule()`, `Ellipse()`: a shape that takes all the room it is given,
 /// as SwiftUI's do, filled with the theme's ink unless `.fill(color)` or `.stroke(color, width)` says otherwise. In a
 /// ZStack or behind a view (`.backgroundView { … }`) it is as large as the views beside it; `.frame` gives it a size.
 /// A `Circle` keeps as tall as it is wide.
@@ -59,11 +67,19 @@ public struct ShapeView {
     fillColor: u32?;
     strokeColor: u32?;
     lineWidth: f32;
+    gradient: ShapeGradient?;
 
     /// Filled with `color`.
     public fn fill(this, color: u32) -> ShapeView {
         var s = this;
         s.fillColor = color;
+        return s;
+    }
+    /// Filled with a gradient from `from` to `to` along `dir`: SwiftUI's `.fill(LinearGradient(…))`, or
+    /// `RadialGradient` with `GradientDir.Radial`. An Ellipse is filled with `from`.
+    public fn fillGradient(this, from: u32, to: u32, dir: GradientDir) -> ShapeView {
+        var s = this;
+        s.gradient = Some(ShapeGradient { from: from, to: to, dir: dir });
         return s;
     }
     /// The same as `.fill(color)`, as SwiftUI's `.foregroundColor` on a shape.
@@ -192,7 +208,12 @@ public struct ShapeView {
         var look = Style.box();
         look.props.width = Size.grow();
         look.props.height = Size.grow();
+        if (this.kind == ShapeKind.Ellipse) {
+            this.drawEllipse(mut ui, look);
+            return;
+        }
         match (this.kind) {
+            ShapeKind.Ellipse => {}
             ShapeKind.Rectangle => {}
             ShapeKind.Rounded => { look = look.corners(Corners.all(this.radius)); }
             ShapeKind.Circle => { look = look.rounded(Radius.Full).aspect(1.0); }
@@ -210,13 +231,74 @@ public struct ShapeView {
             Some(color) => { look = look.border(this.lineWidth, color); }
             null => {}
         }
+        match (this.gradient) {
+            Some(g) => {
+                look.props.background = null;
+                look = look.gradient(g.dir, g.from, g.to);
+            }
+            null => {}
+        }
         ui.open(look);
+        ui.close();
+    }
+
+    /// The colour it is filled with: its fill, its gradient's first colour, or the ink unless it is only stroked.
+    fn fillOr<region u>(this, ui: borrow Ui<u>) -> u32? {
+        match (this.gradient) {
+            Some(g) => { return Some(this.fillColor ?? g.from); }
+            null => {}
+        }
+        return match (this.fillColor) {
+            Some(color) => Some(color),
+            null => if (this.strokeColor == null) Some(ui.tone(SLATE_100)) else null,
+        };
+    }
+
+    /// An Ellipse: a circle path in a 2 × 2 view box, which the box stretches to its size. Its outline is a ring
+    /// between it and one `lineWidth` points inside, sized from the box the last frame laid out; the frame it first
+    /// appears it is drawn the frame after.
+    fn drawEllipse<region u>(this, ui: borrow mut Ui<u>, look: Style) {
+        let id = ui.tree.idFor(0);
+        var bytes = [0u8; 256];
+        ui.open(look.idHash(id));
+        match (this.fillOr(ui)) {
+            Some(color) => {
+                var path = PathBuilder.over(mut bytes[..]);
+                path.circle(1.0, 1.0, 1.0);
+                ui.tree.path(path.bytes(), PathLook.fill(Color.hex(color)).viewBox(2.0, 2.0));
+            }
+            null => {}
+        }
+        match (this.strokeColor) {
+            Some(color) => {
+                match (ui.tree.boxOf(id)) {
+                    Some(b) => {
+                        if (b.w > 0.0 && b.h > 0.0) {
+                            var ring = PathBuilder.over(mut bytes[..]);
+                            ring.circle(1.0, 1.0, 1.0);
+                            ring.ellipse(
+                                1.0,
+                                1.0,
+                                (1.0 - 2.0 * this.lineWidth / b.w).max(0.0),
+                                (1.0 - 2.0 * this.lineWidth / b.h).max(0.0),
+                            );
+                            let inside = Style.box().w(Size.grow()).h(Size.grow());
+                            ui.open(inside);
+                            ui.tree.path(ring.bytes(), PathLook.fill(Color.hex(color)).viewBox(2.0, 2.0).withEvenOdd());
+                            ui.close();
+                        }
+                    }
+                    null => { ui.requestFrame(); }
+                }
+            }
+            null => {}
+        }
         ui.close();
     }
 }
 
 fn shapeOf(kind: ShapeKind, radius: f32) -> ShapeView =>
-    ShapeView { kind: kind, radius: radius, fillColor: null, strokeColor: null, lineWidth: 1.0 };
+    ShapeView { kind: kind, radius: radius, fillColor: null, strokeColor: null, lineWidth: 1.0, gradient: null };
 
 /// A rectangle: `Rectangle().fill(Color.blue)`.
 public fn Rectangle() -> ShapeView => shapeOf(ShapeKind.Rectangle, 0.0);
@@ -226,6 +308,184 @@ public fn RoundedRectangle(cornerRadius: f32) -> ShapeView => shapeOf(ShapeKind.
 public fn Circle() -> ShapeView => shapeOf(ShapeKind.Circle, 0.0);
 /// A rectangle whose short sides are half circles: a pill.
 public fn Capsule() -> ShapeView => shapeOf(ShapeKind.Capsule, 0.0);
+/// An ellipse that fills its box: as wide and as tall as the room it is given.
+public fn Ellipse() -> ShapeView => shapeOf(ShapeKind.Ellipse, 0.0);
+/// A rectangle filled with a gradient from `from` to `to` along `dir`: SwiftUI's `LinearGradient(colors:startPoint:
+/// endPoint:)` as a view, which takes all the room it is given.
+public fn LinearGradient(from: u32, to: u32, dir: GradientDir) -> ShapeView =>
+    shapeOf(ShapeKind.Rectangle, 0.0).fillGradient(from, to, dir);
+/// A rectangle filled with a gradient from `from` at its centre to `to` at its edges: SwiftUI's `RadialGradient`.
+public fn RadialGradient(from: u32, to: u32) -> ShapeView =>
+    shapeOf(ShapeKind.Rectangle, 0.0).fillGradient(from, to, GradientDir.Radial);
+
+/// `Path("M2 2 L22 12 L2 22 Z")`: SwiftUI's `Path` as a view, from SVG path data, in points from its box's top left
+/// unless `.viewBox(w, h)` stretches a `w` × `h` box of its units over the view. It takes all the room it is given,
+/// filled with the theme's ink unless `.fill(color)` or `.stroke(color, width)` says otherwise; a stroke's width is
+/// in the path's units.
+public struct PathView<region r> {
+    data: StringView<r>;
+    viewWidth: f32;
+    viewHeight: f32;
+    fillColor: u32?;
+    strokeColor: u32?;
+    lineWidth: f32;
+
+    /// Filled with `color`.
+    public fn fill(this, color: u32) -> PathView<r> {
+        var s = this;
+        s.fillColor = color;
+        return s;
+    }
+    /// Its outline, `lineWidth` of its units wide, in `color`; not filled, unless `.fill` says so too.
+    public fn stroke(this, color: u32, lineWidth: f32) -> PathView<r> {
+        var s = this;
+        s.strokeColor = color;
+        s.lineWidth = lineWidth;
+        return s;
+    }
+    /// Its units: a `w` × `h` box of them is stretched over the view.
+    public fn viewBox(this, w: f32, h: f32) -> PathView<r> {
+        var s = this;
+        s.viewWidth = w;
+        s.viewHeight = h;
+        return s;
+    }
+
+    // The modifiers every view takes (tools/gen_view_modifiers.py): each puts the path in a box that takes all the
+    // room it is given, as the path does, and is the box's.
+    // modifiers: Path both id idHash
+    public fn padding<region u>(this, v: f32) -> Stack<r, u> => boxFilling(OneView.Path(this)).padding(v);
+    public fn paddingX<region u>(this, v: f32) -> Stack<r, u> => boxFilling(OneView.Path(this)).paddingX(v);
+    public fn paddingY<region u>(this, v: f32) -> Stack<r, u> => boxFilling(OneView.Path(this)).paddingY(v);
+    public fn paddingTop<region u>(this, v: f32) -> Stack<r, u> => boxFilling(OneView.Path(this)).paddingTop(v);
+    public fn paddingBottom<region u>(this, v: f32) -> Stack<r, u> => boxFilling(OneView.Path(this)).paddingBottom(v);
+    public fn paddingLeading<region u>(this, v: f32) -> Stack<r, u> => boxFilling(OneView.Path(this)).paddingLeading(v);
+    public fn paddingTrailing<region u>(this, v: f32) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).paddingTrailing(v);
+    public fn frame<region u>(this, width: f32, height: f32) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).frame(width, height);
+    public fn width<region u>(this, v: f32) -> Stack<r, u> => boxFilling(OneView.Path(this)).width(v);
+    public fn height<region u>(this, v: f32) -> Stack<r, u> => boxFilling(OneView.Path(this)).height(v);
+    public fn maxWidth<region u>(this) -> Stack<r, u> => boxFilling(OneView.Path(this)).maxWidth();
+    public fn maxHeight<region u>(this) -> Stack<r, u> => boxFilling(OneView.Path(this)).maxHeight();
+    public fn background<region u>(this, color: u32) -> Stack<r, u> => boxFilling(OneView.Path(this)).background(color);
+    public fn cornerRadius<region u>(this, radius: Radius) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).cornerRadius(radius);
+    public fn border<region u>(this, color: u32, width: f32) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).border(color, width);
+    public fn clipped<region u>(this) -> Stack<r, u> => boxFilling(OneView.Path(this)).clipped();
+    public fn opacity<region u>(this, o: f32) -> Stack<r, u> => boxFilling(OneView.Path(this)).opacity(o);
+    public fn shadow<region u>(this, size: ShadowSize) -> Stack<r, u> => boxFilling(OneView.Path(this)).shadow(size);
+    public fn offset<region u>(this, x: f32, y: f32) -> Stack<r, u> => boxFilling(OneView.Path(this)).offset(x, y);
+    public fn rotationEffect<region u>(this, degrees: f32) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).rotationEffect(degrees);
+    public fn scaleEffect<region u>(this, factor: f32) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).scaleEffect(factor);
+    public fn blur<region u>(this, radius: f32) -> Stack<r, u> => boxFilling(OneView.Path(this)).blur(radius);
+    public fn zIndex<region u>(this, index: i32) -> Stack<r, u> => boxFilling(OneView.Path(this)).zIndex(index);
+    public fn hidden<region u>(this) -> Stack<r, u> => boxFilling(OneView.Path(this)).hidden();
+    public fn help<region u>(this, text: StringView<r>) -> Stack<r, u> => boxFilling(OneView.Path(this)).help(text);
+    public fn alignment<region u>(this, a: Alignment) -> Stack<r, u> => boxFilling(OneView.Path(this)).alignment(a);
+    public fn overlay<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).overlay(content);
+    public fn overlayAt<region u>(
+        this,
+        a: Alignment,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).overlayAt(a, content);
+    public fn backgroundView<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).backgroundView(content);
+    public fn backgroundViewAt<region u>(
+        this,
+        a: Alignment,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).backgroundViewAt(a, content);
+    public fn contextMenu<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).contextMenu(content);
+    public fn navigationTitle<region u>(this, title: StringView<r>) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).navigationTitle(title);
+    public fn swipeActions<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).swipeActions(content);
+    public fn leadingSwipeActions<region u>(
+        this,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).leadingSwipeActions(content);
+    public fn onDelete<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).onDelete(action);
+    public fn tag<region u>(this, value: u32) -> Stack<r, u> => boxFilling(OneView.Path(this)).tag(value);
+    public fn onMove<region u>(this, moved: borrow mut(r) (RowMove?)) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).onMove(moved);
+    public fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).onTapGesture(action);
+    public fn onAppear<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).onAppear(action);
+    public fn transition<region u>(this, t: ViewTransition) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).transition(t);
+    public fn animation<region u>(this, spec: TransitionSpec) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).animation(spec);
+    public fn onChange<region u>(this, value: u64, action: borrow mut(r) fn()) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).onChange(value, action);
+    public fn focusable<region u>(this) -> Stack<r, u> => boxFilling(OneView.Path(this)).focusable();
+    public fn accessibilityLabel<region u>(this, name: StringView<r>) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).accessibilityLabel(name);
+    public fn accessibilityHidden<region u>(this) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).accessibilityHidden();
+    public fn accessibilityRole<region u>(this, role: AccessRole) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).accessibilityRole(role);
+    public fn accessibilitySelected<region u>(this, on: bool) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).accessibilitySelected(on);
+    public fn styled<region u>(this, change: borrow fn(Style) -> Style) -> Stack<r, u> =>
+        boxFilling(OneView.Path(this)).styled(change);
+    public fn id<region u>(this, name: StringView) -> Stack<r, u> => boxFilling(OneView.Path(this)).id(name);
+    public fn idHash<region u>(this, hash: u32) -> Stack<r, u> => boxFilling(OneView.Path(this)).idHash(hash);
+    // end of modifiers
+
+    /// The look of its fill or its stroke, in its view box.
+    fn look(this, color: u32, width: f32) -> PathLook {
+        let look = if (width > 0.0) PathLook.stroke(Color.hex(color), width) else PathLook.fill(Color.hex(color));
+        return look.viewBox(this.viewWidth, this.viewHeight);
+    }
+
+    public fn draw<region u>(this, ui: borrow mut Ui<u>) {
+        var bytes = [0u8; 4096];
+        var path = PathBuilder.over(mut bytes[..]);
+        let read = path.svg(this.data);
+        var look = Style.box();
+        look.props.width = Size.grow();
+        look.props.height = Size.grow();
+        ui.open(look);
+        if (read && !path.overflowed) {
+            let fill = match (this.fillColor) {
+                Some(color) => Some(color),
+                null => if (this.strokeColor == null) Some(ui.tone(SLATE_100)) else null,
+            };
+            match (fill) {
+                Some(color) => { ui.tree.path(path.bytes(), this.look(color, 0.0)); }
+                null => {}
+            }
+            match (this.strokeColor) {
+                Some(color) => {
+                    if (fill != null) {
+                        // One path to an element: the outline is its own, over the fill.
+                        ui.open(Style.box().w(Size.grow()).h(Size.grow()));
+                        ui.tree.path(path.bytes(), this.look(color, this.lineWidth));
+                        ui.close();
+                    } else {
+                        ui.tree.path(path.bytes(), this.look(color, this.lineWidth));
+                    }
+                }
+                null => {}
+            }
+        }
+        ui.close();
+    }
+}
+
+public fn Path<region r>(data: StringView<r>) -> PathView<r> =>
+    PathView { data: data, viewWidth: 0.0, viewHeight: 0.0, fillColor: null, strokeColor: null, lineWidth: 1.0 };
 
 /// `Image(handle)`: image `handle` of the Raster (Style.image; see the Drawing page), drawn to fill the room it is
 /// given. The Ui does not know an image's size, so a CeeUI image is always SwiftUI's resizable one: `.frame(w, h)`

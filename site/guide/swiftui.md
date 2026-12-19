@@ -128,6 +128,10 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `.background { RoundedRectangle(…) }` | `.backgroundView { RoundedRectangle(8.0).fill(…); }` |
 | `.overlay(alignment: .topTrailing) { … }` | `.overlayAt(Alignment.TopTrailing) { … }` |
 | `.clipShape(RoundedRectangle(cornerRadius: 8))` | `.cornerRadius(Radius.Md).clipped()` |
+| `Ellipse()`, `Capsule()` | `Ellipse()`, `Capsule()` |
+| `LinearGradient(colors: [.red, .blue], startPoint: .leading, endPoint: .trailing)` | `LinearGradient(RED_500, BLUE_500, GradientDir.ToRight)` |
+| `RadialGradient(…)`, `.fill(LinearGradient(…))` | `RadialGradient(from, to)`, `.fillGradient(from, to, dir)` |
+| `Path { p in p.move(to: …); p.addLine(to: …) }` | `Path("M0 0 L10 10")`, SVG path data |
 | `Text("\(count) items")` | Text written with a `TextWriter` ([below](#text-with-values-in-it)) |
 | `TextField("Name", text: $name)` | `TextField("Name", mut app.name)`, `name` a `FieldText` |
 | `Slider(value: $v, in: 0...1)` | `Slider("Volume", mut app.v, 0.0, 1.0)` |
@@ -139,8 +143,10 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `Button("Delete", role: .destructive)` | `Button("Delete") { … }.role(ButtonRole.Destructive)` |
 | `.sheet(isPresented: $show) { … }` | `Sheet("name") { … }`, shown by `.presents("name")` or `ui.present("name")` |
 | `.alert("Title", isPresented: $show) { … } message: { … }` | `Alert("name", "Title", "Message") { … }` |
+| `.confirmationDialog("Title", isPresented: $show) { … }` | `ConfirmationDialog("name", "Title") { … }` |
 | `@Environment(\.dismiss)` | `.dismisses()` on the button that dismisses |
 | `Menu("Sort") { … }` | `MenuButton("Sort") { … }` |
+| A `Menu` inside a `Menu` | A `MenuButton` inside a `MenuButton`: a submenu |
 | `.contextMenu { … }` | `.contextMenu { … }` |
 | `TabView(selection: $tab) { … .tabItem { … } }` | `TabView { Tab("Inbox", "plus") { … } }.id("tabs")`, `ui.selectedTab("tabs")` |
 | `NavigationStack(path: $path) { … }` | `NavigationStack { … }.id("nav")`, `ui.navigationPath("nav")` |
@@ -243,8 +249,10 @@ symbols CeeUI's renderer has: `checkmark`, `chevron.down`, `chevron.right`, `xma
   `.adaptive`); a `LazyVGrid`'s columns are equal.
 - `withAnimation` around a change in the app's state: CeeUI eases the views that have `.animation`, whatever changed
   them. Spring curves, and the views around a leaving view moving into its room over time; they take it at once.
-- `Ellipse`, paths as views, gradients as views (`Style.gradient` through `styled` draws one), `.confirmationDialog`,
-  submenus, and a dialog role for screen readers.
+- Gradients of more than two colours as views (`Style.gradient` with `via` through `styled` draws one), an Ellipse
+  filled with a gradient, and a `Path` built with calls rather than SVG data (`PathBuilder` and `ui.path` draw one).
+- A dialog role for screen readers on the desktop: CeeSafe's window library has none yet, so the desktop reports a
+  dialog's card as a group. The web reports it as a dialog.
 - SF Symbols beyond the seven above.
 
 The views stand on calls you can use directly: `ui.open(style)`, `ui.label(…)`, `Controls.button(…)`. Views and calls

@@ -77,11 +77,14 @@ empty, look for a missing `@builder`.
 | `Spacer()` | Takes the space a stack has left; `.height(v)`, `.width(v)` or `.frame(w, h)` fix its size instead |
 | `Divider()` | A one-point line across a column |
 | `ZStack { … }` | Views over one another, the later over the earlier |
-| `Rectangle()`, `RoundedRectangle(radius)`, `Circle()`, `Capsule()` | A shape that takes the room it is given |
+| `Rectangle()`, `RoundedRectangle(radius)`, `Circle()`, `Capsule()`, `Ellipse()` | A shape that takes the room it is given |
+| `LinearGradient(from, to, dir)`, `RadialGradient(from, to)` | A gradient that takes the room it is given |
+| `Path(svgData)` | A vector path, from SVG path data |
 | `Image(handle)` | An image of the Raster |
 | `SystemImage(name)`, `Label(title, systemImage)` | A symbol, and a symbol with a text |
 | `List { … }`, `Form { … }`, `Section(header) { … }` | Rows in cards, with a line between each two |
 | `Sheet(name) { … }`, `Alert(name, title, message) { … }` | A sheet or an alert, while it is presented |
+| `ConfirmationDialog(name, title) { … }` | A card of choices at the bottom of the window, while it is presented |
 | `MenuButton(title) { … }` | A button that opens a menu |
 | `TabView { Tab(title, systemImage) { … } }` | Tabs, and the open one's content |
 | `NavigationStack { … }`, `NavigationLink(title, value)` | Pages pushed and popped, with a bar and Back |
@@ -530,7 +533,26 @@ form is `backgroundView`, and `.background(color)` stays a fill.
 
 A shape is filled with the theme's ink unless `.fill(color)` (or `.foregroundColor(color)`) says otherwise.
 `.stroke(color, lineWidth)` outlines it instead, and with `.fill` too, both. A `Circle` stays as tall as it is wide;
-`Capsule` is a pill.
+`Capsule` is a pill, and an `Ellipse` fills its box. `.fillGradient(from, to, dir)` fills a shape with a gradient
+along a `GradientDir` (`ToRight`, `ToBottom`, …, or `Radial` from its centre out); an Ellipse takes the first colour.
+`LinearGradient(from, to, dir)` and `RadialGradient(from, to)` are rectangles filled with one, as SwiftUI's gradients
+are views:
+
+```ceesafe view
+ZStack {
+    LinearGradient(INDIGO_500, PINK_500, GradientDir.ToBottomRight);
+    Ellipse().stroke(Color.white, 2.0).frame(120.0, 60.0);
+}
+    .frame(200.0, 100.0);
+```
+
+`Path(data)` draws SVG path data ("M2 2 L22 12 L2 22 Z"), as SwiftUI's `Path` is a view. Its points are the view's
+from its top left, unless `.viewBox(w, h)` stretches a `w` × `h` box of its units over it, as an SVG's viewBox does.
+It takes `.fill` and `.stroke` as a shape does; a stroke's width is in its units.
+
+```ceesafe view
+Path("M2 2 L22 12 L2 22 Z").viewBox(24.0, 24.0).fill(Color.green).frame(24.0, 24.0);
+```
 
 `Image(handle)` draws image `handle` of the Raster (see [Drawing](./drawing#images)). The Ui does not know how large an
 image is, so a CeeUI image always fills the room it is given, as a SwiftUI image with `.resizable()` does: `.frame`
@@ -843,9 +865,33 @@ page under it takes no presses, and Tab goes only through what is in it.
 `.role(ButtonRole.Destructive)` makes a button's title red, and Escape presses a `ButtonRole.Cancel` button in a sheet
 or an alert.
 
+`ConfirmationDialog(name, title) { … }` is SwiftUI's `.confirmationDialog`: while it is presented, a card at the
+bottom of the window shows its title and its buttons, one under another, as an action sheet does. Any of them closes
+it, and so do Escape, Back and a press beside it.
+
+```ceesafe
+import ceeui;
+
+public struct Draft {
+    public discarded: bool;
+}
+
+@builder public fn draftView(ui: borrow mut Ui, app: borrow mut Draft) {
+    Button("Discard…") {}.presents("discard");
+    ConfirmationDialog("discard", "Discard your changes?") {
+        Button("Discard") { app.discarded = true; }.role(ButtonRole.Destructive);
+        Button("Cancel") {}.role(ButtonRole.Cancel);
+    }
+}
+```
+
+A screen reader hears a sheet's, an alert's or a dialog's card as a dialog.
+
 `.contextMenu { … }` opens a menu at the pointer on a secondary click, or a long press on a touch screen.
 `MenuButton(title) { … }` is a button that opens one below it. Their buttons are menu items, each closing the menu
-after its action, and a `Divider` separates them.
+after its action, and a `Divider` separates them. A `MenuButton` in a menu is a submenu: an item with a chevron that
+opens its own menu beside it when the pointer is over it, when it is pressed, or with Right from the keyboard (Left
+closes it). An item chosen in a submenu closes every menu.
 
 `TabView { … }` shows a bar of its `Tab`s and the open one's content, which fills it. `Tab(title, systemImage) { … }`
 takes `SystemImage`'s names. `ui.selectedTab(name)` and `ui.selectTab(name, index)` read and set the open tab of the

@@ -576,7 +576,12 @@ public struct Stack<region r, region u> {
             null => {}
         }
         view.look.elementId = h;
-        if (presents.menuOnTap) {
+        // A MenuButton in a menu is a submenu's item.
+        let inMenu = presents.menuOnTap && ui.presenting.menuMode;
+        if (inMenu) {
+            view.look = submenuLook(ui, h);
+            view.role = Some(AccessRole.MenuItem);
+        } else if (presents.menuOnTap) {
             view.look = menuButtonLook(mut ui, view.look, h);
         }
         if (presents.list) {
@@ -690,7 +695,10 @@ public struct Stack<region r, region u> {
         // Its menu: a MenuButton's opens below it when it is pressed, a context menu at the pointer on a secondary press.
         match (presents.menu) {
             Some(menu) => {
-                if (presents.menuOnTap && pressed) {
+                if (inMenu) {
+                    ui.openSubmenuFrom(h, pressed);
+                    ui.presentSubmenu(h, menu);
+                } else if (presents.menuOnTap && pressed) {
                     match (ui.boxOfHash(h)) {
                         Some(b) => { ui.openMenuAt(h, b.x, b.y + b.h + 4.0); }
                         null => {}
@@ -699,7 +707,9 @@ public struct Stack<region r, region u> {
                     let at = ui.pointer().position;
                     ui.openMenuAt(h, at.x, at.y);
                 }
-                ui.presentMenu(h, menu);
+                if (!inMenu) {
+                    ui.presentMenu(h, menu);
+                }
             }
             null => {}
         }
@@ -720,6 +730,7 @@ enum OneView<region r> {
     Picker(PickerView<r>),
     Progress(ProgressViewView<r>),
     Shape(ShapeView),
+    Path(PathView<r>),
     Image(ImageView<r>),
     Symbol(SymbolView),
     Label(LabelView<r>),
@@ -760,6 +771,7 @@ fn drawBody<region r, region u>(ui: borrow mut Ui<u>, body: StackBody<r, u>) {
         StackBody.One(OneView.Picker(picker)) => { picker.draw(mut ui); }
         StackBody.One(OneView.Progress(progress)) => { progress.draw(mut ui); }
         StackBody.One(OneView.Shape(shape)) => { shape.draw(mut ui); }
+        StackBody.One(OneView.Path(path)) => { path.draw(mut ui); }
         StackBody.One(OneView.Image(image)) => { image.draw(mut ui); }
         StackBody.One(OneView.Symbol(symbol)) => { symbol.draw(mut ui); }
         StackBody.One(OneView.Label(label)) => { label.draw(mut ui); }
