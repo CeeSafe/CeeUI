@@ -64,6 +64,7 @@ COMMON = [
     ("contextMenu", "content: borrow mut(r) @builder fn(borrow mut Ui<u>)", "content"),
     ("navigationTitle", "title: StringView<r>", "title"),
     ("swipeActions", "content: borrow mut(r) @builder fn(borrow mut Ui<u>)", "content"),
+    ("leadingSwipeActions", "content: borrow mut(r) @builder fn(borrow mut Ui<u>)", "content"),
     ("onDelete", "action: borrow mut(r) fn()", "action"),
     ("tag", "value: u32", "value"),
     ("onMove", "moved: borrow mut(r) (RowMove?)", "moved"),

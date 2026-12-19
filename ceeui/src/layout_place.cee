@@ -275,6 +275,17 @@ fn placeStyledLine<M: TextMetrics>(
 
 /// Places one element and (recursively) its children; emits its commands.
 fn placeElement<M: TextMetrics>(l: borrow mut LayoutTree, index: usize, position: Vec2, metrics: borrow M) -> bool {
+    if (!l.nodes.items[index].isText && l.nodes.items[index].decl.layout.keepDrawn && l.cullingEnabled) {
+        // Drawn even off the screen, with what it holds: no culling inside it.
+        l.cullingEnabled = false;
+        let ok = placeElementIn(mut l, index, position, metrics);
+        l.cullingEnabled = true;
+        return ok;
+    }
+    return placeElementIn(mut l, index, position, metrics);
+}
+
+fn placeElementIn<M: TextMetrics>(l: borrow mut LayoutTree, index: usize, position: Vec2, metrics: borrow M) -> bool {
     let dims = l.nodes.items[index].dims;
     var area = Rect { x: position.x, y: position.y, w: dims.w, h: dims.h };
     if (l.nodes.items[index].isText) {

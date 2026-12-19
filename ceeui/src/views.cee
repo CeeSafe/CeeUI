@@ -400,6 +400,20 @@ public struct Stack<region r, region u> {
         s.presents.swipe = Some(content);
         return s;
     }
+    /// In a List, buttons at its start that a drag to the right shows: SwiftUI's `.swipeActions(edge: .leading)`. A
+    /// drag across most of the row presses the first.
+    public fn leadingSwipeActions(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> {
+        var s = this;
+        s.presents.leadingSwipe = Some(content);
+        return s;
+    }
+    /// A List whose tagged rows are chosen many at a time: a click chooses a row or unchooses it, and
+    /// `ui.isTagSelected(name, tag)` says which are. SwiftUI's `List(selection:)` with a set.
+    public fn multipleSelection(this) -> Stack<r, u> {
+        var s = this;
+        s.presents.multiSelect = true;
+        return s;
+    }
     /// In a List, a handle at its end that a drag moves it by. Let go, it sets `moved` to where it went from and to,
     /// among the List's rows with `.onMove`: move the item after the List, as its block still reads them.
     public fn onMove(this, moved: borrow mut(r) (RowMove?)) -> Stack<r, u> {
@@ -507,16 +521,19 @@ public struct Stack<region r, region u> {
         let movable = presents.moved != null && moveList != 0;
         let moveId = if (view.hash != 0) view.hash ^ 0x6D6F76 else ui.tree.idFor(0);
         var moveNow = MoveNow { offset: 0.0, done: null };
+        var moveIndex: usize = 0;
         if (movable) {
             let index = ui.noteMovableRow(moveList, moveId);
+            moveIndex = index;
             moveNow = ui.moveTrack(moveList, index, moveHandleId(moveId));
             moveBegin(mut ui, moveId, moveNow.offset);
         }
         // A row with swipe actions is drawn in a box it slides in, its buttons beside it.
-        let swipes = presents.swipe != null || presents.onDelete != null;
+        let trailingSwipe = presents.swipe != null || presents.onDelete != null;
+        let swipes = trailingSwipe || presents.leadingSwipe != null;
         let swipeId = if (view.hash != 0) view.hash ^ 0x726F77 else ui.tree.idFor(0);
-        let swiped = if (swipes) ui.swipeTrack(swipeId, swipeActionsId(swipeId))
-            else SwipeNow { offset: 0.0, show: false, fire: false };
+        let swiped = if (swipes) ui.swipeTrack(swipeId, trailingSwipe, presents.leadingSwipe != null)
+            else SwipeNow.none();
         if (swipes) {
             swipeBegin(mut ui, swipeId, swiped.offset);
         }
@@ -570,7 +587,8 @@ public struct Stack<region r, region u> {
         let selectable = presents.tagged && selectList != 0;
         var picked = false;
         if (selectable) {
-            picked = ui.tagSelectedHash(selectList) == Some(presents.tag);
+            picked = if (ui.presenting.choosing.list == selectList) ui.presenting.choosing.has(selectList, presents.tag)
+                else ui.tagSelectedHash(selectList) == Some(presents.tag);
             ui.noteRowTag(presents.tag);
             view.look = selectionLook(ui, view.look, picked);
         }
@@ -609,9 +627,9 @@ public struct Stack<region r, region u> {
             drawBody(mut ui, view.body);
             ui.endNavigation(h, saved);
         } else if (presents.list) {
-            drawList(mut ui, h, view.body, presents.listPlain);
+            drawList(mut ui, h, view.body, presents.listPlain, presents.multiSelect);
         } else if (presents.section) {
-            drawSection(mut ui, view.body, presents.sectionHeader, presents.sectionFooter);
+            drawSection(mut ui, h, view.body, presents.sectionHeader, presents.sectionFooter);
         } else {
             match (presents.lazy) {
                 Some(lazy) => { drawLazy(mut ui, h, view.body, lazy, view.look.props.gap ?? 0.0); }
@@ -627,7 +645,7 @@ public struct Stack<region r, region u> {
             ui.close();
         }
         if (swipes) {
-            swipeEnd(mut ui, swipeId, swiped, presents.swipe, presents.onDelete);
+            swipeEnd(mut ui, swipeId, swiped, presents.swipe, presents.onDelete, presents.leadingSwipe);
         }
         if (movable) {
             moveEnd(mut ui, moveId);
@@ -636,6 +654,13 @@ public struct Stack<region r, region u> {
                     match (moveNow.done) {
                         Some(m) => { giveMove(mut moved, m); }
                         null => {}
+                    }
+                    // The selected row moves with Alt and the arrows.
+                    if (presents.tagged && ui.tagSelectedHash(moveList) == Some(presents.tag)) {
+                        match (ui.moveByKey(moveList, moveIndex)) {
+                            Some(m) => { giveMove(mut moved, m); }
+                            null => {}
+                        }
                     }
                 }
                 null => {}
@@ -647,7 +672,11 @@ public struct Stack<region r, region u> {
         }
         let pressed = ui.clickedHash(h) || (view.takesFocus && ui.activatedByKey(h));
         if (selectable && ui.clickedHash(h)) {
-            ui.selectTagHash(selectList, Some(presents.tag));
+            if (ui.presenting.choosing.list == selectList) {
+                ui.noteChoosingClick(selectList, presents.tag);
+            } else {
+                ui.selectTagHash(selectList, Some(presents.tag));
+            }
             ui.setFocus(selectList); // the arrows move the selection from here
         }
         match (view.tap) {
@@ -933,6 +962,11 @@ public struct TextView<region r> {
         boxAround(false, OneView.Text(this)).navigationTitle(title);
     public fn swipeActions<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
         boxAround(false, OneView.Text(this)).swipeActions(content);
+    public fn leadingSwipeActions<region u>(
+        this,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> =>
+        boxAround(false, OneView.Text(this)).leadingSwipeActions(content);
     public fn onDelete<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(false, OneView.Text(this)).onDelete(action);
     public fn tag<region u>(this, value: u32) -> Stack<r, u> => boxAround(false, OneView.Text(this)).tag(value);
@@ -1073,6 +1107,11 @@ public struct ButtonView<region r> {
         boxAround(false, OneView.Button(this)).navigationTitle(title);
     public fn swipeActions<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
         boxAround(false, OneView.Button(this)).swipeActions(content);
+    public fn leadingSwipeActions<region u>(
+        this,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> =>
+        boxAround(false, OneView.Button(this)).leadingSwipeActions(content);
     public fn onDelete<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(false, OneView.Button(this)).onDelete(action);
     public fn tag<region u>(this, value: u32) -> Stack<r, u> => boxAround(false, OneView.Button(this)).tag(value);
@@ -1243,6 +1282,11 @@ public struct ToggleView<region r> {
         boxAround(this.fills(), OneView.Toggle(this)).navigationTitle(title);
     public fn swipeActions<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
         boxAround(this.fills(), OneView.Toggle(this)).swipeActions(content);
+    public fn leadingSwipeActions<region u>(
+        this,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> =>
+        boxAround(this.fills(), OneView.Toggle(this)).leadingSwipeActions(content);
     public fn onDelete<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(this.fills(), OneView.Toggle(this)).onDelete(action);
     public fn tag<region u>(this, value: u32) -> Stack<r, u> =>
@@ -1410,6 +1454,11 @@ public struct DividerView {
         content: borrow mut(r) @builder fn(borrow mut Ui<u>),
     ) -> Stack<r, u> =>
         boxAround(true, OneView.Divider).swipeActions(content);
+    public fn leadingSwipeActions<region r, region u>(
+        this,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> =>
+        boxAround(true, OneView.Divider).leadingSwipeActions(content);
     public fn onDelete<region r, region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(true, OneView.Divider).onDelete(action);
     public fn tag<region r, region u>(this, value: u32) -> Stack<r, u> => boxAround(true, OneView.Divider).tag(value);

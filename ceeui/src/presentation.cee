@@ -83,6 +83,8 @@ struct Presenting<region r> {
     selCount: usize;
     /// A row dragged by its handle, and the movable rows (move_views.cee).
     moving: Moving;
+    /// Rows chosen many at a time, and section headers kept at the top (choosing_views.cee).
+    choosing: Choosing;
     /// What `.onChange` watches and `ui.appeared` asks about (lifecycle_views.cee).
     life: Lifecycle;
     /// The items a lazy stack's block draws now (lazy_views.cee).
@@ -153,6 +155,7 @@ struct Presenting<region r> {
         selHas: [false; 8],
         selCount: 0,
         moving: Moving.none(),
+        choosing: Choosing.none(),
         life: Lifecycle.none(),
         lazyFirst: 0,
         lazyEnd: 0,
@@ -201,6 +204,8 @@ struct Presenting<region r> {
         this.swipeFire = false;
         this.selectList = 0;
         this.rowTagCount = 0;
+        this.choosing.list = 0;
+        this.choosing.pinCount = 0;
         this.buttonsDismiss = false;
         this.dismissWanted = false;
         this.modalDepth = 0;
@@ -829,6 +834,11 @@ public struct NavigationLinkView<region r> {
         boxAround(true, OneView.NavigationLink(this)).navigationTitle(title);
     public fn swipeActions<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
         boxAround(true, OneView.NavigationLink(this)).swipeActions(content);
+    public fn leadingSwipeActions<region u>(
+        this,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> =>
+        boxAround(true, OneView.NavigationLink(this)).leadingSwipeActions(content);
     public fn onDelete<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
         boxAround(true, OneView.NavigationLink(this)).onDelete(action);
     public fn tag<region u>(this, value: u32) -> Stack<r, u> =>
@@ -962,6 +972,9 @@ struct Presents<region r, region u> {
     sectionHeader: StringView<r>?;
     sectionFooter: StringView<r>?;
     swipe: (borrow mut(r) fn(borrow mut Ui<u>))?;
+    leadingSwipe: (borrow mut(r) fn(borrow mut Ui<u>))?;
+    /// A List whose rows are chosen many at a time (choosing_views.cee).
+    multiSelect: bool;
     tagged: bool;
     tag: u32;
     moved: (borrow mut(r) (RowMove?))?;
@@ -991,6 +1004,8 @@ fn noPresents<region r, region u>() -> Presents<r, u> => Presents {
     sectionHeader: null,
     sectionFooter: null,
     swipe: null,
+    leadingSwipe: null,
+    multiSelect: false,
     tagged: false,
     tag: 0,
     moved: null,

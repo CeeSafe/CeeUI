@@ -111,7 +111,10 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `Section("Account") { … } footer: { Text("…") }` | `Section("Account") { … }.footer("…")` |
 | `.listStyle(.plain)` | `.listStyle(ListStyle.Plain)` |
 | `.swipeActions { … }` | `.swipeActions { … }` on the row |
+| `.swipeActions(edge: .leading) { … }` | `.leadingSwipeActions { … }` on the row |
 | `List(selection: $sel) { … .tag(x) }` | `List { … .tag(x) }.id("name")`, `ui.selectedTag("name")` |
+| `List(selection: $set) { … .tag(x) }` (a `Set`) | `List { … .tag(x) }.id("name").multipleSelection()`, `ui.isTagSelected("name", x)` |
+| Section headers pinned in a plain `List` | `.listStyle(ListStyle.Plain)`: they stay at the top |
 | `ForEach … .onMove { from, to in … }` | `.onMove(mut moved)` on each row; `moved` is a `RowMove` after the List |
 | `ForEach … .onDelete { offsets in … }` | `.onDelete { gone = Some(k); }` on each row, removed after the List |
 | `VStack(alignment: .leading, spacing: 4)` | `VStack { … }.leading().spacing(4.0)` |
@@ -234,8 +237,8 @@ symbols CeeUI's renderer has: `checkmark`, `chevron.down`, `chevron.right`, `xma
 
 ## Not there yet
 
-- Moving rows from the keyboard, a selection of several rows, swipe actions on the leading edge, and section headers
-  that stay at the top.
+- Command-click and Shift-click in a List: the desktop's pointer events do not say which modifier keys are held, so a
+  click chooses or unchooses a row, and Shift with the arrows adds to the selection.
 - Lazy stacks whose rows are not all one size, and grid columns that are fixed or adaptive (`GridItem(.fixed)`,
   `.adaptive`); a `LazyVGrid`'s columns are equal.
 - `withAnimation` around a change in the app's state: CeeUI eases the views that have `.animation`, whatever changed

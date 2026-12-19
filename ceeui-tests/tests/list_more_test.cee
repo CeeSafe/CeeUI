@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: MIT
+// More of a List (choosing_views.cee, swipe_views.cee): rows chosen many at a time, a row moved with Alt and the
+// arrows, buttons at a row's start, and a plain List's section header kept at its top. Uses ui_test.cee's
+// FakePlatform, platformAt and finish; ClayMeasure makes a byte 10 points wide.
+
+import ceeui;
+
+const MAIL: [StringView; 5] = ["Ann", "Ben", "Cat", "Dan", "Eve"];
+const LONG_ROWS: [StringView; 8] = ["r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7"];
+
+enum ListScene {
+    Many,
+    Moving,
+    Leading,
+    Long,
+}
+
+struct ListMore {
+    moved: RowMove?;
+    pinned: i32;
+}
+
+@builder fn moreList(app: borrow mut ListMore, ui: borrow mut Ui, scene: ListScene) {
+    match (scene) {
+        ListScene.Many => {
+            List {
+                for (k in 0..MAIL.length) {
+                    Text(MAIL[k]).idHash(hashId(MAIL[k])).tag(truncate<u32>(k));
+                }
+            }
+                .id("inbox")
+                .multipleSelection();
+        }
+        ListScene.Moving => {
+            var moved: RowMove? = null;
+            List {
+                for (k in 0..MAIL.length) {
+                    Text(MAIL[k]).idHash(hashId(MAIL[k])).tag(truncate<u32>(k)).onMove(mut moved);
+                }
+            }
+                .id("order");
+            if (moved != null) {
+                app.moved = moved;
+            }
+        }
+        ListScene.Leading => {
+            var pinned = false;
+            List {
+                Text("Ann")
+                    .idHash(hashId("Ann"))
+                    .leadingSwipeActions {
+                        Button("Pin") { pinned = true; }.id("pin");
+                    };
+            }
+            if (pinned) {
+                app.pinned += 1;
+            }
+        }
+        ListScene.Long => {
+            List {
+                Section("First") {
+                    for (k in 0..LONG_ROWS.length) {
+                        Text(LONG_ROWS[k]);
+                    }
+                }
+                Section("Second") {
+                    for (k in 0..LONG_ROWS.length) {
+                        Text(LONG_ROWS[k]);
+                    }
+                }
+            }
+                .id("long")
+                .listStyle(ListStyle.Plain);
+        }
+    }
+}
+
+/// A frame; the press edges and keys pressed are spent after it.
+fn moreFrame(
+    app: borrow mut ListMore,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    scene: ListScene,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    moreList(mut app, mut ui, scene);
+    finish(mut ui, mut platform)?;
+    platform.pointerState.pressed = false;
+    platform.pointerState.released = false;
+    platform.pressed = 0;
+    return Ok();
+}
+
+/// A click in the middle of the row named `name`.
+fn clickRow(
+    app: borrow mut ListMore,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    scene: ListScene,
+    name: StringView,
+) -> Result<void, TestFailure> {
+    let row = ui.boxOfHash(hashId(name)) ?? { return Check.fail("the row"); };
+    platform.pointerState.position = Vec2 { x: row.x + 10.0, y: row.y + row.h / 2.0 };
+    moreFrame(mut app, mut ui, mut platform, scene)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    moreFrame(mut app, mut ui, mut platform, scene)?;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    moreFrame(mut app, mut ui, mut platform, scene)?;
+    return moreFrame(mut app, mut ui, mut platform, scene);
+}
+
+/// A key pressed in a frame, with `held` held.
+fn pressKey(
+    app: borrow mut ListMore,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    scene: ListScene,
+    key: Key,
+    held: Key?,
+) -> Result<void, TestFailure> {
+    platform.down = match (held) {
+        Some(k) => 1u64 << (keyIndex(k) as u64),
+        null => 0,
+    };
+    platform.pressed = 1u64 << (keyIndex(key) as u64);
+    moreFrame(mut app, mut ui, mut platform, scene)?;
+    platform.down = 0;
+    return moreFrame(mut app, mut ui, mut platform, scene);
+}
+
+fn chosen(ui: borrow Ui, tags: [bool; 5]) -> bool {
+    for (k in 0..5) {
+        if (ui.isTagSelected("inbox", truncate<u32>(k)) != tags[k]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+@test
+fn clicksChooseManyRowsAndShiftExtends() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = ListMore { moved: null, pinned: 0 };
+    let scene = ListScene.Many;
+    moreFrame(mut app, mut ui, mut platform, scene)?;
+    clickRow(mut app, mut ui, mut platform, scene, "Ben")?;
+    clickRow(mut app, mut ui, mut platform, scene, "Dan")?;
+    Check.isTrue(chosen(ui, [false, true, false, true, false]), "two clicks choose two rows")?;
+    Check.isTrue(ui.selectedTagCount("inbox") == 2, "counted")?;
+    Check.isTrue(ui.selectedTagAt("inbox", 1) == Some(3u32), "in the order chosen")?;
+    clickRow(mut app, mut ui, mut platform, scene, "Ben")?;
+    Check.isTrue(chosen(ui, [false, false, false, true, false]), "a click on a chosen row unchooses it")?;
+    pressKey(mut app, mut ui, mut platform, scene, Key.Down, Some(Key.LeftShift))?;
+    Check.isTrue(chosen(ui, [false, false, false, true, true]), "Shift-Down adds the next")?;
+    pressKey(mut app, mut ui, mut platform, scene, Key.Up, null)?;
+    Check.isTrue(chosen(ui, [false, false, false, true, false]), "Up chooses the one before alone")?;
+    ui.clearSelection("inbox");
+    return Check.isTrue(ui.selectedTagCount("inbox") == 0, "and clearSelection unchooses them");
+}
+
+@test
+fn altAndTheArrowsMoveTheSelectedRow() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = ListMore { moved: null, pinned: 0 };
+    let scene = ListScene.Moving;
+    moreFrame(mut app, mut ui, mut platform, scene)?;
+    clickRow(mut app, mut ui, mut platform, scene, "Ben")?;
+    Check.isTrue(ui.selectedTag("order") == Some(1u32), "a click selects")?;
+    pressKey(mut app, mut ui, mut platform, scene, Key.Down, Some(Key.LeftAlt))?;
+    let down = app.moved ?? { return Check.fail("Alt-Down moves it"); };
+    Check.isTrue(down.from == 1 && down.to == 2, "a place down")?;
+    Check.isTrue(ui.selectedTag("order") == Some(1u32), "and leaves the selection")?;
+    app.moved = null;
+    pressKey(mut app, mut ui, mut platform, scene, Key.Up, Some(Key.LeftAlt))?;
+    let up = app.moved ?? { return Check.fail("Alt-Up moves it"); };
+    return Check.isTrue(up.from == 1 && up.to == 0, "a place up");
+}
+
+/// A drag on the row from `fromX` to `toX`, and its release.
+fn dragRow(
+    app: borrow mut ListMore,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    y: f32,
+    fromX: f32,
+    toX: f32,
+) -> Result<void, TestFailure> {
+    let scene = ListScene.Leading;
+    platform.pointerState.position = Vec2 { x: fromX, y: y };
+    moreFrame(mut app, mut ui, mut platform, scene)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    moreFrame(mut app, mut ui, mut platform, scene)?;
+    platform.pointerState.position = Vec2 { x: (fromX + toX) / 2.0, y: y };
+    moreFrame(mut app, mut ui, mut platform, scene)?;
+    platform.pointerState.position = Vec2 { x: toX, y: y };
+    moreFrame(mut app, mut ui, mut platform, scene)?;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    moreFrame(mut app, mut ui, mut platform, scene)?;
+    return moreFrame(mut app, mut ui, mut platform, scene);
+}
+
+@test
+fn aDragToTheRightShowsTheLeadingButtons() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = ListMore { moved: null, pinned: 0 };
+    moreFrame(mut app, mut ui, mut platform, ListScene.Leading)?;
+    let row = ui.boxOfHash(hashId("Ann")) ?? { return Check.fail("the row"); };
+    let y = row.y + row.h / 2.0;
+    Check.isTrue(ui.boxOf("pin") == null, "no buttons at first")?;
+    dragRow(mut app, mut ui, mut platform, y, row.x + 10.0, row.x + 110.0)?;
+    let pin = ui.boxOf("pin") ?? { return Check.fail("a drag to the right shows the button"); };
+    let swiped = ui.boxOfHash(hashId("Ann")) ?? { return Check.fail("the row"); };
+    Check.isTrue(pin.x + pin.w <= swiped.x + 1.0, "at the row's start, the row moved past it")?;
+    Check.isTrue(app.pinned == 0, "and nothing pressed")?;
+    // Closed by a tap on the row, then swiped across most of it: the first button acts.
+    platform.pointerState.position = Vec2 { x: swiped.x + 30.0, y: y };
+    moreFrame(mut app, mut ui, mut platform, ListScene.Leading)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    moreFrame(mut app, mut ui, mut platform, ListScene.Leading)?;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    moreFrame(mut app, mut ui, mut platform, ListScene.Leading)?;
+    moreFrame(mut app, mut ui, mut platform, ListScene.Leading)?;
+    Check.isTrue(ui.boxOf("pin") == null, "a tap closes it")?;
+    dragRow(mut app, mut ui, mut platform, y, row.x + 10.0, 380.0)?;
+    return Check.isTrue(app.pinned == 1, "a full swipe presses the first button");
+}
+
+/// The top of the text `name` drawn last, and where among the commands.
+struct TextAt {
+    y: f32;
+    index: usize;
+}
+
+fn textAt(ui: borrow Ui, name: StringView) -> TextAt? {
+    var found: TextAt? = null;
+    for (k in 0..ui.commandCount()) {
+        let c = ui.commandAt(k);
+        match (c) {
+            Command.Text(area, _) => {
+                if (StringView.fromUtf8(ui.textOf(c)) == Some(name)) {
+                    found = Some(TextAt { y: area.y, index: k });
+                }
+            }
+            _ => {}
+        }
+    }
+    return found;
+}
+
+@test
+fn aPlainListKeepsItsSectionHeaderAtTheTop() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(400.0, 200.0, -1.0, -1.0);
+    var app = ListMore { moved: null, pinned: 0 };
+    let scene = ListScene.Long;
+    moreFrame(mut app, mut ui, mut platform, scene)?;
+    moreFrame(mut app, mut ui, mut platform, scene)?;
+    let list = ui.boxOf("long") ?? { return Check.fail("the list"); };
+    let before = textAt(ui, "First") ?? { return Check.fail("the header"); };
+    ui.scrollBy("long", 0.0, -60.0);
+    moreFrame(mut app, mut ui, mut platform, scene)?;
+    Check.isTrue(ui.scrollOffset("long").y == -60.0, "scrolled")?;
+    let pinned = textAt(ui, "First") ?? { return Check.fail("the header, still drawn"); };
+    Check.isTrue(pinned.y >= list.y && pinned.y < list.y + 10.0, "at the list's top")?;
+    Check.isTrue(pinned.y > before.y - 60.0, "and not scrolled away with its rows")?;
+    let row = textAt(ui, "r3") ?? { return Check.fail("a row"); };
+    Check.isTrue(pinned.index > row.index, "drawn over the rows")?;
+    let second = textAt(ui, "Second") ?? { return Check.fail("the next header"); };
+    return Check.isTrue(second.y > list.y + 20.0, "the next section's header is in its place");
+}

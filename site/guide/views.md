@@ -679,6 +679,34 @@ After a click the List has the focus: Up and Down move the selection, and Tab re
 keeps each List's selection by its id: `ui.selectedTag(name)` is the selected row's tag, null when none is selected,
 and `ui.selectTag(name, tag)` selects one from code, or none for null.
 
+```ceesafe
+import ceeui;
+
+public struct Mail {
+    public subjects: Vector<String>;
+}
+
+@builder public fn mailView(ui: borrow mut Ui, app: borrow mut Mail) {
+    let chosen = ui.selectedTagCount("mail");
+    VStack {
+        Text("{chosen} chosen");
+        List {
+            for (k in 0..app.subjects.length) {
+                Text(app.subjects[k].view()).tag(truncate<u32>(k));
+            }
+        }
+            .id("mail")
+            .multipleSelection();
+    }
+}
+```
+
+With `.multipleSelection()`, a click chooses a row or unchooses it, as in SwiftUI's edit mode. With the List
+focused, Up and Down choose the row before or after alone, Shift with them adds it, and Command-A (Control-A off
+macOS) chooses every row. `ui.isTagSelected(name, tag)` says whether a row is chosen, `ui.selectedTagCount(name)`
+how many are, and `ui.selectedTagAt(name, i)` gives each in the order they were chosen. `ui.setTagSelected(name, tag,
+chosen)` and `ui.clearSelection(name)` change them from code.
+
 ### Moving rows
 
 ```ceesafe
@@ -710,6 +738,10 @@ and where it is let go `moved` gets a `RowMove`: `from` is the row's place among
 and `to` the place it has after the move. Remove the item at `from` and insert it at `to`, after the List, as its
 block still reads the rows. Only the handle starts a move, so a drag elsewhere on the row still scrolls, swipes or
 selects.
+
+A row that has `.tag` as well can also be moved from the keyboard: with the List focused, Alt (Option) with Up or
+Down moves the selected row a place up or down. The selection stays with the tag, so tag each row with something that
+moves with it, such as the item's id, and not with its index.
 
 ### Swipe actions
 
@@ -745,11 +777,15 @@ public struct Inbox {
 
 A row dragged to the left shows the buttons of its `.swipeActions { … }` at its end. A drag past half their width
 leaves them open, and a drag across most of the row presses the first. A press anywhere else, or on any of them,
-closes them. `.onDelete { … }` is the same with one red Delete button. A mouse drag swipes as a finger does, and the
-release of a swipe clicks nothing under it.
+closes them. `.onDelete { … }` is the same with one red Delete button. `.leadingSwipeActions { … }` puts buttons at
+the row's start, which a drag to the right shows, as SwiftUI's `.swipeActions(edge: .leading)` does. A row may have
+both. A mouse drag swipes as a finger does, and the release of a swipe clicks nothing under it.
 
 The rows are read while the List is drawn, so its block cannot also remove one. Note what a button asks for in a
 variable, as here, and change the rows after the List.
+
+In a List with `.listStyle(ListStyle.Plain)`, a Section's header stays at the top of the List while the section's
+rows scroll under it, until the section's end pushes it up, as in SwiftUI's plain lists.
 
 For a list of thousands of rows, use the [list control](./lists-grids-charts), which draws only the rows on screen.
 

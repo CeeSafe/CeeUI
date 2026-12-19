@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: MIT
+// More of a List, as SwiftUI's: rows chosen many at a time, rows moved with the keyboard, and section headers that
+// stay at the top of a plain List while their rows scroll under them.
+//
+//     List {
+//         for (k in 0..app.mail.length) {
+//             Text(app.mail[k].subject.view()).tag(app.mail[k].id);
+//         }
+//     }
+//         .id("inbox")
+//         .multipleSelection();
+//     let chosen = ui.selectedTagCount("inbox");
+//
+// In a List with `.multipleSelection()` a click chooses a row or unchooses it, as in SwiftUI's edit mode; with the
+// List focused, Up and Down choose the row before or after alone, Shift with them adds it, and Command-A (Control-A
+// off macOS) chooses every row. With the List focused, Alt with Up or Down moves the selected row, among those with
+// `.onMove`, a place up or down.
+
+/// The most rows chosen at once, over every List.
+const MOST_CHOSEN: usize = 256;
+/// The most section headers kept at the top of a List in a frame.
+const MOST_PINNED: usize = 16;
+
+/// The rows chosen in Lists with `.multipleSelection()`, by the List's id and the row's tag; a click on a row of one
+/// to apply when its rows are known; and the sections of plain Lists, whose headers stay at the top.
+struct Choosing {
+    lists: [u32; 256];
+    tags: [u32; 256];
+    count: usize;
+    /// The List with `.multipleSelection()` drawn now (its id, 0 for none).
+    list: u32;
+    clickList: u32;
+    clickTag: u32;
+    pinLists: [u32; 16];
+    pinSections: [u32; 16];
+    pinHeaders: [u32; 16];
+    pinCount: usize;
+    /// The Lists drawn with `.multipleSelection()`: their selection is the rows chosen alone.
+    many: [u32; 8];
+    manyCount: usize;
+
+    fn none() -> Choosing => Choosing {
+        lists: [0u32; 256],
+        tags: [0u32; 256],
+        count: 0,
+        list: 0,
+        clickList: 0,
+        clickTag: 0,
+        pinLists: [0u32; 16],
+        pinSections: [0u32; 16],
+        pinHeaders: [0u32; 16],
+        pinCount: 0,
+        many: [0u32; 8],
+        manyCount: 0,
+    };
+
+    /// The row of the List `list` chosen last, or null.
+    fn last(borrow this, list: u32) -> u32? {
+        var found: u32? = null;
+        for (k in 0..this.count) {
+            if (this.lists[k] == list) {
+                found = Some(this.tags[k]);
+            }
+        }
+        return found;
+    }
+
+    fn isMany(borrow this, list: u32) -> bool {
+        for (k in 0..this.manyCount) {
+            if (this.many[k] == list) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    fn noteMany(borrow mut this, list: u32) {
+        if (!this.isMany(list)) {
+            let slot = this.manyCount.min(7);
+            this.many[slot] = list;
+            this.manyCount = (slot + 1).max(this.manyCount);
+        }
+    }
+
+    fn has(borrow this, list: u32, tag: u32) -> bool {
+        for (k in 0..this.count) {
+            if (this.lists[k] == list && this.tags[k] == tag) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    fn add(borrow mut this, list: u32, tag: u32) {
+        if (!this.has(list, tag) && this.count < MOST_CHOSEN) {
+            this.lists[this.count] = list;
+            this.tags[this.count] = tag;
+            this.count += 1;
+        }
+    }
+
+    fn remove(borrow mut this, list: u32, tag: u32) {
+        var kept: usize = 0;
+        for (k in 0..this.count) {
+            if (!(this.lists[k] == list && this.tags[k] == tag)) {
+                this.lists[kept] = this.lists[k];
+                this.tags[kept] = this.tags[k];
+                kept += 1;
+            }
+        }
+        this.count = kept;
+    }
+
+    fn clear(borrow mut this, list: u32) {
+        var kept: usize = 0;
+        for (k in 0..this.count) {
+            if (this.lists[k] != list) {
+                this.lists[kept] = this.lists[k];
+                this.tags[kept] = this.tags[k];
+                kept += 1;
+            }
+        }
+        this.count = kept;
+    }
+}
+
+impl<region r> Ui<r> {
+    /// Whether the row tagged `tag` is chosen in the List named `name`: one of its rows chosen with
+    /// `.multipleSelection()`, or its one selected row.
+    public fn isTagSelected(borrow this, name: StringView, tag: u32) -> bool => this.tagChosenHash(hashId(name), tag);
+    /// How many rows are chosen in the List named `name`.
+    public fn selectedTagCount(borrow this, name: StringView) -> usize {
+        let list = hashId(name);
+        var n: usize = 0;
+        for (k in 0..this.presenting.choosing.count) {
+            if (this.presenting.choosing.lists[k] == list) {
+                n += 1;
+            }
+        }
+        if (n == 0 && !this.presenting.choosing.isMany(list) && this.tagSelectedHash(list) != null) {
+            return 1;
+        }
+        return n;
+    }
+    /// The tag of the `index`th row chosen in the List named `name`, in the order they were chosen, or null past the
+    /// last.
+    public fn selectedTagAt(borrow this, name: StringView, index: usize) -> u32? {
+        let list = hashId(name);
+        var n: usize = 0;
+        for (k in 0..this.presenting.choosing.count) {
+            if (this.presenting.choosing.lists[k] == list) {
+                if (n == index) {
+                    return Some(this.presenting.choosing.tags[k]);
+                }
+                n += 1;
+            }
+        }
+        if (n == 0 && index == 0 && !this.presenting.choosing.isMany(list)) {
+            return this.tagSelectedHash(list);
+        }
+        return null;
+    }
+    /// Chooses the row tagged `tag` in the List named `name`, or unchooses it.
+    public fn setTagSelected(borrow mut this, name: StringView, tag: u32, chosen: bool) {
+        let list = hashId(name);
+        if (chosen) {
+            this.presenting.choosing.add(list, tag);
+            this.selectTagHash(list, Some(tag));
+        } else {
+            this.presenting.choosing.remove(list, tag);
+            if (this.tagSelectedHash(list) == Some(tag)) {
+                this.selectTagHash(list, null);
+            }
+        }
+        this.requestFrame();
+    }
+    /// Unchooses every row of the List named `name`.
+    public fn clearSelection(borrow mut this, name: StringView) {
+        let list = hashId(name);
+        this.presenting.choosing.clear(list);
+        this.selectTagHash(list, null);
+    }
+
+    fn tagChosenHash(borrow this, list: u32, tag: u32) -> bool =>
+        if (this.presenting.choosing.isMany(list)) this.presenting.choosing.has(list, tag)
+            else this.tagSelectedHash(list) == Some(tag);
+
+    /// A click on the row tagged `tag` of the List drawn now, which chooses many: kept until its rows are known.
+    fn noteChoosingClick(borrow mut this, list: u32, tag: u32) {
+        this.presenting.choosing.clickList = list;
+        this.presenting.choosing.clickTag = tag;
+    }
+
+    /// The List `list`, which chooses many, has drawn its rows: a click on one chooses it or unchooses it, or with
+    /// Shift chooses those from the one selected last; with the List focused, the keys choose (see the top).
+    fn chooseAfterRows(borrow mut this, list: u32) {
+        if (this.presenting.choosing.clickList == list) {
+            let tag = this.presenting.choosing.clickTag;
+            this.presenting.choosing.clickList = 0;
+            if (this.shiftDown() && this.tagSelectedHash(list) != null) {
+                this.chooseRange(list, this.tagSelectedHash(list) ?? tag, tag);
+            } else if (this.presenting.choosing.has(list, tag)) {
+                this.presenting.choosing.remove(list, tag);
+                // The arrows go on from the row chosen last, or from none.
+                this.selectTagHash(list, this.presenting.choosing.last(list));
+                return;
+            } else {
+                this.presenting.choosing.add(list, tag);
+            }
+            this.selectTagHash(list, Some(tag));
+        }
+        if (!this.hasFocus(list) || this.reorderModifierDown()) {
+            return;
+        }
+        if (this.chooseAllPressed()) {
+            for (k in 0..this.presenting.rowTagCount) {
+                this.presenting.choosing.add(list, this.presenting.rowTags[k]);
+            }
+            this.requestFrame();
+            return;
+        }
+        let before = this.tagSelectedHash(list);
+        this.moveSelection(list);
+        let after = this.tagSelectedHash(list);
+        if (after != before) {
+            match (after) {
+                Some(tag) => {
+                    if (!this.shiftDown()) {
+                        this.presenting.choosing.clear(list);
+                    }
+                    this.presenting.choosing.add(list, tag);
+                }
+                null => {}
+            }
+        }
+    }
+
+    /// Chooses the rows from the one tagged `from` to the one tagged `to`, among those drawn now.
+    fn chooseRange(borrow mut this, list: u32, from: u32, to: u32) {
+        var a: usize? = null;
+        var b: usize? = null;
+        for (k in 0..this.presenting.rowTagCount) {
+            if (this.presenting.rowTags[k] == from) {
+                a = Some(k);
+            }
+            if (this.presenting.rowTags[k] == to) {
+                b = Some(k);
+            }
+        }
+        let first = a ?? { this.presenting.choosing.add(list, to); return; };
+        let last = b ?? { this.presenting.choosing.add(list, to); return; };
+        for (k in first.min(last)..first.max(last) + 1) {
+            this.presenting.choosing.add(list, this.presenting.rowTags[k]);
+        }
+    }
+
+    /// Whether this frame's keys hold Command-A (Control-A off macOS).
+    fn chooseAllPressed(borrow this) -> bool {
+        for (k in 0..this.keystrokes.length()) {
+            let s = this.keystrokes.items[k];
+            let modifier = if (this.secondaryIsCommand) s.modifiers.command else s.modifiers.control;
+            if (s.key == null && s.character == 'a' && modifier && !s.modifiers.alt) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// Whether Alt (Option) is held: with Up or Down, it moves the selected row.
+    fn reorderModifierDown(borrow this) -> bool => this.keyDown(Key.LeftAlt) || this.keyDown(Key.RightAlt);
+
+    /// The selected row `index` of the List `list`, among its rows with `.onMove`: Alt with Up or Down moves it a
+    /// place, with the List focused.
+    fn moveByKey(borrow mut this, list: u32, index: usize) -> RowMove? {
+        if (!this.hasFocus(list) || !this.reorderModifierDown()) {
+            return null;
+        }
+        let count = if (this.presenting.moving.beforeList == list) this.presenting.moving.beforeCount else 0;
+        if (this.keyHit(Key.Up) && index > 0) {
+            this.requestFrame();
+            return Some(RowMove { from: index, to: index - 1 });
+        }
+        if (this.keyHit(Key.Down) && index + 1 < count) {
+            this.requestFrame();
+            return Some(RowMove { from: index, to: index + 1 });
+        }
+        return null;
+    }
+
+    /// The Section `section` of the plain List `list`, whose header is `header`: kept at the top of the List while
+    /// the section's rows are under it, after the layout.
+    fn notePinnedHeader(borrow mut this, list: u32, section: u32, header: u32) {
+        let n = this.presenting.choosing.pinCount;
+        if (n < MOST_PINNED) {
+            this.presenting.choosing.pinLists[n] = list;
+            this.presenting.choosing.pinSections[n] = section;
+            this.presenting.choosing.pinHeaders[n] = header;
+            this.presenting.choosing.pinCount = n + 1;
+        }
+    }
+
+    /// After the layout: each header of a section scrolled above its List's top is drawn at the top, over the
+    /// section's rows, until the section's end pushes it up.
+    fn pinHeadersAfterLayout(borrow mut this) {
+        for (k in 0..this.presenting.choosing.pinCount) {
+            let list = this.tree.boxOf(this.presenting.choosing.pinLists[k]) ?? { continue; };
+            let section = this.tree.boxOf(this.presenting.choosing.pinSections[k]) ?? { continue; };
+            let header = this.tree.boxOf(this.presenting.choosing.pinHeaders[k]) ?? { continue; };
+            let dy = (list.y - section.y).min(section.h - header.h);
+            if (dy <= 0.0) {
+                continue;
+            }
+            let headerRange = this.tree.commandRangeOf(this.presenting.choosing.pinHeaders[k]) ?? { continue; };
+            let sectionRange = this.tree.commandRangeOf(this.presenting.choosing.pinSections[k]) ?? { continue; };
+            for (i in headerRange.from..headerRange.to) {
+                this.tree.commands.items[i] = movedCommand(this.tree.commands.items[i], 0.0, dy);
+            }
+            // Its commands after the rows', so that it is drawn over them: [header][rows] becomes [rows][header].
+            this.rotateCommands(headerRange.from, headerRange.to, sectionRange.to);
+        }
+        this.presenting.choosing.pinCount = 0;
+    }
+
+    /// Turns the commands `from` up to `to` back to front.
+    fn reverseCommands(borrow mut this, from: usize, to: usize) {
+        var a = from;
+        var b = to;
+        while (b > a + 1) {
+            b -= 1;
+            let kept = this.tree.commands.items[a];
+            this.tree.commands.items[a] = this.tree.commands.items[b];
+            this.tree.commands.items[b] = kept;
+            a += 1;
+        }
+    }
+
+    /// The commands `first` up to `middle` and those `middle` up to `end` change places.
+    fn rotateCommands(borrow mut this, first: usize, middle: usize, end: usize) {
+        if (first >= middle || middle >= end) {
+            return;
+        }
+        this.reverseCommands(first, middle);
+        this.reverseCommands(middle, end);
+        this.reverseCommands(first, end);
+    }
+}
