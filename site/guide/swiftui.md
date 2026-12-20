@@ -242,8 +242,6 @@ hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#layers-s
 
 ## Not there yet
 
-- Command-click and Shift-click in a List: the desktop's pointer events do not say which modifier keys are held, so a
-  click chooses or unchooses a row, and Shift with the arrows adds to the selection.
 - Lazy stacks whose rows are not all one size, and grid columns that are fixed or adaptive (`GridItem(.fixed)`,
   `.adaptive`); a `LazyVGrid`'s columns are equal.
 - `withAnimation` around a change in the app's state: CeeUI eases the views that have `.animation`, whatever changed

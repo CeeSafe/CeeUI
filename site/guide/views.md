@@ -744,7 +744,8 @@ public struct Mail {
 }
 ```
 
-With `.multipleSelection()`, a click chooses a row or unchooses it, as in SwiftUI's edit mode. With the List
+With `.multipleSelection()`, a click chooses a row or unchooses it, as in SwiftUI's edit mode, and a Shift-click
+chooses the rows from the one chosen last to it. With the List
 focused, Up and Down choose the row before or after alone, Shift with them adds it, and Command-A (Control-A off
 macOS) chooses every row. `ui.isTagSelected(name, tag)` says whether a row is chosen, `ui.selectedTagCount(name)`
 how many are, and `ui.selectedTagAt(name, i)` gives each in the order they were chosen. `ui.setTagSelected(name, tag,

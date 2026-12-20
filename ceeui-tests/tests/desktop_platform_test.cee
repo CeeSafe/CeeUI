@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MIT
+// The desktop host's platform: a button's and the wheel's modifiers are held as a key's are (CeeSafe ADR 0429), so a
+// Shift-click chooses a range in a List on the desktop as in the tests and on the web.
+
+import ceeui;
+import ceeui_desktop;
+
+fn held(shift: bool, control: bool) -> WindowModifiers =>
+    WindowModifiers { shift: shift, control: control, alt: false, command: false };
+
+@test
+fn aShiftClickHoldsShift() -> Result<void, TestFailure> {
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    platform.apply(WindowEvent.PointerButton(WindowButton.Primary, true, 10.0, 10.0), held(true, false));
+    Check.isTrue(platform.keyDown(Key.LeftShift), "shift held at the click")?;
+    Check.isFalse(platform.keyDown(Key.LeftControl), "control not held at the click")?;
+    // Let go of Shift before the next click: it is no longer held.
+    platform.apply(WindowEvent.PointerButton(WindowButton.Primary, false, 10.0, 10.0), held(false, true));
+    Check.isFalse(platform.keyDown(Key.LeftShift), "shift let go by the next click")?;
+    Check.isTrue(platform.keyDown(Key.LeftControl), "control held at the next click")?;
+    return Ok();
+}
+
+@test
+fn theWheelBringsItsModifiersToo() -> Result<void, TestFailure> {
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    platform.apply(WindowEvent.Wheel(0.0, 1.0), held(true, false));
+    Check.isTrue(platform.keyDown(Key.LeftShift), "shift held at the wheel")?;
+    return Ok();
+}
+
+@test
+fn anEventWithoutModifiersChangesNone() -> Result<void, TestFailure> {
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    platform.apply(WindowEvent.PointerButton(WindowButton.Primary, true, 10.0, 10.0), held(true, false));
+    platform.apply(WindowEvent.PointerButton(WindowButton.Primary, false, 10.0, 10.0));
+    Check.isTrue(platform.keyDown(Key.LeftShift), "a click without modifiers keeps them")?;
+    return Ok();
+}
