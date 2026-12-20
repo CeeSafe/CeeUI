@@ -605,5 +605,5 @@ Found while using them (2026-12-20, ceesafec 0.95.114):
   while the body treats the value as holding loans, as a scoped type. `ShapeView` and `SymbolView` rebuild
   themselves field by field in `boxed` instead. A region that no field names at all could count as held, not lent.
 - **R12. `ceesafec fmt` spaced an interface's region parameters**, `interface Modified < region r > {`, since it
-  passed them over (ADR 0427's formatter). Fixed on CeeSafe branch `fix/fmt-interface-regions`, with a snapshot;
-  views.cee is written as that fix formats it, so `fmt --check` on `ceeui` needs the release that has it.
+  passed them over (ADR 0427's formatter). Fixed in ceesafec 0.95.115 (CeeSafe PR #35), with a snapshot; views.cee
+  is written as it formats them, so CeeUI needs 0.95.115.

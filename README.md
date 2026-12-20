@@ -53,7 +53,7 @@ your data. An idle window runs no frames.
 
 ## Make an app
 
-1. Install the compiler, **ceesafec 0.95.114 or later**:
+1. Install the compiler, **ceesafec 0.95.115 or later**:
 
    ```sh
    curl -fsSL https://ceesafe.github.io/CeeSafe/install.sh | sh     # macOS and Linux
