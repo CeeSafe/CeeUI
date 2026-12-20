@@ -257,7 +257,8 @@ impl<region r> Ui<r> {
         while (k < this.leaving.goingCount) {
             this.leaving.going[k].elapsed += this.frameDt;
             let g = this.leaving.going[k];
-            if (g.t.seconds <= 0.0 || g.elapsed >= g.t.seconds) {
+            // Done, or back in the layout before it went (and coming in again): what was leaving goes.
+            if (g.t.seconds <= 0.0 || g.elapsed >= g.t.seconds || this.tree.laidOutLast(g.id)) {
                 this.dropLeaving(k);
                 continue;
             }
@@ -267,6 +268,8 @@ impl<region r> Ui<r> {
             let dx = g.t.dx * e;
             let dy = g.t.dy * e;
             let area = movedRect(g.area, dx, dy);
+            let commandsBefore = this.tree.commands.length();
+            let bytesBefore = this.tree.bytes.length();
             var ok = true;
             if (g.t.fades) {
                 ok = ok && this.tree.commands.push(Command.OpacityStart(area, alpha));
@@ -300,7 +303,10 @@ impl<region r> Ui<r> {
                 ok = ok && this.tree.commands.push(Command.OpacityEnd(alpha));
             }
             if (!ok) {
-                // No room this frame: the frame stays as the layout made it, and the view goes at once.
+                // No room this frame: what it pushed is taken back, so the frame stays as the layout made it (no
+                // opacity, transform or clip left begun), and the view goes at once.
+                this.tree.commands.truncate(commandsBefore);
+                this.tree.bytes.truncate(bytesBefore);
                 this.dropLeaving(k);
                 continue;
             }

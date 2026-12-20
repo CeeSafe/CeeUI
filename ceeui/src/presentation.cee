@@ -728,7 +728,7 @@ impl<region r> Ui<r> {
     }
 
     /// The submenu of MenuButton `h` in a menu, while it is open: a popup beside it, whose buttons are menu items;
-    /// one chosen closes every menu, and Left closes it.
+    /// one chosen closes every menu, and Left closes it when no submenu in it is open.
     fn presentSubmenu(borrow mut this, h: u32, content: borrow mut fn(borrow mut Ui<r>)) {
         let depth = this.presenting.subDepth;
         if (depth >= 4 || this.presenting.subOpen[depth] != h) {
@@ -739,6 +739,9 @@ impl<region r> Ui<r> {
         if (!Controls.popupHash(mut this, pop, mut open, this.presenting.subX[depth], this.presenting.subY[depth])) {
             return;
         }
+        // Whether this is the innermost submenu open, before those in it may close and after they may open: Left
+        // closes only that one.
+        let innermost = depth + 1 >= 4 || this.presenting.subOpen[depth + 1] == 0;
         let saved = this.aroundBegin(true, true);
         this.presenting.subDepth = depth + 1;
         this.open(Style.column().minW(180.0));
@@ -751,7 +754,8 @@ impl<region r> Ui<r> {
             this.closeSubmenuOff(pop, depth + 1);
         }
         this.close();
-        if (this.keyPressed(Key.Left)) {
+        let stillInnermost = innermost && (depth + 1 >= 4 || this.presenting.subOpen[depth + 1] == 0);
+        if (stillInnermost && this.keyPressed(Key.Left)) {
             for (d in depth..4) {
                 this.presenting.subOpen[d] = 0;
             }

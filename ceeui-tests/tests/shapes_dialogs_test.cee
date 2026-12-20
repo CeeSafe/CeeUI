@@ -39,7 +39,11 @@ struct ShapeApp {
             VStack {
                 MenuButton("File") {
                     Button("New") {}.id("new");
-                    MenuButton("Export") { Button("PDF") { app.pdf += 1; }.id("pdf"); }.id("export");
+                    MenuButton("Export") {
+                        Button("PDF") { app.pdf += 1; }.id("pdf");
+                        MenuButton("More") { Button("Deep") {}.id("deep"); }.id("more");
+                    }
+                        .id("export");
                 }
                     .id("file");
             }
@@ -191,4 +195,37 @@ fn aMenuButtonInAMenuOpensASubmenu() -> Result<void, TestFailure> {
     Check.isTrue(app.pdf == 1, "its item acts")?;
     Check.isTrue(!drawnNow(ui, "pdf") && !drawnNow(ui, "new"), "and every menu closes")?;
     return Ok();
+}
+
+@test
+fn leftClosesOnlyTheInnermostSubmenu() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = ShapeApp { discarded: 0, pdf: 0 };
+    let scene = ShapeScene.Menus;
+    shapeFrame(mut app, mut ui, mut platform, scene)?;
+    shapeClick(mut app, mut ui, mut platform, scene, "file")?;
+    let export = ui.boxOf("export") ?? { return Check.fail("the menu opens"); };
+    platform.pointerState.position = Vec2 { x: export.x + 10.0, y: export.y + export.h / 2.0 };
+    for (_ in 0..3) {
+        shapeFrame(mut app, mut ui, mut platform, scene)?;
+    }
+    let more = ui.boxOf("more") ?? { return Check.fail("the submenu opens"); };
+    platform.pointerState.position = Vec2 { x: more.x + 10.0, y: more.y + more.h / 2.0 };
+    for (_ in 0..3) {
+        shapeFrame(mut app, mut ui, mut platform, scene)?;
+    }
+    Check.isTrue(drawnNow(ui, "deep"), "and the submenu in it")?;
+    // The pointer away from the menus, Left closes the innermost submenu, and only it.
+    platform.pointerState.position = Vec2 { x: 390.0, y: 390.0 };
+    shapeFrame(mut app, mut ui, mut platform, scene)?;
+    Check.isTrue(drawnNow(ui, "deep"), "both stay open")?;
+    platform.pressed = 1u64 << (keyIndex(Key.Left) as u64);
+    shapeFrame(mut app, mut ui, mut platform, scene)?;
+    platform.pressed = 0;
+    shapeFrame(mut app, mut ui, mut platform, scene)?;
+    Check.isTrue(!drawnNow(ui, "deep"), "Left closes the innermost submenu")?;
+    return Check.isTrue(drawnNow(ui, "pdf"), "and leaves the one around it open");
 }
