@@ -22,14 +22,18 @@ struct LifeState {
         app.went += 1;
     }
     VStack {
-        Text("Counter").onChange(app.count) { app.changes += 1; };
+        Text("Counter").onChange(app.count) { app.changes += 1; }
         if (app.showing) {
-            Text("Detail").id("detail").onAppear { app.appeared += 1; };
+            Text("Detail").id("detail").onAppear { app.appeared += 1; }
         }
     }
 }
 
-fn lifeFrame(app: borrow mut LifeState, ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<void, TestFailure> {
+fn lifeFrame(
+    app: borrow mut LifeState,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
     ui.begin(mut platform);
     lifeView(mut app, mut ui);
     return finish(mut ui, mut platform);
@@ -98,4 +102,29 @@ fn aNamedViewSaysWhenItCameAndWent() -> Result<void, TestFailure> {
     Check.isTrue(app.went == 1, "the frame after it went, disappeared says so")?;
     lifeFrame(mut app, mut ui, mut platform)?;
     return Check.isTrue(app.went == 1, "once");
+}
+
+@test
+fn aLifecycleActionAsksForAFrameToShowWhatItChanged() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var app = LifeState { showing: false, count: 0, appeared: 0, changes: 0, came: 0, went: 0 };
+    for (_ in 0..3) {
+        lifeFrame(mut app, mut ui, mut platform)?;
+    }
+    Check.isFalse(ui.needsFrame(), "settled")?;
+    // The value changed with no input: .onChange runs, and what it changed (drawn before it) needs a frame.
+    app.count = 1;
+    lifeFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.changes == 1, "its action ran")?;
+    Check.isTrue(ui.needsFrame(), "and another frame is asked for")?;
+    lifeFrame(mut app, mut ui, mut platform)?;
+    Check.isFalse(ui.needsFrame(), "which settles")?;
+    // So does .onAppear.
+    app.showing = true;
+    lifeFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.appeared == 1, "it appeared")?;
+    return Check.isTrue(ui.needsFrame(), "and another frame is asked for");
 }

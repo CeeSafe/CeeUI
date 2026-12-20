@@ -193,3 +193,29 @@ fn aLazyStackCountsItsPaddingBeforeItsRows() -> Result<void, TestFailure> {
     }
     return Check.isTrue(d.first == 0 && d.count > 10, "the first rows drawn");
 }
+
+@builder fn gridFooterView(ui: borrow mut Ui) {
+    Grid {
+        GridRow {
+            Text("a").id("g1");
+            Text("b").id("g2");
+        }
+        HStack {
+            Text("a footer much wider than the cells").id("footer");
+        }
+    }
+}
+
+@test
+fn aGridsOtherRowsAreNotGridRows() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(600.0, 300.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    gridFooterView(mut ui);
+    finish(mut ui, mut platform)?;
+    let cell = ui.boxOf("g1") ?? { return Check.fail("the cell"); };
+    let footer = ui.boxOf("footer") ?? { return Check.fail("the footer"); };
+    return Check.isTrue(cell.w < footer.w / 4.0, "an HStack in a Grid is no GridRow: its views make no column wider");
+}

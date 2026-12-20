@@ -259,3 +259,39 @@ fn aStrokedEllipseResizedAsksForAFrameForItsRing() -> Result<void, TestFailure> 
     ringFrame(200.0, mut ui, mut platform)?;
     return Check.isFalse(ui.needsFrame(), "and then settled");
 }
+
+@builder fn unstrokedPathView(ui: borrow mut Ui) {
+    VStack {
+        Path("M0 0 L10 0 L10 10 Z").viewBox(10.0, 10.0).stroke(RED_500, 0.0).frame(40.0, 40.0);
+        Path("M0 0 L10 0 L10 10 Z").viewBox(10.0, 10.0).fill(GREEN_500).stroke(RED_500, 0.0).frame(40.0, 40.0);
+    }
+        .leading();
+}
+
+@test
+fn aPathStrokedZeroWideDrawsNoOutline() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    unstrokedPathView(mut ui);
+    finish(mut ui, mut platform)?;
+    var red = 0;
+    var green = 0;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Path(_, look) => {
+                if (look.color.same(Color.hex(RED_500))) {
+                    red += 1;
+                }
+                if (look.color.same(Color.hex(GREEN_500))) {
+                    green += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    Check.isTrue(red == 0, "no red: a stroke of width 0 is not drawn, and is no fill")?;
+    return Check.isTrue(green == 1, "and the fill is drawn");
+}
