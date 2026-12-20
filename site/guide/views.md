@@ -168,6 +168,12 @@ inside takes.
 
 `Spacer` is not put in a box, which would stop it growing: it takes only `width`, `height` and `frame`.
 
+The modifiers come from one interface, `Modified<region r>`, as SwiftUI's come from the `View` protocol: a view
+gives only `boxed()`, the box it is put in, and each modifier is a default method that calls it and is the box's
+(CeeSafe ADR 0427, an interface with a region). So every view takes the same list, and a new modifier of a stack is
+every view's once it is added to the interface. `Labelled` adds `accessibilityLabel` for the views without one of
+their own, and `Identified` adds `id` and `idHash`.
+
 ### Where they differ from SwiftUI
 
 A modifier sets a property of its own stack (or of the one box it put a view in); it does not wrap the view in
