@@ -273,3 +273,62 @@ fn aViewLeavingInsideAnotherIsDrawnOnce() -> Result<void, TestFailure> {
     Check.isTrue(ui.isLeaving(), "leaving")?;
     return Check.isTrue(redFills(ui) == 1, "drawn once as it leaves, with what holds it");
 }
+
+struct Veiled {
+    show: bool;
+}
+
+@builder fn veiledView(app: borrow mut Veiled, ui: borrow mut Ui) {
+    VStack {
+        VStack {
+            if (app.show) {
+                Rectangle().fill(RED_500).frame(80.0, 30.0).id("veiled")
+                    .transition(ViewTransition.opacity().durationMs(200.0));
+            }
+        }
+            .hidden();
+        Rectangle().fill(BLUE_500).frame(80.0, 30.0);
+    }
+        .padding(60.0);
+}
+
+fn veiledFrame(
+    app: borrow mut Veiled,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    veiledView(mut app, mut ui);
+    return finish(mut ui, mut platform);
+}
+
+/// How many fills the frame draws.
+fn allFills(ui: borrow Ui) -> i32 {
+    var n: i32 = 0;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Fill(_, _, _) => { n += 1; }
+            _ => {}
+        }
+    }
+    return n;
+}
+
+@test
+fn aViewLeavingInsideAHiddenOneDrawsNothing() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var app = Veiled { show: true };
+    for (_ in 0..6) {
+        veiledFrame(mut app, mut ui, mut platform)?;
+    }
+    Check.isTrue(redFills(ui) == 0, "hidden, it is not drawn")?;
+    let fills = allFills(ui);
+    app.show = false;
+    veiledFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(redFills(ui) == 0, "nor as it leaves")?;
+    return Check.isTrue(allFills(ui) == fills, "and nothing else is drawn in its place");
+}

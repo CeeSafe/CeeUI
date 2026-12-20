@@ -38,6 +38,9 @@ struct Choosing {
     /// The Lists drawn with `.multipleSelection()`: their selection is the rows chosen alone.
     many: [u32; 8];
     manyCount: usize;
+    /// A List whose rows choose themselves as they are drawn, this frame: Select All with more rows than
+    /// `rowTags` holds.
+    allList: u32;
 
     fn none() -> Choosing => Choosing {
         lists: [0u32; 256],
@@ -50,6 +53,7 @@ struct Choosing {
         pinSections: [0u32; 16],
         pinHeaders: [0u32; 16],
         pinCount: 0,
+        allList: 0,
         many: [0u32; 8],
         manyCount: 0,
     };
@@ -194,6 +198,9 @@ impl<region r> Ui<r> {
     /// The List `list`, which chooses many, has drawn its rows: a click on one chooses it or unchooses it, or with
     /// Shift chooses those from the one selected last; with the List focused, the keys choose (see the top).
     fn chooseAfterRows(borrow mut this, list: u32) {
+        if (this.presenting.choosing.allList == list) {
+            this.presenting.choosing.allList = 0; // its rows chose themselves as they were drawn
+        }
         if (this.presenting.choosing.clickList == list) {
             let tag = this.presenting.choosing.clickTag;
             this.presenting.choosing.clickList = 0;
@@ -215,6 +222,10 @@ impl<region r> Ui<r> {
         if (this.chooseAllPressed()) {
             for (k in 0..this.presenting.rowTagCount) {
                 this.presenting.choosing.add(list, this.presenting.rowTags[k]);
+            }
+            // The rows past those kept choose themselves as the next frame draws them.
+            if (this.presenting.rowTagCount >= MOST_ROW_TAGS) {
+                this.presenting.choosing.allList = list;
             }
             this.requestFrame();
             return;

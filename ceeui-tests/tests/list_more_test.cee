@@ -15,6 +15,7 @@ enum ListScene {
     Long,
     TwoMoving,
     Going,
+    ManyLong,
 }
 
 struct ListMore {
@@ -99,6 +100,15 @@ struct ListMore {
             if (moved != null) {
                 app.moved = moved;
             }
+        }
+        ListScene.ManyLong => {
+            List {
+                for (k in 0..200) {
+                    Text("row").idHash(5000 + truncate<u32>(k)).tag(truncate<u32>(k));
+                }
+            }
+                .id("all")
+                .multipleSelection();
         }
         ListScene.Going => {
             List {
@@ -422,4 +432,36 @@ fn aRowLeavingUnderAPinnedHeaderLeavesAsItself() -> Result<void, TestFailure> {
     moreFrame(mut app, mut ui, mut platform, scene)?;
     Check.isTrue(ui.isLeaving(), "r5 leaves")?;
     return Check.isTrue(redTextDrawn(ui), "drawn as itself as it leaves");
+}
+
+@test
+fn chooseAllChoosesEveryRowOfALongList() -> Result<void, TestFailure> {
+    var storage = heap(4194304);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(1024));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = ListMore { moved: null, pinned: 0, hidesRow: false };
+    let scene = ListScene.ManyLong;
+    moreFrame(mut app, mut ui, mut platform, scene)?;
+    // A click on the first row focuses the List and chooses it.
+    let row = ui.boxOfHash(5000) ?? { return Check.fail("the first row"); };
+    platform.pointerState.position = Vec2 { x: row.x + 10.0, y: row.y + row.h / 2.0 };
+    moreFrame(mut app, mut ui, mut platform, scene)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    moreFrame(mut app, mut ui, mut platform, scene)?;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    moreFrame(mut app, mut ui, mut platform, scene)?;
+    Check.isTrue(ui.selectedTagCount("all") == 1, "a click chooses the first row")?;
+    // Control-A chooses all 200, past the 128 rows the arrows go among.
+    platform.strokes[0] = stroke('a' as u32, false, true, false);
+    platform.strokeCount = 1;
+    platform.strokeRead = 0;
+    moreFrame(mut app, mut ui, mut platform, scene)?;
+    platform.strokeCount = 0;
+    platform.strokeRead = 0;
+    moreFrame(mut app, mut ui, mut platform, scene)?;
+    moreFrame(mut app, mut ui, mut platform, scene)?;
+    return Check.isTrue(ui.selectedTagCount("all") == 200, "Control-A chooses every row");
 }
