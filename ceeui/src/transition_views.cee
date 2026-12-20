@@ -414,6 +414,23 @@ impl<region r> Ui<r> {
 impl<region r> LayoutTree<r> {
     /// The commands element `id` and what it holds drew in the last layout, from its first to after its last; null
     /// when it was not laid out.
+    /// The commands `first` up to `middle` and those `middle` up to `end` changed places: the elements that drew
+    /// within either part are moved with it; those around both stay.
+    fn commandsRotated(borrow mut this, first: usize, middle: usize, end: usize) {
+        let before = middle - first;
+        let after = end - middle;
+        for (i in 0..this.nodes.length()) {
+            let node = this.nodes.items[i];
+            if (node.commandsFrom >= first && node.commandsTo <= middle) {
+                this.nodes.items[i].commandsFrom = node.commandsFrom + after;
+                this.nodes.items[i].commandsTo = node.commandsTo + after;
+            } else if (node.commandsFrom >= middle && node.commandsTo <= end) {
+                this.nodes.items[i].commandsFrom = node.commandsFrom - before;
+                this.nodes.items[i].commandsTo = node.commandsTo - before;
+            }
+        }
+    }
+
     fn commandRangeOf(borrow this, id: u32) -> CommandSpan? {
         for (i in 0..this.nodes.length()) {
             let node = this.nodes.items[i];

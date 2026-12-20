@@ -144,7 +144,7 @@ public struct ShapeView<region r> {
 
     /// An Ellipse: a circle path in a 2 × 2 view box, which the box stretches to its size. Its outline is a ring
     /// between it and one `lineWidth` points inside, sized from the box the last frame laid out; the frame it first
-    /// appears it is drawn the frame after.
+    /// appears, or is laid out at another size, it is drawn again the frame after.
     fn drawEllipse<region u>(this, ui: borrow mut Ui<u>, look: Style) {
         let id = ui.tree.idFor(0);
         var bytes = [0u8; 256];
@@ -162,6 +162,7 @@ public struct ShapeView<region r> {
                 match (ui.tree.boxOf(id)) {
                     Some(b) => {
                         if (b.w > 0.0 && b.h > 0.0) {
+                            ui.noteSizeUsed(id, b.w, b.h);
                             var ring = PathBuilder.over(mut bytes[..]);
                             ring.circle(1.0, 1.0, 1.0);
                             ring.ellipse(
@@ -182,6 +183,47 @@ public struct ShapeView<region r> {
             null => {}
         }
         ui.close();
+    }
+}
+
+/// A view drawn from the size its box had the frame before (a stroked Ellipse's ring), checked after the layout.
+struct SizeNote {
+    id: u32;
+    w: f32;
+    h: f32;
+}
+
+/// The most views a frame checks after its layout for the size they were drawn from.
+const MOST_SIZE_NOTES: usize = 16;
+
+struct SizeNotes {
+    notes: [SizeNote; 16];
+    count: usize;
+
+    fn none() -> SizeNotes => SizeNotes { notes: [SizeNote { id: 0, w: 0.0, h: 0.0 }; 16], count: 0 };
+}
+
+impl<region r> Ui<r> {
+    /// View `id` is drawn now from its box's size the frame before, `w` × `h`.
+    fn noteSizeUsed(borrow mut this, id: u32, w: f32, h: f32) {
+        let n = this.presenting.sizeNotes.count;
+        if (n < MOST_SIZE_NOTES) {
+            this.presenting.sizeNotes.notes[n] = SizeNote { id: id, w: w, h: h };
+            this.presenting.sizeNotes.count = n + 1;
+        }
+    }
+
+    /// After the layout: a view laid out at another size than it was drawn from asks for a frame, which draws it
+    /// from that size.
+    fn sizesAfterLayout(borrow mut this) {
+        for (k in 0..this.presenting.sizeNotes.count) {
+            let n = this.presenting.sizeNotes.notes[k];
+            let b = this.tree.boxOf(n.id) ?? { continue; };
+            if ((b.w - n.w).abs() > 0.01 || (b.h - n.h).abs() > 0.01) {
+                this.requestFrame();
+            }
+        }
+        this.presenting.sizeNotes.count = 0;
     }
 }
 

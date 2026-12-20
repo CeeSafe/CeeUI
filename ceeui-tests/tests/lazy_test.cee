@@ -151,3 +151,45 @@ fn aLazyStackMovedFarAsksForAFrameToDrawItsRows() -> Result<void, TestFailure> {
     Check.isTrue(d.first <= 416 && d.first > 400 && d.last >= 429, "which draws the rows in view")?;
     return Check.isFalse(ui.needsFrame(), "and settles");
 }
+
+@builder fn paddedFeedView(d: borrow mut LazyDrawn, shift: f32, ui: borrow mut Ui) {
+    VStack {
+        LazyVStack(ROWS, 20.0) {
+            for (k in ui.lazyFirst()..ui.lazyEnd()) {
+                noteRow(mut d, k);
+                Text("row").frame(100.0, 20.0);
+            }
+        }
+            .spacing(4.0)
+            .paddingTop(1000.0)
+            .id("padded")
+            .offset(0.0, shift);
+    }
+        .leading();
+}
+
+fn paddedFeedFrame(
+    d: borrow mut LazyDrawn,
+    shift: f32,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    d.count = 0;
+    ui.begin(mut platform);
+    paddedFeedView(mut d, shift, mut ui);
+    return finish(mut ui, mut platform);
+}
+
+@test
+fn aLazyStackCountsItsPaddingBeforeItsRows() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var d = LazyDrawn { first: 0, last: 0, count: 0 };
+    // Moved up by its padding, its first row is at the window's top.
+    for (_ in 0..3) {
+        paddedFeedFrame(mut d, -1000.0, mut ui, mut platform)?;
+    }
+    return Check.isTrue(d.first == 0 && d.count > 10, "the first rows drawn");
+}

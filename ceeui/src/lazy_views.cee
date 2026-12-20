@@ -64,6 +64,8 @@ fn lazyRange(start: f32, extent: f32, rows: usize, pitch: f32) -> LazyRange {
 struct LazyNote {
     id: u32;
     horizontal: bool;
+    /// The stack's padding before its first row.
+    lead: f32;
     rows: usize;
     pitch: f32;
     drawn: LazyRange;
@@ -83,6 +85,7 @@ impl LazyNotes {
         notes: [LazyNote {
             id: 0,
             horizontal: false,
+            lead: 0.0,
             rows: 0,
             pitch: 0.0,
             drawn: LazyRange { first: 0, end: 0 },
@@ -99,7 +102,7 @@ impl<region r> Ui<r> {
         for (k in 0..this.presenting.lazyNotes.count) {
             let n = this.presenting.lazyNotes.notes[k];
             let b = this.tree.boxOf(n.id) ?? { continue; };
-            let start = if (n.horizontal) b.x else b.y;
+            let start = (if (n.horizontal) b.x else b.y) + n.lead;
             let extent = if (n.horizontal) screen.w else screen.h;
             let now = lazyRange(start, extent, n.rows, n.pitch);
             if (now.first != n.drawn.first || now.end != n.drawn.end) {
@@ -128,8 +131,11 @@ fn drawLazy<region r, region u>(ui: borrow mut Ui<u>, h: u32, body: StackBody<r,
     let pitch = lazy.size + gap;
     let screen = ui.screenSize();
     let extent = if (lazy.horizontal) screen.w else screen.h;
+    // Its rows begin after its padding.
+    let padding = ui.tree.openPadding();
+    let lead = if (lazy.horizontal) padding.left else padding.top;
     let start = match (ui.tree.boxOf(h)) {
-        Some(b) => if (lazy.horizontal) b.x else b.y,
+        Some(b) => (if (lazy.horizontal) b.x else b.y) + lead,
         null => 0.0,
     };
     let range = lazyRange(start, extent, rows, pitch);
@@ -140,6 +146,7 @@ fn drawLazy<region r, region u>(ui: borrow mut Ui<u>, h: u32, body: StackBody<r,
         ui.presenting.lazyNotes.notes[noted] = LazyNote {
             id: h,
             horizontal: lazy.horizontal,
+            lead: lead,
             rows: rows,
             pitch: pitch,
             drawn: range,

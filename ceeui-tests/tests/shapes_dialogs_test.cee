@@ -229,3 +229,33 @@ fn leftClosesOnlyTheInnermostSubmenu() -> Result<void, TestFailure> {
     Check.isTrue(!drawnNow(ui, "deep"), "Left closes the innermost submenu")?;
     return Check.isTrue(drawnNow(ui, "pdf"), "and leaves the one around it open");
 }
+
+@builder fn ringView(width: f32, ui: borrow mut Ui) {
+    VStack {
+        Ellipse().stroke(BLUE_500, 4.0).frame(width, 50.0);
+    }
+        .leading();
+}
+
+fn ringFrame(width: f32, ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    ringView(width, mut ui);
+    return finish(mut ui, mut platform);
+}
+
+@test
+fn aStrokedEllipseResizedAsksForAFrameForItsRing() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    for (_ in 0..3) {
+        ringFrame(100.0, mut ui, mut platform)?;
+    }
+    Check.isFalse(ui.needsFrame(), "settled")?;
+    // Wider with no input: its ring was built for the box it had, so another frame is asked for, and settles.
+    ringFrame(200.0, mut ui, mut platform)?;
+    Check.isTrue(ui.needsFrame(), "another frame asked for")?;
+    ringFrame(200.0, mut ui, mut platform)?;
+    return Check.isFalse(ui.needsFrame(), "and then settled");
+}

@@ -13,11 +13,15 @@ enum ListScene {
     Moving,
     Leading,
     Long,
+    TwoMoving,
+    Going,
 }
 
 struct ListMore {
     moved: RowMove?;
     pinned: i32;
+    /// The Going scene: whether its row r5 is shown.
+    hidesRow: bool;
 }
 
 @builder fn moreList(app: borrow mut ListMore, ui: borrow mut Ui, scene: ListScene) {
@@ -71,6 +75,50 @@ struct ListMore {
                 }
             }
                 .id("long")
+                .listStyle(ListStyle.Plain);
+        }
+        ListScene.TwoMoving => {
+            var moved: RowMove? = null;
+            var other: RowMove? = null;
+            VStack {
+                List {
+                    for (k in 0..MAIL.length) {
+                        Text(MAIL[k]).idHash(hashId(MAIL[k])).tag(truncate<u32>(k)).onMove(mut moved);
+                    }
+                }
+                    .id("order")
+                    .frame(300.0, 160.0);
+                List {
+                    for (k in 0..3) {
+                        Text(LONG_ROWS[k]).idHash(hashId(LONG_ROWS[k])).tag(truncate<u32>(k)).onMove(mut other);
+                    }
+                }
+                    .id("other")
+                    .frame(300.0, 120.0);
+            }
+            if (moved != null) {
+                app.moved = moved;
+            }
+        }
+        ListScene.Going => {
+            List {
+                Section("First") {
+                    for (k in 0..LONG_ROWS.length) {
+                        if (k != 5 || !app.hidesRow) {
+                            Text(LONG_ROWS[k])
+                                .foregroundColor(if (k == 5) RED_500 else SLATE_900)
+                                .id(LONG_ROWS[k])
+                                .transition(ViewTransition.opacity().durationMs(200.0));
+                        }
+                    }
+                }
+                Section("Second") {
+                    for (k in 0..LONG_ROWS.length) {
+                        Text(LONG_ROWS[k]);
+                    }
+                }
+            }
+                .id("going")
                 .listStyle(ListStyle.Plain);
         }
     }
@@ -146,7 +194,7 @@ fn clicksChooseManyRowsAndShiftExtends() -> Result<void, TestFailure> {
     let memory = FixedBufferAllocator.over(mut storage);
     var ui = Ui.create(memory, UiCapacity.of(64));
     var platform = platformAt(400.0, 400.0, -1.0, -1.0);
-    var app = ListMore { moved: null, pinned: 0 };
+    var app = ListMore { moved: null, pinned: 0, hidesRow: false };
     let scene = ListScene.Many;
     moreFrame(mut app, mut ui, mut platform, scene)?;
     clickRow(mut app, mut ui, mut platform, scene, "Ben")?;
@@ -180,7 +228,7 @@ fn altAndTheArrowsMoveTheSelectedRow() -> Result<void, TestFailure> {
     let memory = FixedBufferAllocator.over(mut storage);
     var ui = Ui.create(memory, UiCapacity.of(64));
     var platform = platformAt(400.0, 400.0, -1.0, -1.0);
-    var app = ListMore { moved: null, pinned: 0 };
+    var app = ListMore { moved: null, pinned: 0, hidesRow: false };
     let scene = ListScene.Moving;
     moreFrame(mut app, mut ui, mut platform, scene)?;
     clickRow(mut app, mut ui, mut platform, scene, "Ben")?;
@@ -226,7 +274,7 @@ fn aDragToTheRightShowsTheLeadingButtons() -> Result<void, TestFailure> {
     let memory = FixedBufferAllocator.over(mut storage);
     var ui = Ui.create(memory, UiCapacity.of(64));
     var platform = platformAt(400.0, 400.0, -1.0, -1.0);
-    var app = ListMore { moved: null, pinned: 0 };
+    var app = ListMore { moved: null, pinned: 0, hidesRow: false };
     moreFrame(mut app, mut ui, mut platform, ListScene.Leading)?;
     let row = ui.boxOfHash(hashId("Ann")) ?? { return Check.fail("the row"); };
     let y = row.y + row.h / 2.0;
@@ -302,7 +350,7 @@ fn aPlainListKeepsItsSectionHeaderAtTheTop() -> Result<void, TestFailure> {
     let memory = FixedBufferAllocator.over(mut storage);
     var ui = Ui.create(memory, UiCapacity.of(128));
     var platform = platformAt(400.0, 200.0, -1.0, -1.0);
-    var app = ListMore { moved: null, pinned: 0 };
+    var app = ListMore { moved: null, pinned: 0, hidesRow: false };
     let scene = ListScene.Long;
     moreFrame(mut app, mut ui, mut platform, scene)?;
     moreFrame(mut app, mut ui, mut platform, scene)?;
@@ -319,4 +367,59 @@ fn aPlainListKeepsItsSectionHeaderAtTheTop() -> Result<void, TestFailure> {
     Check.isTrue(opacityAt(ui, pinned.index) == 0.5, "under its section's opacity, as its rows are")?;
     let second = textAt(ui, "Second") ?? { return Check.fail("the next header"); };
     return Check.isTrue(second.y > list.y + 20.0, "the next section's header is in its place");
+}
+
+@test
+fn altAndTheArrowsMoveARowWithTwoListsDrawn() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = ListMore { moved: null, pinned: 0, hidesRow: false };
+    let scene = ListScene.TwoMoving;
+    moreFrame(mut app, mut ui, mut platform, scene)?;
+    clickRow(mut app, mut ui, mut platform, scene, "Ben")?;
+    Check.isTrue(ui.selectedTag("order") == Some(1u32), "a click selects")?;
+    pressKey(mut app, mut ui, mut platform, scene, Key.Down, Some(Key.LeftAlt))?;
+    let down = app.moved ?? { return Check.fail("Alt-Down moves it, with another List drawn after"); };
+    return Check.isTrue(down.from == 1 && down.to == 2, "a place down");
+}
+
+/// The text of the red Text drawn, if any: what a row leaving draws.
+fn redTextDrawn(ui: borrow Ui) -> bool {
+    for (k in 0..ui.commandCount()) {
+        let c = ui.commandAt(k);
+        match (c) {
+            Command.Text(_, run) => {
+                if (run.color.same(Color.hex(RED_500)) && StringView.fromUtf8(ui.textOf(c)) == Some("r5")) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    return false;
+}
+
+@test
+fn aRowLeavingUnderAPinnedHeaderLeavesAsItself() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(400.0, 200.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var app = ListMore { moved: null, pinned: 0, hidesRow: false };
+    let scene = ListScene.Going;
+    for (_ in 0..6) {
+        moreFrame(mut app, mut ui, mut platform, scene)?;
+    }
+    ui.scrollBy("going", 0.0, -60.0);
+    for (_ in 0..2) {
+        moreFrame(mut app, mut ui, mut platform, scene)?;
+    }
+    Check.isTrue(redTextDrawn(ui), "r5 drawn, its header pinned")?;
+    app.hidesRow = true;
+    moreFrame(mut app, mut ui, mut platform, scene)?;
+    Check.isTrue(ui.isLeaving(), "r5 leaves")?;
+    return Check.isTrue(redTextDrawn(ui), "drawn as itself as it leaves");
 }
