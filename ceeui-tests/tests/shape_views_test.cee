@@ -85,11 +85,16 @@ fn overlappingChildrenShareTheBoxThatFitsTheLargest() -> Result<void, TestFailur
         Text("Inbox")
             .padding(8.0)
             .id("inbox")
-            .overlayAt(Alignment.TopTrailing) { Circle().fill(Color.red).frame(8.0, 8.0).id("dot"); }
+            .overlay(Alignment.TopTrailing) { Circle().fill(Color.red).frame(8.0, 8.0).id("dot"); }
         Text("Card")
             .padding(10.0)
             .id("card")
             .backgroundView { RoundedRectangle(6.0).fill(Color.green).id("cardBack"); }
+        // A view's own copies of the two take the alignment's default too, and an alignment before the block.
+        Text("Tip").id("tip").overlay { Circle().fill(Color.red).frame(4.0, 4.0).id("tipDot"); }
+        Text("Note")
+            .id("note")
+            .backgroundView(Alignment.BottomLeading) { Rectangle().fill(Color.green).frame(6.0, 2.0).id("noteLine"); }
     }
         .leading();
 }
@@ -139,9 +144,22 @@ fn aZStackAnOverlayAndABackgroundLieOverTheirView() -> Result<void, TestFailure>
     // A background shape as large as the view.
     let card = ui.boxOf("card") ?? { return Check.fail("laid out"); };
     let back = ui.boxOf("cardBack") ?? { return Check.fail("laid out"); };
-    return Check.isTrue(
+    Check.isTrue(
         about(back.x, card.x) && about(back.y, card.y) && about(back.w, card.w) && about(back.h, card.h),
         "the rounded rectangle is behind the whole card",
+    )?;
+    // Left out, the alignment is the middle; given, the line is at the bottom leading corner (CeeSafe ADR 0428).
+    let tip = ui.boxOf("tip") ?? { return Check.fail("laid out"); };
+    let tipDot = ui.boxOf("tipDot") ?? { return Check.fail("laid out"); };
+    Check.isTrue(
+        about(tipDot.x + 2.0, tip.x + tip.w / 2.0) && about(tipDot.y + 2.0, tip.y + tip.h / 2.0),
+        "the dot is in the middle of the text",
+    )?;
+    let note = ui.boxOf("note") ?? { return Check.fail("laid out"); };
+    let line = ui.boxOf("noteLine") ?? { return Check.fail("laid out"); };
+    return Check.isTrue(
+        about(line.x, note.x) && about(line.y + line.h, note.y + note.h),
+        "the line is at the bottom leading corner",
     );
 }
 

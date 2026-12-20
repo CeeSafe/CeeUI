@@ -127,8 +127,8 @@ The first four are for stacks only:
 | `blur(radius)` | Drawn blurred |
 | `zIndex(i)` | Drawn above siblings with a lower index |
 | `help(text)` | A tip beside the pointer while it is over the view |
-| `overlay { … }`, `overlayAt(alignment) { … }` | Views over it, in a box as large as it is |
-| `backgroundView { … }`, `backgroundViewAt(alignment) { … }` | Views behind it, in a box as large as it is |
+| `overlay { … }`, `overlay(alignment) { … }` | Views over it, in a box as large as it is |
+| `backgroundView { … }`, `backgroundView(alignment) { … }` | Views behind it, in a box as large as it is |
 | `alignment(Alignment)` | Where a ZStack's children, or a box's view, go when there is room to spare |
 | `contextMenu { … }` | A menu of buttons, on a secondary click or a long press |
 | `navigationTitle(title)` | The title of the NavigationStack around, while the view is drawn |
@@ -518,14 +518,14 @@ ZStack {
 ```
 
 `.overlay { … }` and `.backgroundView { … }` lay views over a view and behind it, in a box as large as the view; they
-do not make it larger unless what they draw is larger. `.overlayAt(a) { … }` and `.backgroundViewAt(a) { … }` place
+do not make it larger unless what they draw is larger. `.overlay(a) { … }` and `.backgroundView(a) { … }` place
 what they draw, as SwiftUI's `alignment:` argument does:
 
 ```ceesafe view
 Text("Inbox")
     .padding(8.0)
     .backgroundView { RoundedRectangle(8.0).fill(SLATE_800); }
-    .overlayAt(Alignment.TopTrailing) { Circle().fill(Color.red).frame(8.0, 8.0); };
+    .overlay(Alignment.TopTrailing) { Circle().fill(Color.red).frame(8.0, 8.0); };
 ```
 
 SwiftUI's `.background(Color.red)` and `.background { … }` are one name there; CeeSafe has no overloading, so the view

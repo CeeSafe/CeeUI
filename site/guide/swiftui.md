@@ -126,7 +126,7 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `.foregroundStyle(.red)` | `.foregroundColor(Color.red)` |
 | `.background(.blue)` | `.background(Color.blue)` |
 | `.background { RoundedRectangle(…) }` | `.backgroundView { RoundedRectangle(8.0).fill(…); }` |
-| `.overlay(alignment: .topTrailing) { … }` | `.overlayAt(Alignment.TopTrailing) { … }` |
+| `.overlay(alignment: .topTrailing) { … }` | `.overlay(Alignment.TopTrailing) { … }` |
 | `.clipShape(RoundedRectangle(cornerRadius: 8))` | `.cornerRadius(Radius.Md).clipped()` |
 | `Ellipse()`, `Capsule()` | `Ellipse()`, `Capsule()` |
 | `LinearGradient(colors: [.red, .blue], startPoint: .leading, endPoint: .trailing)` | `LinearGradient(RED_500, BLUE_500, GradientDir.ToRight)` |
@@ -186,7 +186,8 @@ A modifier says what SwiftUI's argument labels say (`.spacing(12.0)`, `.alignmen
 argument is given. Where SwiftUI has one name for two things, CeeUI has two names:
 
 - `.background(color)` is a fill, and `.backgroundView { … }` draws views behind.
-- `.overlay { … }` is centred, and `.overlayAt(alignment) { … }` places what it draws.
+- `.overlay { … }` is centred, and `.overlay(alignment) { … }` places what it draws: the alignment is a parameter
+  with a default, written before the block.
 - `Image(handle)` is a picture, and `SystemImage(name)` a symbol.
 
 ### Text with values in it
