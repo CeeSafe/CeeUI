@@ -230,3 +230,46 @@ fn aViewLeavingWithNoRoomLeavesTheFrameWhole() -> Result<void, TestFailure> {
     }
     return Check.isTrue(dropped, "with some room too small for it");
 }
+
+struct Nest {
+    show: bool;
+}
+
+@builder fn nestView(app: borrow mut Nest, ui: borrow mut Ui) {
+    VStack {
+        if (app.show) {
+            VStack {
+                Rectangle().fill(RED_500).frame(80.0, 30.0).id("inner")
+                    .transition(ViewTransition.moved(Edge.Leading, 40.0).durationMs(200.0));
+            }
+                .id("outer")
+                .transition(ViewTransition.moved(Edge.Top, 40.0).durationMs(200.0));
+        }
+    }
+        .padding(60.0);
+}
+
+fn nestFrame(app: borrow mut Nest, ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    nestView(mut app, mut ui);
+    return finish(mut ui, mut platform);
+}
+
+@test
+fn aViewLeavingInsideAnotherIsDrawnOnce() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var app = Nest { show: true };
+    for (_ in 0..6) {
+        nestFrame(mut app, mut ui, mut platform)?;
+    }
+    Check.isTrue(redFills(ui) == 1, "drawn once")?;
+    app.show = false;
+    nestFrame(mut app, mut ui, mut platform)?;
+    nestFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.isLeaving(), "leaving")?;
+    return Check.isTrue(redFills(ui) == 1, "drawn once as it leaves, with what holds it");
+}

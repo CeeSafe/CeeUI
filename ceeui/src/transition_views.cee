@@ -82,6 +82,9 @@ struct LeavingView {
     id: u32;
     t: ViewTransition;
     area: Rect;
+    /// Where its commands were in the frame it was kept from: one inside another's is drawn in it.
+    sourceFrom: usize;
+    sourceTo: usize;
     commandsAt: usize;
     commandCount: usize;
     bytesAt: usize;
@@ -93,6 +96,8 @@ fn emptyLeavingView() -> LeavingView => LeavingView {
     id: 0,
     t: ViewTransition.opacity(),
     area: Rect.zero(),
+    sourceFrom: 0,
+    sourceTo: 0,
     commandsAt: 0,
     commandCount: 0,
     bytesAt: 0,
@@ -215,13 +220,29 @@ impl<region r> Ui<r> {
     fn leavingAfterLayout(borrow mut this) {
         for (k in 0..this.leaving.keptCount) {
             let s = this.leaving.kept[k];
-            if (!this.tree.laidOutLast(s.id)) {
+            if (!this.tree.laidOutLast(s.id) && !this.leavesInside(k)) {
                 this.beginLeaving(k);
             }
         }
         this.drawLeaving();
         this.keepWatched();
         this.leaving.watchedCount = 0;
+    }
+
+    /// Whether kept snapshot `k` is inside another that leaves now: what that one drew holds it, so it is not
+    /// drawn again. Of two that drew the same commands, the first kept holds the other.
+    fn leavesInside(borrow this, k: usize) -> bool {
+        let s = this.leaving.kept[k];
+        for (j in 0..this.leaving.keptCount) {
+            let o = this.leaving.kept[j];
+            if (j == k || this.tree.laidOutLast(o.id) || o.sourceFrom > s.sourceFrom || s.sourceTo > o.sourceTo) {
+                continue;
+            }
+            if (o.sourceTo - o.sourceFrom > s.sourceTo - s.sourceFrom || j < k) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// Kept snapshot `k` moves to those going, unless there is no room.
@@ -374,6 +395,8 @@ impl<region r> Ui<r> {
                 id: id,
                 t: this.leaving.watchedT[w],
                 area: area,
+                sourceFrom: from,
+                sourceTo: to,
                 commandsAt: start,
                 commandCount: commandsAt - start,
                 bytesAt: firstByte,

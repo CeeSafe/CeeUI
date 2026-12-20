@@ -50,7 +50,7 @@ struct ListMore {
                     .idHash(hashId("Ann"))
                     .leadingSwipeActions {
                         Button("Pin") { pinned = true; }.id("pin");
-                    };
+                    }
             }
             if (pinned) {
                 app.pinned += 1;
@@ -63,6 +63,7 @@ struct ListMore {
                         Text(LONG_ROWS[k]);
                     }
                 }
+                    .opacity(0.5);
                 Section("Second") {
                     for (k in 0..LONG_ROWS.length) {
                         Text(LONG_ROWS[k]);
@@ -160,7 +161,17 @@ fn clicksChooseManyRowsAndShiftExtends() -> Result<void, TestFailure> {
     pressKey(mut app, mut ui, mut platform, scene, Key.Up, null)?;
     Check.isTrue(chosen(ui, [false, false, false, true, false]), "Up chooses the one before alone")?;
     ui.clearSelection("inbox");
-    return Check.isTrue(ui.selectedTagCount("inbox") == 0, "and clearSelection unchooses them");
+    Check.isTrue(ui.selectedTagCount("inbox") == 0, "and clearSelection unchooses them")?;
+    // At the list's ends, an arrow still chooses the row alone.
+    clickRow(mut app, mut ui, mut platform, scene, "Cat")?;
+    clickRow(mut app, mut ui, mut platform, scene, "Ann")?;
+    pressKey(mut app, mut ui, mut platform, scene, Key.Up, null)?;
+    Check.isTrue(chosen(ui, [true, false, false, false, false]), "Up on the first row chooses it alone")?;
+    clickRow(mut app, mut ui, mut platform, scene, "Ben")?;
+    clickRow(mut app, mut ui, mut platform, scene, "Ann")?;
+    clickRow(mut app, mut ui, mut platform, scene, "Eve")?;
+    pressKey(mut app, mut ui, mut platform, scene, Key.Down, null)?;
+    return Check.isTrue(chosen(ui, [false, false, false, false, true]), "and Down on the last");
 }
 
 @test
@@ -241,6 +252,29 @@ fn aDragToTheRightShowsTheLeadingButtons() -> Result<void, TestFailure> {
 }
 
 /// The top of the text `name` drawn last, and where among the commands.
+/// The opacity the command `index` is drawn with: 1 outside any.
+fn opacityAt(ui: borrow Ui, index: usize) -> f32 {
+    var stack = [1.0f32; 8];
+    var depth: usize = 0;
+    for (k in 0..index) {
+        match (ui.commandAt(k)) {
+            Command.OpacityStart(_, o) => {
+                if (depth + 1 < 8) {
+                    depth += 1;
+                    stack[depth] = stack[depth - 1] * o;
+                }
+            }
+            Command.OpacityEnd(_) => {
+                if (depth > 0) {
+                    depth -= 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    return stack[depth];
+}
+
 struct TextAt {
     y: f32;
     index: usize;
@@ -282,6 +316,7 @@ fn aPlainListKeepsItsSectionHeaderAtTheTop() -> Result<void, TestFailure> {
     Check.isTrue(pinned.y > before.y - 60.0, "and not scrolled away with its rows")?;
     let row = textAt(ui, "r3") ?? { return Check.fail("a row"); };
     Check.isTrue(pinned.index > row.index, "drawn over the rows")?;
+    Check.isTrue(opacityAt(ui, pinned.index) == 0.5, "under its section's opacity, as its rows are")?;
     let second = textAt(ui, "Second") ?? { return Check.fail("the next header"); };
     return Check.isTrue(second.y > list.y + 20.0, "the next section's header is in its place");
 }

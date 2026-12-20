@@ -219,10 +219,13 @@ impl<region r> Ui<r> {
             this.requestFrame();
             return;
         }
+        // An arrow chooses the row it comes to alone (with Shift, as well): also at the list's ends, where the row
+        // selected stays the same.
+        let arrow = (this.keyPressed(Key.Up) || this.keyPressed(Key.Down)) && this.presenting.rowTagCount > 0;
         let before = this.tagSelectedHash(list);
         this.moveSelection(list);
         let after = this.tagSelectedHash(list);
-        if (after != before) {
+        if (after != before || arrow) {
             match (after) {
                 Some(tag) => {
                     if (!this.shiftDown()) {
@@ -315,10 +318,33 @@ impl<region r> Ui<r> {
             for (i in headerRange.from..headerRange.to) {
                 this.tree.commands.items[i] = movedCommand(this.tree.commands.items[i], 0.0, dy);
             }
-            // Its commands after the rows', so that it is drawn over them: [header][rows] becomes [rows][header].
-            this.rotateCommands(headerRange.from, headerRange.to, sectionRange.to);
+            // Its commands after the rows', so that it is drawn over them: [header][rows] becomes [rows][header],
+            // before the section's own ends (of its opacity, transform, clip…), which stay around both.
+            let end = this.scopeEndAfter(headerRange.to, sectionRange.to);
+            this.rotateCommands(headerRange.from, headerRange.to, end);
         }
         this.presenting.choosing.pinCount = 0;
+    }
+
+    /// The first command from `from` up to `to` that ends a scope begun before `from` (an opacity, transform,
+    /// clip, filter or blend), or `to` if none does.
+    fn scopeEndAfter(borrow this, from: usize, to: usize) -> usize {
+        var depth: usize = 0;
+        for (i in from..to) {
+            match (this.tree.commands.items[i]) {
+                Command.ClipStart(_, _, _, _) | Command.TransformStart(_, _) | Command.BlendStart(_) | Command.OpacityStart(_, _) | Command.FilterStart(_, _, _) => {
+                    depth += 1;
+                }
+                Command.ClipEnd | Command.TransformEnd | Command.BlendEnd | Command.OpacityEnd(_) | Command.FilterEnd(_, _) => {
+                    if (depth == 0) {
+                        return i;
+                    }
+                    depth -= 1;
+                }
+                _ => {}
+            }
+        }
+        return to;
     }
 
     /// Turns the commands `from` up to `to` back to front.

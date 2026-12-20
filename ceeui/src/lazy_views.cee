@@ -41,6 +41,75 @@ fn lazyRowAt(rows: f32, count: usize) -> usize {
     return at.min(count);
 }
 
+/// The rows a lazy stack draws: `first` up to `end`.
+struct LazyRange {
+    first: usize;
+    end: usize;
+}
+
+/// The rows of `rows`, each `pitch` along, in a window `extent` long for a stack starting at `start`, and a few either
+/// side.
+fn lazyRange(start: f32, extent: f32, rows: usize, pitch: f32) -> LazyRange {
+    if (pitch <= 0.0) {
+        return LazyRange { first: 0, end: rows };
+    }
+    var first = lazyRowAt((0.0 - start) / pitch - LAZY_SPARE_ROWS, rows);
+    if (first > 0) {
+        first -= 1; // the row the window's edge cuts
+    }
+    return LazyRange { first: first, end: lazyRowAt((extent - start) / pitch + LAZY_SPARE_ROWS, rows).max(first) };
+}
+
+/// A lazy stack drawn this frame: the rows it drew, and what to know which it would draw where it was laid out.
+struct LazyNote {
+    id: u32;
+    horizontal: bool;
+    rows: usize;
+    pitch: f32;
+    drawn: LazyRange;
+}
+
+/// The most lazy stacks a frame checks after its layout.
+const MOST_LAZY_NOTES: usize = 8;
+
+/// The lazy stacks drawn this frame (`Ui.lazyAfterLayout`).
+struct LazyNotes {
+    notes: [LazyNote; 8];
+    count: usize;
+}
+
+impl LazyNotes {
+    fn none() -> LazyNotes => LazyNotes {
+        notes: [LazyNote {
+            id: 0,
+            horizontal: false,
+            rows: 0,
+            pitch: 0.0,
+            drawn: LazyRange { first: 0, end: 0 },
+        }; 8],
+        count: 0,
+    };
+}
+
+impl<region r> Ui<r> {
+    /// After the layout: a lazy stack whose rows were picked by where it was the frame before, and which would draw
+    /// others where it is now (moved far, or with more rows), asks for a frame, which draws those.
+    fn lazyAfterLayout(borrow mut this) {
+        let screen = this.screenSize();
+        for (k in 0..this.presenting.lazyNotes.count) {
+            let n = this.presenting.lazyNotes.notes[k];
+            let b = this.tree.boxOf(n.id) ?? { continue; };
+            let start = if (n.horizontal) b.x else b.y;
+            let extent = if (n.horizontal) screen.w else screen.h;
+            let now = lazyRange(start, extent, n.rows, n.pitch);
+            if (now.first != n.drawn.first || now.end != n.drawn.end) {
+                this.requestFrame();
+            }
+        }
+        this.presenting.lazyNotes.count = 0;
+    }
+}
+
 /// A spacer of `length` points along a lazy stack, in place of the rows not drawn.
 fn lazySpacer<region u>(ui: borrow mut Ui<u>, horizontal: bool, length: f32) {
     if (length <= 0.0) {
@@ -59,18 +128,23 @@ fn drawLazy<region r, region u>(ui: borrow mut Ui<u>, h: u32, body: StackBody<r,
     let pitch = lazy.size + gap;
     let screen = ui.screenSize();
     let extent = if (lazy.horizontal) screen.w else screen.h;
-    var firstRow: usize = 0;
-    var endRow = rows;
-    if (pitch > 0.0) {
-        let start = match (ui.tree.boxOf(h)) {
-            Some(b) => if (lazy.horizontal) b.x else b.y,
-            null => 0.0,
+    let start = match (ui.tree.boxOf(h)) {
+        Some(b) => if (lazy.horizontal) b.x else b.y,
+        null => 0.0,
+    };
+    let range = lazyRange(start, extent, rows, pitch);
+    let firstRow = range.first;
+    let endRow = range.end;
+    let noted = ui.presenting.lazyNotes.count;
+    if (noted < MOST_LAZY_NOTES) {
+        ui.presenting.lazyNotes.notes[noted] = LazyNote {
+            id: h,
+            horizontal: lazy.horizontal,
+            rows: rows,
+            pitch: pitch,
+            drawn: range,
         };
-        firstRow = lazyRowAt((0.0 - start) / pitch - LAZY_SPARE_ROWS, rows);
-        if (firstRow > 0) {
-            firstRow -= 1; // the row the window's edge cuts
-        }
-        endRow = lazyRowAt((extent - start) / pitch + LAZY_SPARE_ROWS, rows).max(firstRow);
+        ui.presenting.lazyNotes.count = noted + 1;
     }
     // A spacer and the gap after it take the room of the rows before; the same after.
     lazySpacer(mut ui, lazy.horizontal, usizeF(firstRow) * pitch - gap);
