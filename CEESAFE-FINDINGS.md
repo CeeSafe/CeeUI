@@ -552,3 +552,28 @@ Status in ceesafec 0.95.113 (2026-12-19), which CeeUI now needs:
   conflicts as before, and only blocks that use other fields than the binding would gain.
 - R7 is fixed by ADR 0420: the example is N0249 ("remove 'mut'"), not a panic.
 - R2, R3 and R4 are open.
+
+Found while closing the gaps to SwiftUI (2026-12-20, ceesafec 0.95.113):
+
+- **R8. A view statement in a function that is not a builder body checks, and its C does not compile.**
+  `VStack { Text("Home page"); }.leading();` in a plain function (a `@test`) passes `ceesafec check`, and the C
+  compiler then stops at "expected ')'": the block's parameter, which ADR 0357 §2.3 names `builder target` so that no
+  source can name it, reached C as the local `v_builder target_1`. The views' tests draw in `@builder` functions.
+- **R9. A click does not say which modifier keys are held.** `WindowEvent.PointerButton` carries none, and a modifier
+  key alone sends no `Key` event, so the desktop host cannot tell a Shift-click or a Command-click from a click: a
+  multi-selection List takes them in tests and on the web, not in a desktop window.
+- **R10. `std/window` has no dialog role.** The Ui's `AccessRole.Dialog` becomes `WindowAccessRole.Group` on the
+  desktop, so a screen reader does not say "dialog" and can leave an open sheet or alert for the views behind it.
+
+Proposed upstream, 2026-12-20 (CeeSafe branch `adr-ceeui-gaps`), each for the owner to accept:
+
+- R8: ADR 0425 (a local's C name keeps only a C identifier's bytes). Implemented on the branch, with a corpus test.
+- R3: ADR 0426 (`String.truncate` and `String.popChar`).
+- R2: ADR 0427 (interfaces with region parameters, and interface methods with regions of their own). Default
+  methods exist already (ADR 0086); the gap is that neither an interface nor its methods can name a region (N0216),
+  and every modifier returns a `Stack<r, u>`.
+- R4: ADR 0428 (default values for trailing parameters, with a trailing block after omitted ones). It folds
+  `overlayAt` into `overlay` and `backgroundViewAt` into `backgroundView`; `.background(color)` and a background view
+  keep two names, since that would need overloading, which CeeSafe refuses.
+- R9: ADR 0429 (`Window.modifiers()`, the modifiers held at the last button, key or wheel event).
+- R10: ADR 0430 (`WindowAccessRole.Dialog`, a modal container).
