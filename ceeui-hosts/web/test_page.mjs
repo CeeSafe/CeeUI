@@ -67,6 +67,9 @@ async function connect() {
     if (said.error) ask.reject(new Error(`${ask.method}: ${said.error.message}`));
     else ask.resolve(said.result);
   };
+  browser.on('exit', (code) => {
+    for (const ask of asked.values()) ask.reject(new Error(`${ask.method}: Chrome quit, code ${code}`));
+  });
   const call = (method, params = {}) => new Promise((resolve, reject) => {
     const id = ++last;
     const late = setTimeout(() => { asked.delete(id); reject(new Error(`${method}: no answer from Chrome in 15 s`)); }, 15000);
@@ -89,10 +92,22 @@ const HELPERS = `
     named(name) { return [...this.access.querySelectorAll('[aria-label]')].find((e) => e.getAttribute('aria-label') === name); },
     row() { return this.access.querySelector('[role=option], [role=row]'); },
     fields() { return [...this.access.querySelectorAll('input')]; },
+    // What the page's list "Live state" says of name: the text at the right end of its line.
+    state(name) {
+      const text = (e) => e.getAttribute('aria-label') || e.textContent;
+      const all = [...this.access.querySelectorAll('*')].filter((e) => e.childElementCount === 0);
+      const y = all.find((e) => text(e) === name).getBoundingClientRect().y;
+      return text(all.filter((e) => Math.abs(e.getBoundingClientRect().y - y) < 3).pop());
+    },
     values() { return this.fields().map((e) => e.value); },
     middle(e) { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; },
     pointer(type, [x, y]) {
       this.canvas.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, bubbles: true }));
+    },
+    finger: 100,
+    tap(at) {
+      const what = { clientX: at[0], clientY: at[1], pointerId: ++this.finger, pointerType: 'touch', isPrimary: true, button: 0, bubbles: true };
+      for (const type of ['pointerdown', 'pointerup']) this.canvas.dispatchEvent(new PointerEvent(type, what));
     },
     click(at) { for (const type of ['pointermove', 'pointerdown', 'pointerup']) this.pointer(type, at); },
     wheel(dy) { this.canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: dy, bubbles: true, cancelable: true })); },
@@ -147,6 +162,23 @@ try {
     await page.run(`t.click(t.middle(t.fields()[0]))`);
     await until('the field focused', () => page.run(`document.activeElement === t.fields()[0]`));
     await check(`typed at once: ${script}`, `t.type(${JSON.stringify(script)})`, `t.values()`, [name, note]);
+  }
+
+  // The same with a finger: a tap goes between the letters before it and those after it.
+  await page.run(`t.click(t.middle(t.named('Clear')))`);
+  await until('the fields cleared', () => page.run(`t.values().join('') === ''`));
+  await page.run(`t.click(t.middle(t.fields()[0]))`);
+  await until('the field focused', () => page.run(`document.activeElement === t.fields()[0]`));
+  await check('letters, a tap on the other field, letters', `t.type('ab'); t.tap(t.middle(t.fields()[1])); t.type('cd')`,
+    `t.values()`, ['ab', 'cd']);
+
+  // A tap is one click, whatever came just before it (up to 0.2.3 it could be two), and two taps are two.
+  let saves = 0;
+  for (const [what, script, taps] of [['a tap', '', 1], ['letters, then a tap', `t.type('ab');`, 1], ['two taps', `t.tap(t.middle(t.named('Save')));`, 2]]) {
+    for (let n = 0; n < 5; n++) {
+      saves += taps;
+      await check(`${what}: ${taps} more`, `${script} t.tap(t.middle(t.named('Save')))`, `t.state('saves')`, String(saves));
+    }
   }
 
   // The wheel turned over a list, and the mouse gone from there within the same frame: the list scrolls.

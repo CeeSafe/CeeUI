@@ -69,6 +69,9 @@ public struct DesktopPlatform {
     touchRead: usize;
     /// Events that wait for a later frame, so that keys and text keep their order.
     order: InputOrder<HeldEvent>;
+    /// Touches that wait: a second tap, for the frame after the first's. The window keeps them apart from its events
+    /// (CeeSafe ADR 0155), so their order among keys and text is not known here.
+    touchOrder: InputOrder<WindowTouch>;
 
     public fn create(size: Dims) -> DesktopPlatform => DesktopPlatform {
         size: size,
@@ -97,6 +100,9 @@ public struct DesktopPlatform {
         touchCount: 0,
         touchRead: 0,
         order: InputOrder<HeldEvent>.create(HeldEvent { event: WindowEvent.Closed, held: null }),
+        touchOrder: InputOrder<WindowTouch>.create(
+            WindowTouch { id: 0, phase: WindowTouchPhase.Moved, x: 0.0, y: 0.0, time: 0 },
+        ),
     };
 
     /// The window's safe area, which the host reads with the window's events (a change comes as a Resized).
@@ -109,8 +115,27 @@ public struct DesktopPlatform {
         this.keyboard = inset;
     }
 
-    /// A touch from the window, for this frame.
+    /// A touch from the window, for this frame, or for a later one when this has a whole tap already.
     public fn touch(borrow mut this, t: WindowTouch) {
+        this.touchOrder.push(match (t.phase) {
+            WindowTouchPhase.Moved => InputStep.Free,
+            WindowTouchPhase.Began => InputStep.Touch(true),
+            _ => InputStep.Touch(false),
+        }, t);
+        this.takeTouches();
+    }
+
+    /// Takes the touches that belong to this frame.
+    fn takeTouches(borrow mut this) {
+        loop {
+            match (this.touchOrder.next()) {
+                Some(t) => { this.foldTouch(t); }
+                null => { return; }
+            }
+        }
+    }
+
+    fn foldTouch(borrow mut this, t: WindowTouch) {
         let phase = match (t.phase) {
             WindowTouchPhase.Began => TouchPhase.Began,
             WindowTouchPhase.Moved => TouchPhase.Moved,
@@ -169,7 +194,9 @@ public struct DesktopPlatform {
         this.touchCount = 0;
         this.touchRead = 0;
         this.order.endFrame();
+        this.touchOrder.endFrame();
         this.takeInput();
+        this.takeTouches();
     }
 
     /// After `ui.begin` (whose key bindings turned this frame's shortcuts into edit commands): the clipboard's text

@@ -153,7 +153,7 @@ and serves `.wasm` as `application/wasm`.
 The app has the pointer, the wheel, the keyboard, touches, the pointer's shape, and copy, cut and paste with the
 system's clipboard.
 
-- A finger is a touch, for the `Ui`'s gestures. The first finger is the pointer too.
+- A finger is a touch, for the `Ui`'s gestures. The `Ui` makes the pointer from the first one.
 - The page keeps its own shortcuts, such as reload and the developer tools. Every other key is the app's.
 - A copy or a cut made by a shortcut is put on the clipboard inside the browser's own event. A copy the page did not
   ask for, such as a button's, may be refused by the browser without a recent key or click.

@@ -228,3 +228,55 @@ fn aFloodIsLetThrough() -> Result<void, TestFailure> {
     Check.equalU64(0, p.nextChar() as u64)?; // the order is kept again
     return Ok();
 }
+
+fn fingerTap(p: borrow mut DesktopPlatform, id: u32, x: f32, y: f32, time: u64) {
+    p.touch(WindowTouch { id: id, phase: WindowTouchPhase.Began, x: x, y: y, time: time });
+    p.touch(WindowTouch { id: id, phase: WindowTouchPhase.Ended, x: x, y: y, time: time + 50000000 });
+}
+
+/// The taps two at once made on two buttons, and the count of the last, when each frame takes `seconds`.
+fn twoTaps(ui: borrow mut Ui, x: f32, seconds: f32) -> Result<(usize, usize, u32), TestFailure> {
+    let m = FixedAdvance { unused: 0 };
+    var p = DesktopPlatform.create(Dims { w: 400.0, h: 300.0 });
+    var first: usize = 0;
+    var second: usize = 0;
+    var count: u32 = 0;
+    for (n in 0..6) {
+        if (n == 2) {
+            fingerTap(mut p, 1, 50.0, 50.0, 1000000000);
+            fingerTap(mut p, 2, x, 50.0, 1200000000);
+        }
+        p.setFrameTime(seconds);
+        ui.begin(mut p);
+        ui.open(Style.row().w(Size.grow()).h(Size.grow()));
+        ui.open(Style.row().size(Size.fixed(100.0)).id("one"));
+        ui.close();
+        ui.open(Style.row().size(Size.fixed(100.0)).id("two"));
+        ui.close();
+        ui.close();
+        first += if (ui.clicked("one")) 1 else 0;
+        second += if (ui.clicked("two")) 1 else 0;
+        match (ui.tap()) {
+            Some(t) => { count = t.count; }
+            null => {}
+        }
+        ui.endFrame(mut p, m)!;
+        p.endFrame();
+    }
+    return Ok((first, second, count));
+}
+
+@test
+fn twoTapsInOneFrameAreTwo() -> Result<void, TestFailure> {
+    var room = Vector<u8>.create();
+    for (_ in 0..4194304) {
+        room.push(0);
+    }
+    let memory = FixedBufferAllocator.over(mut room.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256))!;
+    let (one, two, _) = twoTaps(mut ui, 150.0, 0.016)?;
+    Check.isTrue(one == 1 && two == 1, "each button has its tap")?;
+    let (both, _, count) = twoTaps(mut ui, 50.0, 1.5)?;
+    Check.isTrue(both == 2 && count == 2, "a double tap, though its frames are slow")?;
+    return Ok();
+}
