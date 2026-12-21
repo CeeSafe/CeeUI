@@ -56,16 +56,21 @@ async function connect() {
   const page = await until('a page', async () => (await (await fetch(`http://${host}/json/list`)).json()).find((t) => t.type === 'page'));
   const socket = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = () => reject(new Error('no DevTools connection')); });
-  const answers = new Map();
+  const asked = new Map();   // the calls Chrome has not answered yet, by id
   let last = 0;
   socket.onmessage = (message) => {
     const said = JSON.parse(message.data);
-    if (said.id !== undefined) { answers.get(said.id)(said); answers.delete(said.id); }
+    const ask = asked.get(said.id);
+    if (ask === undefined) return;   // an event, or an answer that came too late
+    asked.delete(said.id);
+    clearTimeout(ask.late);
+    if (said.error) ask.reject(new Error(`${ask.method}: ${said.error.message}`));
+    else ask.resolve(said.result);
   };
   const call = (method, params = {}) => new Promise((resolve, reject) => {
     const id = ++last;
-    const late = setTimeout(() => reject(new Error(`${method}: no answer from Chrome in 15 s`)), 15000);
-    answers.set(id, (said) => { clearTimeout(late); said.error ? reject(new Error(`${method}: ${said.error.message}`)) : resolve(said.result); });
+    const late = setTimeout(() => { asked.delete(id); reject(new Error(`${method}: no answer from Chrome in 15 s`)); }, 15000);
+    asked.set(id, { method, resolve, reject, late });
     socket.send(JSON.stringify({ id, method, params }));
   });
   const run = async (script) => {
