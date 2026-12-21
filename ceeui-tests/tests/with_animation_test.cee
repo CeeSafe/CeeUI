@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: MIT
+// `withAnimation` and boxes easing to their new size (transition_views.cee): on a press, from the app's code, and with
+// `.animation(spec, value)`. Uses ui_test.cee's FakePlatform, platformAt and finish.
+
+import ceeui;
+
+struct Opening {
+    open: bool;
+    version: u64;
+    extra: bool;
+}
+
+/// A box that opens from 40 to 200 points tall, a line in its middle and a blue box under it, and a button for it.
+@builder fn openingView(app: borrow mut Opening, ui: borrow mut Ui) {
+    let open = app.open;
+    let extra = app.extra;
+    VStack {
+        Button("Open") { app.open = !app.open; }.withAnimation(TransitionSpec.all().durationMs(200.0)).id("go");
+        VStack {
+            Text("middle");
+        }
+            .alignment(Alignment.Center)
+            .frame(100.0, if (open) 200.0 else 40.0)
+            .background(if (open) GREEN_500 else RED_500);
+        if (extra) {
+            Text("extra");
+        }
+        Rectangle().fill(BLUE_500).frame(80.0, 20.0);
+    }
+        .spacing(0.0)
+        .leading();
+}
+
+fn openingFrame(app: borrow mut Opening, ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    openingView(mut app, mut ui);
+    return finish(mut ui, mut platform);
+}
+
+/// The box and colour of the first fill `w` points wide.
+struct WideFill {
+    area: Rect;
+    color: Color;
+}
+
+fn fillAsWideAs(ui: borrow Ui, w: f32) -> WideFill? {
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Fill(area, c, _) => {
+                if ((area.w - w).abs() < 0.01) {
+                    return Some(WideFill { area: area, color: c });
+                }
+            }
+            _ => {}
+        }
+    }
+    return null;
+}
+
+/// The top of the text `text`.
+fn textTop(ui: borrow Ui, text: StringView) -> f32? {
+    for (i in 0..ui.commandCount()) {
+        let command = ui.commandAt(i);
+        match (command) {
+            Command.Text(area, _) => {
+                if (StringView.fromUtf8(ui.textOf(command)) == Some(text)) {
+                    return Some(area.y);
+                }
+            }
+            _ => {}
+        }
+    }
+    return null;
+}
+
+fn clickOpening(
+    app: borrow mut Opening,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    b: Rect,
+) -> Result<void, TestFailure> {
+    platform.pointerState.position = Vec2 { x: b.x + b.w / 2.0, y: b.y + b.h / 2.0 };
+    openingFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    openingFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.pressed = false;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    openingFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.released = false;
+    return Ok();
+}
+
+@test
+fn aPressWithAnimationEasesSizesPlacesAndColours() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.02;
+    var app = Opening { open: false, version: 0, extra: false };
+    for (_ in 0..3) {
+        openingFrame(mut app, mut ui, mut platform)?;
+    }
+    let was = fillAsWideAs(ui, 100.0) ?? { return Check.fail("the box"); };
+    let blueWas = fillAsWideAs(ui, 80.0) ?? { return Check.fail("the blue box"); };
+    let middleWas = textTop(ui, "middle") ?? { return Check.fail("the line"); };
+    let button = ui.boxOf("go") ?? { return Check.fail("the button"); };
+    clickOpening(mut app, mut ui, mut platform, button)?;
+    Check.isTrue(app.open, "pressed")?;
+    var last: f32 = was.area.h;
+    var between = 0;
+    for (_ in 0..14) {
+        openingFrame(mut app, mut ui, mut platform)?;
+        let box = fillAsWideAs(ui, 100.0) ?? { return Check.fail("drawn"); };
+        let blue = fillAsWideAs(ui, 80.0) ?? { return Check.fail("blue drawn"); };
+        let middle = textTop(ui, "middle") ?? { return Check.fail("the line drawn"); };
+        Check.isTrue(box.area.h >= last - 0.01, "it only grows")?;
+        // What is under it and in it goes along, all by the same clock.
+        Check.isTrue((blue.area.y - (box.area.y + box.area.h)).abs() < 0.1, "the blue box stays under it")?;
+        Check.isTrue(((middle - middleWas) * 2.0 - (box.area.h - 40.0)).abs() < 0.1, "the line stays in its middle")?;
+        if (box.area.h > 45.0 && box.area.h < 195.0) {
+            between += 1;
+            Check.isFalse(box.color.same(was.color), "its colour has begun to change")?;
+            Check.isFalse(box.color.same(Color.hex(GREEN_500)), "and is not there yet")?;
+        }
+        last = box.area.h;
+    }
+    Check.isTrue(between >= 4, "seen between its sizes")?;
+    let settled = fillAsWideAs(ui, 100.0) ?? { return Check.fail("drawn"); };
+    Check.isTrue((settled.area.h - 200.0).abs() < 0.01, "and then as large as it is laid out")?;
+    Check.isTrue(settled.color.same(Color.hex(GREEN_500)), "in its new colour")?;
+    let _ = blueWas;
+    return Check.isFalse(ui.needsFrame(), "settled");
+}
+
+@test
+fn aChangeWithoutAnimationIsDrawnAtOnce() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = Opening { open: false, version: 0, extra: false };
+    for (_ in 0..3) {
+        openingFrame(mut app, mut ui, mut platform)?;
+    }
+    app.open = true;
+    openingFrame(mut app, mut ui, mut platform)?;
+    let box = fillAsWideAs(ui, 100.0) ?? { return Check.fail("the box"); };
+    Check.isTrue((box.area.h - 200.0).abs() < 0.01, "at its size")?;
+    return Check.isTrue(box.color.same(Color.hex(GREEN_500)), "and in its colour");
+}
+
+@test
+fn theAppsOwnChangeEasesWithUiWithAnimation() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var app = Opening { open: false, version: 0, extra: false };
+    for (_ in 0..3) {
+        openingFrame(mut app, mut ui, mut platform)?;
+    }
+    ui.begin(mut platform);
+    ui.withAnimation(TransitionSpec.all().durationMs(200.0));
+    app.open = true;
+    openingView(mut app, mut ui);
+    finish(mut ui, mut platform)?;
+    let first = fillAsWideAs(ui, 100.0) ?? { return Check.fail("the box"); };
+    Check.isTrue(first.area.h > 40.0 && first.area.h < 120.0, "on its way")?;
+    // Closed again half way, it turns back from where it is.
+    ui.begin(mut platform);
+    ui.withAnimation(TransitionSpec.all().durationMs(200.0));
+    app.open = false;
+    openingView(mut app, mut ui);
+    finish(mut ui, mut platform)?;
+    let turned = fillAsWideAs(ui, 100.0) ?? { return Check.fail("the box"); };
+    Check.isTrue(turned.area.h > 40.0 && turned.area.h <= first.area.h + 0.01, "back from where it was drawn")?;
+    for (_ in 0..6) {
+        openingFrame(mut app, mut ui, mut platform)?;
+    }
+    let closed = fillAsWideAs(ui, 100.0) ?? { return Check.fail("the box"); };
+    Check.isTrue((closed.area.h - 40.0).abs() < 0.01, "closed")?;
+    Check.isTrue(closed.color.same(Color.hex(RED_500)), "and red")?;
+    return Check.isFalse(ui.needsFrame(), "settled");
+}
+
+@test
+fn aViewKnownByItsPlaceIsNotTakenForAnother() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var app = Opening { open: false, version: 0, extra: false };
+    for (_ in 0..3) {
+        openingFrame(mut app, mut ui, mut platform)?;
+    }
+    // A text comes before the blue box, in the place it had: neither is taken for the other.
+    ui.begin(mut platform);
+    ui.withAnimation(TransitionSpec.all().durationMs(200.0));
+    app.extra = true;
+    openingView(mut app, mut ui);
+    finish(mut ui, mut platform)?;
+    let blue = fillAsWideAs(ui, 80.0) ?? { return Check.fail("the blue box"); };
+    let extra = textTop(ui, "extra") ?? { return Check.fail("the text"); };
+    Check.isTrue((blue.area.h - 20.0).abs() < 0.01, "the blue box at its size")?;
+    return Check.isTrue(blue.area.y > extra, "under the text");
+}
+
+struct Pills {
+    wide: bool;
+}
+
+@builder fn pillsView(app: borrow mut Pills, ui: borrow mut Ui) {
+    let wide = app.wide;
+    VStack {
+        VStack {
+            Capsule().fill(RED_500);
+        }
+            .frame(if (wide) 300.0 else 60.0, if (wide) 60.0 else 20.0)
+            .id("pill");
+    }
+        .animation(TransitionSpec.all().durationMs(200.0), if (wide) 1 else 0);
+}
+
+@test
+fn aCapsuleStaysRoundAsItsValueSizesIt() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var app = Pills { wide: true };
+    for (step in 0..12) {
+        if (step == 3) {
+            app.wide = false;
+        }
+        ui.begin(mut platform);
+        pillsView(mut app, mut ui);
+        finish(mut ui, mut platform)?;
+        var seen = false;
+        for (i in 0..ui.commandCount()) {
+            match (ui.commandAt(i)) {
+                Command.Fill(area, _, k) => {
+                    seen = true;
+                    Check.isTrue((k.topLeft - area.h / 2.0).abs() < 0.05, "half circles at its ends")?;
+                    if (step == 4) {
+                        Check.isTrue(area.w > 60.5 && area.w < 299.5, "between its sizes")?;
+                    }
+                    if (step == 11) {
+                        Check.isTrue((area.w - 60.0).abs() < 0.01, "then at its new one")?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Check.isTrue(seen, "drawn")?;
+    }
+    return Ok();
+}

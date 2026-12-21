@@ -332,12 +332,13 @@ public struct Editor {
 ```
 
 After the view is gone from the app's code, the Ui draws what it drew last for as long as the transition takes, over
-the rest and where it was. The views around it that have an `.id` slide into its room over the same time.
+the rest and where it was. The views around it slide into its room over the same time.
+
 `.animation(spec)` eases every change of a view's colour, opacity, offset and scale, with a
 [TransitionSpec](./styles#transitions): `.animation(TransitionSpec.all().durationMs(300.0))`, or
 `TransitionSpec.spring()` for a spring that goes a little past and comes back. `.animation(spec, value)` is SwiftUI's
-`.animation(_:value:)`: the frame `value` changes, the views in it that have an `.id` and that the layout moves slide
-from where they were to their new places. Read the value before the views whose actions change it, since an
+`.animation(_:value:)`: the frame `value` changes, the views in it that the layout moves or sizes anew go from the box
+they had to their new one: they slide, and grow or shrink. Read the value before the views whose actions change it, since an
 action borrows the app's state:
 
 ```ceesafe
@@ -363,6 +364,39 @@ public struct Todo {
         .animation(TransitionSpec.spring(), version);
 }
 ```
+
+`.withAnimation()` on a button is SwiftUI's `withAnimation { … }` in its action: everything the action changes is eased,
+wherever it is drawn, with no value to watch. Views slide, grow and shrink, and colours, opacity, offsets and scales are
+eased too:
+
+```ceesafe
+import ceeui;
+
+public struct Card {
+    public open: bool;
+}
+
+@builder public fn cardView(ui: borrow mut Ui, app: borrow mut Card) {
+    let open = app.open; // read before the button whose action changes it
+    VStack {
+        Button(if (open) "Less" else "More") { app.open = !app.open; }.withAnimation();
+        RoundedRectangle(12.0)
+            .frame(240.0, if (open) 200.0 else 60.0)
+            .background(if (open) Color.green else Color.blue)
+            .cornerRadius(Radius.Lg);
+        Text("Under the card");
+    }
+}
+```
+
+It takes a spec, `.withAnimation(TransitionSpec.spring())`, and is 0.35 s without one. On a stack it is for every press in
+it. For a change the app's own code makes, such as an answer that arrived, call `ui.withAnimation(spec)` in the frame
+that makes it.
+
+A view is known from one frame to the next by its `.id`, or by its place while its parent has as many children as
+before. So where views come and go, as a list's rows do, give the others an `.id` for them to slide. A text moves, and
+its letters stay the size and colour they are given. At most 64 views slide at once; one past them is in its place at
+once.
 
 ## Ids
 

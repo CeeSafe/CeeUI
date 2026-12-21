@@ -105,12 +105,15 @@ fn emptyLeavingView() -> LeavingView => LeavingView {
     elapsed: 0.0,
 };
 
-/// A view sliding from where it was to where the layout put it: its commands drawn `dx`, `dy` away when it begins,
-/// less as it goes, over `seconds` after its delay (`elapsed` starts at minus it).
+/// A view going from the box it had to the one the layout gave it: its commands drawn `dx`, `dy` away when it begins,
+/// and it `dw`, `dh` larger, less as it goes, over `seconds` after its delay (`elapsed` starts at minus it).
 struct Slide {
+    /// Its node's key (keyOf).
     id: u32;
     dx: f32;
     dy: f32;
+    dw: f32;
+    dh: f32;
     elapsed: f32;
     seconds: f32;
     ease: Ease;
@@ -121,11 +124,19 @@ impl Slide {
     fn left(this) -> f32 => 1.0 - applyEase(this.ease, this.elapsed.max(0.0) / this.seconds);
 }
 
-fn noSlide() -> Slide => Slide { id: 0, dx: 0.0, dy: 0.0, elapsed: 0.0, seconds: 0.0, ease: Ease.InOut };
+fn noSlide() -> Slide => Slide {
+    id: 0,
+    dx: 0.0,
+    dy: 0.0,
+    dw: 0.0,
+    dh: 0.0,
+    elapsed: 0.0,
+    seconds: 0.0,
+    ease: Ease.InOut,
+};
 
-/// The most views sliding at once, and the most views with an .id a frame looks at for one.
-const MOST_SLIDES: usize = 32;
-const MOST_SLIDE_CANDIDATES: usize = 64;
+/// The most views sliding at once; one past them is in its place at once.
+const MOST_SLIDES: usize = 64;
 
 /// Keeps `.animation(spec, value)`'s value apart from `.onChange`'s, watched for the same view.
 const ANIMATION_VALUE_KEY: u32 = 0x51DE0A11;
@@ -136,29 +147,35 @@ struct SlideScope {
     owner: u32;
     spec: TransitionSpec;
     frames: u32;
+    /// The views' colours, opacity and transforms are eased too (`withAnimation`).
+    looks: bool;
+}
+
+/// What a view inside others goes by as the layout's changes slide: `spec` null outside every layout animation.
+struct SlideInside {
+    spec: TransitionSpec?;
+    /// Its place among its parent's children is the one it had.
+    byPlace: bool;
+    /// How far the nearest sliding view around it was from its new place, which it is moved by as well.
+    follow: Vec2;
+    /// How far from its place that view is drawn now, on its way from a change before.
+    carried: Vec2;
 }
 
 /// The most layout animations at once.
 const MOST_SLIDE_SCOPES: usize = 8;
 
-/// The views sliding, the views with an .id drawn this frame and where they were the frame before, and the layout
-/// animations under way.
+/// The views sliding, and the layout animations under way.
 struct Slides {
-    slides: [Slide; 32];
+    slides: [Slide; 64];
     count: usize;
-    candidates: [u32; 64];
-    was: [Rect; 64];
-    candidateCount: usize;
     scopes: [SlideScope; 8];
     scopeCount: usize;
 
     fn none() -> Slides => Slides {
-        slides: [noSlide(); 32],
+        slides: [noSlide(); 64],
         count: 0,
-        candidates: [0u32; 64],
-        was: [Rect.zero(); 64],
-        candidateCount: 0,
-        scopes: [SlideScope { owner: 0, spec: TransitionSpec.all(), frames: 0 }; 8],
+        scopes: [SlideScope { owner: 0, spec: TransitionSpec.all(), frames: 0, looks: false }; 8],
         scopeCount: 0,
     };
 }
@@ -251,6 +268,75 @@ fn bytesOf(command: Command) -> CommandSpan => match (command) {
 /// `r` moved by (dx, dy).
 fn movedRect(r: Rect, dx: f32, dy: f32) -> Rect => Rect { x: r.x + dx, y: r.y + dy, w: r.w, h: r.h };
 
+/// `r`, `dw` wider and `dh` taller (narrower and shorter when they are less than 0).
+fn sizedRect(r: Rect, dw: f32, dh: f32) -> Rect =>
+    Rect { x: r.x, y: r.y, w: (r.w + dw).max(0.0), h: (r.h + dh).max(0.0) };
+
+/// The corners `k` of box `a`, for the box at size `b`: one as round as its box allows stays so (a capsule's).
+fn sizedCorners(k: Corners, a: Rect, b: Rect) -> Corners {
+    let half = a.w.min(a.h) / 2.0 - 0.01;
+    let full = (b.w.max(b.h) / 2.0).max(1.0);
+    if (half <= 0.0) {
+        return k.fitted(b.w, b.h);
+    }
+    let round = Corners {
+        topLeft: if (k.topLeft >= half) full else k.topLeft,
+        topRight: if (k.topRight >= half) full else k.topRight,
+        bottomRight: if (k.bottomRight >= half) full else k.bottomRight,
+        bottomLeft: if (k.bottomLeft >= half) full else k.bottomLeft,
+    };
+    return round.fitted(b.w, b.h);
+}
+
+/// `command`, drawn by an element over the whole of its box `area`, for the box `dw` wider and `dh` taller; one that
+/// is not over its whole box (a divider, a text's line) stays as it is.
+fn sizedCommand(command: Command, area: Rect, dw: f32, dh: f32) -> Command {
+    let at = areaOf(command) ?? { return command; };
+    let whole = (at.x - area.x).abs() + (at.y - area.y).abs() + (at.w - area.w).abs() + (at.h - area.h).abs() < 0.05;
+    if (!whole) {
+        return command;
+    }
+    let to = sizedRect(at, dw, dh);
+    return match (command) {
+        Command.Fill(a, c, k) => Command.Fill(to, c, sizedCorners(k, a, to)),
+        Command.Stroke(a, c, k, w) => Command.Stroke(to, c, sizedCorners(k, a, to), w),
+        Command.Picture(a, c, k, i) => Command.Picture(to, c, sizedCorners(k, a, to), i),
+        Command.CustomDraw(a, c, k, i) => Command.CustomDraw(to, c, sizedCorners(k, a, to), i),
+        Command.Path(_, look) => Command.Path(to, look),
+        Command.ClipStart(a, k, h, v) => Command.ClipStart(to, sizedCorners(k, a, to), h, v),
+        Command.TransformStart(_, t) => {
+            var sized = t;
+            sized.pivot = Vec2 { x: t.pivot.x + (to.w - at.w) / 2.0, y: t.pivot.y + (to.h - at.h) / 2.0 };
+            Command.TransformStart(to, sized)
+        }
+        Command.DropShadow(a, s, k) => Command.DropShadow(to, s, sizedCorners(k, a, to)),
+        Command.GradientFill(a, g, k) => Command.GradientFill(to, g, sizedCorners(k, a, to)),
+        Command.RingStroke(a, ring, k) => Command.RingStroke(to, ring, sizedCorners(k, a, to)),
+        Command.IconDraw(_, i) => Command.IconDraw(to, i),
+        Command.OpacityStart(_, o) => Command.OpacityStart(to, o),
+        Command.FilterStart(_, f, amount) => Command.FilterStart(to, f, amount),
+        _ => command,
+    };
+}
+
+/// The box a command is drawn in; null for a text's line and for what ends something.
+fn areaOf(command: Command) -> Rect? => match (command) {
+    Command.Fill(a, _, _) => Some(a),
+    Command.Stroke(a, _, _, _) => Some(a),
+    Command.Picture(a, _, _, _) => Some(a),
+    Command.CustomDraw(a, _, _, _) => Some(a),
+    Command.Path(a, _) => Some(a),
+    Command.ClipStart(a, _, _, _) => Some(a),
+    Command.TransformStart(a, _) => Some(a),
+    Command.DropShadow(a, _, _) => Some(a),
+    Command.GradientFill(a, _, _) => Some(a),
+    Command.RingStroke(a, _, _) => Some(a),
+    Command.IconDraw(a, _) => Some(a),
+    Command.OpacityStart(a, _) => Some(a),
+    Command.FilterStart(a, _, _) => Some(a),
+    _ => null,
+};
+
 /// `command` drawn `dx`, `dy` away.
 fn movedCommand(command: Command, dx: f32, dy: f32) -> Command => match (command) {
     Command.Fill(a, c, k) => Command.Fill(movedRect(a, dx, dy), c, k),
@@ -302,27 +388,10 @@ impl<region r> Ui<r> {
         this.leaving.watchedCount = 0;
     }
 
-    /// Element `h`, with an id, is drawn now: where it was the frame before is kept, to slide it from if the layout
-    /// moves it while the layout's changes slide.
-    fn noteSlideCandidate(borrow mut this, h: u32) {
-        let n = this.leaving.slides.candidateCount;
-        if (n >= MOST_SLIDE_CANDIDATES) {
-            return;
-        }
-        for (k in 0..n) {
-            if (this.leaving.slides.candidates[k] == h) {
-                return;
-            }
-        }
-        let was = this.tree.boxOf(h) ?? { return; };
-        this.leaving.slides.candidates[n] = h;
-        this.leaving.slides.was[n] = was;
-        this.leaving.slides.candidateCount = n + 1;
-    }
-
     /// The layout's changes to the views in `owner` (0: every view) this frame and the next slide over `spec`: views
-    /// with an .id it moves go from where they were to their new places.
-    fn animateLayout(borrow mut this, owner: u32, spec: TransitionSpec) {
+    /// it moves or sizes anew go from the box they had to their new one, and with `looks` their colours, opacity and
+    /// transforms are eased as well.
+    fn animateLayout(borrow mut this, owner: u32, spec: TransitionSpec, looks: bool) {
         var at = this.leaving.slides.scopeCount;
         for (k in 0..this.leaving.slides.scopeCount) {
             if (this.leaving.slides.scopes[k].owner == owner) {
@@ -332,51 +401,174 @@ impl<region r> Ui<r> {
         if (at == MOST_SLIDE_SCOPES) {
             return;
         }
-        this.leaving.slides.scopes[at] = SlideScope { owner: owner, spec: spec, frames: 2 };
+        if (at < this.leaving.slides.scopeCount && this.leaving.slides.scopes[at].looks && !looks) {
+            return; // a view leaving in a `withAnimation`'s change: the rest goes as that says
+        }
+        this.leaving.slides.scopes[at] = SlideScope { owner: owner, spec: spec, frames: 2, looks: looks };
         if (at == this.leaving.slides.scopeCount) {
             this.leaving.slides.scopeCount = at + 1;
         }
     }
 
-    /// The layout animation view `id` slides by: the innermost stack under way it is in, else one of every view.
-    fn slideScopeOf(borrow this, id: u32) -> SlideScope? {
-        let mine = this.tree.commandRangeOf(id);
-        var inner: SlideScope? = null;
-        var room: usize = 0;
-        var every: SlideScope? = null;
-        for (k in 0..this.leaving.slides.scopeCount) {
-            let scope = this.leaving.slides.scopes[k];
-            if (scope.owner == 0) {
-                every = Some(scope);
-                continue;
-            }
-            let o = this.tree.commandRangeOf(scope.owner) ?? { continue; };
-            let m = mine ?? { continue; };
-            let size = o.to - o.from;
-            if (o.from <= m.from && m.to <= o.to && (inner == null || size < room)) {
-                inner = Some(scope);
-                room = size;
-            }
-        }
-        return if (inner != null) inner else every;
+    /// The changes the app makes to its state now, before the next frame is drawn or while this one is, are eased over
+    /// `spec` as they are drawn: SwiftUI's `withAnimation { … }`. Views the changes move slide to their new places, and
+    /// ones they size anew grow or shrink to it; colours, opacity, offsets and scales are eased. A view is known by its
+    /// `.id`, or by its place while its parent has as many children as before. A Button's action cannot reach the Ui:
+    /// `Button("Expand") { … }.withAnimation(spec)` does this for what it changes.
+    public fn withAnimation(borrow mut this, spec: TransitionSpec) {
+        this.animateLayout(0, spec, true);
+        this.requestFrame(); // what was drawn before this in the frame shows the change in the next
     }
 
-    /// After the layout: views with an .id the layout moved slide, if its changes slide now; those sliding are drawn
+    /// A press in a view with `.withAnimation(spec)`: what its action changes is eased.
+    fn animatePress(borrow mut this) {
+        match (this.presenting.pressAnimation) {
+            Some(spec) => { this.withAnimation(spec); }
+            null => {}
+        }
+    }
+
+    /// The animation of the views' looks while `withAnimation`'s change is drawn.
+    fn looksSpec(borrow this) -> TransitionSpec? {
+        for (k in 0..this.leaving.slides.scopeCount) {
+            let scope = this.leaving.slides.scopes[k];
+            if (scope.looks) {
+                return Some(scope.spec);
+            }
+        }
+        return null;
+    }
+
+    /// The layout animation of the views in `owner` (0: every view), if one is under way.
+    fn slideScopeOf(borrow this, owner: u32) -> TransitionSpec? {
+        for (k in 0..this.leaving.slides.scopeCount) {
+            let scope = this.leaving.slides.scopes[k];
+            if (scope.owner == owner) {
+                return Some(scope.spec);
+            }
+        }
+        return null;
+    }
+
+    /// Starts the slides of the element at `index` and of what it holds: of each whose box is not the one it had, and
+    /// not only moved with the view around it. An element is the one of the frame before by its .id, or by its place
+    /// if its parent has as many children as then: a child come or gone moves the places of those after it.
+    fn slideChanged(borrow mut this, index: usize, around: SlideInside) {
+        let node = this.tree.nodes.items[index];
+        var inside = around;
+        var owns = false;
+        if (!node.isText && node.id != 0) {
+            match (this.slideScopeOf(node.id)) {
+                Some(spec) => {
+                    inside.spec = Some(spec);
+                    owns = true;
+                }
+                null => {}
+            }
+        }
+        let key = keyOf(node);
+        let sure = around.byPlace || node.named || owns;
+        let seen = this.tree.seenNow(key);
+        inside.byPlace = false;
+        match (seen) {
+            Some(s) => {
+                let same = sure && s.hadWas && node.placed;
+                inside.byPlace = same && s.wasChildren == s.children;
+                match (inside.spec) {
+                    Some(spec) => {
+                        if (same) {
+                            inside = this.slideOne(node, s.was, inside, spec);
+                        }
+                    }
+                    null => {}
+                }
+            }
+            null => {}
+        }
+        if (node.isText) {
+            return;
+        }
+        for (k in 0..node.childCount) {
+            this.slideChanged(childOf(this.tree, index, k), inside);
+        }
+    }
+
+    /// Starts `node`'s slide from the box it had, `was`, if it needs one; what the views in it go by.
+    fn slideOne(borrow mut this, node: Node, was: Rect, around: SlideInside, spec: TransitionSpec) -> SlideInside {
+        let key = keyOf(node);
+        let dx = was.x - node.area.x;
+        let dy = was.y - node.area.y;
+        // A text is drawn at the size of its letters: it only moves.
+        let dw = if (node.isText) 0.0 else was.w - node.area.w;
+        let dh = if (node.isText) 0.0 else was.h - node.area.h;
+        var inside = around;
+        var on: Slide? = null;
+        for (k in 0..this.leaving.slides.count) {
+            if (this.leaving.slides.slides[k].id == key) {
+                on = Some(this.leaving.slides.slides[k]);
+            }
+        }
+        match (on) {
+            Some(s) => {
+                let left = s.left();
+                inside.carried = Vec2 { x: s.dx * left, y: s.dy * left };
+            }
+            null => {}
+        }
+        let apart = (dx - around.follow.x).abs() + (dy - around.follow.y).abs() > 0.5;
+        let sized = dw.abs() + dh.abs() > 0.5;
+        if (apart || sized || (on != null && dx.abs() + dy.abs() > 0.5)) {
+            // From where it is drawn now: on its way already, or in a view that is.
+            this.startSlide(
+                Slide {
+                    id: key,
+                    dx: dx + inside.carried.x,
+                    dy: dy + inside.carried.y,
+                    dw: dw,
+                    dh: dh,
+                    elapsed: 0.0 - spec.delay,
+                    seconds: if (spec.duration > 0.0) spec.duration else 0.15,
+                    ease: spec.ease,
+                },
+            );
+            inside.follow = Vec2 { x: dx, y: dy };
+        }
+        return inside;
+    }
+
+    /// The commands the element at `index` drew itself, before and after its children's, sized with its box.
+    fn sizeOwnCommands(borrow mut this, index: usize, dw: f32, dh: f32) {
+        let node = this.tree.nodes.items[index];
+        var childrenFrom = node.commandsTo;
+        var childrenTo = node.commandsTo;
+        var any = false;
+        for (k in 0..node.childCount) {
+            let child = this.tree.nodes.items[childOf(this.tree, index, k)];
+            if (child.commandsTo > child.commandsFrom) {
+                childrenFrom = childrenFrom.min(child.commandsFrom);
+                childrenTo = if (any) childrenTo.max(child.commandsTo) else child.commandsTo;
+                any = true;
+            }
+        }
+        for (i in node.commandsFrom..node.commandsTo) {
+            if (i < childrenFrom || i >= childrenTo) {
+                this.tree.commands.items[i] = sizedCommand(this.tree.commands.items[i], node.area, dw, dh);
+            }
+        }
+    }
+
+    /// After the layout: views the layout moved or sized anew slide, if its changes slide now; those sliding are drawn
     /// as far as they have gone, and ask for the next frame until they are in their places.
     fn slidesAfterLayout(borrow mut this) {
         if (this.leaving.slides.scopeCount > 0) {
-            for (k in 0..this.leaving.slides.candidateCount) {
-                let id = this.leaving.slides.candidates[k];
-                let was = this.leaving.slides.was[k];
-                let now = this.tree.boxOf(id) ?? { continue; };
-                let dx = was.x - now.x;
-                let dy = was.y - now.y;
-                if (dx.abs() + dy.abs() > 0.5) {
-                    match (this.slideScopeOf(id)) {
-                        Some(scope) => { this.startSlide(id, dx, dy, scope.spec); }
-                        null => {}
-                    }
-                }
+            let every = this.slideScopeOf(0);
+            for (k in 0..this.tree.roots.length()) {
+                this.slideChanged(this.tree.roots.items[k].index, SlideInside {
+                    spec: every,
+                    byPlace: k == 0,
+                    follow: Vec2.zero(),
+                    carried: Vec2.zero(),
+                });
             }
             var kept: usize = 0;
             for (k in 0..this.leaving.slides.scopeCount) {
@@ -389,32 +581,44 @@ impl<region r> Ui<r> {
             }
             this.leaving.slides.scopeCount = kept;
         }
-        this.leaving.slides.candidateCount = 0;
-        // Each sliding view's commands, and how far from its place it is drawn now.
-        var spans = [CommandSpan { from: 0, to: 0 }; 32];
-        var shownX = [0.0f32; 32];
-        var shownY = [0.0f32; 32];
+        if (this.leaving.slides.count == 0) {
+            return;
+        }
+        // Each sliding view's node and commands, and how far from its place it is drawn now.
+        var nodes = [0usize; 64];
+        var spans = [CommandSpan { from: 0, to: 0 }; 64];
+        var shownX = [0.0f32; 64];
+        var shownY = [0.0f32; 64];
         var k: usize = 0;
         while (k < this.leaving.slides.count) {
             this.leaving.slides.slides[k].elapsed += this.frameDt;
             let s = this.leaving.slides.slides[k];
-            let range = this.tree.commandRangeOf(s.id);
-            if (s.seconds <= 0.0 || s.elapsed >= s.seconds || range == null) {
+            let found = this.tree.placedNode(s.id);
+            if (s.seconds <= 0.0 || s.elapsed >= s.seconds || found == null) {
                 this.dropSlide(k);
                 continue;
             }
-            spans[k] = range!;
+            nodes[k] = found!;
+            let node = this.tree.nodes.items[found!];
+            spans[k] = CommandSpan { from: node.commandsFrom, to: node.commandsTo };
             let left = s.left();
             shownX[k] = s.dx * left;
             shownY[k] = s.dy * left;
             k += 1;
+        }
+        // Sized first, while each command is where the layout put it, over its element's box.
+        for (m in 0..this.leaving.slides.count) {
+            let s = this.leaving.slides.slides[m];
+            if (s.dw != 0.0 || s.dh != 0.0) {
+                this.sizeOwnCommands(nodes[m], s.dw * s.left(), s.dh * s.left());
+            }
         }
         // One inside another sliding view is moved with it; it moves by its own offset less that one's, the nearest
         // around it, so that it is drawn where it slides to on its own.
         for (m in 0..this.leaving.slides.count) {
             var mx = shownX[m];
             var my = shownY[m];
-            match (this.slidingAround(m, spans, this.leaving.slides.count)) {
+            match (this.slidingAround(m, spans, nodes, this.leaving.slides.count)) {
                 Some(j) => {
                     mx -= shownX[j];
                     my -= shownY[j];
@@ -427,10 +631,10 @@ impl<region r> Ui<r> {
             }
             // Under the pointer where it is drawn: the next frame's hit test reads these areas. Where it was laid out
             // is remembered already (boxOf).
-            match (this.tree.indexOf(this.leaving.slides.slides[m].id)) {
-                Some(index) => { shiftAreas(mut this.tree, index, mx, my); }
-                null => {}
-            }
+            let s = this.leaving.slides.slides[m];
+            shiftAreas(mut this.tree, nodes[m], mx, my);
+            this.tree.nodes.items[nodes[m]].area =
+                sizedRect(this.tree.nodes.items[nodes[m]].area, s.dw * s.left(), s.dh * s.left());
         }
         // A link in a sliding view's text is pressed where it is drawn: moved by the nearest sliding view around it,
         // by the box it was laid out in.
@@ -442,7 +646,12 @@ impl<region r> Ui<r> {
                 let b = this.tree.boxOf(this.leaving.slides.slides[m].id) ?? { continue; };
                 let inside = link.x >= b.x && link.y >= b.y && link.x + link.w <= b.x + b.w + 0.01 &&
                     link.y + link.h <= b.y + b.h + 0.01;
-                if (inside && (nearest == null || b.w * b.h < room)) {
+                // Of two with one box, the inner.
+                let nearer = match (nearest) {
+                    Some(n) => b.w * b.h < room || (b.w * b.h == room && nodes[m] > nodes[n]),
+                    null => true,
+                };
+                if (inside && nearer) {
                     nearest = Some(m);
                     room = b.w * b.h;
                 }
@@ -474,23 +683,21 @@ impl<region r> Ui<r> {
         return false;
     }
 
-    /// View `id` slides from `dx`, `dy` away over `spec`; one sliding already goes on from where it is drawn now.
-    fn startSlide(borrow mut this, id: u32, dx: f32, dy: f32, spec: TransitionSpec) {
-        let seconds = if (spec.duration > 0.0) spec.duration else 0.15;
-        var fresh = Slide { id: id, dx: dx, dy: dy, elapsed: 0.0 - spec.delay, seconds: seconds, ease: spec.ease };
+    /// Begins a slide; one of the same view on its way gives its place, and the size it still has to go.
+    fn startSlide(borrow mut this, slide: Slide) {
         for (k in 0..this.leaving.slides.count) {
             let s = this.leaving.slides.slides[k];
-            if (s.id == id) {
-                let left = s.left();
-                fresh.dx = dx + s.dx * left;
-                fresh.dy = dy + s.dy * left;
+            if (s.id == slide.id) {
+                var fresh = slide;
+                fresh.dw += s.dw * s.left();
+                fresh.dh += s.dh * s.left();
                 this.leaving.slides.slides[k] = fresh;
                 return;
             }
         }
         let n = this.leaving.slides.count;
         if (n < MOST_SLIDES) {
-            this.leaving.slides.slides[n] = fresh;
+            this.leaving.slides.slides[n] = slide;
             this.leaving.slides.count = n + 1;
         }
     }
@@ -504,8 +711,8 @@ impl<region r> Ui<r> {
     }
 
     /// The nearest sliding view around slide `k` (its commands, `spans[k]`, in that one's): of two that drew the same
-    /// commands, the first is around the other.
-    fn slidingAround(borrow this, k: usize, spans: [CommandSpan; 32], count: usize) -> usize? {
+    /// commands, the one opened first (`nodes`) is around the other.
+    fn slidingAround(borrow this, k: usize, spans: [CommandSpan; 64], nodes: [usize; 64], count: usize) -> usize? {
         let span = spans[k];
         var found: usize? = null;
         var room: usize = 0;
@@ -515,10 +722,14 @@ impl<region r> Ui<r> {
                 continue;
             }
             let size = o.to - o.from;
-            if (size == span.to - span.from && j > k) {
+            if (size == span.to - span.from && nodes[j] > nodes[k]) {
                 continue;
             }
-            if (found == null || size < room) {
+            let nearer = match (found) {
+                Some(f) => size < room || (size == room && nodes[j] > nodes[f]),
+                null => true,
+            };
+            if (nearer) {
                 found = Some(j);
                 room = size;
             }
@@ -569,7 +780,7 @@ impl<region r> Ui<r> {
         // The views beside it take its room over its time, as SwiftUI's do.
         var spec = TransitionSpec.all();
         spec.duration = s.t.seconds;
-        this.animateLayout(0, spec);
+        this.animateLayout(0, spec, false);
     }
 
     /// Draws each view leaving at the end of the frame's commands, faded, scaled and moved as far as its transition
@@ -730,6 +941,17 @@ impl<region r> LayoutTree<r> {
                 this.nodes.items[i].commandsTo = node.commandsTo - before;
             }
         }
+    }
+
+    /// The node of what is remembered by `key` (keyOf), if it was placed.
+    fn placedNode(borrow this, key: u32) -> usize? {
+        for (i in 0..this.nodes.length()) {
+            let node = this.nodes.items[i];
+            if (node.placed && keyOf(node) == key) {
+                return i;
+            }
+        }
+        return null;
     }
 
     fn commandRangeOf(borrow this, id: u32) -> CommandSpan? {

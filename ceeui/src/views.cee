@@ -266,11 +266,20 @@ public struct Stack<region r, region u> {
     }
     /// Eases its changes of colour, opacity, offset and scale over `spec` (TransitionSpec.all().durationMs(300.0),
     /// TransitionSpec.spring()). With `value`, SwiftUI's `.animation(_:value:)`: the frame `value` changes, the views
-    /// in it with an `.id` that the layout moves slide from where they were to their new place over `spec`.
+    /// in it that the layout moves or sizes anew go from the box they had to their new one over `spec`.
     public fn animation(this, spec: TransitionSpec, value: u64? = null) -> Stack<r, u> {
         var s = this;
         s.look = s.look.transition(spec);
         s.presents.animationValue = value;
+        return s;
+    }
+    /// What a press in it changes is eased over `spec`, as by SwiftUI's `withAnimation { … }` in a button's action:
+    /// `Button("Expand") { open = !open; }.withAnimation()`. Every view the change moves slides to its new place, one
+    /// it makes larger or smaller grows or shrinks, and colours, opacity, offsets and scales are eased. For a change
+    /// the app's own code makes, `ui.withAnimation(spec)`.
+    public fn withAnimation(this, spec: TransitionSpec? = null) -> Stack<r, u> {
+        var s = this;
+        s.presents.pressAnimation = Some(spec ?? TransitionSpec.standard());
         return s;
     }
     /// Runs the block the first frame the view is drawn: when it was not drawn the frame before. SwiftUI's
@@ -572,7 +581,7 @@ public struct Stack<region r, region u> {
         match (presents.animationValue) {
             Some(value) => {
                 if (ui.valueChanged(h ^ ANIMATION_VALUE_KEY, value)) {
-                    ui.animateLayout(h, view.look.transitionOf() ?? TransitionSpec.all());
+                    ui.animateLayout(h, view.look.transitionOf() ?? TransitionSpec.all(), false);
                 }
             }
             null => {}
@@ -587,6 +596,17 @@ public struct Stack<region r, region u> {
             null => {}
         }
         view.look.elementId = h;
+        // What a press in it changes eases: a click anywhere in it, or a key on a button in it (ButtonView).
+        let outerPress = ui.presenting.pressAnimation;
+        match (presents.pressAnimation) {
+            Some(spec) => {
+                ui.presenting.pressAnimation = Some(spec);
+                if (ui.clickedHash(h)) {
+                    ui.withAnimation(spec);
+                }
+            }
+            null => {}
+        }
         // A MenuButton in a menu is a submenu's item.
         let inMenu = presents.menuOnTap && ui.presenting.menuMode;
         if (inMenu) {
@@ -698,11 +718,13 @@ public struct Stack<region r, region u> {
         match (view.tap) {
             Some(action) => {
                 if (pressed) {
+                    ui.animatePress();
                     action();
                 }
             }
             null => {}
         }
+        ui.presenting.pressAnimation = outerPress;
         // Its menu: a MenuButton's opens below it when it is pressed, a context menu at the pointer on a secondary press.
         match (presents.menu) {
             Some(menu) => {
@@ -1027,6 +1049,8 @@ public struct ButtonView<region r> {
     dismissing: bool;
     /// The Sheet or Alert it shows when pressed (its name's hash), 0 for none.
     presenting: u32;
+    /// The animation of what its action changes.
+    pressAnimation: TransitionSpec?;
 
     public fn id(this, name: StringView) -> ButtonView<r> {
         var s = this;
@@ -1044,6 +1068,13 @@ public struct ButtonView<region r> {
     public fn presents(this, name: StringView) -> ButtonView<r> {
         var s = this;
         s.presenting = hashId(name);
+        return s;
+    }
+    /// What its action changes is eased over `spec`: SwiftUI's `withAnimation { … }` in the action (Stack's
+    /// `withAnimation` says how).
+    public fn withAnimation(this, spec: TransitionSpec? = null) -> ButtonView<r> {
+        var s = this;
+        s.pressAnimation = Some(spec ?? TransitionSpec.standard());
         return s;
     }
     /// Pressed, it closes the sheet it is in, after its action: SwiftUI's `dismiss()` (a sheet's block cannot set the
@@ -1075,6 +1106,10 @@ public struct ButtonView<region r> {
             ui.presenting.escapeTaken = true;
         }
         if (hit) {
+            match (this.pressAnimation) {
+                Some(spec) => { ui.withAnimation(spec); }
+                null => { ui.animatePress(); }
+            }
             (this.action)();
             if (this.dismissing || ui.presenting.buttonsDismiss) {
                 ui.presenting.dismissWanted = true;
@@ -1093,7 +1128,15 @@ impl<region r> Labelled<r> for ButtonView<r> {}
 
 /// A button: `Button("Save") { save(); }`.
 public fn Button<region r>(title: StringView<r>, action: borrow mut(r) fn()) -> ButtonView<r> =>
-    ButtonView { title: title, hash: 0, action: action, buttonRole: null, dismissing: false, presenting: 0 };
+    ButtonView {
+        title: title,
+        hash: 0,
+        action: action,
+        buttonRole: null,
+        dismissing: false,
+        presenting: 0,
+        pressAnimation: null,
+    };
 
 /// How a `Toggle` is drawn, as SwiftUI's `.toggleStyle`.
 public enum ToggleStyle {

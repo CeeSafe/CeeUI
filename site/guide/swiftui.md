@@ -158,7 +158,9 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `NavigationLink("Alice", value: 7)` | `NavigationLink("Alice", 7)` |
 | `@FocusState` | `ui.hasFocusNamed("name")`, `ui.setFocus(hashId("name"))` |
 | `GeometryReader` | `ui.containerSize("name")`: the size a named element had last frame |
-| `.animation(.easeInOut, value: x)`, `withAnimation { … }` | `.animation(TransitionSpec.all(), x)`: when `x` changes, the views in it with an `.id` slide to their new places; their colour, opacity, offset and scale changes are eased |
+| `.animation(.easeInOut, value: x)` | `.animation(TransitionSpec.all(), x)`: when `x` changes, the views in it slide, grow and shrink to their new boxes; the view's own colour, opacity, offset and scale changes are eased |
+| `Button("More") { withAnimation { open.toggle() } }` | `Button("More") { app.open = !app.open; }.withAnimation()`; `.withAnimation(TransitionSpec.spring())` |
+| `withAnimation { … }` in the app's own code | `ui.withAnimation(TransitionSpec.standard())` in the frame that makes the change |
 | `.animation(.spring())` | `.animation(TransitionSpec.spring())`, `Ease.Spring` |
 | `.transition(.opacity)`, `.scale`, `.move(edge: .top)` | `.transition(ViewTransition.opacity())`, `ViewTransition.scale(0.0)`, `ViewTransition.moved(Edge.Top, distance)` |
 | `.transition(.opacity.combined(with: .scale))` | `ViewTransition.opacity().combined(ViewTransition.scale(0.5))` |
@@ -250,8 +252,8 @@ hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#layers-s
 
 - A `LazyVGrid` mixing kinds of columns (one fixed, the rest flexible): its columns are all of one kind, and its
   rows each `size` tall. A lazy stack's rows it skipped over, never drawn, are each taken to be `size` tall.
-- `withAnimation { … }` itself: an action cannot reach the Ui, so `.animation(spec, value)` on the views that change
-  stands for it. A view's size changes at once, where SwiftUI eases it; its place slides.
+- `withAnimation { … }` as a block: an action cannot reach the Ui, so `.withAnimation(spec)` is on the button. A text's
+  colour and size change at once, and a text that wraps anew is in its new lines at once.
 - Gradients of more than four colours, and an Ellipse or a Path filled with a gradient: an Ellipse takes the
   gradient's first colour.
 - SF Symbols beyond CeeUI's hundred-odd, and multicolour rendering: a symbol is one colour. A filled symbol keeps its
