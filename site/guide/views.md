@@ -802,7 +802,9 @@ public struct Mail {
 ```
 
 `LazyHStack(count, size) { … }` does the same along a row. `LazyVGrid(count, columns, size) { … }` puts the items its
-block draws in its columns, row by row, and draws only the rows in view. Its columns are SwiftUI's `GridItem`s:
+block draws in its columns, row by row, and draws only the rows in view. Each row is as tall as its tallest item, and
+`size` is a guess for the rows not drawn yet, as a stack's is. A shorter item is in the middle of its row; after
+`GridColumns.flexible(4).top()` it is at the top, and after `.bottom()` at the bottom. Its columns are SwiftUI's `GridItem`s:
 `GridColumns.flexible(4)` is four equal columns sharing its width, `GridColumns.fixed(3, 100.0)` three columns 100 points
 wide, and `GridColumns.adaptive(80.0)` as many columns at least 80 points wide as fit, sharing the width, so a
 narrower window has fewer:

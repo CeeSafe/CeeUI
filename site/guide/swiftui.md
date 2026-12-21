@@ -104,7 +104,8 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `ForEach(items) { item in … }` | `for (item in items) { … }` |
 | `LazyVStack { ForEach(items) { … } }` | `LazyVStack(count, estimatedRowHeight) { for (k in ui.lazyFirst()..ui.lazyEnd()) { … } }`: rows of any height |
 | `LazyHStack { … }` | `LazyHStack(count, estimatedItemWidth) { … }`, as `LazyVStack` |
-| `LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4)) { … }` | `LazyVGrid(count, GridColumns.flexible(4), rowHeight) { … }`, as `LazyVStack` |
+| `LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4)) { … }` | `LazyVGrid(count, GridColumns.flexible(4), estimatedRowHeight) { … }`, as `LazyVStack`: rows as tall as their items |
+| `GridItem(.flexible(), alignment: .top)` | `GridColumns.flexible(4).top()`, for every column |
 | `GridItem(.fixed(100))`, three of them | `GridColumns.fixed(3, 100.0)` |
 | `GridItem(.adaptive(minimum: 80))` | `GridColumns.adaptive(80.0)` |
 | `[GridItem(.fixed(100)), GridItem(.flexible())]` | `GridColumns.of(items[..])`, `let items = [GridItem.fixed(100.0), GridItem.flexible()];` |
@@ -252,7 +253,8 @@ three hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#la
 
 ## Not there yet
 
-- A `LazyVGrid`'s rows as tall as their items: each is `size` tall. A lazy stack's rows it skipped over, never drawn, are each taken to be `size` tall.
+- A lazy stack's or grid's rows it skipped over, never drawn, are each taken to be `size` tall, and a grid's columns
+  all align their items alike.
 - `withAnimation { … }` as a block: an action cannot reach the Ui, so `.withAnimation(spec)` is on the button. A text's
   colour and size change at once, and a text that wraps anew is in its new lines at once.
 - Gradients of more than eight colours, and a stroke in a gradient.
