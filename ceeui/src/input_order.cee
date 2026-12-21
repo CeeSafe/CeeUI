@@ -2,6 +2,7 @@
 // The order of a platform's input. A frame sees which keys went down and which characters were typed, not which came
 // first, and a key pressed twice in it counts once. So events that a frame cannot tell apart go to different frames: a
 // key after typed text waits for the next frame, and so does everything after it. Letters typed in a row stay together.
+// A frame has one place for the pointer, too: what moves it after a button went down or up waits.
 //
 //     fn apply(borrow mut this, e: Event) {
 //         this.order.push(stepOf(e), e);
@@ -23,8 +24,10 @@ const MOST_WAITING: usize = 256;
 
 /// What an event is to the order.
 public enum InputStep {
-    /// The pointer moved or the wheel turned: it may share any frame.
+    /// The wheel turned, or the focus changed: it may share any frame.
     Free,
+    /// The pointer moved. Of the moves that wait in a row only the last is kept.
+    Move,
     /// A typed character.
     Text,
     /// A key that types a character went down, without Command or Control.
@@ -76,6 +79,21 @@ public struct InputOrder<E: Copy> {
     /// An event arrived; `next` gives it when its frame comes. It is called until it gives null after each event, so
     /// there is room for this one.
     public fn push(borrow mut this, step: InputStep, event: E) {
+        if (this.count > 0) {
+            let last = (this.first + this.count - 1) % MOST_WAITING;
+            match (this.waiting[last].step) {
+                InputStep.Move => {
+                    match (step) {
+                        InputStep.Move => {
+                            this.waiting[last].event = event;
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
         if (this.count == MOST_WAITING) {
             return;
         }
@@ -114,6 +132,11 @@ public struct InputOrder<E: Copy> {
         let typed = this.texts > 0 || this.letters > 0;
         match (step) {
             InputStep.Free => {}
+            InputStep.Move => {
+                if (button) {
+                    return false;
+                }
+            }
             InputStep.Text => {
                 if (this.key != null || button || this.texts == 64) {
                     return false;
@@ -149,7 +172,7 @@ public struct InputOrder<E: Copy> {
                 this.pressed = true;
             }
             InputStep.Lift => {
-                if (this.key != null || typed) {
+                if (this.key != null || button || typed) {
                     return false;
                 }
                 this.lifted = true;

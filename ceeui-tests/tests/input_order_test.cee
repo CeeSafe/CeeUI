@@ -149,10 +149,30 @@ fn aClickWaitsForTheTextBeforeIt() -> Result<void, TestFailure> {
     Check.isFalse(p.pointer().pressed, "not while the text is unread")?;
     Check.equalU64('a', p.nextChar() as u64)?;
     p.endFrame();
-    Check.isTrue(p.pointer().pressed && p.pointer().released, "the click has the next frame")?;
+    Check.isTrue(p.pointer().pressed && !p.pointer().released, "the press has the next frame")?;
     Check.equalU64(0, p.nextChar() as u64)?;
     p.endFrame();
+    Check.isTrue(!p.pointer().pressed && p.pointer().released, "the release the one after")?;
+    p.endFrame();
     Check.equalU64('b', p.nextChar() as u64)?;
+    return Ok();
+}
+
+@test
+fn aClickIsWhereTheButtonWentDown() -> Result<void, TestFailure> {
+    var p = DesktopPlatform.create(Dims { w: 400.0, h: 300.0 });
+    p.apply(WindowEvent.PointerMoved(10.0, 10.0));
+    p.apply(WindowEvent.PointerButton(WindowButton.Primary, true, 10.0, 10.0));
+    p.apply(WindowEvent.PointerButton(WindowButton.Primary, false, 10.0, 10.0));
+    // A fast mouse sends hundreds of moves in a slow frame: they are one, and push nothing out.
+    for (i in 0..600) {
+        p.apply(WindowEvent.PointerMoved(20.0 + round<f32>(i), 50.0));
+    }
+    Check.isTrue(p.pointer().pressed && p.pointer().position.x == 10.0, "the press, where it was")?;
+    p.endFrame();
+    Check.isTrue(p.pointer().released && p.pointer().position.x == 10.0, "the release, where it was")?;
+    p.endFrame();
+    Check.isTrue(p.pointer().position.x == 619.0 && !p.pointer().down, "then the last move")?;
     return Ok();
 }
 
