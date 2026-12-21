@@ -5,12 +5,14 @@
 // One clock per element; the first sighting snaps. Values are kept in f32 (Clay colors are floats), so in-between
 // colors round only when written back.
 
-/// Easing curves (quadratic, as ceeui_transition.h; CSS cubic-bezier curves are `CubicBezier` in math.cee).
+/// Easing curves (quadratic, as ceeui_transition.h; CSS cubic-bezier curves are `CubicBezier` in math.cee), and a
+/// spring that goes a little past where it is going and comes back, as SwiftUI's `.spring()`.
 public enum Ease {
     Linear,
     In,
     Out,
     InOut,
+    Spring,
 }
 
 /// What an element animates, and how (ClayWind_TransitionSpec).
@@ -33,6 +35,9 @@ public struct TransitionSpec {
         TransitionSpec { colors: false, opacity: false, transform: true, duration: 0.15, delay: 0.0, ease: Ease.InOut };
     public fn all() -> TransitionSpec =>
         TransitionSpec { colors: true, opacity: true, transform: true, duration: 0.15, delay: 0.0, ease: Ease.InOut };
+    /// Everything, with a spring over half a second: SwiftUI's `.spring()`.
+    public fn spring() -> TransitionSpec =>
+        TransitionSpec { colors: true, opacity: true, transform: true, duration: 0.5, delay: 0.0, ease: Ease.Spring };
 
     public fn durationMs(this, ms: f32) -> TransitionSpec {
         var s = this;
@@ -135,6 +140,12 @@ fn freeAnim() -> Anim => Anim {
     enterDy: 0.0,
 };
 
+/// How far a spring turns over its time, in radians: it is past its end once, at two fifths of the way.
+const SPRING_TURNS: f32 = 7.853982;
+
+/// The least opacity an eased one is drawn at: 0 is no opacity set.
+const MOST_TRANSPARENT: f32 = 0.0001;
+
 /// CeeUI__ease.
 public fn applyEase(mode: Ease, t: f32) -> f32 {
     if (t <= 0.0) {
@@ -148,6 +159,8 @@ public fn applyEase(mode: Ease, t: f32) -> f32 {
         Ease.Out => t * (2.0 - t),
         Ease.InOut => if (t < 0.5) 2.0 * t * t else -1.0 + (4.0 - 2.0 * t) * t,
         Ease.Linear => t,
+        // A damped spring: about 13% past at two fifths of the way, and at rest at the end.
+        Ease.Spring => 1.0 - Math.exp(-5.0 * t) * Math.cos(SPRING_TURNS * t),
     };
 }
 
@@ -261,7 +274,8 @@ public struct Transitions<region r> {
             decl.border.color = toColor(shown.border);
         }
         if (spec.opacity) {
-            decl.layout.opacity = shown.opacity;
+            // A spring goes past where it goes: not past transparent, nor opaque (0 would be "none set", opaque).
+            decl.layout.opacity = shown.opacity.max(MOST_TRANSPARENT).min(1.0);
         }
         if (spec.transform) {
             decl.layout.translate = Vec2 { x: shown.tx, y: shown.ty };

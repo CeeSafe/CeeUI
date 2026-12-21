@@ -258,3 +258,70 @@ fn aLinkInAParagraphIsPressedWhereItIsDrawn() -> Result<void, TestFailure> {
     }
     return Check.isTrue(found, "a screen reader has it");
 }
+
+struct SlidingLink {
+    top: bool;
+    version: u64;
+}
+
+@builder fn slidingLinkView(app: borrow mut SlidingLink, ui: borrow mut Ui) {
+    let version = app.version;
+    VStack {
+        if (app.top) {
+            Rectangle().fill(RED_500).frame(100.0, 100.0);
+        }
+        VStack {
+            let styles = [
+                RichRun.of(9, TextStyle.of().size(14.0)),
+                RichRun.of(14, TextStyle.of().size(14.0).color(BLUE_400).link("privacy")),
+            ];
+            ui.richLabel("Read our Privacy Policy now.".bytes(), TextStyle.of().size(14.0), styles[..]);
+        }
+            .id("para");
+    }
+        .leading()
+        .animation(TransitionSpec.all().durationMs(4000.0), version);
+}
+
+/// A frame of it; whether the link was clicked at its start.
+fn slidingLinkFrame(
+    app: borrow mut SlidingLink,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<bool, TestFailure> {
+    ui.begin(mut platform);
+    let hit = ui.clicked("privacy");
+    slidingLinkView(mut app, mut ui);
+    finish(mut ui, mut platform)?;
+    return Ok(hit);
+}
+
+@test
+fn aSlidingLinkIsPressedWhereItIsDrawn() -> Result<void, TestFailure> {
+    var storage = heap(2097152);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var app = SlidingLink { top: true, version: 0 };
+    for (_ in 0..3) {
+        slidingLinkFrame(mut app, mut ui, mut platform)?;
+    }
+    let d = drawn(ui.layout());
+    let x = d.areas[1].x + d.areas[1].w / 2.0;
+    let y = d.areas[1].y + d.areas[1].h / 2.0;
+    // The box above goes; the paragraph slides up over four seconds, and its link is pressed where it is drawn.
+    app.top = false;
+    app.version += 1;
+    slidingLinkFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.position = Vec2 { x: x, y: y };
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    slidingLinkFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.pressed = false;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    let hit = slidingLinkFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.released = false;
+    return Check.isTrue(hit, "the link where it is drawn");
+}

@@ -227,3 +227,144 @@ fn anEmptyFieldsCaretIsInIt() -> Result<void, TestFailure> {
     }
     return Check.fail("no caret drawn");
 }
+
+struct SlidingNote {
+    text: FieldText;
+    top: bool;
+    version: u64;
+}
+
+@builder fn slidingNoteView(note: borrow mut SlidingNote, ui: borrow mut Ui) {
+    let version = note.version;
+    VStack {
+        if (note.top) {
+            Rectangle().fill(RED_500).frame(100.0, 100.0);
+        }
+        TextField("Note", mut note.text).id("note");
+    }
+        .leading()
+        .width(200.0)
+        .animation(TransitionSpec.all().durationMs(4000.0), version);
+}
+
+fn slidingNoteFrame(
+    note: borrow mut SlidingNote,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    slidingNoteView(mut note, mut ui);
+    finish(mut ui, mut platform)?;
+    platform.pointerState.pressed = false;
+    platform.pointerState.released = false;
+    return Ok();
+}
+
+@test
+fn aSlidingTextFieldKeepsItsCaret() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var note = SlidingNote { text: FieldText.of("Hello"), top: true, version: 0 };
+    slidingNoteFrame(mut note, mut ui, mut platform)?;
+    let field = ui.boxOf("note") ?? { return Check.fail("the field is laid out"); };
+    // Focused by a click.
+    platform.pointerState.position = Vec2 { x: field.x + 20.0, y: field.y + field.h / 2.0 };
+    slidingNoteFrame(mut note, mut ui, mut platform)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    slidingNoteFrame(mut note, mut ui, mut platform)?;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    slidingNoteFrame(mut note, mut ui, mut platform)?;
+    slidingNoteFrame(mut note, mut ui, mut platform)?;
+    // The box above goes: the field slides up, its caret with it.
+    note.top = false;
+    note.version += 1;
+    slidingNoteFrame(mut note, mut ui, mut platform)?;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Fill(area, _, _) => {
+                if (area.w == 2.0) {
+                    return Check.isTrue(
+                        area.y >= field.y - 2.0 && area.y < field.y + field.h,
+                        "where the field is drawn",
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    return Check.fail("no caret drawn");
+}
+
+@builder fn fieldThenSlidingView(note: borrow mut SlidingNote, ui: borrow mut Ui) {
+    let version = note.version;
+    VStack {
+        TextField("Note", mut note.text).id("note");
+        if (note.top) {
+            Rectangle().fill(RED_500).frame(100.0, 100.0);
+        }
+        Rectangle().fill(BLUE_500).frame(100.0, 40.0).id("below");
+    }
+        .leading()
+        .width(200.0)
+        .animation(TransitionSpec.all().durationMs(4000.0), version);
+}
+
+fn fieldThenSlidingFrame(
+    note: borrow mut SlidingNote,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    fieldThenSlidingView(mut note, mut ui);
+    finish(mut ui, mut platform)?;
+    platform.pointerState.pressed = false;
+    platform.pointerState.released = false;
+    return Ok();
+}
+
+/// Where the blue fill is drawn, top edge, or -1.
+fn blueTop(ui: borrow Ui) -> f32 {
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Fill(area, c, _) => {
+                if (c.same(Color.hex(BLUE_500))) {
+                    return area.y;
+                }
+            }
+            _ => {}
+        }
+    }
+    return -1.0;
+}
+
+@test
+fn aViewSlidingAfterAFocusedFieldMovesAllItsCommands() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var note = SlidingNote { text: FieldText.of("Hello"), top: true, version: 0 };
+    fieldThenSlidingFrame(mut note, mut ui, mut platform)?;
+    let field = ui.boxOf("note") ?? { return Check.fail("the field is laid out"); };
+    platform.pointerState.position = Vec2 { x: field.x + 20.0, y: field.y + field.h / 2.0 };
+    fieldThenSlidingFrame(mut note, mut ui, mut platform)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    fieldThenSlidingFrame(mut note, mut ui, mut platform)?;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    fieldThenSlidingFrame(mut note, mut ui, mut platform)?;
+    fieldThenSlidingFrame(mut note, mut ui, mut platform)?;
+    let before = blueTop(ui);
+    // The focused field's caret goes in before the blue box's commands: the box still slides whole.
+    note.top = false;
+    note.version += 1;
+    fieldThenSlidingFrame(mut note, mut ui, mut platform)?;
+    return Check.isTrue((blueTop(ui) - before).abs() < 2.0, "the blue box drawn from where it was");
+}

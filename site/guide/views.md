@@ -79,7 +79,7 @@ empty, look for a missing `@builder`.
 | `ZStack { … }` | Views over one another, the later over the earlier |
 | `Rectangle()`, `RoundedRectangle(radius)`, `Circle()`, `Capsule()`, `Ellipse()` | A shape that takes the room it is given |
 | `LinearGradient(from, to, dir)`, `RadialGradient(from, to)` | A gradient that takes the room it is given |
-| `Path(svgData)` | A vector path, from SVG path data |
+| `Path(svgData)`, `PathOf(builder.bytes())` | A vector path, from SVG path data or built with `PathBuilder`'s calls |
 | `Image(handle)` | An image of the Raster |
 | `SystemImage(name)`, `Label(title, systemImage)` | A symbol, and a symbol with a text |
 | `List { … }`, `Form { … }`, `Section(header) { … }` | Rows in cards, with a line between each two |
@@ -332,9 +332,37 @@ public struct Editor {
 ```
 
 After the view is gone from the app's code, the Ui draws what it drew last for as long as the transition takes, over
-the rest and where it was. The views around it take its room at once. `.animation(spec)` eases every change of a
-view's colour, opacity, place and size, with a [TransitionSpec](./styles#transitions):
-`.animation(TransitionSpec.all().durationMs(300.0))`.
+the rest and where it was. The views around it that have an `.id` slide into its room over the same time.
+`.animation(spec)` eases every change of a view's colour, opacity, offset and scale, with a
+[TransitionSpec](./styles#transitions): `.animation(TransitionSpec.all().durationMs(300.0))`, or
+`TransitionSpec.spring()` for a spring that goes a little past and comes back. `.animation(spec, value)` is SwiftUI's
+`.animation(_:value:)`: the frame `value` changes, the views in it that have an `.id` and that the layout moves slide
+from where they were to their new places. Read the value before the views whose actions change it, since an
+action borrows the app's state:
+
+```ceesafe
+import ceeui;
+
+public struct Todo {
+    public done: bool;
+    public version: u64;
+}
+
+@builder public fn todoView(ui: borrow mut Ui, app: borrow mut Todo) {
+    let version = app.version; // read before the block that changes it
+    VStack {
+        if (!app.done) {
+            Text("Water the plants").id("plants");
+        }
+        Text("Call Sam").id("sam");
+        Button("Done") {
+            app.done = true;
+            app.version += 1;
+        };
+    }
+        .animation(TransitionSpec.spring(), version);
+}
+```
 
 ## Ids
 
@@ -542,11 +570,12 @@ A shape is filled with the theme's ink unless `.fill(color)` (or `.foregroundCol
 `Capsule` is a pill, and an `Ellipse` fills its box. `.fillGradient(from, to, dir)` fills a shape with a gradient
 along a `GradientDir` (`ToRight`, `ToBottom`, …, or `Radial` from its centre out); an Ellipse takes the first colour.
 `LinearGradient(from, to, dir)` and `RadialGradient(from, to)` are rectangles filled with one, as SwiftUI's gradients
-are views:
+are views. `.via(color)`, once or twice, takes a gradient through more colours, evenly spaced, as SwiftUI's
+`LinearGradient(colors: [a, b, c, d], …)`:
 
 ```ceesafe view
 ZStack {
-    LinearGradient(INDIGO_500, PINK_500, GradientDir.ToBottomRight);
+    LinearGradient(INDIGO_500, PINK_500, GradientDir.ToBottomRight).via(SKY_500);
     Ellipse().stroke(Color.white, 2.0).frame(120.0, 60.0);
 }
     .frame(200.0, 100.0);
@@ -560,6 +589,23 @@ It takes `.fill` and `.stroke` as a shape does; a stroke's width is in its units
 Path("M2 2 L22 12 L2 22 Z").viewBox(24.0, 24.0).fill(Color.green).frame(24.0, 24.0);
 ```
 
+`PathOf(bytes)` draws a path built with `PathBuilder`'s calls (see [Drawing](./drawing)), as SwiftUI's
+`Path { p in p.move(to: …); p.addLine(to: …) }`, and takes the same modifiers:
+
+```ceesafe
+import ceeui;
+
+@builder public fn arrowView(ui: borrow mut Ui) {
+    var bytes = [0u8; 128];
+    var p = PathBuilder.over(mut bytes[..]);
+    p.moveTo(2.0, 2.0);
+    p.lineTo(22.0, 12.0);
+    p.lineTo(2.0, 22.0);
+    p.close();
+    PathOf(p.bytes()).viewBox(24.0, 24.0).stroke(SKY_500, 2.0).frame(24.0, 24.0);
+}
+```
+
 `Image(handle)` draws image `handle` of the Raster (see [Drawing](./drawing#images)). The Ui does not know how large an
 image is, so a CeeUI image always fills the room it is given, as a SwiftUI image with `.resizable()` does: `.frame`
 sizes it and `.aspectRatio(w / h)` keeps its shape. `.resizable()` is there and changes nothing. A screen reader passes
@@ -570,8 +616,9 @@ Image(7).resizable().aspectRatio(16.0 / 9.0).accessibilityLabel("The harbour at 
 ```
 
 `SystemImage(name)` is SwiftUI's `Image(systemName:)`, by the SF Symbol's name. It is 16 points square in the text's
-colour; `.symbolSize(points)` and `.foregroundColor(color)` change that. `Label("Done", "checkmark")` is a symbol and
-a text in a row, SwiftUI's `Label(title, systemImage:)`, and a `Tab` takes the same names. CeeUI draws its own
+colour; `.symbolSize(points)` and `.foregroundColor(color)` change that. `.fontWeight(SymbolWeight.Bold)` draws its
+line heavier, from `UltraLight` to `Black`, and `.imageScale(ImageScale.Large)` or `Small` sizes it beside its size.
+`Label("Done", "checkmark")` is a symbol and a text in a row, SwiftUI's `Label(title, systemImage:)`, and a `Tab` takes the same names. CeeUI draws its own
 symbols, not Apple's, in the same spirit. They are `checkmark`, `chevron.down`, `chevron.right`, `xmark`, `plus`,
 `minus` and `circle.fill`, and these:
 
@@ -647,8 +694,11 @@ A struct of your own named `List`, `Form` or `Section` hides the view of that na
 ### Lazy stacks and grids
 
 A `LazyVStack` draws only the rows in the window, so a list of thousands costs what a screenful does. A block takes
-no parameter, so the block asks the stack which rows to draw. Each row is `size` points tall, which is how the stack
-knows where each row is and keeps the room of those it does not draw:
+no parameter, so the block asks the stack which rows to draw. Its rows may be of any height, one view to each: the
+stack measures the rows it draws, margins and all. A row it has not drawn yet below those it draws is taken to be as
+tall as those it measured; one above them, skipped over, `size` points, so that where it is does not move as it
+learns. That is how it knows where each row is and keeps the room of those it does not draw. The nearer `size` is to
+its rows, the less the stack moves them as it learns their sizes:
 
 ```ceesafe
 import ceeui;
@@ -669,7 +719,25 @@ public struct Mail {
 ```
 
 `LazyHStack(count, size) { … }` does the same along a row. `LazyVGrid(count, columns, size) { … }` puts the items its
-block draws in `columns` equal columns, row by row, and draws only the rows in view.
+block draws in its columns, row by row, and draws only the rows in view. Its columns are SwiftUI's `GridItem`s:
+`GridColumns.flexible(4)` is four equal columns sharing its width, `GridColumns.fixed(3, 100.0)` three columns 100 points
+wide, and `GridColumns.adaptive(80.0)` as many columns at least 80 points wide as fit, sharing the width, so a
+narrower window has fewer:
+
+```ceesafe
+import ceeui;
+
+@builder public fn photosView(ui: borrow mut Ui, count: usize) {
+    ScrollView {
+        LazyVGrid(count, GridColumns.adaptive(80.0), 80.0) {
+            for (_ in ui.lazyFirst()..ui.lazyEnd()) {
+                Rectangle().fill(SLATE_200).frame(80.0, 80.0);
+            }
+        }
+            .spacing(4.0);
+    }
+}
+```
 
 `Grid { GridRow { … } … }` lines its rows' cells up in columns. Each cell is as wide as the widest cell in its column,
 and starts at the column's leading edge. `.horizontalSpacing(v)` and `.verticalSpacing(v)` set the space between

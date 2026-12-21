@@ -520,6 +520,10 @@ public struct Ui<region r> {
             null => {}
         }
         let id = this.tree.idFor(style.elementId);
+        // An element with an id may slide to its place (`.animation(spec, value)`, a view leaving beside it).
+        if (style.elementId != 0) {
+            this.noteSlideCandidate(id);
+        }
         var decl = style.began.decl();
         applyProps(mut decl, style.props);
         let enabled = !style.disabledNow;
@@ -551,6 +555,10 @@ public struct Ui<region r> {
         let scrolls = decl.clip.any() && style.props.scroll != null;
         if (scrolls) {
             decl.clip.childOffset = this.scrollOffsetFor(id, decl.clip, style.props.noDragScroll);
+        }
+        // One that slides is drawn where it goes, off the screen or not: its place is where it ends.
+        if (style.elementId != 0 && this.slideMayDraw(id)) {
+            decl.layout.keepDrawn = true;
         }
         this.tree.open(style.elementId, decl);
         if (scrolls) {
@@ -1220,6 +1228,8 @@ impl<region r> Ui<r> {
         this.sizesAfterLayout();
         // The views' text fields, measured as their text was laid out: their caret, selection and where carets go.
         this.placeFieldMarks(metrics);
+        // Then the views sliding are moved, with the marks placed in them.
+        this.slidesAfterLayout();
         // Scroll containers that were declared this frame record their size and content; the rest go away.
         var k: usize = 0;
         while (k < this.scrolls.length()) {

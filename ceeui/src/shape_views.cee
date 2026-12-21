@@ -49,11 +49,14 @@ enum ShapeKind {
     Ellipse,
 }
 
-/// A gradient a shape is filled with: `from` to `to` along `dir` (GradientDir.Radial: from its centre out).
+/// A gradient a shape is filled with: `from` through `vias` to `to` along `dir` (GradientDir.Radial: from its centre
+/// out).
 struct ShapeGradient {
     from: u32;
     to: u32;
     dir: GradientDir;
+    vias: [u32; 2];
+    viaCount: usize;
 }
 
 /// `Rectangle()`, `RoundedRectangle(radius)`, `Circle()`, `Capsule()`, `Ellipse()`: a shape that takes all the room it is given,
@@ -79,7 +82,25 @@ public struct ShapeView<region r> {
     /// `RadialGradient` with `GradientDir.Radial`. An Ellipse is filled with `from`.
     public fn fillGradient(this, from: u32, to: u32, dir: GradientDir) -> ShapeView<r> {
         var s = this;
-        s.gradient = Some(ShapeGradient { from: from, to: to, dir: dir });
+        s.gradient = Some(ShapeGradient { from: from, to: to, dir: dir, vias: [0u32; 2], viaCount: 0 });
+        return s;
+    }
+    /// Its gradient goes through `color` too, after the colours before it: `LinearGradient(a, d, dir).via(b).via(c)`
+    /// is SwiftUI's `LinearGradient(colors: [a, b, c, d], …)`, the colours evenly spaced. Two at most; one with no
+    /// gradient is ignored.
+    public fn via(this, color: u32) -> ShapeView<r> {
+        var s = this;
+        match (s.gradient) {
+            Some(g) => {
+                if (g.viaCount < 2) {
+                    var more = g;
+                    more.vias[g.viaCount] = color;
+                    more.viaCount = g.viaCount + 1;
+                    s.gradient = Some(more);
+                }
+            }
+            null => {}
+        }
         return s;
     }
     /// The same as `.fill(color)`, as SwiftUI's `.foregroundColor` on a shape.
@@ -123,6 +144,9 @@ public struct ShapeView<region r> {
             Some(g) => {
                 look.props.background = null;
                 look = look.gradient(g.dir, g.from, g.to);
+                for (k in 0..g.viaCount) {
+                    look = look.via(g.vias[k]);
+                }
             }
             null => {}
         }
@@ -269,6 +293,8 @@ public fn RadialGradient(from: u32, to: u32) -> ShapeView<static> =>
 /// in the path's units.
 public struct PathView<region r> {
     data: StringView<r>;
+    /// A path built with `PathBuilder`'s calls (`PathOf`), drawn as it is rather than read from `data`.
+    built: Slice<r, u8>?;
     viewWidth: f32;
     viewHeight: f32;
     fillColor: u32?;
@@ -303,39 +329,48 @@ public struct PathView<region r> {
     }
 
     public fn draw<region u>(this, ui: borrow mut Ui<u>) {
-        var bytes = [0u8; 4096];
-        var path = PathBuilder.over(mut bytes[..]);
-        let read = path.svg(this.data);
         var look = Style.box();
         look.props.width = Size.grow();
         look.props.height = Size.grow();
         ui.open(look);
-        if (read && !path.overflowed) {
-            let fill = match (this.fillColor) {
-                Some(color) => Some(color),
-                null => if (this.strokeColor == null) Some(ui.tone(SLATE_100)) else null,
-            };
-            match (fill) {
-                Some(color) => { ui.tree.path(path.bytes(), this.look(color, 0.0)); }
-                null => {}
-            }
-            match (this.strokeColor) {
-                Some(color) => {
-                    if (this.lineWidth <= 0.0) {
-                        // No outline: a path look of width 0 is a fill.
-                    } else if (fill != null) {
-                        // One path to an element: the outline is its own, over the fill.
-                        ui.open(Style.box().w(Size.grow()).h(Size.grow()));
-                        ui.tree.path(path.bytes(), this.look(color, this.lineWidth));
-                        ui.close();
-                    } else {
-                        ui.tree.path(path.bytes(), this.look(color, this.lineWidth));
-                    }
+        match (this.built) {
+            Some(built) => { this.drawPath(mut ui, built); }
+            null => {
+                var bytes = [0u8; 4096];
+                var path = PathBuilder.over(mut bytes[..]);
+                if (path.svg(this.data) && !path.overflowed) {
+                    this.drawPath(mut ui, path.bytes());
                 }
-                null => {}
             }
         }
         ui.close();
+    }
+
+    /// Its fill and its outline, of the path `bytes`.
+    fn drawPath<region u>(this, ui: borrow mut Ui<u>, bytes: Slice<u8>) {
+        let fill = match (this.fillColor) {
+            Some(color) => Some(color),
+            null => if (this.strokeColor == null) Some(ui.tone(SLATE_100)) else null,
+        };
+        match (fill) {
+            Some(color) => { ui.tree.path(bytes, this.look(color, 0.0)); }
+            null => {}
+        }
+        match (this.strokeColor) {
+            Some(color) => {
+                if (this.lineWidth <= 0.0) {
+                    // No outline: a path look of width 0 is a fill.
+                } else if (fill != null) {
+                    // One path to an element: the outline is its own, over the fill.
+                    ui.open(Style.box().w(Size.grow()).h(Size.grow()));
+                    ui.tree.path(bytes, this.look(color, this.lineWidth));
+                    ui.close();
+                } else {
+                    ui.tree.path(bytes, this.look(color, this.lineWidth));
+                }
+            }
+            null => {}
+        }
     }
 }
 
@@ -346,7 +381,28 @@ impl<region r> Labelled<r> for PathView<r> {}
 impl<region r> Identified<r> for PathView<r> {}
 
 public fn Path<region r>(data: StringView<r>) -> PathView<r> =>
-    PathView { data: data, viewWidth: 0.0, viewHeight: 0.0, fillColor: null, strokeColor: null, lineWidth: 1.0 };
+    PathView {
+        data: data,
+        built: null,
+        viewWidth: 0.0,
+        viewHeight: 0.0,
+        fillColor: null,
+        strokeColor: null,
+        lineWidth: 1.0,
+    };
+
+/// `PathOf(p.bytes())`: SwiftUI's `Path { p in p.move(to:); p.addLine(to:) … }`, a Path built with `PathBuilder`'s
+/// calls (`moveTo`, `lineTo`, `curveTo`, `close`, …) rather than SVG data; the rest is as `Path`'s.
+public fn PathOf<region r>(built: Slice<r, u8>) -> PathView<r> =>
+    PathView {
+        data: "",
+        built: Some(built),
+        viewWidth: 0.0,
+        viewHeight: 0.0,
+        fillColor: null,
+        strokeColor: null,
+        lineWidth: 1.0,
+    };
 
 /// `Image(handle)`: image `handle` of the Raster (Style.image; see the Drawing page), drawn to fill the room it is
 /// given. The Ui does not know an image's size, so a CeeUI image is always SwiftUI's resizable one: `.frame(w, h)`
@@ -426,6 +482,21 @@ public struct SymbolView<region r> {
     icon: u32;
     size: f32;
     color: u32?;
+    weight: SymbolWeight;
+    scale: ImageScale;
+
+    /// Drawn with a line this heavy: SwiftUI's `.fontWeight(.bold)` on a symbol. A filled symbol keeps its shape.
+    public fn fontWeight(this, weight: SymbolWeight) -> SymbolView<r> {
+        var s = this;
+        s.weight = weight;
+        return s;
+    }
+    /// Smaller or larger than its size: SwiftUI's `.imageScale(.large)`.
+    public fn imageScale(this, scale: ImageScale) -> SymbolView<r> {
+        var s = this;
+        s.scale = scale;
+        return s;
+    }
 
     /// `points` square (SwiftUI sizes a symbol by its font).
     public fn symbolSize(this, points: f32) -> SymbolView<r> {
@@ -442,20 +513,82 @@ public struct SymbolView<region r> {
 
     public fn draw<region u>(this, ui: borrow mut Ui<u>) {
         let color = this.color ?? ui.tone(SLATE_100);
-        ui.symbolBox(this.icon, this.size, color);
+        let code = this.weight.code();
+        let icon = symbolWeighted(this.icon, code);
+        // The renderer's own icons take the weight as their line's width (2 points regular).
+        let stroke = if (icon == this.icon && code != 0) SYMBOL_STROKES[code as usize] else 0.0;
+        ui.symbolBox(icon, this.size * this.scale.factor(), color, stroke);
     }
 }
 
 impl<region r> Modified<r> for SymbolView<r> {
     // Rebuilt, not moved in, as a ShapeView is (CEESAFE-FINDINGS R11).
     fn boxed<region u>(this) -> Stack<r, u> =>
-        boxAround(false, OneView.Symbol(SymbolView { icon: this.icon, size: this.size, color: this.color }));
+        boxAround(
+            false,
+            OneView.Symbol(SymbolView {
+                icon: this.icon,
+                size: this.size,
+                color: this.color,
+                weight: this.weight,
+                scale: this.scale,
+            }),
+        );
 }
 impl<region r> Labelled<r> for SymbolView<r> {}
 impl<region r> Identified<r> for SymbolView<r> {}
 
 public fn SystemImage(name: StringView) -> SymbolView<static> =>
-    SymbolView { icon: systemIcon(name), size: 16.0, color: null };
+    SymbolView {
+        icon: systemIcon(name),
+        size: 16.0,
+        color: null,
+        weight: SymbolWeight.Regular,
+        scale: ImageScale.Medium,
+    };
+
+/// How heavy a symbol's line is: SwiftUI's `Font.Weight`, for `.fontWeight` on a SystemImage.
+public enum SymbolWeight {
+    UltraLight,
+    Thin,
+    Light,
+    Regular,
+    Medium,
+    Semibold,
+    Bold,
+    Heavy,
+    Black,
+}
+
+impl SymbolWeight {
+    /// Its place in SYMBOL_STROKES (symbols.cee): regular first.
+    fn code(this) -> u32 => match (this) {
+        SymbolWeight.Regular => 0,
+        SymbolWeight.UltraLight => 1,
+        SymbolWeight.Thin => 2,
+        SymbolWeight.Light => 3,
+        SymbolWeight.Medium => 4,
+        SymbolWeight.Semibold => 5,
+        SymbolWeight.Bold => 6,
+        SymbolWeight.Heavy => 7,
+        SymbolWeight.Black => 8,
+    };
+}
+
+/// A symbol's scale beside its size: SwiftUI's `Image.Scale`, for `.imageScale`.
+public enum ImageScale {
+    Small,
+    Medium,
+    Large,
+}
+
+impl ImageScale {
+    fn factor(this) -> f32 => match (this) {
+        ImageScale.Small => 0.78,
+        ImageScale.Medium => 1.0,
+        ImageScale.Large => 1.29,
+    };
+}
 
 /// `Label("Add", "plus")`: SwiftUI's `Label(title, systemImage:)`, a symbol (SystemImage) and a text in a row. A screen
 /// reader reads the text.

@@ -102,9 +102,11 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `@State var x` | A field of the app's state struct |
 | `@Binding var x: T` | A parameter `x: borrow mut T`; at the call, `mut app.x` |
 | `ForEach(items) { item in … }` | `for (item in items) { … }` |
-| `LazyVStack { ForEach(items) { … } }` | `LazyVStack(count, rowHeight) { for (k in ui.lazyFirst()..ui.lazyEnd()) { … } }` |
-| `LazyHStack { … }` | `LazyHStack(count, itemWidth) { … }`, as `LazyVStack` |
-| `LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4)) { … }` | `LazyVGrid(count, 4, rowHeight) { … }`, as `LazyVStack` |
+| `LazyVStack { ForEach(items) { … } }` | `LazyVStack(count, estimatedRowHeight) { for (k in ui.lazyFirst()..ui.lazyEnd()) { … } }`: rows of any height |
+| `LazyHStack { … }` | `LazyHStack(count, estimatedItemWidth) { … }`, as `LazyVStack` |
+| `LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4)) { … }` | `LazyVGrid(count, GridColumns.flexible(4), rowHeight) { … }`, as `LazyVStack` |
+| `GridItem(.fixed(100))`, three of them | `GridColumns.fixed(3, 100.0)` |
+| `GridItem(.adaptive(minimum: 80))` | `GridColumns.adaptive(80.0)` |
 | `Grid { GridRow { … } }` | `Grid { GridRow { … } }`; `.horizontalSpacing(v)`, `.verticalSpacing(v)` |
 | `List { … }`, `List(items) { item in … }` | `List { … }`, with a `for` in it |
 | `Form { … }` | `Form { … }` |
@@ -130,14 +132,16 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `.clipShape(RoundedRectangle(cornerRadius: 8))` | `.cornerRadius(Radius.Md).clipped()` |
 | `Ellipse()`, `Capsule()` | `Ellipse()`, `Capsule()` |
 | `LinearGradient(colors: [.red, .blue], startPoint: .leading, endPoint: .trailing)` | `LinearGradient(RED_500, BLUE_500, GradientDir.ToRight)` |
+| `LinearGradient(colors: [.red, .green, .blue], …)` | `LinearGradient(RED_500, BLUE_500, dir).via(GREEN_500)`; four colours at most |
 | `RadialGradient(…)`, `.fill(LinearGradient(…))` | `RadialGradient(from, to)`, `.fillGradient(from, to, dir)` |
-| `Path { p in p.move(to: …); p.addLine(to: …) }` | `Path("M0 0 L10 10")`, SVG path data |
+| `Path { p in p.move(to: …); p.addLine(to: …) }` | `PathOf(p.bytes())` after `p.moveTo(…)`, `p.lineTo(…)` on a `PathBuilder`; or `Path("M0 0 L10 10")`, SVG path data |
 | `Text("\(count) items")` | Text written with a `TextWriter` ([below](#text-with-values-in-it)) |
 | `TextField("Name", text: $name)` | `TextField("Name", mut app.name)`, `name` a `FieldText` |
 | `Slider(value: $v, in: 0...1)` | `Slider("Volume", mut app.v, 0.0, 1.0)` |
 | `Stepper("Copies", value: $n, in: 1...99)` | `Stepper("Copies", mut app.n, 1, 99)` |
 | `Picker("Size", selection: $s) { ForEach … }` | `Picker("Size", mut app.s, SIZES[..])` |
 | `Image(systemName: "plus")` | `SystemImage("plus")` |
+| `.fontWeight(.bold)`, `.imageScale(.large)` on a symbol | `.fontWeight(SymbolWeight.Bold)`, `.imageScale(ImageScale.Large)` |
 | `Image("photo").resizable()` | `Image(handle)` |
 | `Label("Add", systemImage: "plus")` | `Label("Add", "plus")` |
 | `Button("Delete", role: .destructive)` | `Button("Delete") { … }.role(ButtonRole.Destructive)` |
@@ -154,7 +158,8 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `NavigationLink("Alice", value: 7)` | `NavigationLink("Alice", 7)` |
 | `@FocusState` | `ui.hasFocusNamed("name")`, `ui.setFocus(hashId("name"))` |
 | `GeometryReader` | `ui.containerSize("name")`: the size a named element had last frame |
-| `.animation(.easeInOut, value: x)`, `withAnimation { … }` | `.animation(TransitionSpec.all())` on the views that change: every change of theirs is eased |
+| `.animation(.easeInOut, value: x)`, `withAnimation { … }` | `.animation(TransitionSpec.all(), x)`: when `x` changes, the views in it with an `.id` slide to their new places; their colour, opacity, offset and scale changes are eased |
+| `.animation(.spring())` | `.animation(TransitionSpec.spring())`, `Ease.Spring` |
 | `.transition(.opacity)`, `.scale`, `.move(edge: .top)` | `.transition(ViewTransition.opacity())`, `ViewTransition.scale(0.0)`, `ViewTransition.moved(Edge.Top, distance)` |
 | `.transition(.opacity.combined(with: .scale))` | `ViewTransition.opacity().combined(ViewTransition.scale(0.5))` |
 | `.onTapGesture { … }`, `.help("…")`, `.hidden()` | The same |
@@ -243,16 +248,14 @@ hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#layers-s
 
 ## Not there yet
 
-- Lazy stacks whose rows are not all one size, and grid columns that are fixed or adaptive (`GridItem(.fixed)`,
-  `.adaptive`); a `LazyVGrid`'s columns are equal.
-- `withAnimation` around a change in the app's state: CeeUI eases the views that have `.animation`, whatever changed
-  them. Spring curves, and the views around a leaving view moving into its room over time; they take it at once.
-- Gradients of more than two colours as views (`Style.gradient` with `via` through `styled` draws one), an Ellipse
-  filled with a gradient, and a `Path` built with calls rather than SVG data (`PathBuilder` and `ui.path` draw one).
-- A dialog role for screen readers on the desktop: CeeSafe's window library has none yet, so the desktop reports a
-  dialog's card as a group. The web reports it as a dialog.
-- SF Symbols beyond CeeUI's hundred-odd, their weights and scales (`.fontWeight`, `.imageScale`), and multicolour
-  rendering. A symbol is one colour, sized by `.symbolSize`.
+- A `LazyVGrid` mixing kinds of columns (one fixed, the rest flexible): its columns are all of one kind, and its
+  rows each `size` tall. A lazy stack's rows it skipped over, never drawn, are each taken to be `size` tall.
+- `withAnimation { … }` itself: an action cannot reach the Ui, so `.animation(spec, value)` on the views that change
+  stands for it. A view's size changes at once, where SwiftUI eases it; its place slides.
+- Gradients of more than four colours, and an Ellipse or a Path filled with a gradient: an Ellipse takes the
+  gradient's first colour.
+- SF Symbols beyond CeeUI's hundred-odd, and multicolour rendering: a symbol is one colour. A filled symbol keeps its
+  shape at every weight.
 
 The views stand on calls you can use directly: `ui.open(style)`, `ui.label(…)`, `Controls.button(…)`. Views and calls
 mix freely, so a part that has no view yet can be written in calls. See

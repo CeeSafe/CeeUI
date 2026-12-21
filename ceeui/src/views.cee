@@ -264,11 +264,13 @@ public struct Stack<region r, region u> {
         s.presents.transition = Some(t);
         return s;
     }
-    /// Eases its changes, of colour, opacity, place and size, over `spec`: SwiftUI's `.animation(_:value:)`, for
-    /// every change (TransitionSpec.all().durationMs(300.0)).
-    public fn animation(this, spec: TransitionSpec) -> Stack<r, u> {
+    /// Eases its changes of colour, opacity, offset and scale over `spec` (TransitionSpec.all().durationMs(300.0),
+    /// TransitionSpec.spring()). With `value`, SwiftUI's `.animation(_:value:)`: the frame `value` changes, the views
+    /// in it with an `.id` that the layout moves slide from where they were to their new place over `spec`.
+    public fn animation(this, spec: TransitionSpec, value: u64? = null) -> Stack<r, u> {
         var s = this;
         s.look = s.look.transition(spec);
+        s.presents.animationValue = value;
         return s;
     }
     /// Runs the block the first frame the view is drawn: when it was not drawn the frame before. SwiftUI's
@@ -567,6 +569,14 @@ public struct Stack<region r, region u> {
             }
             null => {}
         }
+        match (presents.animationValue) {
+            Some(value) => {
+                if (ui.valueChanged(h ^ ANIMATION_VALUE_KEY, value)) {
+                    ui.animateLayout(h, view.look.transitionOf() ?? TransitionSpec.all());
+                }
+            }
+            null => {}
+        }
         match (presents.change) {
             Some(action) => {
                 if (ui.valueChanged(h, presents.changeValue)) {
@@ -806,7 +816,8 @@ public interface Modified<region r> {
     fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> => this.boxed().onTapGesture(action);
     fn onAppear<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> => this.boxed().onAppear(action);
     fn transition<region u>(this, t: ViewTransition) -> Stack<r, u> => this.boxed().transition(t);
-    fn animation<region u>(this, spec: TransitionSpec) -> Stack<r, u> => this.boxed().animation(spec);
+    fn animation<region u>(this, spec: TransitionSpec, value: u64? = null) -> Stack<r, u> =>
+        this.boxed().animation(spec, value);
     fn onChange<region u>(this, value: u64, action: borrow mut(r) fn()) -> Stack<r, u> =>
         this.boxed().onChange(value, action);
     fn focusable<region u>(this) -> Stack<r, u> => this.boxed().focusable();
