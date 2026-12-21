@@ -132,8 +132,9 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `.clipShape(RoundedRectangle(cornerRadius: 8))` | `.cornerRadius(Radius.Md).clipped()` |
 | `Ellipse()`, `Capsule()` | `Ellipse()`, `Capsule()` |
 | `LinearGradient(colors: [.red, .blue], startPoint: .leading, endPoint: .trailing)` | `LinearGradient(RED_500, BLUE_500, GradientDir.ToRight)` |
+| `LinearGradient(colors: [.red, .green, .blue], …)` | `LinearGradient(RED_500, BLUE_500, dir).via(GREEN_500)`; four colours at most |
 | `RadialGradient(…)`, `.fill(LinearGradient(…))` | `RadialGradient(from, to)`, `.fillGradient(from, to, dir)` |
-| `Path { p in p.move(to: …); p.addLine(to: …) }` | `Path("M0 0 L10 10")`, SVG path data |
+| `Path { p in p.move(to: …); p.addLine(to: …) }` | `PathOf(p.bytes())` after `p.moveTo(…)`, `p.lineTo(…)` on a `PathBuilder`; or `Path("M0 0 L10 10")`, SVG path data |
 | `Text("\(count) items")` | Text written with a `TextWriter` ([below](#text-with-values-in-it)) |
 | `TextField("Name", text: $name)` | `TextField("Name", mut app.name)`, `name` a `FieldText` |
 | `Slider(value: $v, in: 0...1)` | `Slider("Volume", mut app.v, 0.0, 1.0)` |
@@ -249,8 +250,8 @@ hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#layers-s
   flexible); its columns are all of one kind.
 - `withAnimation` around a change in the app's state: CeeUI eases the views that have `.animation`, whatever changed
   them. Spring curves, and the views around a leaving view moving into its room over time; they take it at once.
-- Gradients of more than two colours as views (`Style.gradient` with `via` through `styled` draws one), an Ellipse
-  filled with a gradient, and a `Path` built with calls rather than SVG data (`PathBuilder` and `ui.path` draw one).
+- Gradients of more than four colours, and an Ellipse or a Path filled with a gradient: an Ellipse takes the
+  gradient's first colour.
 - SF Symbols beyond CeeUI's hundred-odd, their weights and scales (`.fontWeight`, `.imageScale`), and multicolour
   rendering. A symbol is one colour, sized by `.symbolSize`.
 

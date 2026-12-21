@@ -49,11 +49,14 @@ enum ShapeKind {
     Ellipse,
 }
 
-/// A gradient a shape is filled with: `from` to `to` along `dir` (GradientDir.Radial: from its centre out).
+/// A gradient a shape is filled with: `from` through `vias` to `to` along `dir` (GradientDir.Radial: from its centre
+/// out).
 struct ShapeGradient {
     from: u32;
     to: u32;
     dir: GradientDir;
+    vias: [u32; 2];
+    viaCount: usize;
 }
 
 /// `Rectangle()`, `RoundedRectangle(radius)`, `Circle()`, `Capsule()`, `Ellipse()`: a shape that takes all the room it is given,
@@ -79,7 +82,25 @@ public struct ShapeView<region r> {
     /// `RadialGradient` with `GradientDir.Radial`. An Ellipse is filled with `from`.
     public fn fillGradient(this, from: u32, to: u32, dir: GradientDir) -> ShapeView<r> {
         var s = this;
-        s.gradient = Some(ShapeGradient { from: from, to: to, dir: dir });
+        s.gradient = Some(ShapeGradient { from: from, to: to, dir: dir, vias: [0u32; 2], viaCount: 0 });
+        return s;
+    }
+    /// Its gradient goes through `color` too, after the colours before it: `LinearGradient(a, d, dir).via(b).via(c)`
+    /// is SwiftUI's `LinearGradient(colors: [a, b, c, d], …)`, the colours evenly spaced. Two at most; one with no
+    /// gradient is ignored.
+    public fn via(this, color: u32) -> ShapeView<r> {
+        var s = this;
+        match (s.gradient) {
+            Some(g) => {
+                if (g.viaCount < 2) {
+                    var more = g;
+                    more.vias[g.viaCount] = color;
+                    more.viaCount = g.viaCount + 1;
+                    s.gradient = Some(more);
+                }
+            }
+            null => {}
+        }
         return s;
     }
     /// The same as `.fill(color)`, as SwiftUI's `.foregroundColor` on a shape.
@@ -123,6 +144,9 @@ public struct ShapeView<region r> {
             Some(g) => {
                 look.props.background = null;
                 look = look.gradient(g.dir, g.from, g.to);
+                for (k in 0..g.viaCount) {
+                    look = look.via(g.vias[k]);
+                }
             }
             null => {}
         }
@@ -269,6 +293,8 @@ public fn RadialGradient(from: u32, to: u32) -> ShapeView<static> =>
 /// in the path's units.
 public struct PathView<region r> {
     data: StringView<r>;
+    /// A path built with `PathBuilder`'s calls (`PathOf`), drawn as it is rather than read from `data`.
+    built: Slice<r, u8>?;
     viewWidth: f32;
     viewHeight: f32;
     fillColor: u32?;
@@ -303,39 +329,48 @@ public struct PathView<region r> {
     }
 
     public fn draw<region u>(this, ui: borrow mut Ui<u>) {
-        var bytes = [0u8; 4096];
-        var path = PathBuilder.over(mut bytes[..]);
-        let read = path.svg(this.data);
         var look = Style.box();
         look.props.width = Size.grow();
         look.props.height = Size.grow();
         ui.open(look);
-        if (read && !path.overflowed) {
-            let fill = match (this.fillColor) {
-                Some(color) => Some(color),
-                null => if (this.strokeColor == null) Some(ui.tone(SLATE_100)) else null,
-            };
-            match (fill) {
-                Some(color) => { ui.tree.path(path.bytes(), this.look(color, 0.0)); }
-                null => {}
-            }
-            match (this.strokeColor) {
-                Some(color) => {
-                    if (this.lineWidth <= 0.0) {
-                        // No outline: a path look of width 0 is a fill.
-                    } else if (fill != null) {
-                        // One path to an element: the outline is its own, over the fill.
-                        ui.open(Style.box().w(Size.grow()).h(Size.grow()));
-                        ui.tree.path(path.bytes(), this.look(color, this.lineWidth));
-                        ui.close();
-                    } else {
-                        ui.tree.path(path.bytes(), this.look(color, this.lineWidth));
-                    }
+        match (this.built) {
+            Some(built) => { this.drawPath(mut ui, built); }
+            null => {
+                var bytes = [0u8; 4096];
+                var path = PathBuilder.over(mut bytes[..]);
+                if (path.svg(this.data) && !path.overflowed) {
+                    this.drawPath(mut ui, path.bytes());
                 }
-                null => {}
             }
         }
         ui.close();
+    }
+
+    /// Its fill and its outline, of the path `bytes`.
+    fn drawPath<region u>(this, ui: borrow mut Ui<u>, bytes: Slice<u8>) {
+        let fill = match (this.fillColor) {
+            Some(color) => Some(color),
+            null => if (this.strokeColor == null) Some(ui.tone(SLATE_100)) else null,
+        };
+        match (fill) {
+            Some(color) => { ui.tree.path(bytes, this.look(color, 0.0)); }
+            null => {}
+        }
+        match (this.strokeColor) {
+            Some(color) => {
+                if (this.lineWidth <= 0.0) {
+                    // No outline: a path look of width 0 is a fill.
+                } else if (fill != null) {
+                    // One path to an element: the outline is its own, over the fill.
+                    ui.open(Style.box().w(Size.grow()).h(Size.grow()));
+                    ui.tree.path(bytes, this.look(color, this.lineWidth));
+                    ui.close();
+                } else {
+                    ui.tree.path(bytes, this.look(color, this.lineWidth));
+                }
+            }
+            null => {}
+        }
     }
 }
 
@@ -346,7 +381,28 @@ impl<region r> Labelled<r> for PathView<r> {}
 impl<region r> Identified<r> for PathView<r> {}
 
 public fn Path<region r>(data: StringView<r>) -> PathView<r> =>
-    PathView { data: data, viewWidth: 0.0, viewHeight: 0.0, fillColor: null, strokeColor: null, lineWidth: 1.0 };
+    PathView {
+        data: data,
+        built: null,
+        viewWidth: 0.0,
+        viewHeight: 0.0,
+        fillColor: null,
+        strokeColor: null,
+        lineWidth: 1.0,
+    };
+
+/// `PathOf(p.bytes())`: SwiftUI's `Path { p in p.move(to:); p.addLine(to:) … }`, a Path built with `PathBuilder`'s
+/// calls (`moveTo`, `lineTo`, `curveTo`, `close`, …) rather than SVG data; the rest is as `Path`'s.
+public fn PathOf<region r>(built: Slice<r, u8>) -> PathView<r> =>
+    PathView {
+        data: "",
+        built: Some(built),
+        viewWidth: 0.0,
+        viewHeight: 0.0,
+        fillColor: null,
+        strokeColor: null,
+        lineWidth: 1.0,
+    };
 
 /// `Image(handle)`: image `handle` of the Raster (Style.image; see the Drawing page), drawn to fill the room it is
 /// given. The Ui does not know an image's size, so a CeeUI image is always SwiftUI's resizable one: `.frame(w, h)`

@@ -295,3 +295,50 @@ fn aPathStrokedZeroWideDrawsNoOutline() -> Result<void, TestFailure> {
     Check.isTrue(red == 0, "no red: a stroke of width 0 is not drawn, and is no fill")?;
     return Check.isTrue(green == 1, "and the fill is drawn");
 }
+
+@builder fn manyColoursView(bytes: Slice<u8>, ui: borrow mut Ui) {
+    VStack {
+        LinearGradient(RED_500, BLUE_500, GradientDir.ToRight).via(GREEN_500).via(AMBER_500).frame(120.0, 20.0);
+        PathOf(bytes).viewBox(10.0, 10.0).fill(GREEN_500).frame(40.0, 40.0);
+    }
+        .leading();
+}
+
+@test
+fn aGradientViewHasUpToFourColoursAndAPathMayBeBuilt() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    // A triangle built with calls, as SwiftUI's `Path { p in … }`.
+    var buffer = [0u8; 128];
+    var p = PathBuilder.over(mut buffer[..]);
+    p.moveTo(0.0, 0.0);
+    p.lineTo(10.0, 0.0);
+    p.lineTo(10.0, 10.0);
+    p.close();
+    ui.begin(mut platform);
+    manyColoursView(p.bytes(), mut ui);
+    finish(mut ui, mut platform)?;
+    var stops: usize = 0;
+    var third = false;
+    var path = false;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.GradientFill(area, g, _) => {
+                if (area.w == 120.0) {
+                    stops = g.stopCount;
+                    third = g.stops[1].color.same(Color.hex(GREEN_500)) && g.stops[2].color.same(Color.hex(AMBER_500));
+                }
+            }
+            Command.Path(_, look) => {
+                if (look.color.same(Color.hex(GREEN_500)) && look.length > 0) {
+                    path = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    Check.isTrue(stops == 4 && third, "red, green, amber and blue, in order")?;
+    return Check.isTrue(path, "and the path built with calls is drawn");
+}

@@ -79,7 +79,7 @@ empty, look for a missing `@builder`.
 | `ZStack { … }` | Views over one another, the later over the earlier |
 | `Rectangle()`, `RoundedRectangle(radius)`, `Circle()`, `Capsule()`, `Ellipse()` | A shape that takes the room it is given |
 | `LinearGradient(from, to, dir)`, `RadialGradient(from, to)` | A gradient that takes the room it is given |
-| `Path(svgData)` | A vector path, from SVG path data |
+| `Path(svgData)`, `PathOf(builder.bytes())` | A vector path, from SVG path data or built with `PathBuilder`'s calls |
 | `Image(handle)` | An image of the Raster |
 | `SystemImage(name)`, `Label(title, systemImage)` | A symbol, and a symbol with a text |
 | `List { … }`, `Form { … }`, `Section(header) { … }` | Rows in cards, with a line between each two |
@@ -542,11 +542,12 @@ A shape is filled with the theme's ink unless `.fill(color)` (or `.foregroundCol
 `Capsule` is a pill, and an `Ellipse` fills its box. `.fillGradient(from, to, dir)` fills a shape with a gradient
 along a `GradientDir` (`ToRight`, `ToBottom`, …, or `Radial` from its centre out); an Ellipse takes the first colour.
 `LinearGradient(from, to, dir)` and `RadialGradient(from, to)` are rectangles filled with one, as SwiftUI's gradients
-are views:
+are views. `.via(color)`, once or twice, takes a gradient through more colours, evenly spaced, as SwiftUI's
+`LinearGradient(colors: [a, b, c, d], …)`:
 
 ```ceesafe view
 ZStack {
-    LinearGradient(INDIGO_500, PINK_500, GradientDir.ToBottomRight);
+    LinearGradient(INDIGO_500, PINK_500, GradientDir.ToBottomRight).via(SKY_500);
     Ellipse().stroke(Color.white, 2.0).frame(120.0, 60.0);
 }
     .frame(200.0, 100.0);
@@ -558,6 +559,23 @@ It takes `.fill` and `.stroke` as a shape does; a stroke's width is in its units
 
 ```ceesafe view
 Path("M2 2 L22 12 L2 22 Z").viewBox(24.0, 24.0).fill(Color.green).frame(24.0, 24.0);
+```
+
+`PathOf(bytes)` draws a path built with `PathBuilder`'s calls (see [Drawing](./drawing)), as SwiftUI's
+`Path { p in p.move(to: …); p.addLine(to: …) }`, and takes the same modifiers:
+
+```ceesafe
+import ceeui;
+
+@builder public fn arrowView(ui: borrow mut Ui) {
+    var bytes = [0u8; 128];
+    var p = PathBuilder.over(mut bytes[..]);
+    p.moveTo(2.0, 2.0);
+    p.lineTo(22.0, 12.0);
+    p.lineTo(2.0, 22.0);
+    p.close();
+    PathOf(p.bytes()).viewBox(24.0, 24.0).stroke(SKY_500, 2.0).frame(24.0, 24.0);
+}
 ```
 
 `Image(handle)` draws image `handle` of the Raster (see [Drawing](./drawing#images)). The Ui does not know how large an

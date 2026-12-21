@@ -115,6 +115,8 @@ public enum GradientDir {
 struct GradientSpec {
     from: Color;
     via: Color?;
+    /// A second colour between `via` and `to` (`via` given twice).
+    via2: Color?;
     to: Color;
     dir: GradientDir;
     angle: f32;
@@ -686,9 +688,18 @@ fn resolveGradient(spec: GradientSpec) -> Gradient {
         var count: usize = 1;
         match (spec.via) {
             Some(v) => {
-                let viaPos = if (spec.viaPos != 0.0) spec.viaPos / 100.0 else (fromPos + toPos) * 0.5;
+                // One colour between: at the middle; two: a third and two thirds of the way.
+                let share: f32 = if (spec.via2 != null) 1.0 / 3.0 else 0.5;
+                let viaPos = if (spec.viaPos != 0.0) spec.viaPos / 100.0 else fromPos + (toPos - fromPos) * share;
                 g.stops[1] = GradientStop { color: v, position: viaPos };
                 count = 2;
+                match (spec.via2) {
+                    Some(w) => {
+                        g.stops[2] = GradientStop { color: w, position: viaPos + (toPos - viaPos) * 0.5 };
+                        count = 3;
+                    }
+                    null => {}
+                }
             }
             null => {}
         }
@@ -902,18 +913,22 @@ public struct Style {
     public fn gradient(this, dir: GradientDir, from: u32, to: u32) -> Style {
         var s = this;
         s.props.gradient = GradientSpec {
-            from: Color.hex(from), via: null, to: Color.hex(to), dir: dir, angle: 0.0,
+            from: Color.hex(from), via: null, via2: null, to: Color.hex(to), dir: dir, angle: 0.0,
             fromPos: 0.0, viaPos: 0.0, toPos: 0.0,
         };
         return s;
     }
-    /// via-{color} (needs `gradient` first).
+    /// via-{color} (needs `gradient` first). Given twice, the gradient goes through both, in order, evenly spaced.
     public fn via(this, color: u32) -> Style {
         var s = this;
         match (s.props.gradient) {
             Some(g) => {
                 var spec = g;
-                spec.via = Color.hex(color);
+                if (spec.via == null) {
+                    spec.via = Color.hex(color);
+                } else {
+                    spec.via2 = Color.hex(color);
+                }
                 s.props.gradient = spec;
             }
             null => {}
