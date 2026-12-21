@@ -776,6 +776,8 @@ fn placeWrapped<M: TextMetrics>(
     var crossCursor = (if (row) layout.padding.top else layout.padding.left) + lines.lead;
     var start: usize = 0;
     let count = node.childCount;
+    // A grid's columns, where a GridItem says how its items are aligned in their cells.
+    let columns = if (row && layout.columnTracks != 0) Some(trackColumns(l, index)) else null;
     // First compute every child's position (placement order may differ from declaration order), then place
     // the children in declaration order, as Clay's DFS does for wrapped containers.
     while (start < count) {
@@ -829,7 +831,29 @@ fn placeWrapped<M: TextMetrics>(
             let childCross = if (row) cd.h else cd.w;
             let crossFree = lineCross - crossBefore - crossAfter - childCross;
             var crossOffset = crossBefore;
-            match (crossAlign) {
+            var cellAlign = crossAlign;
+            var cellLead: f32 = 0.0;
+            var cellMain = mainBefore + childMain + mainAfter;
+            match (columns) {
+                Some(c) => {
+                    let at = (i % layout.columns as usize).min(c.count - 1);
+                    match (c.aligns[at]) {
+                        Some(a) => {
+                            let spare = (c.widths[at] - cellMain).max(0.0);
+                            cellMain += spare;
+                            cellAlign = a.y();
+                            cellLead = match (a.x()) {
+                                AxisAlign.End => spare,
+                                AxisAlign.Center => spare / 2.0,
+                                _ => 0.0,
+                            };
+                        }
+                        null => {}
+                    }
+                }
+                null => {}
+            }
+            match (cellAlign) {
                 AxisAlign.End => { crossOffset += crossFree; }
                 AxisAlign.Center => { crossOffset += crossFree / 2.0; }
                 AxisAlign.Baseline => {
@@ -839,13 +863,13 @@ fn placeWrapped<M: TextMetrics>(
                 }
                 _ => {}
             }
-            let mainPos = mainCursor + mainBefore;
+            let mainPos = mainCursor + mainBefore + cellLead;
             let crossPos = crossCursor + crossOffset;
             let t = translateOf(l, child);
             // Park the position in the child's box until it is placed below.
             l.nodes.items[child].area.x = area.x + (if (row) mainPos else crossPos) + scroll.x + t.x;
             l.nodes.items[child].area.y = area.y + (if (row) crossPos else mainPos) + scroll.y + t.y;
-            mainCursor += mainBefore + childMain + mainAfter + layout.childGap + between;
+            mainCursor += cellMain + layout.childGap + between;
         }
         crossCursor += lineCross + layout.childGapCross + lines.between;
         start = line.end;

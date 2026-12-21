@@ -283,19 +283,31 @@ fn sizeChildren(l: borrow mut LayoutTree, parent: usize, xAxis: bool) {
     }
 }
 
+/// The columns of `parent`, a row of columns each of its own kind (columnTracks), in the width it has.
+fn trackColumns(l: borrow LayoutTree, parent: usize) -> ColumnWidths {
+    let p = l.nodes.items[parent];
+    let layout = p.decl.layout;
+    let room = p.dims.w - layout.padding.left - layout.padding.right;
+    return l.tracks[(layout.columnTracks - 1) as usize].resolve(room, layout.childGap);
+}
+
 /// A row in equal columns (Style.columns), once its width is known: each child as wide as one column (an equal share,
 /// or `columnWidth`), a hair less, so that `columns` of them and their gaps fit a line.
 fn equalColumns(l: borrow mut LayoutTree, parent: usize) {
     let p = l.nodes.items[parent];
     let layout = p.decl.layout;
     if (layout.columnTracks != 0) {
-        let room = p.dims.w - layout.padding.left - layout.padding.right;
-        let columns = l.tracks[(layout.columnTracks - 1) as usize].resolve(room, layout.childGap);
+        let columns = trackColumns(l, parent);
         for (k in 0..p.childCount) {
             let child = childOf(l, parent, k);
             let m = marginOf(l, child);
-            let width = columns.widths[(k % layout.columns as usize).min(columns.count - 1)];
-            l.nodes.items[child].dims.w = (width - m.left - m.right).max(0.0);
+            let at = (k % layout.columns as usize).min(columns.count - 1);
+            let room = (columns.widths[at] - m.left - m.right).max(0.0);
+            let sizing = sizingOf(l, child, true);
+            // An aligned item keeps its width, where it does not take what it is given.
+            l.nodes.items[child].dims.w = if (columns.aligns[at] == null || sizing.isGrow()) room
+                else if (sizing.isPercent()) room * sizing.percent
+                else l.nodes.items[child].dims.w.min(room);
         }
         return;
     }
