@@ -1,7 +1,7 @@
 # Views
 
 This page covers writing a window in views, as SwiftUI is written: stacks, text, buttons, modifiers, presses, and
-views of your own. Views need ceesafec 0.95.97 or later.
+views of your own. Views need ceesafec 0.95.115 or later.
 
 If you know SwiftUI, [Coming from SwiftUI](./swiftui) maps its names to CeeUI's and says where they differ.
 
