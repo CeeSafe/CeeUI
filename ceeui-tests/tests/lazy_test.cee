@@ -499,3 +499,132 @@ fn anAdaptiveItemFillsItsShareBesideAFixedOne() -> Result<void, TestFailure> {
     Check.isTrue(now.y > first.y && (now.w - 100.0).abs() < 0.1, "two beside it")?;
     return Check.isFalse(ui.needsFrame(), "settled");
 }
+
+@builder fn unevenView(d: borrow mut LazyDrawn, columns: GridColumns, shift: f32, ui: borrow mut Ui) {
+    VStack {
+        // Items of 10, 30 and 50 points in turn, and an estimate of 40.
+        LazyVGrid(ROWS, columns, 40.0) {
+            for (k in ui.lazyFirst()..ui.lazyEnd()) {
+                noteRow(mut d, k);
+                let tall = 10.0 + 20.0 * round<f32>(truncate<u32>(k % 3));
+                Rectangle().fill(BLUE_500).frame(20.0, tall).idHash(hashId("mixed") ^ truncate<u32>(k));
+            }
+        }
+            .spacing(2.0)
+            .id("uneven")
+            .offset(0.0, shift);
+    }
+        .leading();
+}
+
+fn unevenFrames(
+    d: borrow mut LazyDrawn,
+    columns: GridColumns,
+    shift: f32,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    for (_ in 0..6) {
+        d.count = 0;
+        ui.begin(mut platform);
+        unevenView(mut d, columns, shift, mut ui);
+        finish(mut ui, mut platform)?;
+    }
+    return Check.isFalse(ui.needsFrame(), "settled");
+}
+
+@test
+fn aLazyVGridsRowsAreAsTallAsTheirItems() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var d = LazyDrawn { first: 0, last: 0, count: 0 };
+    let id = hashId("mixed");
+    // Two to a row: 10 and 30 points, 50 and 10, 30 and 50.
+    unevenFrames(mut d, GridColumns.flexible(2), 0.0, mut ui, mut platform)?;
+    let first = ui.boxOfHash(id ^ 0) ?? { return Check.fail("the first"); };
+    let second = ui.boxOfHash(id ^ 1) ?? { return Check.fail("the second"); };
+    let third = ui.boxOfHash(id ^ 2) ?? { return Check.fail("the third"); };
+    let fifth = ui.boxOfHash(id ^ 4) ?? { return Check.fail("the fifth"); };
+    Check.isTrue(second.y == 0.0 && first.y == 10.0, "the shorter in the middle of its row")?;
+    Check.isTrue(third.y == 32.0, "the second row after the first's 30 points")?;
+    Check.isTrue(fifth.y == 32.0 + 52.0 + 10.0, "the third after the second's 50")?;
+    // At the top of their rows, or the bottom.
+    unevenFrames(mut d, GridColumns.flexible(2).top(), 0.0, mut ui, mut platform)?;
+    let atTop = ui.boxOfHash(id ^ 0) ?? { return Check.fail("the first"); };
+    Check.isTrue(atTop.y == 0.0, "at its top")?;
+    Check.isTrue(coversWindow(d, ui), "the rows drawn fill the window")?;
+    unevenFrames(mut d, GridColumns.flexible(2).bottom(), 0.0, mut ui, mut platform)?;
+    let atBottom = ui.boxOfHash(id ^ 0) ?? { return Check.fail("the first"); };
+    Check.isTrue(atBottom.y == 20.0, "or its bottom")?;
+    // Far down, past rows never drawn, and past those measured first.
+    for (shift in [-3000.0f32, -15000.0]) {
+        unevenFrames(mut d, GridColumns.flexible(2).top(), shift, mut ui, mut platform)?;
+        Check.isTrue(d.first > 100 && d.count < 60 && coversWindow(d, ui), "the rows in view there")?;
+    }
+    // Back at the top, with other columns its rows are others: all of 50 points at three to a row.
+    unevenFrames(mut d, GridColumns.flexible(2), 0.0, mut ui, mut platform)?;
+    unevenFrames(mut d, GridColumns.flexible(3), 0.0, mut ui, mut platform)?;
+    let fourth = ui.boxOfHash(id ^ 3) ?? { return Check.fail("the fourth"); };
+    Check.isTrue(fourth.y == 52.0 + 20.0, "three to a row")?;
+    let grid = ui.boxOf("uneven") ?? { return Check.fail("the grid"); };
+    return Check.isTrue((grid.h - (334.0 * 52.0 - 2.0)).abs() < 1.0, "none of the rows of two remembered");
+}
+
+@builder fn wordsGrid(ui: borrow mut Ui) {
+    LazyVGrid(2, GridColumns.flexible(2).top(), 20.0) {
+        Text("a text long enough that it takes more than one line in its column").id("long");
+        Rectangle().fill(BLUE_500).frame(20.0, 5.0).id("short");
+    }
+        .spacing(0.0)
+        .id("words");
+}
+
+@test
+fn aLazyVGridsRowHoldsAWrappedText() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(200.0, 300.0, -1.0, -1.0);
+    for (_ in 0..4) {
+        ui.begin(mut platform);
+        wordsGrid(mut ui);
+        finish(mut ui, mut platform)?;
+    }
+    let text = ui.boxOf("long") ?? { return Check.fail("the text"); };
+    let grid = ui.boxOf("words") ?? { return Check.fail("the grid"); };
+    Check.isTrue(text.w < 101.0 && text.h > 40.0, "in lines within its column")?;
+    Check.isTrue((grid.h - text.h).abs() < 0.1, "the row as tall as its lines")?;
+    return Check.isFalse(ui.needsFrame(), "settled");
+}
+
+@builder fn manyStacks(ui: borrow mut Ui) {
+    VStack {
+        for (s in 0u32..12) {
+            LazyVGrid(4, GridColumns.flexible(1 + s % 2), 40.0) {
+                for (_ in ui.lazyFirst()..ui.lazyEnd()) {
+                    Rectangle().fill(BLUE_500).frame(20.0, 10.0);
+                }
+            }
+                .spacing(0.0)
+                .idHash(9900 + s);
+        }
+    }
+        .spacing(0.0)
+        .leading();
+}
+
+@test
+fn moreLazyGridsThanAreMeasuredSettle() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(400.0, 600.0, -1.0, -1.0);
+    for (_ in 0..6) {
+        ui.begin(mut platform);
+        manyStacks(mut ui);
+        finish(mut ui, mut platform)?;
+    }
+    return Check.isFalse(ui.needsFrame(), "none takes another's measures each frame");
+}
