@@ -96,13 +96,13 @@ All of CeeUI's memory is set aside here, once. A frame allocates nothing.
 
 ```ceesafe skip
     // The UI's and the renderer's memory, set aside once: a frame allocates nothing.
-    var paneStorage = zeros(33554432);
+    var paneStorage = zeros(PANE_BYTES);
     var rasterStorage = zeros(301989888);
     let paneMemory = FixedBufferAllocator.over(mut paneStorage.viewMut());
     let rasterMemory = FixedBufferAllocator.over(mut rasterStorage.viewMut());
 ```
 
-`zeros(count)` gives that many zero bytes. The pane gets 32 MiB and the raster 288 MiB. Each
+`zeros(count)` gives that many zero bytes. The pane gets `PANE_BYTES`, 64 MiB, and the raster 288 MiB. Each
 `FixedBufferAllocator` hands that memory out to what is created from it.
 
 The raster's share is large because it is sized for the largest frame, 2880 by 1800 pixels, with its layers and
