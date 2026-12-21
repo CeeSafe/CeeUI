@@ -112,6 +112,8 @@ struct GestureState {
     start: Vec2;
     /// The Ui clock when the first finger came down (for the long press).
     startClock: f64;
+    /// When the finger touched, on the touches' own clock: two taps a slow frame took late are still a double tap.
+    startTime: f64;
     /// The primary finger's last reported place, and its recent samples (a ring), for velocity.
     last: Vec2;
     samples: [Sample; 16];
@@ -149,6 +151,7 @@ impl GestureState {
         second: 0,
         start: Vec2.zero(),
         startClock: 0.0,
+        startTime: 0.0,
         last: Vec2.zero(),
         samples: [Sample { time: 0.0, position: Vec2.zero() }; 16],
         sampleHead: 0,
@@ -341,6 +344,7 @@ impl GestureState {
                         this.start = t.position;
                         this.last = t.position;
                         this.startClock = clock;
+                        this.startTime = t.time;
                         this.sampleHead = 0;
                         this.sampleCount = 0;
                         this.sample(t.time, t.position);
@@ -424,11 +428,11 @@ impl GestureState {
                             this.released = true;
                             let near = distance(t.position, this.lastTapAt) <= DOUBLE_TAP_SLOP;
                             let count =
-                                if (near && clock - this.lastTapTime <= DOUBLE_TAP_SECONDS + LONG_PRESS_SECONDS &&
-                                    this.startClock - this.lastTapTime <= DOUBLE_TAP_SECONDS) this.lastTapCount + 1
+                                if (near && t.time - this.lastTapTime <= DOUBLE_TAP_SECONDS + LONG_PRESS_SECONDS &&
+                                    this.startTime - this.lastTapTime <= DOUBLE_TAP_SECONDS) this.lastTapCount + 1
                                     else 1;
                             this.tap = Tap { position: t.position, count: count };
-                            this.lastTapTime = clock;
+                            this.lastTapTime = t.time;
                             this.lastTapAt = t.position;
                             this.lastTapCount = count;
                         } else {

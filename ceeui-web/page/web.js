@@ -57,19 +57,21 @@ function at(e) {
 
 function modifiers(e) { return (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0); }
 
-// A finger is a touch, for the Ui's gestures; the first finger is the pointer too, as on a phone's window.
-function touch(e, phase) {
-  if (e.pointerType === 'touch') queue(TOUCH, e.pointerId % 0x20000000 * 4 + phase, ...at(e), e.timeStamp / 1000);
-  return e.pointerType !== 'touch' || e.isPrimary;
+// A finger is a touch, from which the Ui makes its gestures and the pointer. It is not sent as a button too: when the
+// two reached different frames, one tap was two clicks.
+function finger(e, phase) {
+  if (e.pointerType !== 'touch') return false;
+  queue(TOUCH, e.pointerId % 0x20000000 * 4 + phase, ...at(e), e.timeStamp / 1000);
+  return true;
 }
-canvas.addEventListener('pointermove', (e) => { if (touch(e, 1)) queue(MOVE, ...at(e)); });
+canvas.addEventListener('pointermove', (e) => { if (!finger(e, 1)) queue(MOVE, ...at(e)); });
 canvas.addEventListener('pointerdown', (e) => {
   if (!access.contains(document.activeElement)) access.focus({ preventScroll: true });   // the keyboard is the app's
   try { canvas.setPointerCapture(e.pointerId); } catch (error) { /* not a pointer the browser knows: no capture */ }
-  if (touch(e, 0)) queue(BUTTON, e.button, 1, ...at(e));
+  if (!finger(e, 0)) queue(BUTTON, e.button, 1, ...at(e));
 });
-canvas.addEventListener('pointerup', (e) => { if (touch(e, 2)) queue(BUTTON, e.button, 0, ...at(e)); });
-canvas.addEventListener('pointercancel', (e) => { if (touch(e, 3)) queue(BUTTON, 0, 0, ...at(e)); });
+canvas.addEventListener('pointerup', (e) => { if (!finger(e, 2)) queue(BUTTON, e.button, 0, ...at(e)); });
+canvas.addEventListener('pointercancel', (e) => { if (!finger(e, 3)) queue(BUTTON, 0, 0, ...at(e)); });
 // A press on the canvas would take the focus from the app's elements, and from a field's input a phone's keyboard.
 canvas.addEventListener('mousedown', (e) => e.preventDefault());
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());

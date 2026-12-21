@@ -47,6 +47,9 @@ public enum InputStep {
     Press,
     /// A pointer's button came up.
     Lift,
+    /// A finger touched the screen (true) or left it. A tap stays in one frame: with its end a slow frame later, it
+    /// would be held long enough for a long press. The next tap waits. A finger that moves is `Free`.
+    Touch(bool),
 }
 
 struct WaitingInput<E: Copy> {
@@ -66,6 +69,8 @@ public struct InputOrder<E: Copy> {
     pressed: bool;
     lifted: bool;
     wheeled: bool;
+    touched: bool;
+    tapped: bool;
     flooded: bool;
 
     /// No events. `empty` is any event; it fills the places of those that wait.
@@ -80,6 +85,8 @@ public struct InputOrder<E: Copy> {
         pressed: false,
         lifted: false,
         wheeled: false,
+        touched: false,
+        tapped: false,
         flooded: false,
     };
 
@@ -117,6 +124,8 @@ public struct InputOrder<E: Copy> {
         this.pressed = false;
         this.lifted = false;
         this.wheeled = false;
+        this.touched = false;
+        this.tapped = false;
     }
 
     /// The next event that belongs to this frame, or null when there is none or it waits for a later one.
@@ -137,6 +146,7 @@ public struct InputOrder<E: Copy> {
     /// Whether this frame can take `step` and still tell the order; if so, it has it.
     fn admit(borrow mut this, step: InputStep) -> bool {
         let button = this.pressed || this.lifted;
+        let pointed = button || this.touched;
         let typed = this.texts > 0 || this.letters > 0;
         match (step) {
             InputStep.Free => {}
@@ -147,13 +157,13 @@ public struct InputOrder<E: Copy> {
                 }
             }
             InputStep.Text => {
-                if (this.key != null || button || this.texts == 64) {
+                if (this.key != null || pointed || this.texts == 64) {
                     return false;
                 }
                 this.texts += 1;
             }
             InputStep.Letter => {
-                if (this.key != null || button || this.letters == 16) {
+                if (this.key != null || pointed || this.letters == 16) {
                     return false;
                 }
                 this.letters += 1;
@@ -163,7 +173,7 @@ public struct InputOrder<E: Copy> {
                     Some(had) => repeat && had == k,
                     null => !typed,
                 };
-                if (button || !again) {
+                if (pointed || !again) {
                     return false;
                 }
                 this.key = k;
@@ -185,6 +195,13 @@ public struct InputOrder<E: Copy> {
                     return false;
                 }
                 this.lifted = true;
+            }
+            InputStep.Touch(down) => {
+                if (this.key != null || button || typed || (down && this.tapped)) {
+                    return false;
+                }
+                this.touched = true;
+                this.tapped = this.tapped || !down;
             }
         }
         return true;
