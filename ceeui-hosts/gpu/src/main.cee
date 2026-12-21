@@ -6,7 +6,8 @@
 //   ./out/gpu                        the demo in a window, redrawn only when its instances change
 //   CEEUI_STATS=1                 also print, every 2 seconds, the frames shown, their time and the GPU's
 //   CEEUI_COMPARE=DIR             no window: draw every tab with Raster and with Metal from the same commands,
-//                                    print how far apart they are, and write both and their difference to DIR
+//                                    print how far apart they are, and write both and their difference to DIR;
+//                                    exits 1 when a frame is too far apart (farApart)
 //   CEEUI_BENCH=N                 no window: N frames of the dashboard at 5K (5120 × 2880), timed
 //   CEEUI_FONT_DIR=DIR            where Arial.ttf, "Arial Bold.ttf" and "Courier New.ttf" are
 //   CEEUI_LIGHT=1                 light mode
@@ -454,7 +455,7 @@ fn compare(ui: borrow mut Ui, gpu: borrow mut GpuBackend, dir: StringView) -> i3
         pixels.push(0);
     }
     Console.writeLine("tab        instances  skipped  raster ms  gpu ms  mean diff  >8 %     >32 %    max");
-    var worst: f64 = 0.0;
+    var bad = false;
     for (tab in 0usize..NAV_COUNT + 4) {
         var clear = Color.rgb(2, 6, 23);
         var r0 = nanos();
@@ -521,7 +522,9 @@ fn compare(ui: borrow mut Ui, gpu: borrow mut GpuBackend, dir: StringView) -> i3
             let ignored = gpu.renderTo(width, height, clear, mut pixels.viewMut());
             r3 = nanos();
         }
-        report(dir, tab, reference.pixels(), pixels.view(), width, height, gpu, ms(r0, r1), ms(r2, r3));
+        if (report(dir, tab, reference.pixels(), pixels.view(), width, height, gpu, ms(r0, r1), ms(r2, r3))) {
+            bad = true;
+        }
     }
     // Partial frames: each tab drawn whole, then one frame later only what Damage found changed, into the frame
     // kept from before. The result must still match Raster's whole frame.
@@ -575,7 +578,9 @@ fn compare(ui: borrow mut Ui, gpu: borrow mut GpuBackend, dir: StringView) -> i3
             return 1;
         }
         let r2 = nanos();
-        report(dir, PARTIAL + tab, reference.pixels(), pixels.view(), width, height, gpu, ms(r0, r1), ms(r1, r2));
+        if (report(dir, PARTIAL + tab, reference.pixels(), pixels.view(), width, height, gpu, ms(r0, r1), ms(r1, r2))) {
+            bad = true;
+        }
         // The same frame redrawn whole: a partial frame must give its pixels exactly.
         gpu.begin(width, height, ratio);
         ui.renderInto(mut gpu);
@@ -623,10 +628,19 @@ fn compare(ui: borrow mut Ui, gpu: borrow mut GpuBackend, dir: StringView) -> i3
     if (gpu.imagesFull) {
         Console.writeLine("the image atlas filled up");
     }
-    return 0;
+    return if (bad || mismatched) 1 else 0;
+}
+
+/// Whether a frame with `over8` and `over32` per cent of its pixels more than 8 and 32 levels off is wrong, not only
+/// smoothed otherwise. The most right frames had, on Metal, Vulkan and Direct3D 12 (WARP too), was 1.33 and 0.28 for a
+/// tab of the demo, whose text is dense, and 0.40 and 0.07 for a scene drawn for this.
+fn farApart(tab: usize, over8: f64, over32: f64) -> bool {
+    let scene = tab >= NAV_COUNT && tab < PARTIAL;
+    return if (scene) over8 > 1.0 || over32 > 0.2 else over8 > 2.0 || over32 > 0.6;
 }
 
 /// One row of the comparison: how far `b` (the GPU's) is from `a` (Raster's), and both and their difference as BMPs.
+/// True when they are too far apart.
 fn report(
     dir: StringView,
     tab: usize,
@@ -637,7 +651,7 @@ fn report(
     gpu: borrow GpuBackend,
     rasterMs: f64,
     gpuMs: f64,
-) {
+) -> bool {
     var sum: u64 = 0;
     var over8: u64 = 0;
     var over32: u64 = 0;
@@ -677,6 +691,13 @@ fn report(
     writeImage(dir, tab, "raster", a, width, height);
     writeImage(dir, tab, "gpu", b, width, height);
     writeImage(dir, tab, "diff", diff.view(), width, height);
+    let bad = farApart(tab, round<f64>(over8) * 100.0 / count, round<f64>(over32) * 100.0 / count);
+    if (bad) {
+        Console.write("           TOO FAR APART: see tab");
+        Console.write(tab as u64);
+        Console.writeLine("-diff.bmp");
+    }
+    return bad;
 }
 
 fn transform(rotation: f32, scale: f32, skewX: f32, px: f32, py: f32) -> TransformData => TransformData {
