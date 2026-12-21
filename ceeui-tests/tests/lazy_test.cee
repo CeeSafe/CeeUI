@@ -104,7 +104,7 @@ fn aGridLinesItsCellsUpInColumns() -> Result<void, TestFailure> {
 }
 
 @builder fn tilesView(ui: borrow mut Ui) {
-    LazyVGrid(100, 4, 30.0) {
+    LazyVGrid(100, GridColumns.flexible(4), 30.0) {
         for (k in ui.lazyFirst()..ui.lazyEnd()) {
             Rectangle().fill(BLUE_500).frame(20.0, 30.0).idHash(hashId("tile") ^ truncate<u32>(k));
         }
@@ -218,4 +218,73 @@ fn aGridsOtherRowsAreNotGridRows() -> Result<void, TestFailure> {
     let cell = ui.boxOf("g1") ?? { return Check.fail("the cell"); };
     let footer = ui.boxOf("footer") ?? { return Check.fail("the footer"); };
     return Check.isTrue(cell.w < footer.w / 4.0, "an HStack in a Grid is no GridRow: its views make no column wider");
+}
+
+@builder fn columnsView(columns: GridColumns, ui: borrow mut Ui) {
+    VStack {
+        LazyVGrid(12, columns, 20.0) {
+            for (k in ui.lazyFirst()..ui.lazyEnd()) {
+                Text("item").idHash(7000 + truncate<u32>(k));
+            }
+        }
+            .spacing(10.0)
+            .id("columns");
+    }
+        .leading();
+}
+
+fn columnsFrame(
+    columns: GridColumns,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    columnsView(columns, mut ui);
+    return finish(mut ui, mut platform);
+}
+
+@test
+fn aLazyVGridsColumnsMayBeFixed() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    let columns = GridColumns.fixed(3, 50.0);
+    for (_ in 0..2) {
+        columnsFrame(columns, mut ui, mut platform)?;
+    }
+    let first = ui.boxOfHash(7000) ?? { return Check.fail("the first item"); };
+    let second = ui.boxOfHash(7001) ?? { return Check.fail("the second"); };
+    let fourth = ui.boxOfHash(7003) ?? { return Check.fail("the fourth"); };
+    Check.isTrue((first.w - 50.0).abs() < 0.5, "each column 50 points wide")?;
+    Check.isTrue((second.x - (first.x + 60.0)).abs() < 0.5, "the next one after the spacing")?;
+    return Check.isTrue(fourth.y > first.y && (fourth.x - first.x).abs() < 0.5, "three to a row");
+}
+
+@test
+fn aLazyVGridsAdaptiveColumnsFitItsWidth() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    let columns = GridColumns.adaptive(90.0);
+    for (_ in 0..3) {
+        columnsFrame(columns, mut ui, mut platform)?;
+    }
+    // 400 points: four columns of at least 90 and the spacing between them fit, five do not.
+    let first = ui.boxOfHash(7000) ?? { return Check.fail("the first item"); };
+    let fourth = ui.boxOfHash(7003) ?? { return Check.fail("the fourth"); };
+    let fifth = ui.boxOfHash(7004) ?? { return Check.fail("the fifth"); };
+    Check.isTrue(first.w >= 90.0 && first.w < 100.0, "each at least 90, sharing the width")?;
+    Check.isTrue(fourth.y == first.y && fifth.y > first.y, "four to a row")?;
+    // Narrower, fewer columns: the frame after the window changes asks for one more, which settles.
+    platform.size = Dims { w: 200.0, h: 300.0 };
+    columnsFrame(columns, mut ui, mut platform)?;
+    columnsFrame(columns, mut ui, mut platform)?;
+    columnsFrame(columns, mut ui, mut platform)?;
+    let a = ui.boxOfHash(7000) ?? { return Check.fail("the first item"); };
+    let b = ui.boxOfHash(7001) ?? { return Check.fail("the second"); };
+    let c = ui.boxOfHash(7002) ?? { return Check.fail("the third"); };
+    Check.isTrue(b.y == a.y && c.y > a.y, "two to a row in 200 points")?;
+    return Check.isFalse(ui.needsFrame(), "and settled");
 }

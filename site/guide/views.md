@@ -669,7 +669,25 @@ public struct Mail {
 ```
 
 `LazyHStack(count, size) { … }` does the same along a row. `LazyVGrid(count, columns, size) { … }` puts the items its
-block draws in `columns` equal columns, row by row, and draws only the rows in view.
+block draws in its columns, row by row, and draws only the rows in view. Its columns are SwiftUI's `GridItem`s:
+`GridColumns.flexible(4)` is four equal columns sharing its width, `GridColumns.fixed(3, 100.0)` three columns 100 points
+wide, and `GridColumns.adaptive(80.0)` as many columns at least 80 points wide as fit, sharing the width, so a
+narrower window has fewer:
+
+```ceesafe
+import ceeui;
+
+@builder public fn photosView(ui: borrow mut Ui, count: usize) {
+    ScrollView {
+        LazyVGrid(count, GridColumns.adaptive(80.0), 80.0) {
+            for (_ in ui.lazyFirst()..ui.lazyEnd()) {
+                Rectangle().fill(SLATE_200).frame(80.0, 80.0);
+            }
+        }
+            .spacing(4.0);
+    }
+}
+```
 
 `Grid { GridRow { … } … }` lines its rows' cells up in columns. Each cell is as wide as the widest cell in its column,
 and starts at the column's leading edge. `.horizontalSpacing(v)` and `.verticalSpacing(v)` set the space between

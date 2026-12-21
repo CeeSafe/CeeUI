@@ -104,7 +104,9 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `ForEach(items) { item in … }` | `for (item in items) { … }` |
 | `LazyVStack { ForEach(items) { … } }` | `LazyVStack(count, rowHeight) { for (k in ui.lazyFirst()..ui.lazyEnd()) { … } }` |
 | `LazyHStack { … }` | `LazyHStack(count, itemWidth) { … }`, as `LazyVStack` |
-| `LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4)) { … }` | `LazyVGrid(count, 4, rowHeight) { … }`, as `LazyVStack` |
+| `LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4)) { … }` | `LazyVGrid(count, GridColumns.flexible(4), rowHeight) { … }`, as `LazyVStack` |
+| `GridItem(.fixed(100))`, three of them | `GridColumns.fixed(3, 100.0)` |
+| `GridItem(.adaptive(minimum: 80))` | `GridColumns.adaptive(80.0)` |
 | `Grid { GridRow { … } }` | `Grid { GridRow { … } }`; `.horizontalSpacing(v)`, `.verticalSpacing(v)` |
 | `List { … }`, `List(items) { item in … }` | `List { … }`, with a `for` in it |
 | `Form { … }` | `Form { … }` |
@@ -243,14 +245,12 @@ hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#layers-s
 
 ## Not there yet
 
-- Lazy stacks whose rows are not all one size, and grid columns that are fixed or adaptive (`GridItem(.fixed)`,
-  `.adaptive`); a `LazyVGrid`'s columns are equal.
+- Lazy stacks whose rows are not all one size, and a `LazyVGrid` mixing kinds of columns (one fixed, the rest
+  flexible); its columns are all of one kind.
 - `withAnimation` around a change in the app's state: CeeUI eases the views that have `.animation`, whatever changed
   them. Spring curves, and the views around a leaving view moving into its room over time; they take it at once.
 - Gradients of more than two colours as views (`Style.gradient` with `via` through `styled` draws one), an Ellipse
   filled with a gradient, and a `Path` built with calls rather than SVG data (`PathBuilder` and `ui.path` draw one).
-- A dialog role for screen readers on the desktop: CeeSafe's window library has none yet, so the desktop reports a
-  dialog's card as a group. The web reports it as a dialog.
 - SF Symbols beyond CeeUI's hundred-odd, their weights and scales (`.fontWeight`, `.imageScale`), and multicolour
   rendering. A symbol is one colour, sized by `.symbolSize`.
 

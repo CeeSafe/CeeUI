@@ -11,15 +11,43 @@
 //     }
 //
 // `Grid { GridRow { … } … }` lines its rows' cells up in columns, each as wide as its widest cell. `LazyVGrid(count,
-// columns, size) { … }` puts the items its block draws in `columns` equal columns, drawing only the rows in view.
+// columns, size) { … }` puts the items its block draws in its columns (flexible, fixed or adaptive, as SwiftUI's
+// GridItems), drawing only the rows in view.
 
 /// A lazy stack's or grid's rows: how many items, each row's size along the stack, its direction, and for a grid
-/// its columns (0: a stack).
+/// its columns (none: a stack).
 struct LazyRows {
     count: usize;
     size: f32;
     horizontal: bool;
-    columns: u32;
+    columns: GridColumns?;
+}
+
+/// A LazyVGrid's columns, as SwiftUI's `GridItem`s: `flexible(4)`, four equal columns sharing its width;
+/// `fixed(3, 100.0)`, three columns 100 points wide at its leading edge; `adaptive(80.0)`, as many columns at least 80
+/// points wide as fit its width, sharing it.
+public struct GridColumns {
+    count: u32;
+    width: f32;
+    minimum: f32;
+
+    /// `count` equal columns sharing the grid's width: SwiftUI's `GridItem(.flexible())`, `count` of them.
+    public fn flexible(count: u32) -> GridColumns => GridColumns { count: count.max(1), width: 0.0, minimum: 0.0 };
+    /// `count` columns `width` points wide: SwiftUI's `GridItem(.fixed(width))`, `count` of them.
+    public fn fixed(count: u32, width: f32) -> GridColumns =>
+        GridColumns { count: count.max(1), width: width.max(0.0), minimum: 0.0 };
+    /// As many columns at least `minimum` points wide as fit the grid's width, sharing it: SwiftUI's
+    /// `GridItem(.adaptive(minimum:))`.
+    public fn adaptive(minimum: f32) -> GridColumns => GridColumns { count: 0, width: 0.0, minimum: minimum.max(1.0) };
+
+    /// How many columns, in `inner` points with `gap` between them.
+    fn countIn(this, inner: f32, gap: f32) -> usize {
+        if (this.minimum > 0.0) {
+            let fit = (inner + gap) / (this.minimum + gap);
+            return if (fit < 1.0) 1 else truncate<usize>(fit);
+        }
+        return this.count as usize;
+    }
 }
 
 /// The rows a few either side of those in view are drawn too, so that a scroll of a row shows no gap.
@@ -63,11 +91,12 @@ fn lazyRange(start: f32, extent: f32, rows: usize, pitch: f32) -> LazyRange {
 /// A lazy stack drawn this frame: the rows it drew, and what to know which it would draw where it was laid out.
 struct LazyNote {
     id: u32;
-    horizontal: bool;
-    /// The stack's padding before its first row.
+    lazy: LazyRows;
+    gap: f32;
+    /// The stack's padding before its first row, and across it (a grid's columns share what is inside).
     lead: f32;
-    rows: usize;
-    pitch: f32;
+    across: f32;
+    perRow: usize;
     drawn: LazyRange;
 }
 
@@ -84,10 +113,11 @@ impl LazyNotes {
     fn none() -> LazyNotes => LazyNotes {
         notes: [LazyNote {
             id: 0,
-            horizontal: false,
+            lazy: LazyRows { count: 0, size: 0.0, horizontal: false, columns: null },
+            gap: 0.0,
             lead: 0.0,
-            rows: 0,
-            pitch: 0.0,
+            across: 0.0,
+            perRow: 1,
             drawn: LazyRange { first: 0, end: 0 },
         }; 8],
         count: 0,
@@ -102,16 +132,25 @@ impl<region r> Ui<r> {
         for (k in 0..this.presenting.lazyNotes.count) {
             let n = this.presenting.lazyNotes.notes[k];
             let b = this.tree.boxOf(n.id) ?? { continue; };
-            let start = (if (n.horizontal) b.x else b.y) + n.lead;
-            let extent = if (n.horizontal) screen.w else screen.h;
-            let now = lazyRange(start, extent, n.rows, n.pitch);
-            if (now.first != n.drawn.first || now.end != n.drawn.end) {
+            let horizontal = n.lazy.horizontal;
+            let start = (if (horizontal) b.x else b.y) + n.lead;
+            let extent = if (horizontal) screen.w else screen.h;
+            let perRow = lazyPerRow(n.lazy, (if (horizontal) b.h else b.w) - n.across, n.gap);
+            let rows = (n.lazy.count + perRow - 1) / perRow;
+            let now = lazyRange(start, extent, rows, n.lazy.size + n.gap);
+            if (perRow != n.perRow || now.first != n.drawn.first || now.end != n.drawn.end) {
                 this.requestFrame();
             }
         }
         this.presenting.lazyNotes.count = 0;
     }
 }
+
+/// How many items a lazy stack or grid puts in a row, `inner` points across: a stack's 1.
+fn lazyPerRow(lazy: LazyRows, inner: f32, gap: f32) -> usize => match (lazy.columns) {
+    Some(c) => c.countIn(inner, gap).max(1),
+    null => 1,
+};
 
 /// A spacer of `length` points along a lazy stack, in place of the rows not drawn.
 fn lazySpacer<region u>(ui: borrow mut Ui<u>, horizontal: bool, length: f32) {
@@ -126,14 +165,20 @@ fn lazySpacer<region u>(ui: borrow mut Ui<u>, horizontal: bool, length: f32) {
 
 /// A lazy stack's content: the rows in view, by where the stack was the frame before, between spacers for the rest.
 fn drawLazy<region r, region u>(ui: borrow mut Ui<u>, h: u32, body: StackBody<r, u>, lazy: LazyRows, gap: f32) {
-    let perRow = if (lazy.columns > 0) lazy.columns as usize else 1;
-    let rows = (lazy.count + perRow - 1) / perRow;
-    let pitch = lazy.size + gap;
     let screen = ui.screenSize();
     let extent = if (lazy.horizontal) screen.w else screen.h;
-    // Its rows begin after its padding.
+    // Its rows begin after its padding; a grid's columns share what is inside its padding across it, as wide as it
+    // was laid out the frame before (the window, the first frame).
     let padding = ui.tree.openPadding();
     let lead = if (lazy.horizontal) padding.left else padding.top;
+    let across = if (lazy.horizontal) padding.top + padding.bottom else padding.left + padding.right;
+    let wide = match (ui.tree.boxOf(h)) {
+        Some(b) => if (lazy.horizontal) b.h else b.w,
+        null => if (lazy.horizontal) screen.h else screen.w,
+    };
+    let perRow = lazyPerRow(lazy, wide - across, gap);
+    let rows = (lazy.count + perRow - 1) / perRow;
+    let pitch = lazy.size + gap;
     let start = match (ui.tree.boxOf(h)) {
         Some(b) => (if (lazy.horizontal) b.x else b.y) + lead,
         null => 0.0,
@@ -145,10 +190,11 @@ fn drawLazy<region r, region u>(ui: borrow mut Ui<u>, h: u32, body: StackBody<r,
     if (noted < MOST_LAZY_NOTES) {
         ui.presenting.lazyNotes.notes[noted] = LazyNote {
             id: h,
-            horizontal: lazy.horizontal,
+            lazy: lazy,
+            gap: gap,
             lead: lead,
-            rows: rows,
-            pitch: pitch,
+            across: across,
+            perRow: perRow,
             drawn: range,
         };
         ui.presenting.lazyNotes.count = noted + 1;
@@ -159,16 +205,23 @@ fn drawLazy<region r, region u>(ui: borrow mut Ui<u>, h: u32, body: StackBody<r,
     let savedEnd = ui.presenting.lazyEnd;
     ui.presenting.lazyFirst = firstRow * perRow;
     ui.presenting.lazyEnd = (endRow * perRow).min(lazy.count);
-    if (lazy.columns > 0) {
-        // The items in `columns` equal columns (Style.columns), their rows as tall as `size`.
-        let drawn = endRow - firstRow;
-        var cells = Style.row().wrap().columns(lazy.columns).w(Size.grow()).gap(gap).items(Items.Start);
-        cells = cells.h(Size.fixed((usizeF(drawn) * pitch - gap).max(0.0)));
-        ui.open(cells);
-        drawBody(mut ui, body);
-        ui.close();
-    } else {
-        drawBody(mut ui, body);
+    match (lazy.columns) {
+        Some(c) => {
+            // The items in `perRow` columns (Style.columns), equal or `c.width` wide, their rows as tall as `size`.
+            let drawn = endRow - firstRow;
+            var cells = Style.row().wrap().columns(truncate<u32>(perRow)).gap(gap).items(Items.Start);
+            if (c.width > 0.0) {
+                let n = usizeF(perRow);
+                cells = cells.columnWidth(c.width).w(Size.fixed(n * c.width + (n - 1.0) * gap));
+            } else {
+                cells = cells.w(Size.grow());
+            }
+            cells = cells.h(Size.fixed((usizeF(drawn) * pitch - gap).max(0.0)));
+            ui.open(cells);
+            drawBody(mut ui, body);
+            ui.close();
+        }
+        null => { drawBody(mut ui, body); }
     }
     ui.presenting.lazyFirst = savedFirst;
     ui.presenting.lazyEnd = savedEnd;
@@ -192,7 +245,7 @@ public fn LazyVStack<region r, region u>(
     size: f32,
     content: borrow mut(r) @builder fn(borrow mut Ui<u>),
 ) -> Stack<r, u> =>
-    lazyStack(content, Style.column(), LazyRows { count: count, size: size, horizontal: false, columns: 0 });
+    lazyStack(content, Style.column(), LazyRows { count: count, size: size, horizontal: false, columns: null });
 
 /// A row that draws only the items in view, each `size` points wide: `LazyHStack(count, size) { … }`.
 public fn LazyHStack<region r, region u>(
@@ -200,21 +253,21 @@ public fn LazyHStack<region r, region u>(
     size: f32,
     content: borrow mut(r) @builder fn(borrow mut Ui<u>),
 ) -> Stack<r, u> =>
-    lazyStack(content, Style.row(), LazyRows { count: count, size: size, horizontal: true, columns: 0 });
+    lazyStack(content, Style.row(), LazyRows { count: count, size: size, horizontal: true, columns: null });
 
-/// SwiftUI's `LazyVGrid(columns:)` with that many flexible columns: the items its block draws (`for (k in
-/// ui.lazyFirst()..ui.lazyEnd())`) fill `columns` equal columns, row by row, each row `size` points tall; only the
-/// rows in view are drawn. `.spacing(v)` is the space between both.
+/// SwiftUI's `LazyVGrid(columns:)`: the items its block draws (`for (k in ui.lazyFirst()..ui.lazyEnd())`) fill its
+/// `columns` (`GridColumns.flexible(4)`, `.fixed(3, 100.0)`, `.adaptive(80.0)`), row by row, each row `size` points
+/// tall; only the rows in view are drawn. `.spacing(v)` is the space between both.
 public fn LazyVGrid<region r, region u>(
     count: usize,
-    columns: u32,
+    columns: GridColumns,
     size: f32,
     content: borrow mut(r) @builder fn(borrow mut Ui<u>),
 ) -> Stack<r, u> =>
     lazyStack(
         content,
         Style.column().w(Size.grow()),
-        LazyRows { count: count, size: size, horizontal: false, columns: columns.max(1) },
+        LazyRows { count: count, size: size, horizontal: false, columns: Some(columns) },
     );
 
 /// `Grid { GridRow { … } … }`: rows whose cells line up in columns, each as wide as its widest cell, at the start of
