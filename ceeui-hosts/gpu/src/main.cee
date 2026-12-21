@@ -925,6 +925,19 @@ fn star(p: borrow mut PathBuilder, cx: f32, cy: f32, r: f32) {
     p.close();
 }
 
+/// Eight stops, from red to violet, at 120 degrees.
+fn manyStops() -> Gradient {
+    let colors = [
+        0xef4444ffu32, 0xf97316ff, 0xeab308ff, 0x22c55eff, 0x14b8a6ff, 0x3b82f6ff, 0x6366f1ff, 0xa855f7ff,
+    ];
+    var g = gradient(colors[0], colors[7], 120.0);
+    for (k in 0usize..8) {
+        g.stops[k] = GradientStop { color: Color.hex(colors[k]), position: round<f32>(k) / 7.0 };
+    }
+    g.stopCount = 8;
+    return g;
+}
+
 fn heart(p: borrow mut PathBuilder) {
     p.moveTo(80.0, 140.0);
     p.cubicTo(10.0, 90.0, 20.0, 20.0, 80.0, 50.0);
@@ -932,8 +945,31 @@ fn heart(p: borrow mut PathBuilder) {
     p.close();
 }
 
-fn pathAt<B: Backend>(b: borrow mut B, x: f32, y: f32, w: f32, h: f32, look: PathLook, p: borrow PathBuilder) {
-    b.draw(Command.Path(Rect { x: x, y: y, w: w, h: h }, look), p.bytes());
+fn pathAt<B: Backend>(
+    b: borrow mut B,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    look: PathLook,
+    p: borrow PathBuilder,
+    g: Gradient? = null,
+) {
+    var bytes = Vector<u8>.create();
+    for (byte in p.bytes()) {
+        bytes.push(byte);
+    }
+    var painted = look;
+    match (g) {
+        Some(paint) => {
+            for (byte in pathGradientBytes(paint)) {
+                bytes.push(byte);
+            }
+            painted.gradient = true;
+        }
+        null => {}
+    }
+    b.draw(Command.Path(Rect { x: x, y: y, w: w, h: h }, painted), bytes.view());
 }
 
 /// Paths, which the demo never draws: nonzero and even-odd fills of a self-crossing star and of a ring, cubic and
@@ -1007,6 +1043,21 @@ fn drawPaths<B: Backend>(b: borrow mut B) {
     b.draw(Command.ClipStart(Rect { x: 540.0, y: 440.0, w: 200.0, h: 150.0 }, Corners.all(40.0), true, true), empty);
     pathAt(mut b, 540.0, 440.0, 200.0, 150.0, PathLook.fill(Color.hex(0x84cc16ff)), p);
     b.draw(Command.ClipEnd, empty);
+    // Gradients on paths, straight, round and rotated, and one of eight stops on a box.
+    let rainbow = manyStops();
+    p.clear();
+    star(mut p, 60.0, 60.0, 58.0);
+    pathAt(mut b, 880.0, 230.0, 120.0, 120.0, PathLook.fill(Color.hex(0xffffffff)), p, Some(rainbow));
+    p.clear();
+    p.circle(1.0, 1.0, 1.0);
+    var round = gradient(0xfde047ff, 0xbe185d80, 0.0);
+    round.kind = GradientKind.Radial;
+    let disc = PathLook.fill(Color.hex(0xffffffff)).viewBox(2.0, 2.0);
+    pathAt(mut b, 760.0, 510.0, 110.0, 70.0, disc, p, Some(round));
+    b.draw(Command.TransformStart(Rect.zero(), transform(30.0, 1.0, 0.0, 940.0, 545.0)), empty);
+    pathAt(mut b, 890.0, 510.0, 100.0, 70.0, disc, p, Some(gradient(0x22d3eeff, 0xa855f7ff, 90.0)));
+    b.draw(Command.TransformEnd, empty);
+    b.draw(Command.GradientFill(Rect { x: 760.0, y: 420.0, w: 240.0, h: 40.0 }, rainbow, Corners.all(12.0)), empty);
     label(mut b, 800.0, 480.0, "paths");
 }
 

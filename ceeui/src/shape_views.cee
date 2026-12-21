@@ -55,8 +55,36 @@ struct ShapeGradient {
     from: u32;
     to: u32;
     dir: GradientDir;
-    vias: [u32; 2];
+    vias: [u32; 6];
     viaCount: usize;
+
+    fn of(from: u32, to: u32, dir: GradientDir) -> ShapeGradient =>
+        ShapeGradient { from: from, to: to, dir: dir, vias: [0u32; 6], viaCount: 0 };
+
+    /// It through `color` too, after the colours before it; six at most.
+    fn through(this, color: u32) -> ShapeGradient {
+        var g = this;
+        if (g.viaCount < 6) {
+            g.vias[g.viaCount] = color;
+            g.viaCount += 1;
+        }
+        return g;
+    }
+
+    /// `look` with it.
+    fn on(this, look: Style) -> Style {
+        var s = look.gradient(this.dir, this.from, this.to);
+        for (k in 0..this.viaCount) {
+            s = s.via(this.vias[k]);
+        }
+        return s;
+    }
+
+    /// It as an element has it, for a path to be painted with.
+    fn resolved(this) -> Gradient {
+        let look = this.on(Style.box());
+        return resolveGradient(look.props.gradient!);
+    }
 }
 
 /// `Rectangle()`, `RoundedRectangle(radius)`, `Circle()`, `Capsule()`, `Ellipse()`: a shape that takes all the room it is given,
@@ -79,26 +107,19 @@ public struct ShapeView<region r> {
         return s;
     }
     /// Filled with a gradient from `from` to `to` along `dir`: SwiftUI's `.fill(LinearGradient(…))`, or
-    /// `RadialGradient` with `GradientDir.Radial`. An Ellipse is filled with `from`.
+    /// `RadialGradient` with `GradientDir.Radial`.
     public fn fillGradient(this, from: u32, to: u32, dir: GradientDir) -> ShapeView<r> {
         var s = this;
-        s.gradient = Some(ShapeGradient { from: from, to: to, dir: dir, vias: [0u32; 2], viaCount: 0 });
+        s.gradient = Some(ShapeGradient.of(from, to, dir));
         return s;
     }
     /// Its gradient goes through `color` too, after the colours before it: `LinearGradient(a, d, dir).via(b).via(c)`
-    /// is SwiftUI's `LinearGradient(colors: [a, b, c, d], …)`, the colours evenly spaced. Two at most; one with no
-    /// gradient is ignored.
+    /// is SwiftUI's `LinearGradient(colors: [a, b, c, d], …)`, the colours evenly spaced. Six at most, eight
+    /// colours in all; one with no gradient is ignored.
     public fn via(this, color: u32) -> ShapeView<r> {
         var s = this;
         match (s.gradient) {
-            Some(g) => {
-                if (g.viaCount < 2) {
-                    var more = g;
-                    more.vias[g.viaCount] = color;
-                    more.viaCount = g.viaCount + 1;
-                    s.gradient = Some(more);
-                }
-            }
+            Some(g) => { s.gradient = Some(g.through(color)); }
             null => {}
         }
         return s;
@@ -143,10 +164,7 @@ public struct ShapeView<region r> {
         match (this.gradient) {
             Some(g) => {
                 look.props.background = null;
-                look = look.gradient(g.dir, g.from, g.to);
-                for (k in 0..g.viaCount) {
-                    look = look.via(g.vias[k]);
-                }
+                look = g.on(look);
             }
             null => {}
         }
@@ -154,17 +172,11 @@ public struct ShapeView<region r> {
         ui.close();
     }
 
-    /// The colour it is filled with: its fill, its gradient's first colour, or the ink unless it is only stroked.
-    fn fillOr<region u>(this, ui: borrow Ui<u>) -> u32? {
-        match (this.gradient) {
-            Some(g) => { return Some(this.fillColor ?? g.from); }
-            null => {}
-        }
-        return match (this.fillColor) {
-            Some(color) => Some(color),
-            null => if (this.strokeColor == null) Some(ui.tone(SLATE_100)) else null,
-        };
-    }
+    /// The colour it is filled with: its fill, or the ink unless it is only stroked.
+    fn fillOr<region u>(this, ui: borrow Ui<u>) -> u32? => match (this.fillColor) {
+        Some(color) => Some(color),
+        null => if (this.strokeColor == null) Some(ui.tone(SLATE_100)) else null,
+    };
 
     /// An Ellipse: a circle path in a 2 × 2 view box, which the box stretches to its size. Its outline is a ring
     /// between it and one `lineWidth` points inside, sized from the box the last frame laid out; the frame it first
@@ -173,13 +185,17 @@ public struct ShapeView<region r> {
         let id = ui.tree.idFor(0);
         var bytes = [0u8; 256];
         ui.open(look.idHash(id));
-        match (this.fillOr(ui)) {
-            Some(color) => {
-                var path = PathBuilder.over(mut bytes[..]);
-                path.circle(1.0, 1.0, 1.0);
-                ui.tree.path(path.bytes(), PathLook.fill(Color.hex(color)).viewBox(2.0, 2.0));
+        var disc = PathBuilder.over(mut bytes[..]);
+        disc.circle(1.0, 1.0, 1.0);
+        let whole = PathLook.fill(Color.hex(WHITE)).viewBox(2.0, 2.0);
+        match (this.gradient) {
+            Some(g) => { ui.tree.pathInGradient(disc.bytes(), whole, g.resolved()); }
+            null => {
+                match (this.fillOr(ui)) {
+                    Some(color) => { ui.tree.path(disc.bytes(), PathLook.fill(Color.hex(color)).viewBox(2.0, 2.0)); }
+                    null => {}
+                }
             }
-            null => {}
         }
         match (this.strokeColor) {
             Some(color) => {
@@ -300,11 +316,28 @@ public struct PathView<region r> {
     fillColor: u32?;
     strokeColor: u32?;
     lineWidth: f32;
+    gradient: ShapeGradient?;
 
     /// Filled with `color`.
     public fn fill(this, color: u32) -> PathView<r> {
         var s = this;
         s.fillColor = color;
+        return s;
+    }
+    /// Filled with a gradient from `from` to `to` along `dir`, over the view's whole box: SwiftUI's
+    /// `.fill(LinearGradient(…))`, or `RadialGradient` with `GradientDir.Radial`.
+    public fn fillGradient(this, from: u32, to: u32, dir: GradientDir) -> PathView<r> {
+        var s = this;
+        s.gradient = Some(ShapeGradient.of(from, to, dir));
+        return s;
+    }
+    /// Its gradient goes through `color` too, after the colours before it (a shape's `via`).
+    public fn via(this, color: u32) -> PathView<r> {
+        var s = this;
+        match (s.gradient) {
+            Some(g) => { s.gradient = Some(g.through(color)); }
+            null => {}
+        }
         return s;
     }
     /// Its outline, `lineWidth` of its units wide, in `color`; not filled, unless `.fill` says so too.
@@ -350,11 +383,16 @@ public struct PathView<region r> {
     fn drawPath<region u>(this, ui: borrow mut Ui<u>, bytes: Slice<u8>) {
         let fill = match (this.fillColor) {
             Some(color) => Some(color),
-            null => if (this.strokeColor == null) Some(ui.tone(SLATE_100)) else null,
+            null => if (this.strokeColor == null || this.gradient != null) Some(ui.tone(SLATE_100)) else null,
         };
-        match (fill) {
-            Some(color) => { ui.tree.path(bytes, this.look(color, 0.0)); }
-            null => {}
+        match (this.gradient) {
+            Some(g) => { ui.tree.pathInGradient(bytes, this.look(WHITE, 0.0), g.resolved()); }
+            null => {
+                match (fill) {
+                    Some(color) => { ui.tree.path(bytes, this.look(color, 0.0)); }
+                    null => {}
+                }
+            }
         }
         match (this.strokeColor) {
             Some(color) => {
@@ -389,6 +427,7 @@ public fn Path<region r>(data: StringView<r>) -> PathView<r> =>
         fillColor: null,
         strokeColor: null,
         lineWidth: 1.0,
+        gradient: null,
     };
 
 /// `PathOf(p.bytes())`: SwiftUI's `Path { p in p.move(to:); p.addLine(to:) … }`, a Path built with `PathBuilder`'s
@@ -402,6 +441,7 @@ public fn PathOf<region r>(built: Slice<r, u8>) -> PathView<r> =>
         fillColor: null,
         strokeColor: null,
         lineWidth: 1.0,
+        gradient: null,
     };
 
 /// `Image(handle)`: image `handle` of the Raster (Style.image; see the Drawing page), drawn to fill the room it is

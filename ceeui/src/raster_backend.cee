@@ -191,6 +191,15 @@ fn drawShadow(r: borrow mut Raster, area: Rect, shadow: Shadow, radius: Corners)
 /// tvgb_gradient: CSS linear (the gradient line through the centre, long enough for the corners to reach the end
 /// colors) or radial (circle, farthest corner, centred).
 fn drawGradient(r: borrow mut Raster, b: Rect, g: Gradient, radius: Corners) {
+    let paint = gradientPaint(r, b, g);
+    beginPath(mut r);
+    roundedRect(mut r, b, radius, 0.0, false);
+    fillPath(mut r, paint, FillTarget.Layer);
+}
+
+/// The paint of `gradient` over the box `b`, in the current transform's space.
+fn gradientPaint(r: borrow Raster, b: Rect, gradient: Gradient) -> Paint {
+    let g = gradient.settled();
     var paint = solidPaint(g.from);
     let cx = b.x + b.w * 0.5;
     let cy = b.y + b.h * 0.5;
@@ -204,11 +213,7 @@ fn drawGradient(r: borrow mut Raster, b: Rect, g: Gradient, radius: Corners) {
         }
         GradientKind.Linear => {
             paint.kind = PaintKind.Linear;
-            var angle = g.angle;
-            if (!g.useAngle) {
-                angle = if (g.vertical) 180.0 else 90.0;
-            }
-            let a = Math.radians(angle);
+            let a = Math.radians(g.angle);
             let dx = Math.sin(a);
             let dy = -Math.cos(a);
             let half = ((b.w * dx).abs() + (b.h * dy).abs()) * 0.5;
@@ -220,29 +225,16 @@ fn drawGradient(r: borrow mut Raster, b: Rect, g: Gradient, radius: Corners) {
             paint.len2 = if (len2 > 0.0) len2 else 1.0;
         }
     }
-    if (g.stopCount == 0) {
-        paint.stops[0] = GradientStop { color: g.from, position: 0.0 };
-        paint.stops[1] = GradientStop { color: g.to, position: 1.0 };
-        paint.stopCount = 2;
-    } else {
-        var last: f32 = 0.0;
-        let n = if (g.stopCount > 4) 4usize else g.stopCount;
-        for (i in 0..n) {
-            // CSS: a stop before the previous one snaps to it.
-            let p = g.stops[i].position.max(last).min(1.0);
-            last = p;
-            paint.stops[i] = GradientStop { color: g.stops[i].color, position: p };
-        }
-        paint.stopCount = n;
+    for (i in 0..g.stopCount) {
+        paint.stops[i] = g.stops[i];
     }
+    paint.stopCount = g.stopCount;
     paint.spread = g.spread;
     paint.inverse = match (r.currentTransform().inverse()) {
         Some(m) => m,
         null => Affine2.identity(),
     };
-    beginPath(mut r);
-    roundedRect(mut r, b, radius, 0.0, false);
-    fillPath(mut r, paint, FillTarget.Layer);
+    return paint;
 }
 
 /// tvgb_icon: line/shape primitives in the centred square, stroked with round caps (default 2px), or filled.

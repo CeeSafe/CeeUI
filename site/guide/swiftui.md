@@ -107,6 +107,7 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4)) { … }` | `LazyVGrid(count, GridColumns.flexible(4), rowHeight) { … }`, as `LazyVStack` |
 | `GridItem(.fixed(100))`, three of them | `GridColumns.fixed(3, 100.0)` |
 | `GridItem(.adaptive(minimum: 80))` | `GridColumns.adaptive(80.0)` |
+| `[GridItem(.fixed(100)), GridItem(.flexible())]` | `GridColumns.of(items[..])`, `let items = [GridItem.fixed(100.0), GridItem.flexible()];` |
 | `Grid { GridRow { … } }` | `Grid { GridRow { … } }`; `.horizontalSpacing(v)`, `.verticalSpacing(v)` |
 | `List { … }`, `List(items) { item in … }` | `List { … }`, with a `for` in it |
 | `Form { … }` | `Form { … }` |
@@ -132,8 +133,8 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `.clipShape(RoundedRectangle(cornerRadius: 8))` | `.cornerRadius(Radius.Md).clipped()` |
 | `Ellipse()`, `Capsule()` | `Ellipse()`, `Capsule()` |
 | `LinearGradient(colors: [.red, .blue], startPoint: .leading, endPoint: .trailing)` | `LinearGradient(RED_500, BLUE_500, GradientDir.ToRight)` |
-| `LinearGradient(colors: [.red, .green, .blue], …)` | `LinearGradient(RED_500, BLUE_500, dir).via(GREEN_500)`; four colours at most |
-| `RadialGradient(…)`, `.fill(LinearGradient(…))` | `RadialGradient(from, to)`, `.fillGradient(from, to, dir)` |
+| `LinearGradient(colors: [.red, .green, .blue], …)` | `LinearGradient(RED_500, BLUE_500, dir).via(GREEN_500)`; eight colours at most |
+| `RadialGradient(…)`, `.fill(LinearGradient(…))` | `RadialGradient(from, to)`, `.fillGradient(from, to, dir)`, on an `Ellipse` and a `Path` too |
 | `Path { p in p.move(to: …); p.addLine(to: …) }` | `PathOf(p.bytes())` after `p.moveTo(…)`, `p.lineTo(…)` on a `PathBuilder`; or `Path("M0 0 L10 10")`, SVG path data |
 | `Text("\(count) items")` | Text written with a `TextWriter` ([below](#text-with-values-in-it)) |
 | `TextField("Name", text: $name)` | `TextField("Name", mut app.name)`, `name` a `FieldText` |
@@ -250,12 +251,10 @@ hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#layers-s
 
 ## Not there yet
 
-- A `LazyVGrid` mixing kinds of columns (one fixed, the rest flexible): its columns are all of one kind, and its
-  rows each `size` tall. A lazy stack's rows it skipped over, never drawn, are each taken to be `size` tall.
+- A `LazyVGrid`'s rows as tall as their items: each is `size` tall. A lazy stack's rows it skipped over, never drawn, are each taken to be `size` tall.
 - `withAnimation { … }` as a block: an action cannot reach the Ui, so `.withAnimation(spec)` is on the button. A text's
   colour and size change at once, and a text that wraps anew is in its new lines at once.
-- Gradients of more than four colours, and an Ellipse or a Path filled with a gradient: an Ellipse takes the
-  gradient's first colour.
+- Gradients of more than eight colours, and a stroke in a gradient.
 - SF Symbols beyond CeeUI's hundred-odd, and multicolour rendering: a symbol is one colour. A filled symbol keeps its
   shape at every weight.
 

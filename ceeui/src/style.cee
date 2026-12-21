@@ -114,9 +114,9 @@ public enum GradientDir {
 /// A gradient as the builder collects it (gradFrom/gradVia/gradTo/gradient/gradAngle/grad*Pos).
 struct GradientSpec {
     from: Color;
-    via: Color?;
-    /// A second colour between `via` and `to` (`via` given twice).
-    via2: Color?;
+    /// The colours between `from` and `to`, in order (`via`, once for each).
+    vias: [Color; 6];
+    viaCount: u32;
     to: Color;
     dir: GradientDir;
     angle: f32;
@@ -203,6 +203,8 @@ struct Props {
     gridRow: bool;
     /// Style.columns' columns this wide (0: they share the row's width).
     columnWidth: f32;
+    /// LayoutConfig.columnTracks.
+    columnTracks: u32;
     keepDrawn: bool;
     columns: u32;
 }
@@ -278,6 +280,7 @@ fn noProps() -> Props => Props {
     grid: false,
     gridRow: false,
     columnWidth: 0.0,
+    columnTracks: 0,
     keepDrawn: false,
     columns: 0,
 };
@@ -417,6 +420,7 @@ fn applyProps(d: borrow mut Decl, p: Props) {
     d.layout.grid = p.grid;
     d.layout.gridRow = p.gridRow;
     d.layout.columnWidth = p.columnWidth;
+    d.layout.columnTracks = p.columnTracks;
     d.layout.keepDrawn = p.keepDrawn;
     d.layout.columns = p.columns;
     match (p.icon) {
@@ -680,31 +684,19 @@ fn resolveGradient(spec: GradientSpec) -> Gradient {
         let a = Math.radians(g.angle);
         g.vertical = Math.cos(a).abs() >= Math.sin(a).abs();
     }
-    let hasVia = spec.via != null;
-    if (hasVia || spec.fromPos != 0.0 || spec.toPos != 0.0 || spec.viaPos != 0.0) {
+    let between = spec.viaCount as usize;
+    if (between > 0 || spec.fromPos != 0.0 || spec.toPos != 0.0 || spec.viaPos != 0.0) {
         let fromPos = spec.fromPos / 100.0;
         let toPos = if (spec.toPos != 0.0) spec.toPos / 100.0 else 1.0;
         g.stops[0] = GradientStop { color: spec.from, position: fromPos };
-        var count: usize = 1;
-        match (spec.via) {
-            Some(v) => {
-                // One colour between: at the middle; two: a third and two thirds of the way.
-                let share: f32 = if (spec.via2 != null) 1.0 / 3.0 else 0.5;
-                let viaPos = if (spec.viaPos != 0.0) spec.viaPos / 100.0 else fromPos + (toPos - fromPos) * share;
-                g.stops[1] = GradientStop { color: v, position: viaPos };
-                count = 2;
-                match (spec.via2) {
-                    Some(w) => {
-                        g.stops[2] = GradientStop { color: w, position: viaPos + (toPos - viaPos) * 0.5 };
-                        count = 3;
-                    }
-                    null => {}
-                }
-            }
-            null => {}
+        // The colours between are evenly spaced, or from the first's place on when that is given.
+        let first = if (spec.viaPos != 0.0) spec.viaPos / 100.0 else fromPos + (toPos - fromPos) / usizeF(between + 1);
+        for (k in 0..between) {
+            let share = usizeF(k) / usizeF(between);
+            g.stops[k + 1] = GradientStop { color: spec.vias[k], position: first + (toPos - first) * share };
         }
-        g.stops[count] = GradientStop { color: spec.to, position: toPos };
-        g.stopCount = count + 1;
+        g.stops[between + 1] = GradientStop { color: spec.to, position: toPos };
+        g.stopCount = between + 2;
     }
     return g;
 }
@@ -913,21 +905,21 @@ public struct Style {
     public fn gradient(this, dir: GradientDir, from: u32, to: u32) -> Style {
         var s = this;
         s.props.gradient = GradientSpec {
-            from: Color.hex(from), via: null, via2: null, to: Color.hex(to), dir: dir, angle: 0.0,
+            from: Color.hex(from), vias: [Color.hex(0); 6], viaCount: 0, to: Color.hex(to), dir: dir, angle: 0.0,
             fromPos: 0.0, viaPos: 0.0, toPos: 0.0,
         };
         return s;
     }
-    /// via-{color} (needs `gradient` first). Given twice, the gradient goes through both, in order, evenly spaced.
+    /// via-{color} (needs `gradient` first). Given up to six times, the gradient goes through each,
+    /// in order, evenly spaced; more are left out.
     public fn via(this, color: u32) -> Style {
         var s = this;
         match (s.props.gradient) {
             Some(g) => {
                 var spec = g;
-                if (spec.via == null) {
-                    spec.via = Color.hex(color);
-                } else {
-                    spec.via2 = Color.hex(color);
+                if (spec.viaCount < 6) {
+                    spec.vias[spec.viaCount as usize] = Color.hex(color);
+                    spec.viaCount += 1;
                 }
                 s.props.gradient = spec;
             }

@@ -363,6 +363,9 @@ public struct LayoutTree<region r> {
     useHeightHints: bool;
     hasBaselineMetric: bool;
     cullingEnabled: bool;
+    /// The columns of the frame's lazy grids that mix kinds (GridColumns.of), at most eight grids.
+    tracks: [GridTracks; 8];
+    trackCount: usize;
     /// The element whose children are grouped as they are made, if any (beginGrouping).
     grouping: Grouping;
 
@@ -422,8 +425,20 @@ public struct LayoutTree<region r> {
             useHeightHints: false,
             hasBaselineMetric: false,
             cullingEnabled: true,
+            tracks: [GridTracks.none(); 8],
+            trackCount: 0,
             grouping: Grouping.none(),
         });
+    }
+
+    /// Keeps `tracks` for this frame: the number to give LayoutConfig.columnTracks, 0 past the eighth.
+    fn mixedColumns(borrow mut this, tracks: GridTracks) -> u32 {
+        if (this.trackCount == this.tracks.length) {
+            return 0;
+        }
+        this.tracks[this.trackCount] = tracks;
+        this.trackCount += 1;
+        return truncate<u32>(this.trackCount);
     }
 
     /// Clay culls commands for elements entirely outside the screen; tests of off-screen geometry turn it off.
@@ -445,6 +460,7 @@ public struct LayoutTree<region r> {
         this.lines.clear();
         this.commands.clear();
         this.linkCount = 0;
+        this.trackCount = 0;
         this.failed = false;
         this.relayoutCandidates = false;
         this.grouping = Grouping.none();
@@ -740,6 +756,25 @@ public struct LayoutTree<region r> {
         placed.length = encoded.length;
         let open = this.openStack.last();
         this.nodes.items[open].decl.path = placed;
+    }
+
+    /// `path`, painted with `gradient` over the element's box instead of the look's colour.
+    public fn pathInGradient(borrow mut this, encoded: Slice<u8>, look: PathLook, gradient: Gradient) {
+        this.path(encoded, look);
+        if (this.failed) {
+            return;
+        }
+        let tail = pathGradientBytes(gradient);
+        for (b in tail) {
+            if (!this.bytes.push(b)) {
+                this.failed = true;
+                return;
+            }
+        }
+        let open = this.openStack.last();
+        this.nodes.items[open].decl.path.gradient = true;
+        this.nodes.items[open].decl.path.color = gradient.settled().stops[0].color;
+        this.nodes.items[open].decl.path.length = encoded.length + tail.length;
     }
 
     /// The box of the element with `id` in the last laid-out frame (during a frame's build: the previous frame's),

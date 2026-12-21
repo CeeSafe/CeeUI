@@ -5,15 +5,19 @@
 
 /// Draws `data` with `look` in `area`, clipped to it.
 fn drawPath(r: borrow mut Raster, area: Rect, look: PathLook, data: Slice<u8>) {
-    if (data.length == 0 || look.color.a == 0 || area.w <= 0.0 || area.h <= 0.0) {
+    if (data.length == 0 || (look.color.a == 0 && !look.gradient) || area.w <= 0.0 || area.h <= 0.0) {
         return;
     }
     pushClipShape(mut r, area, Corners.all(0.0));
+    // A gradient runs over the element's box, not over the path's units.
+    var paint = match (pathGradient(data, look)) {
+        Some(g) => gradientPaint(r, area, g),
+        null => solidPaint(look.color),
+    };
     r.pushTransform(look.placement(area));
     beginPath(mut r);
-    buildPath(mut r, data, look);
+    buildPath(mut r, pathVerbs(data, look), look);
     r.popTransform();
-    var paint = solidPaint(look.color);
     paint.evenOdd = look.evenOdd && look.width <= 0.0;
     fillPath(mut r, paint, FillTarget.Layer);
     r.popClip();

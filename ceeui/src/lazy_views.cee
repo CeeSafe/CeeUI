@@ -24,25 +24,140 @@ struct LazyRows {
     columns: GridColumns?;
 }
 
+/// The most GridItems a grid's columns are made of, and the most columns they make.
+const MOST_GRID_ITEMS: usize = 8;
+const MOST_MIXED_COLUMNS: usize = 64;
+
+/// How a GridItem takes its room.
+enum GridItemKind {
+    Fixed,
+    Flexible,
+    Adaptive,
+}
+
+/// One column of a LazyVGrid, or as many as fit in its room: SwiftUI's `GridItem`, for `GridColumns.of`.
+public struct GridItem {
+    kind: GridItemKind;
+    low: f32;
+    /// The widest it is; 0 for as wide as its share.
+    high: f32;
+
+    /// A column `width` points wide: `GridItem(.fixed(width))`.
+    public fn fixed(width: f32) -> GridItem =>
+        GridItem { kind: GridItemKind.Fixed, low: width.max(0.0), high: width.max(0.0) };
+    /// A column sharing the room the fixed ones leave, `minimum` points wide at the least, and at the most `maximum`,
+    /// if it is given: `GridItem(.flexible(minimum:maximum:))`.
+    public fn flexible(minimum: f32 = 10.0, maximum: f32 = 0.0) -> GridItem =>
+        GridItem { kind: GridItemKind.Flexible, low: minimum.max(0.0), high: maximum.max(0.0) };
+    /// In its share of that room, as many columns at least `minimum` points wide as fit, sharing it:
+    /// `GridItem(.adaptive(minimum:))`.
+    public fn adaptive(minimum: f32) -> GridItem =>
+        GridItem { kind: GridItemKind.Adaptive, low: minimum.max(1.0), high: 0.0 };
+}
+
+/// The GridItems of a grid whose columns are not all alike.
+struct GridTracks {
+    items: [GridItem; 8];
+    count: usize;
+
+    fn none() -> GridTracks => GridTracks { items: [GridItem.fixed(0.0); 8], count: 0 };
+
+    /// The columns they make in `room` points with `gap` between each two, as SwiftUI makes them: the fixed ones have
+    /// their width, and each of the others in turn an equal share of what is left, held to its limits.
+    fn resolve(this, room: f32, gap: f32) -> ColumnWidths {
+        var made = ColumnWidths { widths: [0.0f32; 64], count: 0 };
+        var left = room - gap * usizeF(this.count.max(1) - 1);
+        var sharing: usize = 0;
+        for (k in 0..this.count) {
+            if (this.items[k].kind == GridItemKind.Fixed) {
+                left -= this.items[k].low;
+            } else {
+                sharing += 1;
+            }
+        }
+        for (k in 0..this.count) {
+            let item = this.items[k];
+            if (item.kind == GridItemKind.Fixed) {
+                made.add(item.low);
+                continue;
+            }
+            var share = (left / usizeF(sharing)).max(item.low);
+            if (item.high > 0.0) {
+                share = share.min(item.high.max(item.low));
+            }
+            sharing -= 1;
+            left -= share;
+            if (item.kind == GridItemKind.Flexible) {
+                made.add(share);
+                continue;
+            }
+            // A hair more, so that a room that is exactly enough for them holds them.
+            let fit = truncate<usize>(
+                ((share + gap) / (item.low + gap) + 0.0001).min(usizeF(MOST_MIXED_COLUMNS)),
+            ).max(1);
+            let width = (share - gap * usizeF(fit - 1)) / usizeF(fit);
+            for (_ in 0..fit) {
+                made.add(width);
+            }
+        }
+        if (made.count == 0) {
+            made.add(room.max(0.0));
+        }
+        return made;
+    }
+}
+
+/// A grid's columns, each as wide as it is laid out.
+struct ColumnWidths {
+    widths: [f32; 64];
+    count: usize;
+
+    fn add(borrow mut this, width: f32) {
+        if (this.count < MOST_MIXED_COLUMNS) {
+            this.widths[this.count] = width;
+            this.count += 1;
+        }
+    }
+}
+
 /// A LazyVGrid's columns, as SwiftUI's `GridItem`s: `flexible(4)`, four equal columns sharing its width;
 /// `fixed(3, 100.0)`, three columns 100 points wide at its leading edge; `adaptive(80.0)`, as many columns at least 80
-/// points wide as fit its width, sharing it.
+/// points wide as fit its width, sharing it; `of(items)`, a column or more for each GridItem.
 public struct GridColumns {
     count: u32;
     width: f32;
     minimum: f32;
+    /// `of`'s; none for the others.
+    tracks: GridTracks;
+
+    /// A column, or for an adaptive one a few, for each of `items`, in their order: SwiftUI's
+    /// `columns: [GridItem(.fixed(100)), GridItem(.flexible())]`. Eight items at most; the rest are left out.
+    public fn of(items: Slice<GridItem>) -> GridColumns {
+        var tracks = GridTracks.none();
+        for (k in 0..items.length.min(MOST_GRID_ITEMS)) {
+            tracks.items[k] = items[k];
+            tracks.count = k + 1;
+        }
+        return if (tracks.count == 0) GridColumns.flexible(1)
+            else GridColumns { count: 0, width: 0.0, minimum: 0.0, tracks: tracks };
+    }
 
     /// `count` equal columns sharing the grid's width: SwiftUI's `GridItem(.flexible())`, `count` of them.
-    public fn flexible(count: u32) -> GridColumns => GridColumns { count: count.max(1), width: 0.0, minimum: 0.0 };
+    public fn flexible(count: u32) -> GridColumns =>
+        GridColumns { count: count.max(1), width: 0.0, minimum: 0.0, tracks: GridTracks.none() };
     /// `count` columns `width` points wide: SwiftUI's `GridItem(.fixed(width))`, `count` of them.
     public fn fixed(count: u32, width: f32) -> GridColumns =>
-        GridColumns { count: count.max(1), width: width.max(0.0), minimum: 0.0 };
+        GridColumns { count: count.max(1), width: width.max(0.0), minimum: 0.0, tracks: GridTracks.none() };
     /// As many columns at least `minimum` points wide as fit the grid's width, sharing it: SwiftUI's
     /// `GridItem(.adaptive(minimum:))`.
-    public fn adaptive(minimum: f32) -> GridColumns => GridColumns { count: 0, width: 0.0, minimum: minimum.max(1.0) };
+    public fn adaptive(minimum: f32) -> GridColumns =>
+        GridColumns { count: 0, width: 0.0, minimum: minimum.max(1.0), tracks: GridTracks.none() };
 
     /// How many columns, in `inner` points with `gap` between them.
     fn countIn(this, inner: f32, gap: f32) -> usize {
+        if (this.tracks.count > 0) {
+            return this.tracks.resolve(inner, gap).count;
+        }
         if (this.minimum > 0.0) {
             let fit = (inner + gap) / (this.minimum + gap);
             return if (fit < 1.0) 1 else truncate<usize>(fit);
@@ -567,6 +682,9 @@ fn drawLazy<region r, region u>(ui: borrow mut Ui<u>, h: u32, body: StackBody<r,
             } else {
                 cells = cells.w(Size.grow());
             }
+            if (c.tracks.count > 0) {
+                cells.props.columnTracks = ui.tree.mixedColumns(c.tracks);
+            }
             cells = cells.h(Size.fixed((usizeF(drawn) * pitch - gap).max(0.0)));
             ui.open(cells);
             drawBody(mut ui, body);
@@ -610,7 +728,7 @@ public fn LazyHStack<region r, region u>(
     lazyStack(content, Style.row(), LazyRows { count: count, size: size, horizontal: true, columns: null });
 
 /// SwiftUI's `LazyVGrid(columns:)`: the items its block draws (`for (k in ui.lazyFirst()..ui.lazyEnd())`) fill its
-/// `columns` (`GridColumns.flexible(4)`, `.fixed(3, 100.0)`, `.adaptive(80.0)`), row by row, each row `size` points
+/// `columns` (`GridColumns.flexible(4)`, `.fixed(3, 100.0)`, `.adaptive(80.0)`, `.of(items)`), row by row, each row `size` points
 /// tall; only the rows in view are drawn. `.spacing(v)` is the space between both.
 public fn LazyVGrid<region r, region u>(
     count: usize,

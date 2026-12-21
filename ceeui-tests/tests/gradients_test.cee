@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: MIT
+// Gradients of up to eight colours, and an Ellipse and a Path filled with one (shape_views.cee, path.cee). Uses
+// ui_test.cee's FakePlatform, platformAt and finish, and raster_test.cee's helpers.
+
+import ceeui;
+
+@builder fn gradientsView(bytes: Slice<u8>, ui: borrow mut Ui) {
+    VStack {
+        LinearGradient(RED_500, BLUE_500, GradientDir.ToRight).via(GREEN_500).via(AMBER_500).via(PINK_500)
+            .via(CYAN_500).via(LIME_500).via(VIOLET_500).via(WHITE).frame(140.0, 20.0);
+        Ellipse().fillGradient(0xFF0000FF, 0x0000FFFF, GradientDir.ToRight).frame(100.0, 40.0);
+        PathOf(bytes).viewBox(10.0, 10.0).fillGradient(0x00FF00FF, 0x0000FFFF, GradientDir.ToBottom).frame(40.0, 40.0);
+    }
+        .spacing(0.0)
+        .leading();
+}
+
+@test
+fn aGradientHasUpToEightColoursOnShapesEllipsesAndPaths() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(160.0, 120.0, -1.0, -1.0);
+    var buffer = [0u8; 128];
+    var p = PathBuilder.over(mut buffer[..]);
+    p.moveTo(0.0, 0.0);
+    p.lineTo(10.0, 0.0);
+    p.lineTo(10.0, 10.0);
+    p.lineTo(0.0, 10.0);
+    p.close();
+    ui.begin(mut platform);
+    gradientsView(p.bytes(), mut ui);
+    finish(mut ui, mut platform)?;
+    var painted = 0;
+    for (i in 0..ui.commandCount()) {
+        let command = ui.commandAt(i);
+        match (command) {
+            Command.GradientFill(_, g, _) => {
+                Check.isTrue(g.stopCount == 8, "the ninth colour is left out")?;
+                Check.isTrue(g.stops[1].color.same(Color.hex(GREEN_500)), "in their order")?;
+                Check.isTrue((g.stops[1].position - 1.0 / 7.0).abs() < 0.001, "evenly spaced")?;
+                Check.isTrue(g.stops[7].color.same(Color.hex(BLUE_500)), "to the last")?;
+            }
+            Command.Path(_, look) => {
+                painted += 1;
+                let g = pathGradient(ui.textOf(command), look) ?? { return Check.fail("the path's gradient"); };
+                Check.isTrue(g.stopCount == 2 && g.stops[1].color.same(Color.hex(0x0000FFFF)), "its colours")?;
+                Check.isTrue(pathVerbs(ui.textOf(command), look).length < ui.textOf(command).length, "after its verbs")?;
+            }
+            _ => {}
+        }
+    }
+    Check.isTrue(painted == 2, "the ellipse and the path")?;
+    // Drawn: the ellipse red at its left and blue at its right, and nothing in its corners; the path green, then blue.
+    var room = heap(67108864);
+    let rasterMemory = FixedBufferAllocator.over(mut room.viewMut());
+    var ras = Raster.create(rasterMemory, RasterCapacity.of(160, 120))!;
+    ras.begin(Color.rgb(0, 0, 0));
+    ui.renderInto(mut ras);
+    ras.finish();
+    let left = ras.pixelAt(4, 40);
+    let right = ras.pixelAt(95, 40);
+    let corner = ras.pixelAt(1, 22);
+    Check.isTrue(left.r > 230 && left.b < 25, "red at its left")?;
+    Check.isTrue(right.b > 230 && right.r < 25, "blue at its right")?;
+    Check.isTrue(corner.r < 10 && corner.b < 10, "nothing in its corner")?;
+    let top = ras.pixelAt(20, 62);
+    let bottom = ras.pixelAt(20, 97);
+    Check.isTrue(top.g > 225 && top.b < 30, "the path green at its top")?;
+    return Check.isTrue(bottom.b > 225 && bottom.g < 30, "and blue at its bottom");
+}

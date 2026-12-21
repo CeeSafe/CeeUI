@@ -242,7 +242,7 @@ Three more calls refine a gradient. Each needs `gradient` before it.
 
 | Call | What it does |
 |---|---|
-| `via(color)` | A third color between the two |
+| `via(color)` | A color between the two; up to six, evenly spaced in the order given |
 | `stops(fromPct, viaPct, toPct)` | Where each color sits, in percent. 0 keeps the default: 0, the midpoint, 100 |
 | `gradientAngle(degrees)` | A CSS angle instead of a direction: 0 is to the top, 90 to the right |
 

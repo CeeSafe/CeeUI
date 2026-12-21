@@ -602,9 +602,9 @@ form is `backgroundView`, and `.background(color)` stays a fill.
 A shape is filled with the theme's ink unless `.fill(color)` (or `.foregroundColor(color)`) says otherwise.
 `.stroke(color, lineWidth)` outlines it instead, and with `.fill` too, both. A `Circle` stays as tall as it is wide;
 `Capsule` is a pill, and an `Ellipse` fills its box. `.fillGradient(from, to, dir)` fills a shape with a gradient
-along a `GradientDir` (`ToRight`, `ToBottom`, …, or `Radial` from its centre out); an Ellipse takes the first colour.
+along a `GradientDir` (`ToRight`, `ToBottom`, …, or `Radial` from its centre out), and an `Ellipse` or a `Path` as well.
 `LinearGradient(from, to, dir)` and `RadialGradient(from, to)` are rectangles filled with one, as SwiftUI's gradients
-are views. `.via(color)`, once or twice, takes a gradient through more colours, evenly spaced, as SwiftUI's
+are views. `.via(color)`, up to six times, takes a gradient through more colours, evenly spaced, as SwiftUI's
 `LinearGradient(colors: [a, b, c, d], …)`:
 
 ```ceesafe view
@@ -769,6 +769,26 @@ import ceeui;
             }
         }
             .spacing(4.0);
+    }
+}
+```
+
+`GridColumns.of(items)` mixes them, a GridItem for each column, eight at most. The fixed ones have their width, and the
+others share what is left: `GridItem.flexible()` is one column, which `GridItem.flexible(50.0, 120.0)` holds to at least
+50 and at most 120 points, and `GridItem.adaptive(80.0)` as many columns as fit in its share:
+
+```ceesafe
+import ceeui;
+
+@builder public fn filesView(ui: borrow mut Ui, count: usize) {
+    let items = [GridItem.fixed(40.0), GridItem.flexible(), GridItem.fixed(80.0)];
+    ScrollView {
+        LazyVGrid(count * 3, GridColumns.of(items[..]), 28.0) {
+            for (k in ui.lazyFirst()..ui.lazyEnd()) {
+                Text(if (k % 3 == 0) "·" else if (k % 3 == 1) "Name" else "Size");
+            }
+        }
+            .spacing(8.0);
     }
 }
 ```

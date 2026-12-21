@@ -19,6 +19,9 @@ public struct PathLook {
     public width: f32;
     /// Fills by the even-odd rule instead of nonzero (strokes are always nonzero).
     public evenOdd: bool;
+    /// Painted with a gradient over the element's box instead of `color`, which is its first colour: the last bytes
+    /// after the path's (`pathGradient` reads it, `pathVerbs` leaves it out).
+    public gradient: bool;
     /// The view box (SVG's viewBox from 0, 0) stretched over the element's box; 0 by 0 for the element's own points.
     public viewWidth: f32;
     public viewHeight: f32;
@@ -31,6 +34,7 @@ public struct PathLook {
         color: Color.hex(0),
         width: 0.0,
         evenOdd: false,
+        gradient: false,
         viewWidth: 0.0,
         viewHeight: 0.0,
         start: 0,
@@ -384,6 +388,79 @@ impl<region r> PathBuilder<r> {
         this.buffer[this.used + 3] = truncate<u8>(bits >> 24);
         this.used += 4;
     }
+}
+
+/// The bytes a gradient takes after a path's: a byte that is no verb, its kind, its spread, how many stops, its
+/// angle, then each stop's colour and position.
+const PATH_GRADIENT_BYTES: usize = 72;
+const PATH_GRADIENT_MARK: u8 = 0x47;
+
+fn writeNumber(out: SliceMut<u8>, at: usize, value: f32) {
+    let bits = value.bits();
+    for (k in 0..4) {
+        out[at + k] = truncate<u8>(bits >> truncate<u32>(k * 8));
+    }
+}
+
+/// `g` as the bytes that go after a path's in a Command.Path whose look has `gradient` (LayoutTree.pathInGradient
+/// puts them there).
+public fn pathGradientBytes(g: Gradient) -> [u8; 72] {
+    var out = [0u8; 72];
+    let s = g.settled();
+    out[0] = PATH_GRADIENT_MARK;
+    out[1] = match (s.kind) {
+        GradientKind.Linear => 0,
+        GradientKind.Radial => 1,
+    };
+    out[2] = match (s.spread) {
+        GradientSpread.Pad => 0,
+        GradientSpread.Reflect => 1,
+        GradientSpread.Repeat => 2,
+    };
+    out[3] = truncate<u8>(s.stopCount);
+    writeNumber(mut out[..], 4, s.angle);
+    for (k in 0..s.stopCount) {
+        let at = 8 + k * 8;
+        let c = s.stops[k].color;
+        out[at] = c.r;
+        out[at + 1] = c.g;
+        out[at + 2] = c.b;
+        out[at + 3] = c.a;
+        writeNumber(mut out[..], at + 4, s.stops[k].position);
+    }
+    return out;
+}
+
+/// The path's own bytes of a Command.Path's `data`, without the gradient after them.
+public fn pathVerbs<region r>(data: Slice<r, u8>, look: PathLook) -> Slice<r, u8> =>
+    if (look.gradient && data.length >= PATH_GRADIENT_BYTES) data[0..data.length - PATH_GRADIENT_BYTES] else data;
+
+/// The gradient a Command.Path with `look` and `data` is painted with, its stops written out (`Gradient.settled`);
+/// null for one in a plain colour.
+public fn pathGradient(data: Slice<u8>, look: PathLook) -> Gradient? {
+    if (!look.gradient || data.length < PATH_GRADIENT_BYTES) {
+        return null;
+    }
+    let b = data[data.length - PATH_GRADIENT_BYTES..data.length];
+    if (b[0] != PATH_GRADIENT_MARK) {
+        return null;
+    }
+    var g = Gradient.none();
+    g.kind = if (b[1] == 1) GradientKind.Radial else GradientKind.Linear;
+    g.spread = if (b[2] == 1) GradientSpread.Reflect else if (b[2] == 2) GradientSpread.Repeat else GradientSpread.Pad;
+    g.stopCount = (b[3] as usize).min(GRADIENT_MAX_STOPS);
+    g.useAngle = true;
+    g.angle = pathNumber(b, 4);
+    for (k in 0..g.stopCount) {
+        let at = 8 + k * 8;
+        g.stops[k] = GradientStop {
+            color: Color { r: b[at], g: b[at + 1], b: b[at + 2], a: b[at + 3] },
+            position: pathNumber(b, at + 4),
+        };
+    }
+    g.from = g.stops[0].color;
+    g.to = g.stops[g.stopCount.max(1) - 1].color;
+    return Some(g);
 }
 
 /// The f32 at `at` in path bytes.
