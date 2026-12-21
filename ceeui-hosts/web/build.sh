@@ -9,6 +9,7 @@ FONT_DIR=${FONT_DIR:-/System/Library/Fonts/Supplemental}
 (cd ../../ceeui-pack && ceesafec build)
 # The demo's faces: a regular, a bold and a monospaced one, and a fallback with most scripts, fetched only when text
 # needs it. They are the system's, copied for this machine only.
+set --
+if [ -f "$FONT_DIR/Arial Unicode.ttf" ]; then set -- --fallback "$FONT_DIR/Arial Unicode.ttf"; fi
 ../../ceeui-pack/out/ceeui_pack web --name "CeeUI" \
-    --font "$FONT_DIR/Arial.ttf" --font "$FONT_DIR/Arial Bold.ttf" --font "$FONT_DIR/Courier New.ttf" \
-    --fallback "$FONT_DIR/Arial Unicode.ttf"
+    --font "$FONT_DIR/Arial.ttf" --font "$FONT_DIR/Arial Bold.ttf" --font "$FONT_DIR/Courier New.ttf" "$@"

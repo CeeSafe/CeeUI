@@ -177,6 +177,37 @@ fn aClickIsWhereTheButtonWentDown() -> Result<void, TestFailure> {
 }
 
 @test
+fn theWheelTurnsWhereThePointerWas() -> Result<void, TestFailure> {
+    var p = DesktopPlatform.create(Dims { w: 400.0, h: 300.0 });
+    p.apply(WindowEvent.PointerMoved(10.0, 10.0));
+    p.apply(WindowEvent.Wheel(0.0, -1.0));
+    p.apply(WindowEvent.Wheel(0.0, -1.0));
+    p.apply(WindowEvent.PointerMoved(300.0, 200.0));
+    Check.isTrue(p.pointer().position.x == 10.0 && p.pointer().wheel.y < 0.0, "both turns, where the pointer was")?;
+    p.endFrame();
+    Check.isTrue(p.pointer().position.x == 300.0 && p.pointer().wheel.y == 0.0, "then the move")?;
+    return Ok();
+}
+
+@test
+fn aWheelTurnedOnTheMoveDoesNotFallBehind() -> Result<void, TestFailure> {
+    var p = DesktopPlatform.create(Dims { w: 400.0, h: 300.0 });
+    // Four turns a frame, each with a move after it, for a hundred frames.
+    for (i in 0..400) {
+        p.apply(WindowEvent.Wheel(0.0, -1.0));
+        p.apply(WindowEvent.PointerMoved(round<f32>(i), 10.0));
+        if (i % 4 == 3) {
+            p.endFrame();
+        }
+    }
+    for (_ in 0..3) {
+        p.endFrame();
+    }
+    Check.isTrue(p.pointer().wheel.y == 0.0 && p.pointer().position.x == 399.0, "three frames later it is done")?;
+    return Ok();
+}
+
+@test
 fn aFloodIsLetThrough() -> Result<void, TestFailure> {
     var p = DesktopPlatform.create(Dims { w: 400.0, h: 300.0 });
     // Far more than wait at most: a frame took many at once, the rest come in turn, and no key is left down.
