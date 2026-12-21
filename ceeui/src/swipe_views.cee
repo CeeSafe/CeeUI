@@ -13,8 +13,15 @@
 // anywhere else closes them. A pointer drag does what a finger's does, so a mouse swipes too; a finger's sideways
 // pan that starts on the row slides it instead of scrolling the list (gestures.cee). The Ui keeps which row
 // is open and how far, by the row's id.
+//
+// As a phone's own lists do, the buttons fill all the room the row leaves: pulled farther than they are wide, the
+// strip stays at the row's edge and the button beside the gap stretches to fill it. Past the point where letting go
+// presses the first button, that button alone fills the room, its label beside the row, so the full swipe shows
+// before it is made. Let go, the row eases open, or shut, instead of jumping there.
 
-/// The swipe under way or left open: the row it is on (its id), how far it is moved, and the drag that moves it.
+/// The swipe under way or left open: the row it is on (its id), how far it is moved, and the drag that moves it; the
+/// row drawn moved (`drawnRow`) and how far (`drawn`), which eases to where it rests; and, from the frames before,
+/// how wide each strip of buttons is and the colour of the button beside the room it leaves.
 struct Swiping {
     row: u32;
     offset: f32;
@@ -22,21 +29,44 @@ struct Swiping {
     startX: f32;
     startOffset: f32;
     dragging: bool;
+    drawnRow: u32;
+    drawn: f32;
+    endWidth: f32;
+    startWidth: f32;
+    endFill: u32;
+    startFill: u32;
 
-    fn none() -> Swiping =>
-        Swiping { row: 0, offset: 0.0, tracking: 0, startX: 0.0, startOffset: 0.0, dragging: false };
+    fn none() -> Swiping => Swiping {
+        row: 0, offset: 0.0, tracking: 0, startX: 0.0, startOffset: 0.0, dragging: false, drawnRow: 0, drawn: 0.0,
+        endWidth: 0.0, startWidth: 0.0, endFill: 0, startFill: 0,
+    };
+
+    /// No row open, nor any drag; the row drawn moved still eases shut.
+    fn closed(borrow this) -> Swiping => Swiping {
+        row: 0, offset: 0.0, tracking: 0, startX: 0.0, startOffset: 0.0, dragging: false, drawnRow: this.drawnRow,
+        drawn: this.drawn, endWidth: this.endWidth, startWidth: this.startWidth, endFill: this.endFill,
+        startFill: this.startFill,
+    };
 }
 
 /// What a row with swipe actions draws this frame: how far it is moved (to the right for those at its start), whether
-/// its buttons show and which, and whether a full swipe presses the first.
+/// its buttons show and which, whether a full swipe presses the first, and whether the drag is past that point now
+/// (`full`: the first button alone shows).
 struct SwipeNow {
     offset: f32;
     show: bool;
     fire: bool;
     leading: bool;
+    full: bool;
 
-    fn none() -> SwipeNow => SwipeNow { offset: 0.0, show: false, fire: false, leading: false };
+    fn none() -> SwipeNow => SwipeNow { offset: 0.0, show: false, fire: false, leading: false, full: false };
 }
+
+/// How far across the row a drag goes before letting go presses the first button.
+const SWIPE_FULL: f32 = 0.6;
+
+/// How long the row takes to ease halfway to where it rests, in seconds.
+const SWIPE_EASE_HALF: f64 = 0.035;
 
 /// How far a drag goes before it is a swipe and not a click.
 const SWIPE_SLOP: f32 = 6.0;
@@ -59,7 +89,7 @@ impl<region r> Ui<r> {
                 s.startOffset = if (s.row == h) s.offset else 0.0;
                 s.dragging = false;
             } else if (s.row == h) {
-                s = Swiping.none(); // a press anywhere else closes it
+                s = s.closed(); // a press anywhere else closes it
             }
         }
         if (s.tracking == h && p.down) {
@@ -76,21 +106,18 @@ impl<region r> Ui<r> {
                 this.requestFrame();
             }
         }
+        let rowWidth = match (this.tree.boxOf(h)) {
+            Some(b) => b.w,
+            null => 0.0,
+        };
         if (s.tracking == h && p.released) {
             s.tracking = 0;
-            let side = if (s.offset > 0.0) swipeLeadingId(h) else swipeActionsId(h);
-            let width = match (this.tree.boxOf(side)) {
-                Some(b) => b.w,
-                null => 0.0,
-            };
-            let rowWidth = match (this.tree.boxOf(h)) {
-                Some(b) => b.w,
-                null => 0.0,
-            };
+            // The strip's own width, which it keeps while the room it fills is wider (swipeStrip).
+            let width = if (s.offset > 0.0) s.startWidth else s.endWidth;
             if (s.dragging) {
                 s.dragging = false;
                 let far = s.offset.abs();
-                if (far > rowWidth * 0.6) {
+                if (far > rowWidth * SWIPE_FULL) {
                     fire = true; // across most of the row: the first button's action, and the row closes
                     fireLeading = s.offset > 0.0;
                     s.row = 0;
@@ -109,21 +136,43 @@ impl<region r> Ui<r> {
                 this.requestFrame();
             }
         }
+        // Where the row rests, and how far it is drawn: with the finger while it drags, else easing there.
+        let target = if (s.row == h) s.offset else 0.0;
+        if (s.dragging && s.row == h) {
+            s.drawnRow = h;
+            s.drawn = s.offset;
+        } else if (s.drawnRow == h) {
+            let was = s.drawn;
+            let keep = round<f32>(Math64.pow(0.5, this.frameDt as f64 / SWIPE_EASE_HALF));
+            s.drawn = target + (s.drawn - target) * keep.min(1.0).max(0.0);
+            if ((s.drawn - target).abs() < 0.5) {
+                s.drawn = target;
+            }
+            if (s.drawn != was) {
+                this.requestFrame(); // the frame after it comes to rest too: what it no longer draws is gone then
+            }
+            if (s.drawn == 0.0 && target == 0.0) {
+                s.drawnRow = 0;
+            }
+        } else if (target != 0.0) {
+            s.drawnRow = h;
+            s.drawn = target;
+        }
         this.presenting.swiping = s;
-        let open = s.row == h;
-        let offset = if (open) s.offset else 0.0;
+        let offset = if (s.drawnRow == h) s.drawn else 0.0;
         return SwipeNow {
             offset: offset,
-            show: open || fire,
+            show: offset != 0.0 || fire,
             fire: fire,
             leading: if (fire) fireLeading else offset > 0.0,
+            full: s.dragging && s.row == h && rowWidth > 0.0 && offset.abs() > rowWidth * SWIPE_FULL,
         };
     }
 
-    /// Closes the row `h`'s buttons, when they are open.
+    /// Closes the row `h`'s buttons, when they are open: it eases shut.
     fn swipeClose(borrow mut this, h: u32) {
         if (this.presenting.swiping.row == h) {
-            this.presenting.swiping = Swiping.none();
+            this.presenting.swiping = this.presenting.swiping.closed();
             this.requestFrame();
         }
     }
@@ -174,21 +223,46 @@ fn swipeStrip<region r, region u>(
     actions: (borrow mut(r) fn(borrow mut Ui<u>))?,
     onDelete: (borrow mut(r) fn())?,
 ) {
+    // The strip's own width (it is never stretched: the room past it is filled beside it), kept for swipeTrack.
     let width = match (ui.tree.boxOf(id)) {
         Some(b) => b.w,
         null => 0.0,
     };
+    if (width > 0.0) {
+        if (now.leading) {
+            ui.presenting.swiping.startWidth = width;
+        } else {
+            ui.presenting.swiping.endWidth = width;
+        }
+    }
     let rowWidth = match (ui.tree.boxOf(h)) {
         Some(b) => b.w,
         null => 0.0,
     };
-    // The box lines its children up at its end: a strip at the start is moved back across the row.
-    let dx = if (now.leading) now.offset - rowWidth else width + now.offset;
-    ui.open(Style.row().idHash(id).h(Size.grow()).translate(dx, 0.0));
+    let reveal = now.offset.abs();
+    let fill = if (now.leading) ui.presenting.swiping.startFill else ui.presenting.swiping.endFill;
+    // Pulled farther than the strip is wide (or past a full swipe): a box as wide as the room the row leaves, at the
+    // row's edge, holds it. The box lines its children up at its end: one at the start is moved back across the row.
+    let room = now.full || (width > 0.0 && reveal > width);
+    if (room) {
+        let roomDx = if (now.leading) reveal - rowWidth else 0.0;
+        ui.open(Style.row().idHash(id ^ 0x726F6F6D).w(Size.fixed(reveal)).h(Size.grow()).translate(roomDx, 0.0));
+        if (!now.leading && !now.full) {
+            swipeFiller(mut ui, fill);
+        }
+    }
+    if (!now.full) {
+        let dx = if (room) 0.0 else if (now.leading) now.offset - rowWidth else width + now.offset;
+        ui.open(Style.row().idHash(id).h(Size.grow()).translate(dx, 0.0));
+    }
     let saved = ui.aroundBegin(false, true);
     let swipeMode = ui.presenting.swipeMode;
     ui.presenting.swipeMode = true;
     ui.presenting.swipeFire = now.fire;
+    ui.presenting.swipeFull = now.full;
+    ui.presenting.swipeLeading = now.leading;
+    ui.presenting.swipeIndex = 0;
+    ui.presenting.swipeEdge = fill;
     match (actions) {
         Some(draw) => { draw(mut ui); }
         null => {
@@ -207,9 +281,32 @@ fn swipeStrip<region r, region u>(
     }
     ui.presenting.swipeFire = false;
     ui.presenting.swipeMode = swipeMode;
+    ui.presenting.swipeFull = false;
+    if (!now.full) {
+        // The colour of the button beside the room: the first at the end, the last at the start.
+        if (now.leading) {
+            ui.presenting.swiping.startFill = ui.presenting.swipeEdge;
+        } else {
+            ui.presenting.swiping.endFill = ui.presenting.swipeEdge;
+        }
+    }
     let chose = ui.aroundEnd(saved);
-    ui.close();
+    if (!now.full) {
+        ui.close();
+    }
+    if (room) {
+        if (now.leading && !now.full) {
+            swipeFiller(mut ui, fill);
+        }
+        ui.close();
+    }
     if (chose) {
         ui.swipeClose(h);
     }
+}
+
+/// The room between a strip of swipe buttons and the row, in the colour of the button beside it.
+fn swipeFiller<region u>(ui: borrow mut Ui<u>, colour: u32) {
+    ui.open(Style.row().w(Size.grow()).h(Size.grow()).bg(colour));
+    ui.close();
 }
