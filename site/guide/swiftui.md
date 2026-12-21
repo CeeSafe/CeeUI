@@ -157,7 +157,8 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `NavigationLink("Alice", value: 7)` | `NavigationLink("Alice", 7)` |
 | `@FocusState` | `ui.hasFocusNamed("name")`, `ui.setFocus(hashId("name"))` |
 | `GeometryReader` | `ui.containerSize("name")`: the size a named element had last frame |
-| `.animation(.easeInOut, value: x)`, `withAnimation { … }` | `.animation(TransitionSpec.all())` on the views that change: every change of theirs is eased |
+| `.animation(.easeInOut, value: x)`, `withAnimation { … }` | `.animation(TransitionSpec.all(), x)`: when `x` changes, the views in it with an `.id` slide to their new places; their colour, opacity, offset and scale changes are eased |
+| `.animation(.spring())` | `.animation(TransitionSpec.spring())`, `Ease.Spring` |
 | `.transition(.opacity)`, `.scale`, `.move(edge: .top)` | `.transition(ViewTransition.opacity())`, `ViewTransition.scale(0.0)`, `ViewTransition.moved(Edge.Top, distance)` |
 | `.transition(.opacity.combined(with: .scale))` | `ViewTransition.opacity().combined(ViewTransition.scale(0.5))` |
 | `.onTapGesture { … }`, `.help("…")`, `.hidden()` | The same |
@@ -248,8 +249,8 @@ hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#layers-s
 
 - Lazy stacks whose rows are not all one size, and a `LazyVGrid` mixing kinds of columns (one fixed, the rest
   flexible); its columns are all of one kind.
-- `withAnimation` around a change in the app's state: CeeUI eases the views that have `.animation`, whatever changed
-  them. Spring curves, and the views around a leaving view moving into its room over time; they take it at once.
+- `withAnimation { … }` itself: an action cannot reach the Ui, so `.animation(spec, value)` on the views that change
+  stands for it. A view's size changes at once, where SwiftUI eases it; its place slides.
 - Gradients of more than four colours, and an Ellipse or a Path filled with a gradient: an Ellipse takes the
   gradient's first colour.
 - SF Symbols beyond CeeUI's hundred-odd, their weights and scales (`.fontWeight`, `.imageScale`), and multicolour

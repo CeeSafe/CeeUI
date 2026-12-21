@@ -332,9 +332,37 @@ public struct Editor {
 ```
 
 After the view is gone from the app's code, the Ui draws what it drew last for as long as the transition takes, over
-the rest and where it was. The views around it take its room at once. `.animation(spec)` eases every change of a
-view's colour, opacity, place and size, with a [TransitionSpec](./styles#transitions):
-`.animation(TransitionSpec.all().durationMs(300.0))`.
+the rest and where it was. The views around it that have an `.id` slide into its room over the same time.
+`.animation(spec)` eases every change of a view's colour, opacity, offset and scale, with a
+[TransitionSpec](./styles#transitions): `.animation(TransitionSpec.all().durationMs(300.0))`, or
+`TransitionSpec.spring()` for a spring that goes a little past and comes back. `.animation(spec, value)` is SwiftUI's
+`.animation(_:value:)`: the frame `value` changes, the views in it that have an `.id` and that the layout moves slide
+from where they were to their new places. Read the value before the views whose actions change it, since an
+action borrows the app's state:
+
+```ceesafe
+import ceeui;
+
+public struct Todo {
+    public done: bool;
+    public version: u64;
+}
+
+@builder public fn todoView(ui: borrow mut Ui, app: borrow mut Todo) {
+    let version = app.version; // read before the block that changes it
+    VStack {
+        if (!app.done) {
+            Text("Water the plants").id("plants");
+        }
+        Text("Call Sam").id("sam");
+        Button("Done") {
+            app.done = true;
+            app.version += 1;
+        };
+    }
+        .animation(TransitionSpec.spring(), version);
+}
+```
 
 ## Ids
 

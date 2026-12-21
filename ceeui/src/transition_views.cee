@@ -105,6 +105,48 @@ fn emptyLeavingView() -> LeavingView => LeavingView {
     elapsed: 0.0,
 };
 
+/// A view sliding from where it was to where the layout put it: its commands drawn `dx`, `dy` away when it begins,
+/// less as it goes, over `seconds`.
+struct Slide {
+    id: u32;
+    dx: f32;
+    dy: f32;
+    elapsed: f32;
+    seconds: f32;
+    ease: Ease;
+}
+
+fn noSlide() -> Slide => Slide { id: 0, dx: 0.0, dy: 0.0, elapsed: 0.0, seconds: 0.0, ease: Ease.InOut };
+
+/// The most views sliding at once, and the most views with an .id a frame looks at for one.
+const MOST_SLIDES: usize = 32;
+const MOST_SLIDE_CANDIDATES: usize = 64;
+
+/// Keeps `.animation(spec, value)`'s value apart from `.onChange`'s, watched for the same view.
+const ANIMATION_VALUE_KEY: u32 = 0x51DE0A11;
+
+/// The views sliding, the views with an .id drawn this frame and where they were the frame before, and how long the
+/// layout's changes slide for (`frames`: this frame and the next, which draws what changed after the views before).
+struct Slides {
+    slides: [Slide; 32];
+    count: usize;
+    candidates: [u32; 64];
+    was: [Rect; 64];
+    candidateCount: usize;
+    spec: TransitionSpec;
+    frames: u32;
+
+    fn none() -> Slides => Slides {
+        slides: [noSlide(); 32],
+        count: 0,
+        candidates: [0u32; 64],
+        was: [Rect.zero(); 64],
+        candidateCount: 0,
+        spec: TransitionSpec.all(),
+        frames: 0,
+    };
+}
+
 /// The views with a transition drawn this frame, what they drew the frame before, and those leaving.
 struct Leaving<region r> {
     watched: [u32; 8];
@@ -118,6 +160,8 @@ struct Leaving<region r> {
     goingCount: usize;
     goingCommands: SliceMut<r, Command>;
     goingBytes: SliceMut<r, u8>;
+    /// Views sliding to their places (`.animation(spec, value)`, a view leaving beside them).
+    slides: Slides;
 
     fn create(memory: borrow(r) FixedBufferAllocator, layout: LayoutCapacity) -> Result<Leaving<r>, AllocError> {
         let commands = (layout.commands / 4).min(LEAVING_COMMANDS);
@@ -134,6 +178,7 @@ struct Leaving<region r> {
             goingCount: 0,
             goingCommands: memory.allocArray(commands, Command.ClipEnd)?,
             goingBytes: memory.allocArray(bytes, 0u8)?,
+            slides: Slides.none(),
         });
     }
 
@@ -229,6 +274,108 @@ impl<region r> Ui<r> {
         this.leaving.watchedCount = 0;
     }
 
+    /// View `h`, with an .id, is drawn now: where it was the frame before is kept, to slide it from if the layout
+    /// moves it while the layout's changes slide.
+    fn noteSlideCandidate(borrow mut this, h: u32) {
+        let n = this.leaving.slides.candidateCount;
+        if (n >= MOST_SLIDE_CANDIDATES) {
+            return;
+        }
+        let was = this.tree.boxOf(h) ?? { return; };
+        this.leaving.slides.candidates[n] = h;
+        this.leaving.slides.was[n] = was;
+        this.leaving.slides.candidateCount = n + 1;
+    }
+
+    /// The layout's changes this frame and the next slide over `spec`: views with an .id it moves go from where they
+    /// were to their new places.
+    fn animateLayout(borrow mut this, spec: TransitionSpec) {
+        this.leaving.slides.spec = spec;
+        this.leaving.slides.frames = 2;
+    }
+
+    /// After the layout: views with an .id the layout moved slide, if its changes slide now; those sliding are drawn
+    /// as far as they have gone, and ask for the next frame until they are in their places.
+    fn slidesAfterLayout(borrow mut this) {
+        if (this.leaving.slides.frames > 0) {
+            for (k in 0..this.leaving.slides.candidateCount) {
+                let id = this.leaving.slides.candidates[k];
+                let was = this.leaving.slides.was[k];
+                let now = this.tree.boxOf(id) ?? { continue; };
+                let dx = was.x - now.x;
+                let dy = was.y - now.y;
+                if (dx.abs() + dy.abs() > 0.5) {
+                    this.startSlide(id, dx, dy);
+                }
+            }
+            this.leaving.slides.frames -= 1;
+        }
+        this.leaving.slides.candidateCount = 0;
+        var k: usize = 0;
+        while (k < this.leaving.slides.count) {
+            this.leaving.slides.slides[k].elapsed += this.frameDt;
+            let s = this.leaving.slides.slides[k];
+            let range = this.tree.commandRangeOf(s.id);
+            if (s.seconds <= 0.0 || s.elapsed >= s.seconds || range == null) {
+                this.dropSlide(k);
+                continue;
+            }
+            let left = 1.0 - applyEase(s.ease, s.elapsed / s.seconds);
+            let span = range!;
+            if (!this.slidesInside(k, span)) {
+                for (i in span.from..span.to) {
+                    this.tree.commands.items[i] = movedCommand(this.tree.commands.items[i], s.dx * left, s.dy * left);
+                }
+            }
+            this.requestFrame();
+            k += 1;
+        }
+    }
+
+    /// View `id` slides from `dx`, `dy` away; one sliding already goes on from where it is drawn now.
+    fn startSlide(borrow mut this, id: u32, dx: f32, dy: f32) {
+        let spec = this.leaving.slides.spec;
+        let seconds = if (spec.duration > 0.0) spec.duration else 0.15;
+        var fresh = Slide { id: id, dx: dx, dy: dy, elapsed: 0.0, seconds: seconds, ease: spec.ease };
+        for (k in 0..this.leaving.slides.count) {
+            let s = this.leaving.slides.slides[k];
+            if (s.id == id) {
+                let left = 1.0 - applyEase(s.ease, s.elapsed / s.seconds);
+                fresh.dx = dx + s.dx * left;
+                fresh.dy = dy + s.dy * left;
+                this.leaving.slides.slides[k] = fresh;
+                return;
+            }
+        }
+        let n = this.leaving.slides.count;
+        if (n < MOST_SLIDES) {
+            this.leaving.slides.slides[n] = fresh;
+            this.leaving.slides.count = n + 1;
+        }
+    }
+
+    fn dropSlide(borrow mut this, k: usize) {
+        let n = this.leaving.slides.count;
+        for (j in k + 1..n) {
+            this.leaving.slides.slides[j - 1] = this.leaving.slides.slides[j];
+        }
+        this.leaving.slides.count = n - 1;
+    }
+
+    /// Whether slide `k`'s commands, `span`, are inside another view's sliding: that one moves them.
+    fn slidesInside(borrow this, k: usize, span: CommandSpan) -> bool {
+        for (j in 0..this.leaving.slides.count) {
+            if (j == k) {
+                continue;
+            }
+            let o = this.tree.commandRangeOf(this.leaving.slides.slides[j].id) ?? { continue; };
+            if (o.from <= span.from && span.to <= o.to && (o.to - o.from > span.to - span.from || j < k)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /// Whether kept snapshot `k` is inside another that leaves now: what that one drew holds it, so it is not
     /// drawn again. Of two that drew the same commands, the first kept holds the other.
     fn leavesInside(borrow this, k: usize) -> bool {
@@ -269,6 +416,10 @@ impl<region r> Ui<r> {
         going.elapsed = 0.0;
         this.leaving.going[n] = going;
         this.leaving.goingCount = n + 1;
+        // The views beside it take its room over its time, as SwiftUI's do.
+        var spec = TransitionSpec.all();
+        spec.duration = s.t.seconds;
+        this.animateLayout(spec);
     }
 
     /// Draws each view leaving at the end of the frame's commands, faded, scaled and moved as far as its transition

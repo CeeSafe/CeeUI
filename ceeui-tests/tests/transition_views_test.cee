@@ -332,3 +332,115 @@ fn aViewLeavingInsideAHiddenOneDrawsNothing() -> Result<void, TestFailure> {
     Check.isTrue(redFills(ui) == 0, "nor as it leaves")?;
     return Check.isTrue(allFills(ui) == fills, "and nothing else is drawn in its place");
 }
+
+@test
+fn aSpringOvershootsAndSettles() -> Result<void, TestFailure> {
+    var most: f32 = 0.0;
+    for (k in 0..100) {
+        most = most.max(applyEase(Ease.Spring, round<f32>(k) / 100.0));
+    }
+    Check.isTrue(most > 1.05, "past where it goes")?;
+    Check.isTrue(applyEase(Ease.Spring, 0.0) == 0.0, "from where it was")?;
+    return Check.isTrue((applyEase(Ease.Spring, 1.0) - 1.0).abs() < 0.001, "and there at the end");
+}
+
+struct Stacked {
+    top: bool;
+    version: u64;
+    leaves: bool;
+}
+
+@builder fn stackedView(app: borrow mut Stacked, ui: borrow mut Ui) {
+    VStack {
+        if (app.top) {
+            if (app.leaves) {
+                Rectangle().fill(RED_500).frame(80.0, 40.0).id("top").transition(
+                    ViewTransition.opacity().durationMs(200.0),
+                );
+            } else {
+                Rectangle().fill(RED_500).frame(80.0, 40.0).id("top");
+            }
+        }
+        Rectangle().fill(BLUE_500).frame(80.0, 40.0).id("below");
+    }
+        .animation(TransitionSpec.all().durationMs(200.0), if (app.leaves) null else Some(app.version))
+        .padding(40.0);
+}
+
+fn stackedFrame(
+    app: borrow mut Stacked,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    stackedView(mut app, mut ui);
+    return finish(mut ui, mut platform);
+}
+
+/// Where the blue fill is drawn, top edge.
+fn blueY(ui: borrow Ui) -> f32? {
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Fill(area, c, _) => {
+                if (c.same(Color.hex(BLUE_500))) {
+                    return Some(area.y);
+                }
+            }
+            _ => {}
+        }
+    }
+    return null;
+}
+
+@test
+fn aViewSlidesToItsPlaceWhenTheValueItWatchesChanges() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var app = Stacked { top: true, version: 0, leaves: false };
+    for (_ in 0..3) {
+        stackedFrame(mut app, mut ui, mut platform)?;
+    }
+    let before = blueY(ui) ?? { return Check.fail("the blue box"); };
+    // The red box goes and the value changes: the blue box slides up into its room, over the animation's time.
+    app.top = false;
+    app.version += 1;
+    stackedFrame(mut app, mut ui, mut platform)?;
+    let placed = ui.boxOf("below") ?? { return Check.fail("laid out"); };
+    Check.isTrue(placed.y < before, "laid out higher")?;
+    let first = blueY(ui) ?? { return Check.fail("drawn"); };
+    Check.isTrue(first > placed.y + 1.0 && first <= before, "drawn from where it was")?;
+    Check.isTrue(ui.needsFrame(), "with a frame more asked for")?;
+    for (_ in 0..6) {
+        stackedFrame(mut app, mut ui, mut platform)?;
+    }
+    let settled = blueY(ui) ?? { return Check.fail("drawn"); };
+    Check.isTrue((settled - placed.y).abs() < 0.01, "and then in its place")?;
+    return Check.isFalse(ui.needsFrame(), "settled");
+}
+
+@test
+fn aViewBesideOneLeavingSlidesIntoItsRoom() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var app = Stacked { top: true, version: 0, leaves: true };
+    for (_ in 0..6) {
+        stackedFrame(mut app, mut ui, mut platform)?;
+    }
+    let before = blueY(ui) ?? { return Check.fail("the blue box"); };
+    app.top = false;
+    stackedFrame(mut app, mut ui, mut platform)?;
+    let placed = ui.boxOf("below") ?? { return Check.fail("laid out"); };
+    let first = blueY(ui) ?? { return Check.fail("drawn"); };
+    Check.isTrue(first > placed.y + 1.0 && first <= before, "it does not jump into the room")?;
+    for (_ in 0..6) {
+        stackedFrame(mut app, mut ui, mut platform)?;
+    }
+    let settled = blueY(ui) ?? { return Check.fail("drawn"); };
+    return Check.isTrue((settled - placed.y).abs() < 0.01, "and then is in it");
+}
