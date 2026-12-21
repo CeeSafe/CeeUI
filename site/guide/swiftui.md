@@ -135,6 +135,7 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `LinearGradient(colors: [.red, .blue], startPoint: .leading, endPoint: .trailing)` | `LinearGradient(RED_500, BLUE_500, GradientDir.ToRight)` |
 | `LinearGradient(colors: [.red, .green, .blue], …)` | `LinearGradient(RED_500, BLUE_500, dir).via(GREEN_500)`; eight colours at most |
 | `RadialGradient(…)`, `.fill(LinearGradient(…))` | `RadialGradient(from, to)`, `.fillGradient(from, to, dir)`, on an `Ellipse` and a `Path` too |
+| `Image(systemName: "bell.badge").symbolRenderingMode(.multicolor)` | `SystemImage("bell.badge").symbolRenderingMode(SymbolRenderingMode.Multicolor)` |
 | `Path { p in p.move(to: …); p.addLine(to: …) }` | `PathOf(p.bytes())` after `p.moveTo(…)`, `p.lineTo(…)` on a `PathBuilder`; or `Path("M0 0 L10 10")`, SVG path data |
 | `Text("\(count) items")` | Text written with a `TextWriter` ([below](#text-with-values-in-it)) |
 | `TextField("Name", text: $name)` | `TextField("Name", mut app.name)`, `name` a `FieldText` |
@@ -246,8 +247,8 @@ a view: for SwiftUI's `Color.blue` as a view, write `Rectangle().fill(Color.blue
 ### Images do not know their size
 
 The Ui does not know how large an image is, so `Image(handle)` always fills the room it is given, as a resizable
-SwiftUI image does. Size it with `.frame`, and keep its shape with `.aspectRatio`. `SystemImage` draws more than a
-hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#layers-shapes-and-images) is in Views.
+SwiftUI image does. Size it with `.frame`, and keep its shape with `.aspectRatio`. `SystemImage` draws almost
+three hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#layers-shapes-and-images) is in Views.
 
 ## Not there yet
 
@@ -255,8 +256,8 @@ hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#layers-s
 - `withAnimation { … }` as a block: an action cannot reach the Ui, so `.withAnimation(spec)` is on the button. A text's
   colour and size change at once, and a text that wraps anew is in its new lines at once.
 - Gradients of more than eight colours, and a stroke in a gradient.
-- SF Symbols beyond CeeUI's hundred-odd, and multicolour rendering: a symbol is one colour. A filled symbol keeps its
-  shape at every weight.
+- SF Symbols beyond CeeUI's almost three hundred, and the hierarchical and palette rendering modes. A filled symbol
+  keeps its shape at every weight.
 
 The views stand on calls you can use directly: `ui.open(style)`, `ui.label(…)`, `Controls.button(…)`. Views and calls
 mix freely, so a part that has no view yet can be written in calls. See

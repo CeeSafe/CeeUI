@@ -665,12 +665,61 @@ symbols, not Apple's, in the same spirit. They are `checkmark`, `chevron.down`, 
 `doc.on.doc`, `calendar`, `clock`, `lock`, `lock.open`, `key`, `eye`, `eye.slash`, `ellipsis`, `line.3.horizontal`,
 `line.3.horizontal.decrease`, `list.bullet`, `square.grid.2x2`, `slider.horizontal.3`, `sidebar.left`, `play`,
 `play.fill`, `pause.fill`, `stop.fill`, `forward.fill`, `backward.fill`, `speaker.wave.2`, `speaker.slash`, `mic`,
-`bookmark`, `bookmark.fill`, `tag`, `paperplane`, `cart`, `creditcard`, `briefcase`, `gift`, `photo`, `camera`, `link`,
-`globe`, `cloud`, `bolt.fill`, `flag`, `mappin`, `location`, `phone`, `bubble.left`, `wifi`, `printer`, `tray`,
-`archivebox`, `chart.bar`, `lightbulb`, `chevron.left.forwardslash.chevron.right`, `rectangle.portrait.and.arrow.right`
+`bookmark`, `bookmark.fill`, `tag`, `paperplane`, `cart`, `creditcard`, `briefcase`, `gift`, `photo`, `camera`,
+`link`, `globe`, `cloud`, `bolt.fill`, `flag`, `mappin`, `location`, `phone`, `bubble.left`, `wifi`, `printer`,
+`tray`, `archivebox`, `chart.bar`, `lightbulb`, `chevron.left.forwardslash.chevron.right`,
+`rectangle.portrait.and.arrow.right`, `checkmark.circle.fill`, `xmark.circle.fill`, `plus.circle.fill`,
+`minus.circle.fill`, `info.circle.fill`, `questionmark.circle.fill`, `exclamationmark.circle`,
+`exclamationmark.circle.fill`, `exclamationmark.triangle.fill`, `checkmark.square.fill`, `plus.square.fill`,
+`ellipsis.circle`, `ellipsis.circle.fill`, `arrow.up.circle`, `arrow.down.circle`, `arrow.left.circle`,
+`arrow.right.circle`, `arrow.up.circle.fill`, `arrow.down.circle.fill`, `arrow.left.circle.fill`,
+`arrow.right.circle.fill`, `chevron.down.circle`, `chevron.right.circle`, `chevron.up.chevron.down`,
+`arrow.counterclockwise`, `arrow.triangle.2.circlepath`, `arrow.up.right`, `arrow.up.left.and.arrow.down.right`,
+`arrow.left.arrow.right`, `square.and.arrow.down`, `shuffle`, `trash.fill`, `envelope.fill`, `envelope.open`,
+`lock.fill`, `key.fill`, `doc.fill`, `doc.text`, `doc.badge.plus`, `folder.badge.plus`, `clipboard`, `paperclip`,
+`tray.fill`, `gearshape.fill`, `sun.max.fill`, `sun.min`, `moon.fill`, `cloud.fill`, `cloud.rain`, `cloud.rain.fill`,
+`cloud.bolt`, `cloud.bolt.fill`, `cloud.sun`, `cloud.sun.fill`, `snowflake`, `wind`, `drop`, `drop.fill`, `flame`,
+`flame.fill`, `leaf`, `leaf.fill`, `bolt`, `bell.slash`, `bell.badge`, `bell.badge.fill`, `eye.fill`, `person.2`,
+`person.2.fill`, `person.badge.plus`, `person.crop.circle.fill`, `hand.thumbsup`, `hand.thumbsup.fill`,
+`face.smiling`, `star.leadinghalf.filled`, `heart.slash`, `crown`, `crown.fill`, `trophy`, `shield`, `shield.fill`,
+`checkmark.shield`, `checkmark.shield.fill`, `checkmark.seal`, `checkmark.seal.fill`, `pause`, `stop`, `play.circle`,
+`play.circle.fill`, `pause.circle`, `pause.circle.fill`, `record.circle`, `forward.end.fill`, `backward.end.fill`,
+`speaker.fill`, `speaker.wave.2.fill`, `speaker.slash.fill`, `mic.fill`, `mic.slash`, `music.note`, `headphones`,
+`video`, `video.fill`, `camera.fill`, `photo.on.rectangle`, `viewfinder`, `qrcode`, `barcode`, `bookmark.slash`,
+`tag.fill`, `flag.fill`, `paperplane.fill`, `location.fill`, `mappin.and.ellipse`, `map`, `phone.fill`,
+`bubble.left.fill`, `bubble.right`, `bubble.left.and.bubble.right`, `cart.fill`, `bag`, `creditcard.fill`,
+`briefcase.fill`, `gift.fill`, `clock.fill`, `timer`, `stopwatch`, `alarm`, `hourglass`, `power`, `battery.100`,
+`battery.25`, `desktopcomputer`, `laptopcomputer`, `iphone`, `ipad`, `applewatch`, `tv`, `keyboard`, `cpu`,
+`server.rack`, `externaldrive`, `antenna.radiowaves.left.and.right`, `terminal`, `curlybraces`, `number`, `at`,
+`percent`, `dollarsign.circle`, `textformat`, `bold`, `italic`, `underline`, `strikethrough`, `text.alignleft`,
+`text.aligncenter`, `text.alignright`, `list.number`, `checklist`, `scissors`, `paintbrush`, `wrench`, `hammer`,
+`book`, `book.fill`, `graduationcap`, `building.2`, `car`, `airplane`, `bed.double`, `fork.knife`, `cup.and.saucer`,
+`gamecontroller`, `ticket`, `circle.lefthalf.filled`, `square.grid.3x3`, `circle.grid.3x3.fill`, `square.stack`,
+`square.on.square`, `rectangle`, `triangle`, `triangle.fill`, `diamond`, `hexagon`, `lightbulb.fill`, `chart.pie`,
+`chart.bar.fill`, `chart.line.uptrend.xyaxis`
 
 `systemIcon(name)` is 0 for a name not among them, and `symbolNameAt(k)` lists them. Each is drawn by the renderer
 from its path, so a page of them takes none of the frame's text buffer.
+
+`.symbolRenderingMode(SymbolRenderingMode.Multicolor)`, on a `SystemImage` or a `Label`, draws a symbol in its own
+colours, as SwiftUI's `.multicolor` does: a green disc with a white check, a bell with a red dot. The bell itself keeps
+`.foregroundColor`'s colour:
+
+```ceesafe view
+HStack {
+    SystemImage("bell.badge").symbolSize(24.0).symbolRenderingMode(SymbolRenderingMode.Multicolor);
+    Label("Saved", "checkmark.circle.fill").symbolRenderingMode(SymbolRenderingMode.Multicolor);
+}
+```
+
+The others are in one colour either way. These have their own:
+
+`checkmark.circle.fill`, `xmark.circle.fill`, `plus.circle.fill`, `minus.circle.fill`, `info.circle.fill`,
+`questionmark.circle.fill`, `exclamationmark.circle.fill`, `exclamationmark.triangle.fill`, `checkmark.shield.fill`,
+`checkmark.seal.fill`, `heart.fill`, `star.fill`, `sun.max.fill`, `sun.max`, `cloud.fill`, `cloud.rain.fill`,
+`cloud.bolt.fill`, `cloud.sun.fill`, `drop.fill`, `flame.fill`, `leaf.fill`, `bolt.fill`, `bell.badge`,
+`bell.badge.fill`, `folder.badge.plus`, `doc.badge.plus`, `person.badge.plus`, `crown.fill`, `flag.fill`, `gift.fill`,
+`lightbulb.fill`, `battery.25`, `battery.100`, `phone.fill`, `record.circle`
 
 ### Colours by name
 

@@ -524,7 +524,15 @@ public struct SymbolView<region r> {
     color: u32?;
     weight: SymbolWeight;
     scale: ImageScale;
+    rendering: SymbolRenderingMode;
 
+    /// Drawn in its own colours, for a symbol that has some, or in one: SwiftUI's
+    /// `.symbolRenderingMode(.multicolor)`. A part with no colour of its own is in the symbol's.
+    public fn symbolRenderingMode(this, mode: SymbolRenderingMode) -> SymbolView<r> {
+        var s = this;
+        s.rendering = mode;
+        return s;
+    }
     /// Drawn with a line this heavy: SwiftUI's `.fontWeight(.bold)` on a symbol. A filled symbol keeps its shape.
     public fn fontWeight(this, weight: SymbolWeight) -> SymbolView<r> {
         var s = this;
@@ -557,7 +565,11 @@ public struct SymbolView<region r> {
         let icon = symbolWeighted(this.icon, code);
         // The renderer's own icons take the weight as their line's width (2 points regular).
         let stroke = if (icon == this.icon && code != 0) SYMBOL_STROKES[code as usize] else 0.0;
-        ui.symbolBox(icon, this.size * this.scale.factor(), color, stroke);
+        let shown = match (this.rendering) {
+            SymbolRenderingMode.Monochrome => icon,
+            SymbolRenderingMode.Multicolor => symbolInColors(icon),
+        };
+        ui.symbolBox(shown, this.size * this.scale.factor(), color, stroke);
     }
 }
 
@@ -572,6 +584,7 @@ impl<region r> Modified<r> for SymbolView<r> {
                 color: this.color,
                 weight: this.weight,
                 scale: this.scale,
+                rendering: this.rendering,
             }),
         );
 }
@@ -585,7 +598,16 @@ public fn SystemImage(name: StringView) -> SymbolView<static> =>
         color: null,
         weight: SymbolWeight.Regular,
         scale: ImageScale.Medium,
+        rendering: SymbolRenderingMode.Monochrome,
     };
+
+/// The colours a symbol is drawn in: SwiftUI's `SymbolRenderingMode`, for `.symbolRenderingMode`.
+public enum SymbolRenderingMode {
+    /// All in the symbol's one colour.
+    Monochrome,
+    /// Each part in its own colour: a green disc with a white check, a red dot on a bell.
+    Multicolor,
+}
 
 /// How heavy a symbol's line is: SwiftUI's `Font.Weight`, for `.fontWeight` on a SystemImage.
 public enum SymbolWeight {
@@ -648,6 +670,12 @@ public struct LabelView<region r> {
         var s = this;
         s.look = s.look.color(color);
         s.symbol = s.symbol.foregroundColor(color);
+        return s;
+    }
+    /// The symbol in its own colours, or in one (a SystemImage's `symbolRenderingMode`).
+    public fn symbolRenderingMode(this, mode: SymbolRenderingMode) -> LabelView<r> {
+        var s = this;
+        s.symbol = s.symbol.symbolRenderingMode(mode);
         return s;
     }
 
