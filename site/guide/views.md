@@ -724,7 +724,8 @@ The others are in one colour either way. These have their own:
 
 Two more modes draw a symbol by its parts. `SymbolRenderingMode.Hierarchical` keeps one colour, the secondary parts
 half as strong as the primary ones and the tertiary ones a quarter. `.foregroundColors(first, second)` gives the parts
-colours of your own, with a `third` if you like, as SwiftUI's palette does:
+colours of your own, with a `third` if you like, as SwiftUI's palette does. A `Label` takes both, its text in the first
+colour:
 
 ```ceesafe view
 HStack {
@@ -858,13 +859,16 @@ import ceeui;
 
 `GridColumns.of(items)` mixes them, a GridItem for each column, eight at most. The fixed ones have their width, and the
 others share what is left: `GridItem.flexible()` is one column, which `GridItem.flexible(50.0, 120.0)` holds to at least
-50 and at most 120 points, and `GridItem.adaptive(80.0)` as many columns as fit in its share:
+50 and at most 120 points, and `GridItem.adaptive(80.0)` as many columns as fit in its share. An
+item is as wide as its column, unless its GridItem has an `.alignment(…)`: then it keeps its own width, and stands
+there in its cell, across and down:
 
 ```ceesafe
 import ceeui;
 
 @builder public fn filesView(ui: borrow mut Ui, count: usize) {
-    let items = [GridItem.fixed(40.0), GridItem.flexible(), GridItem.fixed(80.0)];
+    let size = GridItem.fixed(80.0).alignment(Alignment.Trailing);
+    let items = [GridItem.fixed(40.0), GridItem.flexible(), size];
     ScrollView {
         LazyVGrid(count * 3, GridColumns.of(items[..]), 28.0) {
             for (k in ui.lazyFirst()..ui.lazyEnd()) {

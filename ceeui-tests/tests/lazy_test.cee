@@ -628,3 +628,60 @@ fn moreLazyGridsThanAreMeasuredSettle() -> Result<void, TestFailure> {
     }
     return Check.isFalse(ui.needsFrame(), "none takes another's measures each frame");
 }
+
+@builder fn alignedView(columns: GridColumns, ui: borrow mut Ui) {
+    LazyVGrid(10, columns, 40.0) {
+        for (k in ui.lazyFirst()..ui.lazyEnd()) {
+            let id = 8800 + truncate<u32>(k);
+            if (k == 4) {
+                // As tall as the row, for the others to be placed in.
+                Rectangle().fill(BLUE_500).frame(20.0, 50.0).idHash(id);
+            } else if (k == 6) {
+                Text("a text of several words, too long for one line of its column").idHash(id);
+            } else if (k == 7) {
+                Rectangle().fill(BLUE_500).idHash(id);
+            } else {
+                Rectangle().fill(BLUE_500).frame(20.0, 10.0).idHash(id);
+            }
+        }
+    }
+        .spacing(10.0);
+}
+
+@test
+fn aGridItemAlignsItsColumnsItems() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(400.0, 600.0, -1.0, -1.0);
+    // Columns of 60, 100, 100 (two of the adaptive one's) and 110 points.
+    let items = [
+        GridItem.fixed(60.0).alignment(Alignment.BottomTrailing),
+        GridItem.adaptive(80.0).alignment(Alignment.Top),
+        GridItem.fixed(110.0),
+    ];
+    for (_ in 0..4) {
+        ui.begin(mut platform);
+        alignedView(GridColumns.of(items[..]), mut ui);
+        finish(mut ui, mut platform)?;
+    }
+    // The first row is 10 points tall, the second (from 20) as tall as the fifth item or the seventh's lines.
+    let xs = [40.0f32, 110.0, 220.0, 290.0, 40.0, 110.0];
+    let ws = [20.0f32, 20.0, 20.0, 110.0, 20.0, 20.0];
+    for (k in 0usize..6) {
+        let b = ui.boxOfHash(8800 + truncate<u32>(k)) ?? { return Check.fail("an item"); };
+        Check.isTrue((b.x - xs[k]).abs() < 0.1, "where its column says across")?;
+        Check.isTrue((b.w - ws[k]).abs() < 0.1, "its own width, or the column's with no alignment")?;
+    }
+    let fifth = ui.boxOfHash(8804) ?? { return Check.fail("the fifth"); };
+    let sixth = ui.boxOfHash(8805) ?? { return Check.fail("the sixth"); };
+    let words = ui.boxOfHash(8806) ?? { return Check.fail("the text"); };
+    let filling = ui.boxOfHash(8807) ?? { return Check.fail("the eighth"); };
+    let ninth = ui.boxOfHash(8808) ?? { return Check.fail("the ninth"); };
+    let bottom = ninth.y - 10.0;
+    Check.isTrue((fifth.y + fifth.h - bottom).abs() < 0.1, "at the bottom of its row")?;
+    Check.isTrue((sixth.y - 20.0).abs() < 0.1 && sixth.h == 10.0, "at the top of it")?;
+    Check.isTrue(words.w <= 100.1 && words.h > 30.0, "a text wraps in its column")?;
+    Check.isTrue((filling.w - 110.0).abs() < 0.1, "a shape fills it")?;
+    return Check.isFalse(ui.needsFrame(), "settled");
+}

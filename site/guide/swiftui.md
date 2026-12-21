@@ -106,6 +106,7 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `LazyHStack { … }` | `LazyHStack(count, estimatedItemWidth) { … }`, as `LazyVStack` |
 | `LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4)) { … }` | `LazyVGrid(count, GridColumns.flexible(4), estimatedRowHeight) { … }`, as `LazyVStack`: rows as tall as their items |
 | `GridItem(.flexible(), alignment: .top)` | `GridColumns.flexible(4).top()`, for every column |
+| `GridItem(.flexible(), alignment: .trailing)`, for one column | `GridItem.flexible().alignment(Alignment.Trailing)`, in `GridColumns.of` |
 | `GridItem(.fixed(100))`, three of them | `GridColumns.fixed(3, 100.0)` |
 | `GridItem(.adaptive(minimum: 80))` | `GridColumns.adaptive(80.0)` |
 | `[GridItem(.fixed(100)), GridItem(.flexible())]` | `GridColumns.of(items[..])`, `let items = [GridItem.fixed(100.0), GridItem.flexible()];` |
@@ -138,7 +139,7 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `RadialGradient(…)`, `.fill(LinearGradient(…))` | `RadialGradient(from, to)`, `.fillGradient(from, to, dir)`, on an `Ellipse` and a `Path` too |
 | `Image(systemName: "bell.badge").symbolRenderingMode(.multicolor)` | `SystemImage("bell.badge").symbolRenderingMode(SymbolRenderingMode.Multicolor)` |
 | `.symbolRenderingMode(.hierarchical)` | `.symbolRenderingMode(SymbolRenderingMode.Hierarchical)` |
-| `Image(systemName: "wifi").foregroundStyle(.blue, .gray)` | `SystemImage("wifi").foregroundColors(BLUE_500, SLATE_400)` |
+| `Image(systemName: "wifi").foregroundStyle(.blue, .gray)` | `SystemImage("wifi").foregroundColors(BLUE_500, SLATE_400)`; a `Label` has it too |
 | `.strokeBorder(LinearGradient(…), lineWidth: 4)` | `.strokeGradient(from, to, dir, 4.0)`, on a shape or a `Path` |
 | `Path { p in p.move(to: …); p.addLine(to: …) }` | `PathOf(p.bytes())` after `p.moveTo(…)`, `p.lineTo(…)` on a `PathBuilder`; or `Path("M0 0 L10 10")`, SVG path data |
 | `Text("\(count) items")` | Text written with a `TextWriter` ([below](#text-with-values-in-it)) |
@@ -256,8 +257,7 @@ three hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#la
 
 ## Not there yet
 
-- A lazy stack's or grid's rows it skipped over, never drawn, are each taken to be `size` tall, and a grid's columns
-  all align their items alike.
+- A lazy stack's or grid's rows it skipped over, never drawn, are each taken to be `size` tall.
 - `withAnimation { … }` as a block: an action cannot reach the Ui, so `.withAnimation(spec)` is on the button. A text's
   colour and size change at once, and a text that wraps anew is in its new lines at once.
 - Gradients of more than eight colours.

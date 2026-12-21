@@ -41,18 +41,29 @@ public struct GridItem {
     low: f32;
     /// The widest it is; 0 for as wide as its share.
     high: f32;
+    /// Where its items are in their cells, each as wide as it is; null to fill the column's width.
+    align: Alignment?;
 
     /// A column `width` points wide: `GridItem(.fixed(width))`.
     public fn fixed(width: f32) -> GridItem =>
-        GridItem { kind: GridItemKind.Fixed, low: width.max(0.0), high: width.max(0.0) };
+        GridItem { kind: GridItemKind.Fixed, low: width.max(0.0), high: width.max(0.0), align: null };
     /// A column sharing the room the fixed ones leave, `minimum` points wide at the least, and at the most `maximum`,
     /// if it is given: `GridItem(.flexible(minimum:maximum:))`.
     public fn flexible(minimum: f32 = 10.0, maximum: f32 = 0.0) -> GridItem =>
-        GridItem { kind: GridItemKind.Flexible, low: minimum.max(0.0), high: maximum.max(0.0) };
+        GridItem { kind: GridItemKind.Flexible, low: minimum.max(0.0), high: maximum.max(0.0), align: null };
     /// In its share of that room, as many columns at least `minimum` points wide as fit, sharing it:
     /// `GridItem(.adaptive(minimum:))`.
     public fn adaptive(minimum: f32) -> GridItem =>
-        GridItem { kind: GridItemKind.Adaptive, low: minimum.max(1.0), high: 0.0 };
+        GridItem { kind: GridItemKind.Adaptive, low: minimum.max(1.0), high: 0.0, align: null };
+
+    /// Its items keep their own width, up to the column's, and stand at `align` in their cells: SwiftUI's
+    /// `GridItem(.flexible(), alignment: .trailing)`. One that takes all the room it is given fills the column still.
+    /// Without it, an item is as wide as the column, and where the grid's `top` or `bottom` says in its row.
+    public fn alignment(this, align: Alignment) -> GridItem {
+        var s = this;
+        s.align = Some(align);
+        return s;
+    }
 }
 
 /// The GridItems of a grid whose columns are not all alike.
@@ -65,7 +76,7 @@ struct GridTracks {
     /// The columns they make in `room` points with `gap` between each two, as SwiftUI makes them: the fixed ones have
     /// their width, and each of the others in turn an equal share of what is left, held to its limits.
     fn resolve(this, room: f32, gap: f32) -> ColumnWidths {
-        var made = ColumnWidths { widths: [0.0f32; 64], count: 0 };
+        var made = ColumnWidths { widths: [0.0f32; 64], aligns: [null; 64], count: 0 };
         var left = room - gap * usizeF(this.count.max(1) - 1);
         var sharing: usize = 0;
         for (k in 0..this.count) {
@@ -78,7 +89,7 @@ struct GridTracks {
         for (k in 0..this.count) {
             let item = this.items[k];
             if (item.kind == GridItemKind.Fixed) {
-                made.add(item.low);
+                made.add(item.low, item.align);
                 continue;
             }
             var share = (left / usizeF(sharing)).max(item.low);
@@ -88,7 +99,7 @@ struct GridTracks {
             sharing -= 1;
             left -= share;
             if (item.kind == GridItemKind.Flexible) {
-                made.add(share);
+                made.add(share, item.align);
                 continue;
             }
             // A hair more, so that a room that is exactly enough for them holds them.
@@ -97,11 +108,11 @@ struct GridTracks {
             ).max(1);
             let width = (share - gap * usizeF(fit - 1)) / usizeF(fit);
             for (_ in 0..fit) {
-                made.add(width);
+                made.add(width, item.align);
             }
         }
         if (made.count == 0) {
-            made.add(room.max(0.0));
+            made.add(room.max(0.0), null);
         }
         return made;
     }
@@ -110,11 +121,14 @@ struct GridTracks {
 /// A grid's columns, each as wide as it is laid out.
 struct ColumnWidths {
     widths: [f32; 64];
+    /// Their GridItems' `align`.
+    aligns: [Alignment?; 64];
     count: usize;
 
-    fn add(borrow mut this, width: f32) {
+    fn add(borrow mut this, width: f32, align: Alignment?) {
         if (this.count < MOST_MIXED_COLUMNS) {
             this.widths[this.count] = width;
+            this.aligns[this.count] = align;
             this.count += 1;
         }
     }
