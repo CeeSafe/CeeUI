@@ -73,23 +73,28 @@ class Ws:
             whole += bytes([0x81, 0x80 | len(payload)]) + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
         self.s.sendall(whole)
 
-    def _read(self, n):
+    def _fill(self, n):
+        """Reads until `n` bytes are buffered. A timeout leaves what came in the buffer."""
         while len(self.buf) < n:
             chunk = self.s.recv(1 << 20)
             if not chunk:
                 raise EOFError
             self.buf += chunk
-        out, self.buf = self.buf[:n], self.buf[n:]
-        return out
 
     def message(self):
-        b0, b1 = self._read(2)
-        n = b1 & 0x7F
+        # Taken from the buffer only when whole: a timeout may come in the middle of one.
+        self._fill(2)
+        n, start = self.buf[1] & 0x7F, 2
         if n == 126:
-            n = struct.unpack(">H", self._read(2))[0]
+            self._fill(4)
+            n, start = struct.unpack(">H", self.buf[2:4])[0], 4
         elif n == 127:
-            n = struct.unpack(">Q", self._read(8))[0]
-        return b0 & 0x0F, self._read(n)
+            self._fill(10)
+            n, start = struct.unpack(">Q", self.buf[2:10])[0], 10
+        self._fill(start + n)
+        op, data = self.buf[0] & 0x0F, self.buf[start:start + n]
+        self.buf = self.buf[start + n:]
+        return op, data
 
     def pump(self, seconds):
         """Applies every message for `seconds`; returns how many rectangles came."""
@@ -166,11 +171,11 @@ def main():
     ws.pump(0.4)
     ws.save("browser-1-clicked.png")
     # Open the Controls tab and type into the name field.
-    ws.send("m 100 124")
-    ws.pump(0.1)
-    ws.send("d 100 124 0")
-    ws.pump(0.1)
-    ws.send("u 100 124 0")
+    # The click and the move after it come at once: the click is still where the button went down.
+    ws.send_all(["m 100 124", "d 100 124 0", "u 100 124 0", "m 480 170"])
+    if not ws.pump_until(lambda: ws.pixel(190, 124)[2] > 200):  # the chosen tab is blue
+        ws.save("browser-2-tab.png")
+        raise AssertionError("the click did not open the Controls tab")
     ws.pump(0.3)
     ws.send("m 480 170")
     ws.pump(0.1)
