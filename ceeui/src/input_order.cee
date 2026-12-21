@@ -2,7 +2,7 @@
 // The order of a platform's input. A frame sees which keys went down and which characters were typed, not which came
 // first, and a key pressed twice in it counts once. So events that a frame cannot tell apart go to different frames: a
 // key after typed text waits for the next frame, and so does everything after it. Letters typed in a row stay together.
-// A frame has one place for the pointer, too: what moves it after a button went down or up waits.
+// A frame has one place for the pointer, too: what moves it after a button went down or up, or the wheel turned, waits.
 //
 //     fn apply(borrow mut this, e: Event) {
 //         this.order.push(stepOf(e), e);
@@ -21,11 +21,16 @@
 
 /// How many events wait at most. When that many do, the frames cannot keep up: one frame takes them all.
 const MOST_WAITING: usize = 256;
+/// With more than this many waiting, a move no longer waits for the wheel's frame: a wheel turned while the mouse moves
+/// must not fall behind.
+const MOST_BEHIND_WHEEL: usize = 4;
 
 /// What an event is to the order.
 public enum InputStep {
-    /// The wheel turned, or the focus changed: it may share any frame.
+    /// The focus changed, or nothing the order minds: it may share any frame.
     Free,
+    /// The wheel turned, where the pointer is.
+    Wheel,
     /// The pointer moved. Of the moves that wait in a row only the last is kept.
     Move,
     /// A typed character.
@@ -60,6 +65,7 @@ public struct InputOrder<E: Copy> {
     held: u32;
     pressed: bool;
     lifted: bool;
+    wheeled: bool;
     flooded: bool;
 
     /// No events. `empty` is any event; it fills the places of those that wait.
@@ -73,6 +79,7 @@ public struct InputOrder<E: Copy> {
         held: 0,
         pressed: false,
         lifted: false,
+        wheeled: false,
         flooded: false,
     };
 
@@ -109,6 +116,7 @@ public struct InputOrder<E: Copy> {
         this.key = null;
         this.pressed = false;
         this.lifted = false;
+        this.wheeled = false;
     }
 
     /// The next event that belongs to this frame, or null when there is none or it waits for a later one.
@@ -132,8 +140,9 @@ public struct InputOrder<E: Copy> {
         let typed = this.texts > 0 || this.letters > 0;
         match (step) {
             InputStep.Free => {}
+            InputStep.Wheel => { this.wheeled = true; }
             InputStep.Move => {
-                if (button) {
+                if (button || (this.wheeled && this.count <= MOST_BEHIND_WHEEL)) {
                     return false;
                 }
             }

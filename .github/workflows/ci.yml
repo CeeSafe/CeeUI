@@ -60,11 +60,11 @@ jobs:
       - name: Toolchain
         run: ceesafec --version
 
-      # Vulkan's headers for the GPU host; Liberation fonts, which have Arial's and Courier New's metrics, for the
+      # wasm-ld (lld) for the web host; Vulkan's headers for the GPU host; Liberation fonts, which have Arial's and Courier New's metrics, for the
       # headless and browser hosts.
       - name: Libraries (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libvulkan-dev fonts-liberation
+        run: sudo apt-get update && sudo apt-get install -y libvulkan-dev fonts-liberation lld
 
       # The GPU host's Vulkan backend includes <vulkan/vulkan.h> from $VULKAN_SDK/Include; the headers alone do.
       - name: Vulkan headers (Windows)
@@ -209,6 +209,24 @@ jobs:
         with:
           name: browser-frames-${{ matrix.os }}
           path: ${{ runner.temp }}/frames
+          if-no-files-found: ignore
+
+      # The demo as WebAssembly in the runner's Chrome: it starts, and typing, a click and the wheel do what they did.
+      # Up to 0.2.2 it was only checked, and its stack was too small to start. After the browser host's step, whose
+      # benchmark makes the fonts' folder.
+      - name: Web host, end to end
+        if: runner.os == 'Linux'
+        working-directory: ceeui-hosts/web
+        run: |
+          FONT_DIR="$RUNNER_TEMP/fonts" sh build.sh
+          timeout 180 node test_page.mjs
+
+      - name: Keep the web host's page
+        if: failure() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-page
+          path: ceeui-hosts/web/out/pack/failed.png
           if-no-files-found: ignore
 
       # The GPU host's shaders run, not only compiled: every tab and the drawn scenes through Direct3D 12, on WARP
