@@ -332,12 +332,13 @@ public struct Editor {
 ```
 
 After the view is gone from the app's code, the Ui draws what it drew last for as long as the transition takes, over
-the rest and where it was. The views around it that have an `.id` slide into its room over the same time.
+the rest and where it was. The views around it slide into its room over the same time.
+
 `.animation(spec)` eases every change of a view's colour, opacity, offset and scale, with a
 [TransitionSpec](./styles#transitions): `.animation(TransitionSpec.all().durationMs(300.0))`, or
 `TransitionSpec.spring()` for a spring that goes a little past and comes back. `.animation(spec, value)` is SwiftUI's
-`.animation(_:value:)`: the frame `value` changes, the views in it that have an `.id` and that the layout moves slide
-from where they were to their new places. Read the value before the views whose actions change it, since an
+`.animation(_:value:)`: the frame `value` changes, the views in it that the layout moves or sizes anew go from the box
+they had to their new one: they slide, and grow or shrink. Read the value before the views whose actions change it, since an
 action borrows the app's state:
 
 ```ceesafe
@@ -363,6 +364,39 @@ public struct Todo {
         .animation(TransitionSpec.spring(), version);
 }
 ```
+
+`.withAnimation()` on a button is SwiftUI's `withAnimation { … }` in its action: everything the action changes is eased,
+wherever it is drawn, with no value to watch. Views slide, grow and shrink, and colours, opacity, offsets and scales are
+eased too:
+
+```ceesafe
+import ceeui;
+
+public struct Card {
+    public open: bool;
+}
+
+@builder public fn cardView(ui: borrow mut Ui, app: borrow mut Card) {
+    let open = app.open; // read before the button whose action changes it
+    VStack {
+        Button(if (open) "Less" else "More") { app.open = !app.open; }.withAnimation();
+        RoundedRectangle(12.0)
+            .frame(240.0, if (open) 200.0 else 60.0)
+            .background(if (open) Color.green else Color.blue)
+            .cornerRadius(Radius.Lg);
+        Text("Under the card");
+    }
+}
+```
+
+It takes a spec, `.withAnimation(TransitionSpec.spring())`, and is 0.35 s without one. On a stack it is for every press in
+it. For a change the app's own code makes, such as an answer that arrived, call `ui.withAnimation(spec)` in the frame
+that makes it.
+
+A view is known from one frame to the next by its `.id`, or by its place while its parent has as many children as
+before. So where views come and go, as a list's rows do, give the others an `.id` for them to slide. A text moves, and
+its letters stay the size and colour they are given. At most 64 views slide at once; one past them is in its place at
+once.
 
 ## Ids
 
@@ -568,9 +602,9 @@ form is `backgroundView`, and `.background(color)` stays a fill.
 A shape is filled with the theme's ink unless `.fill(color)` (or `.foregroundColor(color)`) says otherwise.
 `.stroke(color, lineWidth)` outlines it instead, and with `.fill` too, both. A `Circle` stays as tall as it is wide;
 `Capsule` is a pill, and an `Ellipse` fills its box. `.fillGradient(from, to, dir)` fills a shape with a gradient
-along a `GradientDir` (`ToRight`, `ToBottom`, …, or `Radial` from its centre out); an Ellipse takes the first colour.
+along a `GradientDir` (`ToRight`, `ToBottom`, …, or `Radial` from its centre out), and an `Ellipse` or a `Path` as well.
 `LinearGradient(from, to, dir)` and `RadialGradient(from, to)` are rectangles filled with one, as SwiftUI's gradients
-are views. `.via(color)`, once or twice, takes a gradient through more colours, evenly spaced, as SwiftUI's
+are views. `.via(color)`, up to six times, takes a gradient through more colours, evenly spaced, as SwiftUI's
 `LinearGradient(colors: [a, b, c, d], …)`:
 
 ```ceesafe view
@@ -631,12 +665,61 @@ symbols, not Apple's, in the same spirit. They are `checkmark`, `chevron.down`, 
 `doc.on.doc`, `calendar`, `clock`, `lock`, `lock.open`, `key`, `eye`, `eye.slash`, `ellipsis`, `line.3.horizontal`,
 `line.3.horizontal.decrease`, `list.bullet`, `square.grid.2x2`, `slider.horizontal.3`, `sidebar.left`, `play`,
 `play.fill`, `pause.fill`, `stop.fill`, `forward.fill`, `backward.fill`, `speaker.wave.2`, `speaker.slash`, `mic`,
-`bookmark`, `bookmark.fill`, `tag`, `paperplane`, `cart`, `creditcard`, `briefcase`, `gift`, `photo`, `camera`, `link`,
-`globe`, `cloud`, `bolt.fill`, `flag`, `mappin`, `location`, `phone`, `bubble.left`, `wifi`, `printer`, `tray`,
-`archivebox`, `chart.bar`, `lightbulb`, `chevron.left.forwardslash.chevron.right`, `rectangle.portrait.and.arrow.right`
+`bookmark`, `bookmark.fill`, `tag`, `paperplane`, `cart`, `creditcard`, `briefcase`, `gift`, `photo`, `camera`,
+`link`, `globe`, `cloud`, `bolt.fill`, `flag`, `mappin`, `location`, `phone`, `bubble.left`, `wifi`, `printer`,
+`tray`, `archivebox`, `chart.bar`, `lightbulb`, `chevron.left.forwardslash.chevron.right`,
+`rectangle.portrait.and.arrow.right`, `checkmark.circle.fill`, `xmark.circle.fill`, `plus.circle.fill`,
+`minus.circle.fill`, `info.circle.fill`, `questionmark.circle.fill`, `exclamationmark.circle`,
+`exclamationmark.circle.fill`, `exclamationmark.triangle.fill`, `checkmark.square.fill`, `plus.square.fill`,
+`ellipsis.circle`, `ellipsis.circle.fill`, `arrow.up.circle`, `arrow.down.circle`, `arrow.left.circle`,
+`arrow.right.circle`, `arrow.up.circle.fill`, `arrow.down.circle.fill`, `arrow.left.circle.fill`,
+`arrow.right.circle.fill`, `chevron.down.circle`, `chevron.right.circle`, `chevron.up.chevron.down`,
+`arrow.counterclockwise`, `arrow.triangle.2.circlepath`, `arrow.up.right`, `arrow.up.left.and.arrow.down.right`,
+`arrow.left.arrow.right`, `square.and.arrow.down`, `shuffle`, `trash.fill`, `envelope.fill`, `envelope.open`,
+`lock.fill`, `key.fill`, `doc.fill`, `doc.text`, `doc.badge.plus`, `folder.badge.plus`, `clipboard`, `paperclip`,
+`tray.fill`, `gearshape.fill`, `sun.max.fill`, `sun.min`, `moon.fill`, `cloud.fill`, `cloud.rain`, `cloud.rain.fill`,
+`cloud.bolt`, `cloud.bolt.fill`, `cloud.sun`, `cloud.sun.fill`, `snowflake`, `wind`, `drop`, `drop.fill`, `flame`,
+`flame.fill`, `leaf`, `leaf.fill`, `bolt`, `bell.slash`, `bell.badge`, `bell.badge.fill`, `eye.fill`, `person.2`,
+`person.2.fill`, `person.badge.plus`, `person.crop.circle.fill`, `hand.thumbsup`, `hand.thumbsup.fill`,
+`face.smiling`, `star.leadinghalf.filled`, `heart.slash`, `crown`, `crown.fill`, `trophy`, `shield`, `shield.fill`,
+`checkmark.shield`, `checkmark.shield.fill`, `checkmark.seal`, `checkmark.seal.fill`, `pause`, `stop`, `play.circle`,
+`play.circle.fill`, `pause.circle`, `pause.circle.fill`, `record.circle`, `forward.end.fill`, `backward.end.fill`,
+`speaker.fill`, `speaker.wave.2.fill`, `speaker.slash.fill`, `mic.fill`, `mic.slash`, `music.note`, `headphones`,
+`video`, `video.fill`, `camera.fill`, `photo.on.rectangle`, `viewfinder`, `qrcode`, `barcode`, `bookmark.slash`,
+`tag.fill`, `flag.fill`, `paperplane.fill`, `location.fill`, `mappin.and.ellipse`, `map`, `phone.fill`,
+`bubble.left.fill`, `bubble.right`, `bubble.left.and.bubble.right`, `cart.fill`, `bag`, `creditcard.fill`,
+`briefcase.fill`, `gift.fill`, `clock.fill`, `timer`, `stopwatch`, `alarm`, `hourglass`, `power`, `battery.100`,
+`battery.25`, `desktopcomputer`, `laptopcomputer`, `iphone`, `ipad`, `applewatch`, `tv`, `keyboard`, `cpu`,
+`server.rack`, `externaldrive`, `antenna.radiowaves.left.and.right`, `terminal`, `curlybraces`, `number`, `at`,
+`percent`, `dollarsign.circle`, `textformat`, `bold`, `italic`, `underline`, `strikethrough`, `text.alignleft`,
+`text.aligncenter`, `text.alignright`, `list.number`, `checklist`, `scissors`, `paintbrush`, `wrench`, `hammer`,
+`book`, `book.fill`, `graduationcap`, `building.2`, `car`, `airplane`, `bed.double`, `fork.knife`, `cup.and.saucer`,
+`gamecontroller`, `ticket`, `circle.lefthalf.filled`, `square.grid.3x3`, `circle.grid.3x3.fill`, `square.stack`,
+`square.on.square`, `rectangle`, `triangle`, `triangle.fill`, `diamond`, `hexagon`, `lightbulb.fill`, `chart.pie`,
+`chart.bar.fill`, `chart.line.uptrend.xyaxis`
 
 `systemIcon(name)` is 0 for a name not among them, and `symbolNameAt(k)` lists them. Each is drawn by the renderer
 from its path, so a page of them takes none of the frame's text buffer.
+
+`.symbolRenderingMode(SymbolRenderingMode.Multicolor)`, on a `SystemImage` or a `Label`, draws a symbol in its own
+colours, as SwiftUI's `.multicolor` does: a green disc with a white check, a bell with a red dot. The bell itself keeps
+`.foregroundColor`'s colour:
+
+```ceesafe view
+HStack {
+    SystemImage("bell.badge").symbolSize(24.0).symbolRenderingMode(SymbolRenderingMode.Multicolor);
+    Label("Saved", "checkmark.circle.fill").symbolRenderingMode(SymbolRenderingMode.Multicolor);
+}
+```
+
+The others are in one colour either way. These have their own:
+
+`checkmark.circle.fill`, `xmark.circle.fill`, `plus.circle.fill`, `minus.circle.fill`, `info.circle.fill`,
+`questionmark.circle.fill`, `exclamationmark.circle.fill`, `exclamationmark.triangle.fill`, `checkmark.shield.fill`,
+`checkmark.seal.fill`, `heart.fill`, `star.fill`, `sun.max.fill`, `sun.max`, `cloud.fill`, `cloud.rain.fill`,
+`cloud.bolt.fill`, `cloud.sun.fill`, `drop.fill`, `flame.fill`, `leaf.fill`, `bolt.fill`, `bell.badge`,
+`bell.badge.fill`, `folder.badge.plus`, `doc.badge.plus`, `person.badge.plus`, `crown.fill`, `flag.fill`, `gift.fill`,
+`lightbulb.fill`, `battery.25`, `battery.100`, `phone.fill`, `record.circle`
 
 ### Colours by name
 
@@ -735,6 +818,26 @@ import ceeui;
             }
         }
             .spacing(4.0);
+    }
+}
+```
+
+`GridColumns.of(items)` mixes them, a GridItem for each column, eight at most. The fixed ones have their width, and the
+others share what is left: `GridItem.flexible()` is one column, which `GridItem.flexible(50.0, 120.0)` holds to at least
+50 and at most 120 points, and `GridItem.adaptive(80.0)` as many columns as fit in its share:
+
+```ceesafe
+import ceeui;
+
+@builder public fn filesView(ui: borrow mut Ui, count: usize) {
+    let items = [GridItem.fixed(40.0), GridItem.flexible(), GridItem.fixed(80.0)];
+    ScrollView {
+        LazyVGrid(count * 3, GridColumns.of(items[..]), 28.0) {
+            for (k in ui.lazyFirst()..ui.lazyEnd()) {
+                Text(if (k % 3 == 0) "·" else if (k % 3 == 1) "Name" else "Size");
+            }
+        }
+            .spacing(8.0);
     }
 }
 ```

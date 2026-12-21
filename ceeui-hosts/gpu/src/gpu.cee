@@ -34,6 +34,8 @@ const PARAMS: usize = 28;
 const CLIP: usize = 32;
 /// misc: kind, opacity (layer composites), the clip's shape (its index in `clipShapes` plus 1, 0 for none), outset.
 const MISC: usize = 36;
+/// extra: a gradient's stop count, spread and line length squared, and where its stops are among the path edges, plus 1,
+/// when the instance does not hold them (more than four, or a path's).
 const EXTRA: usize = 40;
 const XF0: usize = 44;
 const XF1: usize = 48;
@@ -300,6 +302,13 @@ fn putCorners(v: borrow mut [f32; 52], at: usize, c: Corners) {
     v[at + 2] = c.bottomRight;
     v[at + 3] = c.bottomLeft;
 }
+
+/// A gradient's spread as the shaders' spreadT takes it.
+fn spreadNumber(spread: GradientSpread) -> f32 => match (spread) {
+    GradientSpread.Pad => 0.0,
+    GradientSpread.Reflect => 1.0,
+    GradientSpread.Repeat => 2.0,
+};
 
 /// raster_fill.cee's clampRadii: fitted so adjacent radii never overlap, never negative.
 fn fit(w: f32, h: f32, c: Corners) -> Corners {
@@ -1027,7 +1036,63 @@ impl<region r> GpuBackend<r> {
         this.emit(v);
     }
 
-    /// raster_backend.cee's drawGradient: CSS linear or radial, up to four stops.
+    /// Puts `g`'s stops with the frame's path edges, two float4s each (its colour, then its position): where they
+    /// begin, plus 1, for the instance's extra.w.
+    fn stopsAt(borrow mut this, g: Gradient) -> f32 {
+        let first = this.segments.length / 4;
+        for (i in 0..g.stopCount) {
+            let c = g.stops[i].color;
+            this.segments.push(round<f32>(c.r as u32) / 255.0);
+            this.segments.push(round<f32>(c.g as u32) / 255.0);
+            this.segments.push(round<f32>(c.b as u32) / 255.0);
+            this.segments.push(round<f32>(c.a as u32) / 255.0);
+            this.segments.push(g.stops[i].position);
+            for (_ in 0..3) {
+                this.segments.push(0.0);
+            }
+        }
+        return round<f32>(first + 1);
+    }
+
+    /// raster_backend.cee's gradientPaint for a path's tiles: the gradient's line or circle over `area`, in points
+    /// (c1), and the way to the points from the frame's pixels (c2: a b c d; c3: e f, then the line's length squared,
+    /// 0 for a circle).
+    fn paintPath(borrow mut this, v: borrow mut [f32; 52], area: Rect, g: Gradient, stops: f32, back: Affine2) {
+        let cx = area.x + area.w * 0.5;
+        let cy = area.y + area.h * 0.5;
+        match (g.kind) {
+            GradientKind.Radial => {
+                let rr = Math.hypot(area.w, area.h) * 0.5;
+                v[C1] = cx;
+                v[C1 + 1] = cy;
+                v[C1 + 2] = if (rr > 0.0) rr else 1.0;
+                v[C1 + 10] = 0.0;
+            }
+            GradientKind.Linear => {
+                let a = Math.radians(g.angle);
+                let dx = Math.sin(a);
+                let dy = -Math.cos(a);
+                let half = ((area.w * dx).abs() + (area.h * dy).abs()) * 0.5;
+                v[C1] = cx - dx * half;
+                v[C1 + 1] = cy - dy * half;
+                v[C1 + 2] = dx * 2.0 * half;
+                v[C1 + 3] = dy * 2.0 * half;
+                let len2 = v[C1 + 2] * v[C1 + 2] + v[C1 + 3] * v[C1 + 3];
+                v[C1 + 10] = if (len2 > 0.0) len2 else 1.0;
+            }
+        }
+        v[C1 + 4] = back.a;
+        v[C1 + 5] = back.b;
+        v[C1 + 6] = back.c;
+        v[C1 + 7] = back.d;
+        v[C1 + 8] = back.e;
+        v[C1 + 9] = back.f;
+        v[EXTRA] = round<f32>(g.stopCount);
+        v[EXTRA + 1] = spreadNumber(g.spread);
+        v[EXTRA + 3] = stops;
+    }
+
+    /// raster_backend.cee's drawGradient: CSS linear or radial.
     fn gradient(borrow mut this, area: Rect, g: Gradient, radius: Corners) {
         if (area.w <= 0.0 || area.h <= 0.0) {
             return;
@@ -1061,29 +1126,17 @@ impl<region r> GpuBackend<r> {
                 v[EXTRA + 2] = if (len2 > 0.0) len2 else 1.0;
             }
         }
-        if (g.stopCount == 0) {
-            putStraight(mut v, C0, g.from);
-            putStraight(mut v, C1, g.to);
-            v[STOPS] = 0.0;
-            v[STOPS + 1] = 1.0;
-            v[EXTRA] = 2.0;
-        } else {
-            var last: f32 = 0.0;
-            let n = if (g.stopCount > 4) 4usize else g.stopCount;
-            for (i in 0..n) {
-                // CSS: a stop before the previous one snaps to it.
-                let p = g.stops[i].position.max(last).min(1.0);
-                last = p;
-                putStraight(mut v, C0 + 4 * i, g.stops[i].color);
-                v[STOPS + i] = p;
+        let settled = g.settled();
+        if (settled.stopCount <= 4) {
+            for (i in 0..settled.stopCount) {
+                putStraight(mut v, C0 + 4 * i, settled.stops[i].color);
+                v[STOPS + i] = settled.stops[i].position;
             }
-            v[EXTRA] = round<f32>(n);
+        } else {
+            v[EXTRA + 3] = this.stopsAt(settled); // more than the instance holds
         }
-        v[EXTRA + 1] = match (g.spread) {
-            GradientSpread.Pad => 0.0,
-            GradientSpread.Reflect => 1.0,
-            GradientSpread.Repeat => 2.0,
-        };
+        v[EXTRA] = round<f32>(settled.stopCount);
+        v[EXTRA + 1] = spreadNumber(g.spread);
         putRect(mut v, RECT, b);
         putCorners(mut v, RADII, scaled(fit(area.w, area.h, radius), this.ratio));
         this.emit(v);
@@ -1206,7 +1259,7 @@ impl<region r> GpuBackend<r> {
         let stroke = (if (icon.stroke > 0.0) icon.stroke else 2.0) * this.ratio;
         let key = (2u64 << 62) | ((icon.id as u64) & 0xfff) << 50 | (quantized(b.w, 4.0) & 0x3fff) << 36 |
             (quantized(b.h, 4.0) & 0x3fff) << 22 | (quantized(stroke, 4.0) & 0x3ff) << 12 | (bx as u64) << 8 |
-            (by as u64) << 6;
+            (by as u64) << 6 | ((icon.id as u64) >> 12) & 0x3f;
         var entry: MaskEntry? = null;
         match (this.masks.get(key)) {
             Some(e) => { entry = MaskEntry { u: e.u, v: e.v, w: e.w, h: e.h, ox: e.ox, oy: e.oy }; }
@@ -1312,7 +1365,7 @@ impl<region r> GpuBackend<r> {
     /// the edges wholly left of the tile, as Raster's running sum has it there) and the edges that reach into it; the
     /// shader adds each edge's exact share of a pixel to the backdrop, as Raster's accumulation does.
     fn path(borrow mut this, area: Rect, look: PathLook, data: Slice<u8>) {
-        if (data.length == 0 || look.color.a == 0 || area.w <= 0.0 || area.h <= 0.0) {
+        if (data.length == 0 || (look.color.a == 0 && !look.gradient) || area.w <= 0.0 || area.h <= 0.0) {
             return;
         }
         let s = this.ratio;
@@ -1339,6 +1392,12 @@ impl<region r> GpuBackend<r> {
             maxY = maxY.max(this.flat[k + 1]).max(this.flat[k + 3]);
         }
         this.clipStart(area, Corners.all(0.0));
+        let gradient = pathGradient(data, look);
+        let stops: f32 = match (gradient) {
+            Some(g) => this.stopsAt(g),
+            null => 0.0,
+        };
+        let back = device.inverse() ?? Affine2.identity();
         let left = minX.floor();
         let right = maxX.ceil();
         let columns = whole((right - left) / TILE).max(1);
@@ -1429,7 +1488,10 @@ impl<region r> GpuBackend<r> {
                 v[PARAMS + 1] = round<f32>(reaching);
                 v[PARAMS + 2] = evenOdd;
                 v[MISC + 3] = -1.0; // exactly the tile's pixels: no anti-aliasing margin
-                putPremultiplied(mut v, C0, look.color);
+                match (gradient) {
+                    Some(g) => { this.paintPath(mut v, area, g, stops, back); }
+                    null => { putPremultiplied(mut v, C0, look.color); }
+                }
                 this.emit(v);
             }
             y0 = y1;

@@ -43,7 +43,10 @@ fn nextWrapLine(l: borrow LayoutTree, parent: usize, start: usize, hinted: bool)
         let childMain = if (row) c.dims.w + m.left + m.right else childHeight + m.top + m.bottom;
         let childCross = if (row) childHeight + m.top + m.bottom else c.dims.w + m.left + m.right;
         let advance = (if (line.count > 0) layout.childGap else 0.0) + childMain;
-        if (line.count > 0 && line.mainSize + advance > innerMain + EPSILON) {
+        // Columns of kinds of their own (columnTracks) are so many to a line, whatever room they leave.
+        let full = if (layout.columnTracks != 0) line.count >= layout.columns as usize
+            else line.mainSize + advance > innerMain + EPSILON;
+        if (line.count > 0 && full) {
             break;
         }
         line.mainSize += advance;
@@ -285,6 +288,17 @@ fn sizeChildren(l: borrow mut LayoutTree, parent: usize, xAxis: bool) {
 fn equalColumns(l: borrow mut LayoutTree, parent: usize) {
     let p = l.nodes.items[parent];
     let layout = p.decl.layout;
+    if (layout.columnTracks != 0) {
+        let room = p.dims.w - layout.padding.left - layout.padding.right;
+        let columns = l.tracks[(layout.columnTracks - 1) as usize].resolve(room, layout.childGap);
+        for (k in 0..p.childCount) {
+            let child = childOf(l, parent, k);
+            let m = marginOf(l, child);
+            let width = columns.widths[(k % layout.columns as usize).min(columns.count - 1)];
+            l.nodes.items[child].dims.w = (width - m.left - m.right).max(0.0);
+        }
+        return;
+    }
     let n = round<f32>(layout.columns);
     let inner = p.dims.w - layout.padding.left - layout.padding.right - layout.childGap * (n - 1.0);
     let width = if (layout.columnWidth > 0.0) layout.columnWidth - 0.01 else (inner / n - 0.01).max(0.0);

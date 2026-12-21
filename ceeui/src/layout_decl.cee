@@ -6,7 +6,7 @@
 // since CeeSafe has no struct defaults. The Tailwind-style builder (style.cee, Phase 3) produces these.
 
 public const MAX_FLOAT: f32 = 3.4028234663852886e+38;
-public const GRADIENT_MAX_STOPS: usize = 4;
+public const GRADIENT_MAX_STOPS: usize = 8;
 
 /// Main-axis direction of a container (Clay_LayoutDirection).
 public enum Direction {
@@ -194,6 +194,9 @@ public struct LayoutConfig {
     public gridRow: bool;
     /// `columns` each this wide (0: they share the row's width; `Style.columnWidth`).
     public columnWidth: f32;
+    /// `columns` each of its own kind: the place of their GridItems in the frame's (LayoutTree.mixedColumns), plus 1; 0
+    /// for none.
+    public columnTracks: u32;
     /// Drawn even off the screen, with what it holds (`Style.keepDrawn`): moved onto it after the layout.
     public keepDrawn: bool;
     /// A wrapping row whose children are each as wide as one of `columns` equal columns (0: as they are).
@@ -230,6 +233,7 @@ public struct LayoutConfig {
         grid: false,
         gridRow: false,
         columnWidth: 0.0,
+        columnTracks: 0,
         keepDrawn: false,
         columns: 0,
     };
@@ -344,7 +348,7 @@ public struct Gradient {
     /// CSS degrees: 0 = to top, 90 = to right, 180 = to bottom.
     public angle: f32;
     public stopCount: usize;
-    public stops: [GradientStop; 4];
+    public stops: [GradientStop; 8];
     public spread: GradientSpread;
 
     public fn none() -> Gradient {
@@ -358,12 +362,34 @@ public struct Gradient {
             useAngle: false,
             angle: 0.0,
             stopCount: 0,
-            stops: [stop, stop, stop, stop],
+            stops: [stop; 8],
             spread: GradientSpread.Pad,
         };
     }
 
     public fn present(this) -> bool => this.from.a > 0 || this.to.a > 0 || this.stopCount > 0;
+
+    /// The same gradient as a backend draws it: its stops written out (`from` and `to` when it has none), each at or
+    /// after the one before, as in CSS, and its angle.
+    public fn settled(this) -> Gradient {
+        var g = this;
+        if (g.stopCount == 0) {
+            g.stops[0] = GradientStop { color: this.from, position: 0.0 };
+            g.stops[1] = GradientStop { color: this.to, position: 1.0 };
+            g.stopCount = 2;
+        }
+        g.stopCount = g.stopCount.min(GRADIENT_MAX_STOPS);
+        var last: f32 = 0.0;
+        for (i in 0..g.stopCount) {
+            last = g.stops[i].position.max(last).min(1.0);
+            g.stops[i].position = last;
+        }
+        if (!g.useAngle) {
+            g.angle = if (g.vertical) 180.0 else 90.0;
+            g.useAngle = true;
+        }
+        return g;
+    }
 }
 
 /// A vector icon drawn by the renderer (ids are controls.cee's ICON_* constants; 0 = none).

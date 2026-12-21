@@ -107,6 +107,7 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4)) { … }` | `LazyVGrid(count, GridColumns.flexible(4), rowHeight) { … }`, as `LazyVStack` |
 | `GridItem(.fixed(100))`, three of them | `GridColumns.fixed(3, 100.0)` |
 | `GridItem(.adaptive(minimum: 80))` | `GridColumns.adaptive(80.0)` |
+| `[GridItem(.fixed(100)), GridItem(.flexible())]` | `GridColumns.of(items[..])`, `let items = [GridItem.fixed(100.0), GridItem.flexible()];` |
 | `Grid { GridRow { … } }` | `Grid { GridRow { … } }`; `.horizontalSpacing(v)`, `.verticalSpacing(v)` |
 | `List { … }`, `List(items) { item in … }` | `List { … }`, with a `for` in it |
 | `Form { … }` | `Form { … }` |
@@ -132,8 +133,9 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `.clipShape(RoundedRectangle(cornerRadius: 8))` | `.cornerRadius(Radius.Md).clipped()` |
 | `Ellipse()`, `Capsule()` | `Ellipse()`, `Capsule()` |
 | `LinearGradient(colors: [.red, .blue], startPoint: .leading, endPoint: .trailing)` | `LinearGradient(RED_500, BLUE_500, GradientDir.ToRight)` |
-| `LinearGradient(colors: [.red, .green, .blue], …)` | `LinearGradient(RED_500, BLUE_500, dir).via(GREEN_500)`; four colours at most |
-| `RadialGradient(…)`, `.fill(LinearGradient(…))` | `RadialGradient(from, to)`, `.fillGradient(from, to, dir)` |
+| `LinearGradient(colors: [.red, .green, .blue], …)` | `LinearGradient(RED_500, BLUE_500, dir).via(GREEN_500)`; eight colours at most |
+| `RadialGradient(…)`, `.fill(LinearGradient(…))` | `RadialGradient(from, to)`, `.fillGradient(from, to, dir)`, on an `Ellipse` and a `Path` too |
+| `Image(systemName: "bell.badge").symbolRenderingMode(.multicolor)` | `SystemImage("bell.badge").symbolRenderingMode(SymbolRenderingMode.Multicolor)` |
 | `Path { p in p.move(to: …); p.addLine(to: …) }` | `PathOf(p.bytes())` after `p.moveTo(…)`, `p.lineTo(…)` on a `PathBuilder`; or `Path("M0 0 L10 10")`, SVG path data |
 | `Text("\(count) items")` | Text written with a `TextWriter` ([below](#text-with-values-in-it)) |
 | `TextField("Name", text: $name)` | `TextField("Name", mut app.name)`, `name` a `FieldText` |
@@ -158,7 +160,9 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `NavigationLink("Alice", value: 7)` | `NavigationLink("Alice", 7)` |
 | `@FocusState` | `ui.hasFocusNamed("name")`, `ui.setFocus(hashId("name"))` |
 | `GeometryReader` | `ui.containerSize("name")`: the size a named element had last frame |
-| `.animation(.easeInOut, value: x)`, `withAnimation { … }` | `.animation(TransitionSpec.all(), x)`: when `x` changes, the views in it with an `.id` slide to their new places; their colour, opacity, offset and scale changes are eased |
+| `.animation(.easeInOut, value: x)` | `.animation(TransitionSpec.all(), x)`: when `x` changes, the views in it slide, grow and shrink to their new boxes; the view's own colour, opacity, offset and scale changes are eased |
+| `Button("More") { withAnimation { open.toggle() } }` | `Button("More") { app.open = !app.open; }.withAnimation()`; `.withAnimation(TransitionSpec.spring())` |
+| `withAnimation { … }` in the app's own code | `ui.withAnimation(TransitionSpec.standard())` in the frame that makes the change |
 | `.animation(.spring())` | `.animation(TransitionSpec.spring())`, `Ease.Spring` |
 | `.transition(.opacity)`, `.scale`, `.move(edge: .top)` | `.transition(ViewTransition.opacity())`, `ViewTransition.scale(0.0)`, `ViewTransition.moved(Edge.Top, distance)` |
 | `.transition(.opacity.combined(with: .scale))` | `ViewTransition.opacity().combined(ViewTransition.scale(0.5))` |
@@ -243,19 +247,17 @@ a view: for SwiftUI's `Color.blue` as a view, write `Rectangle().fill(Color.blue
 ### Images do not know their size
 
 The Ui does not know how large an image is, so `Image(handle)` always fills the room it is given, as a resizable
-SwiftUI image does. Size it with `.frame`, and keep its shape with `.aspectRatio`. `SystemImage` draws more than a
-hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#layers-shapes-and-images) is in Views.
+SwiftUI image does. Size it with `.frame`, and keep its shape with `.aspectRatio`. `SystemImage` draws almost
+three hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#layers-shapes-and-images) is in Views.
 
 ## Not there yet
 
-- A `LazyVGrid` mixing kinds of columns (one fixed, the rest flexible): its columns are all of one kind, and its
-  rows each `size` tall. A lazy stack's rows it skipped over, never drawn, are each taken to be `size` tall.
-- `withAnimation { … }` itself: an action cannot reach the Ui, so `.animation(spec, value)` on the views that change
-  stands for it. A view's size changes at once, where SwiftUI eases it; its place slides.
-- Gradients of more than four colours, and an Ellipse or a Path filled with a gradient: an Ellipse takes the
-  gradient's first colour.
-- SF Symbols beyond CeeUI's hundred-odd, and multicolour rendering: a symbol is one colour. A filled symbol keeps its
-  shape at every weight.
+- A `LazyVGrid`'s rows as tall as their items: each is `size` tall. A lazy stack's rows it skipped over, never drawn, are each taken to be `size` tall.
+- `withAnimation { … }` as a block: an action cannot reach the Ui, so `.withAnimation(spec)` is on the button. A text's
+  colour and size change at once, and a text that wraps anew is in its new lines at once.
+- Gradients of more than eight colours, and a stroke in a gradient.
+- SF Symbols beyond CeeUI's almost three hundred, and the hierarchical and palette rendering modes. A filled symbol
+  keeps its shape at every weight.
 
 The views stand on calls you can use directly: `ui.open(style)`, `ui.label(…)`, `Controls.button(…)`. Views and calls
 mix freely, so a part that has no view yet can be written in calls. See

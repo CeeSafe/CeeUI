@@ -35,6 +35,8 @@ public struct TransitionSpec {
         TransitionSpec { colors: false, opacity: false, transform: true, duration: 0.15, delay: 0.0, ease: Ease.InOut };
     public fn all() -> TransitionSpec =>
         TransitionSpec { colors: true, opacity: true, transform: true, duration: 0.15, delay: 0.0, ease: Ease.InOut };
+    /// Everything, over 0.35 s: SwiftUI's `.default`.
+    public fn standard() -> TransitionSpec => TransitionSpec.all().durationMs(350.0);
     /// Everything, with a spring over half a second: SwiftUI's `.spring()`.
     public fn spring() -> TransitionSpec =>
         TransitionSpec { colors: true, opacity: true, transform: true, duration: 0.5, delay: 0.0, ease: Ease.Spring };
@@ -113,6 +115,9 @@ struct Anim {
     /// A view that comes with a transition (`enter`): its first sighting eases from these instead of snapping.
     entering: bool;
     enterFades: bool;
+    /// Eased by the animation `withAnimation` gave (Transitions.givenSpec) until its change is over, having none of
+    /// its own.
+    given: bool;
     enterScale: f32;
     enterDx: f32;
     enterDy: f32;
@@ -138,6 +143,7 @@ fn freeAnim() -> Anim => Anim {
     enterScale: 1.0,
     enterDx: 0.0,
     enterDy: 0.0,
+    given: false,
 };
 
 /// How far a spring turns over its time, in radians: it is past its end once, at two fifths of the way.
@@ -170,16 +176,95 @@ public struct Transitions<region r> {
     frame: u32;
     /// Whether a transition was still on its way this frame (the next frame must run to move it on).
     moving: bool;
+    /// How many slots have an animation given for a while (`give`), and the last given: a change under way keeps the
+    /// time and the curve it began with.
+    givenCount: usize;
+    givenSpec: TransitionSpec;
 
     public fn create(memory: borrow(r) FixedBufferAllocator, slots: usize) -> Result<Transitions<r>, AllocError> {
         let anims = memory.allocArray(slots, freeAnim())?;
-        return Ok(Transitions { anims: anims, frame: 0, moving: false });
+        return Ok(
+            Transitions { anims: anims, frame: 0, moving: false, givenCount: 0, givenSpec: TransitionSpec.all() },
+        );
     }
 
     /// Advances the frame counter used for slot reuse (ClayWind_TransitionTick). Once per frame.
     public fn tick(borrow mut this) {
         this.frame = this.frame.wrappingAdd(1);
         this.moving = false;
+        if (this.givenCount == 0) {
+            return;
+        }
+        // One whose view went before its change was over is given back.
+        for (k in 0..this.anims.length) {
+            if (this.anims[k].given && this.anims[k].lastFrame.wrappingAdd(1) != this.frame) {
+                this.release(k);
+            }
+        }
+    }
+
+    fn release(borrow mut this, slot: usize) {
+        this.anims[slot] = freeAnim();
+        this.givenCount -= 1;
+    }
+
+    /// Element `id`, with no animation of its own, was drawn as `before` and is now to be drawn as `decl`: if they
+    /// differ, the change eases over `spec` (`givenTo`, then `apply`).
+    fn give(borrow mut this, id: u32, before: SeenLook, decl: Decl, spec: TransitionSpec) {
+        let now = seenLookOf(decl);
+        let same = colorNear(toF(before.background), toF(now.background)) &&
+            colorNear(toF(before.border), toF(now.border)) && (before.opacity - now.opacity).abs() <= 0.001 &&
+            (before.translate.x - now.translate.x).abs() <= 0.01 &&
+            (before.translate.y - now.translate.y).abs() <= 0.01 && (before.scale - now.scale).abs() <= 0.001 &&
+            (before.rotation - now.rotation).abs() <= 0.01;
+        if (same || this.anims.length == 0 || !spec.any()) {
+            return;
+        }
+        this.givenSpec = spec;
+        for (k in 0..this.anims.length) {
+            if ((this.anims[k].active || this.anims[k].entering) && this.anims[k].id == id) {
+                return;
+            }
+        }
+        // From nothing, a colour fades in as itself, not through black.
+        var from = Values {
+            bg: toF(before.background),
+            border: toF(before.border),
+            opacity: before.opacity,
+            tx: before.translate.x,
+            ty: before.translate.y,
+            scale: before.scale,
+            rotate: before.rotation,
+        };
+        if (before.background.a == 0) {
+            from.bg = toF(now.background);
+            from.bg.a = 0.0;
+        }
+        if (before.border.a == 0) {
+            from.border = toF(now.border);
+            from.border.a = 0.0;
+        }
+        let slot = this.slotFor(id);
+        this.anims[slot].active = true;
+        this.anims[slot].lastFrame = this.frame;
+        this.anims[slot].shown = from;
+        this.anims[slot].start = from;
+        this.anims[slot].target = from;
+        this.anims[slot].given = true;
+        this.givenCount += 1;
+    }
+
+    /// The animation element `id` was given for the change it is in.
+    fn givenTo(borrow this, id: u32) -> TransitionSpec? {
+        if (this.givenCount == 0) {
+            return null;
+        }
+        for (k in 0..this.anims.length) {
+            if (this.anims[k].active && this.anims[k].id == id) {
+                return if (this.anims[k].given) Some(this.givenSpec) else null;
+            }
+        }
+        return null;
     }
 
     /// Whether a transition was on its way in the last frame.
@@ -282,6 +367,9 @@ public struct Transitions<region r> {
             decl.layout.scale = shown.scale;
             decl.layout.rotation = shown.rotate;
         }
+        if (this.anims[slot].given && this.anims[slot].elapsed >= this.anims[slot].duration) {
+            this.release(slot);
+        }
     }
 
     /// Element `id` comes with a transition: its next first sighting eases from faded (`fades`), `scale` of its size
@@ -330,6 +418,9 @@ public struct Transitions<region r> {
             Some(f) => f,
             null => oldest,
         };
+        if (this.anims[slot].given) {
+            this.givenCount -= 1;
+        }
         this.anims[slot] = freeAnim();
         this.anims[slot].id = id;
         return slot;

@@ -2,7 +2,7 @@
 /*
  * CeeUI's Metal renderer (the GPU spike): the instances that gpu.cee's GpuBackend writes. Every shape is a quad
  * whose fragment shader computes coverage from a signed distance: rounded rectangles (fills, borders and rings as an
- * outer minus an inner one), blurred shadows, linear and radial gradients with up to four stops, and glyph and icon
+ * outer minus an inner one), blurred shadows, linear and radial gradients, and glyph and icon
  * masks from a coverage atlas that Raster itself rasterized. A transformed instance carries its affine matrix: the
  * quad is transformed, and its shape is computed in its own space.
  *
@@ -135,10 +135,34 @@ static const char *const cw_shader_parts[] = {
     "    if (spread == 1) { float m = t - floor(t / 2.0) * 2.0; return m > 1.0 ? 2.0 - m : m; }\n"
     "    return clamp(t, 0.0, 1.0);\n"
     "}\n"
+    /* The colour at u of n stops kept among the path edges, from `first`: each a colour, then its position. */
+    "static float4 storedStops(const device float4 *segs, int first, int n, float u) {\n"
+    "    float4 a = segs[first];\n"
+    "    float4 b = a;\n"
+    "    float pa = segs[first + 1].x;\n"
+    "    float pb = pa;\n"
+    "    for (int k = 1; k < n && u > pb; k++) {\n"
+    "        a = b;\n"
+    "        pa = pb;\n"
+    "        b = segs[first + k * 2];\n"
+    "        pb = segs[first + k * 2 + 1].x;\n"
+    "    }\n"
+    "    float span = pb - pa;\n"
+    "    float f = span > 0.00001 ? clamp((u - pa) / span, 0.0, 1.0) : 1.0;\n"
+    "    float4 c = mix(a, b, f);\n"
+    "    return float4(c.rgb * c.a, c.a);\n"
+    "}\n"
+    /* A path tile's gradient at frame pixel p (gpu.cee's paintPath). */
+    "static float4 pathPaint(const device Inst &I, const device float4 *segs, float2 p) {\n"
+    "    float2 q = float2(I.c2.x * p.x + I.c2.z * p.y + I.c3.x, I.c2.y * p.x + I.c2.w * p.y + I.c3.y);\n"
+    "    float t = I.c3.z > 0.0 ? dot(q - I.c1.xy, I.c1.zw) / I.c3.z : length(q - I.c1.xy) / I.c1.z;\n"
+    "    return storedStops(segs, int(I.extra.w) - 1, int(I.extra.x), spreadT(t, int(I.extra.y)));\n"
+    "}\n"
     /* raster_fill.cee's gradientColor: straight colours mixed between the stops around u, then premultiplied. */
-    "static float4 gradColor(const device Inst &I, float t) {\n"
+    "static float4 gradColor(const device Inst &I, const device float4 *segs, float t) {\n"
     "    int n = int(I.extra.x);\n"
     "    float u = spreadT(t, int(I.extra.y));\n"
+    "    if (I.extra.w > 0.0) { return storedStops(segs, int(I.extra.w) - 1, n, u); }\n"
     "    float4 cs[4] = { I.c0, I.c1, I.c2, I.c3 };\n"
     "    float ps[4] = { I.stops.x, I.stops.y, I.stops.z, I.stops.w };\n"
     "    float4 a = cs[0]; float4 b = cs[n - 1]; float pa = ps[0]; float pb = ps[n - 1];\n"
@@ -246,11 +270,11 @@ static const char *const cw_shader_parts[] = {
     "    } else if (kind == 7) {\n"
     "        color = imageColor(I, images, q) * cover(sdRR(q, I.rect, I.radii) * aa);\n"
     "    } else if (kind == 8) {\n"
-    "        color = I.c0 * pathCover(segs, I.params, I.rect.y, p);\n"
+    "        color = (I.extra.w > 0.0 ? pathPaint(I, segs, p) : I.c0) * pathCover(segs, I.params, I.rect.y, p);\n"
     "    } else {\n"
     "        float t = kind == 3 ? dot(q - I.params.xy, I.params.zw) / I.extra.z\n"
     "                            : length(q - I.params.xy) / I.params.z;\n"
-    "        color = gradColor(I, t) * cover(sdRR(q, I.rect, I.radii) * aa);\n"
+    "        color = gradColor(I, segs, t) * cover(sdRR(q, I.rect, I.radii) * aa);\n"
     "    }\n"
     "    return color * k;\n"
     "}\n"

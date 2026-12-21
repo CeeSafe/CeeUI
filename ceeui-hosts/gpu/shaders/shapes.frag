@@ -32,10 +32,38 @@ float spreadT(float t, int spread) {
     return clamp(t, 0.0, 1.0);
 }
 
+// The colour at u of n stops kept among the path edges, from `first`: each a colour, then its position.
+vec4 storedStops(int first, int n, float u) {
+    vec4 a = segs[first];
+    vec4 b = a;
+    float pa = segs[first + 1].x;
+    float pb = pa;
+    for (int k = 1; k < n && u > pb; k++) {
+        a = b;
+        pa = pb;
+        b = segs[first + k * 2];
+        pb = segs[first + k * 2 + 1].x;
+    }
+    float span = pb - pa;
+    float f = span > 0.00001 ? clamp((u - pa) / span, 0.0, 1.0) : 1.0;
+    vec4 c = mix(a, b, f);
+    return vec4(c.rgb * c.a, c.a);
+}
+
+// A path tile's gradient at frame pixel p (gpu.cee's paintPath).
+vec4 pathPaint(Inst I, vec2 p) {
+    vec2 q = vec2(I.c2.x * p.x + I.c2.z * p.y + I.c3.x, I.c2.y * p.x + I.c2.w * p.y + I.c3.y);
+    float t = I.c3.z > 0.0 ? dot(q - I.c1.xy, I.c1.zw) / I.c3.z : length(q - I.c1.xy) / I.c1.z;
+    return storedStops(int(I.extra.w) - 1, int(I.extra.x), spreadT(t, int(I.extra.y)));
+}
+
 // raster_fill.cee's gradientColor: straight colours mixed between the stops around u, then premultiplied.
 vec4 gradColor(Inst I, float t) {
     int n = int(I.extra.x);
     float u = spreadT(t, int(I.extra.y));
+    if (I.extra.w > 0.0) {
+        return storedStops(int(I.extra.w) - 1, n, u);
+    }
     vec4 cs[4] = vec4[4](I.c0, I.c1, I.c2, I.c3);
     float ps[4] = float[4](I.stops.x, I.stops.y, I.stops.z, I.stops.w);
     vec4 a = cs[0];
@@ -165,7 +193,7 @@ void main() {
     } else if (kind == 7) {
         color = imageColor(I, q) * cover(sdRR(q, I.rect, I.radii) * aa);
     } else if (kind == 8) {
-        color = I.c0 * pathCover(I.params, I.rect.y, p);
+        color = (I.extra.w > 0.0 ? pathPaint(I, p) : I.c0) * pathCover(I.params, I.rect.y, p);
     } else {
         float t = kind == 3 ? dot(q - I.params.xy, I.params.zw) / I.extra.z : length(q - I.params.xy) / I.params.z;
         color = gradColor(I, t) * cover(sdRR(q, I.rect, I.radii) * aa);

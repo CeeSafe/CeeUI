@@ -7,7 +7,7 @@ import ceeui;
 
 @builder fn manySymbols(ui: borrow mut Ui) {
     VStack {
-        for (k in 0..200) {
+        for (k in 0..400) {
             match (symbolNameAt(k)) {
                 Some(name) => { SystemImage(name).symbolSize(8.0); }
                 null => {}
@@ -28,7 +28,14 @@ fn everySymbolHasAPathThatReadsWhole() -> Result<void, TestFailure> {
         Check.isTrue(symbolPath(id, mut path, Color.hex(WHITE)) != null, symbolNameAt(count) ?? "")?;
         count += 1;
     }
-    Check.isTrue(count > 90, "there are many")?;
+    Check.isTrue(count > 250, "there are many")?;
+    // The layers of the symbols with colours of their own follow them.
+    let first = systemIcon(symbolNameAt(0) ?? "");
+    var all = count;
+    while (symbolPath(first + truncate<u32>(all), mut path, Color.hex(WHITE)) != null) {
+        all += 1;
+    }
+    Check.isTrue(all > count + 45, "each layer has a path that reads whole")?;
     Check.isTrue(
         symbolPath(systemIcon("plus"), mut path, Color.hex(WHITE)) == null,
         "the renderer's own are not paths",
@@ -40,8 +47,8 @@ fn everySymbolHasAPathThatReadsWhole() -> Result<void, TestFailure> {
 fn aHundredSymbolsTakeNoneOfTheFramesBytes() -> Result<void, TestFailure> {
     var storage = [0u8; 2097152];
     let memory = FixedBufferAllocator.over(mut storage);
-    var ui = Ui.create(memory, UiCapacity.of(256));
-    var platform = platformAt(400.0, 2000.0, -1.0, -1.0);
+    var ui = Ui.create(memory, UiCapacity.of(512));
+    var platform = platformAt(400.0, 6000.0, -1.0, -1.0);
     ui.begin(mut platform);
     manySymbols(mut ui);
     finish(mut ui, mut platform)?;
@@ -176,4 +183,46 @@ fn aSymbolHasAWeightAndAScale() -> Result<void, TestFailure> {
     let small = ui.boxOf("plain") ?? { return Check.fail("the star"); };
     let large = ui.boxOf("large") ?? { return Check.fail("the large star"); };
     return Check.isTrue(large.w > small.w * 1.2, "a large scale is larger");
+}
+
+@builder fn colouredSymbols(ui: borrow mut Ui) {
+    HStack {
+        SystemImage("bell.badge").foregroundColor(0x112233FF).symbolRenderingMode(SymbolRenderingMode.Multicolor)
+            .fontWeight(SymbolWeight.Bold);
+        SystemImage("bell.badge").foregroundColor(0x112233FF);
+        SystemImage("gearshape").foregroundColor(0x112233FF).symbolRenderingMode(SymbolRenderingMode.Multicolor);
+        Label("Done", "checkmark.circle.fill").symbolRenderingMode(SymbolRenderingMode.Multicolor);
+    }
+        .spacing(0.0);
+}
+
+@test
+fn aSymbolIsDrawnInItsOwnColours() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 100.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    colouredSymbols(mut ui);
+    finish(mut ui, mut platform)?;
+    // The bell in the ink and its dot red, one bell and one gear in the ink, then a green disc and its white check.
+    let colours = [0x112233FFu32, 0xFF3B30FF, 0x112233FF, 0x112233FF, 0x34C759FF, 0xFFFFFFFF];
+    var buffer = [0u8; 2048];
+    var path = PathBuilder.over(mut buffer[..]);
+    var seen: usize = 0;
+    for (k in 0..ui.commandCount()) {
+        match (ui.commandAt(k)) {
+            Command.IconDraw(_, icon) => {
+                Check.isTrue(seen < colours.length, "no more than their layers")?;
+                Check.isTrue(icon.color.same(Color.hex(colours[seen])), "each layer in its colour")?;
+                let look = symbolPath(icon.id, mut path, icon.color) ?? { return Check.fail("a backend can draw it"); };
+                if (seen == 0) {
+                    Check.isTrue(look.width == 3.0, "a stroked layer takes the weight")?;
+                }
+                seen += 1;
+            }
+            _ => {}
+        }
+    }
+    return Check.isTrue(seen == colours.length, "every layer");
 }

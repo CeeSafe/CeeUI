@@ -167,7 +167,7 @@ ui.close();
 | Method | Tailwind | What it does |
 |---|---|---|
 | `gradient(dir, from, to)` | `bg-gradient-to-* from-* to-*` | A gradient from one colour to another |
-| `via(color)` | `via-*` | A colour between the two. Call it after `gradient` |
+| `via(color)` | `via-*` | A colour between the two, up to six. Call it after `gradient` |
 | `stops(fromPct, viaPct, toPct)` | `from-10% via-30% to-90%` | Where each colour sits, in percent. 0 keeps the default: 0, the midpoint, 100 |
 | `gradientAngle(degrees)` | | A CSS angle: 0 is to the top, 90 to the right |
 

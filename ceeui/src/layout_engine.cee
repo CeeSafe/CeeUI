@@ -123,6 +123,8 @@ struct TextLine {
 struct Node {
     decl: Decl;
     id: u32;
+    /// Its id is its own, not the one of its place among its parent's children.
+    named: bool;
     isText: bool;
     text: TextConfig;
     textStart: usize;
@@ -188,7 +190,50 @@ struct Remembered {
     id: u32;
     area: Rect;
     frame: u32;
+    /// Its box the frame before `frame`, and how many children it had then, if it was laid out then (`hadWas`).
+    was: Rect;
+    hadWas: bool;
+    children: u32;
+    wasChildren: u32;
+    /// How it was drawn, for a change of it to be eased from (transition.cee).
+    look: SeenLook;
 }
+
+/// The looks of an element that ease, as it was last drawn.
+struct SeenLook {
+    background: Color;
+    border: Color;
+    opacity: f32;
+    translate: Vec2;
+    scale: f32;
+    rotation: f32;
+}
+
+fn seenLookOf(decl: Decl) -> SeenLook => SeenLook {
+    background: decl.background,
+    border: decl.border.color,
+    opacity: if (decl.layout.opacity == 0.0) 1.0 else decl.layout.opacity,
+    translate: decl.layout.translate,
+    scale: if (decl.layout.scale == 0.0) 1.0 else decl.layout.scale,
+    rotation: decl.layout.rotation,
+};
+
+fn nothingRemembered() -> Remembered => Remembered {
+    id: 0,
+    area: Rect.zero(),
+    frame: 0,
+    was: Rect.zero(),
+    hadWas: false,
+    children: 0,
+    wasChildren: 0,
+    look: seenLookOf(Decl.of()),
+};
+
+/// Keeps a text's box apart from the box of an element drawn in its place in another frame, which has the same id.
+const TEXT_KEY: u32 = 0x7E870B0C;
+
+/// What a node's box is remembered by: its id, or a text's own.
+fn keyOf(node: Node) -> u32 => if (node.isText) node.id ^ TEXT_KEY else node.id;
 
 /// The id of the inspector's overlay (ui_inspect.cee), which hit testing passes over.
 public const INSPECTOR_ID: u32 = 0x1A5BEC70;
@@ -318,6 +363,9 @@ public struct LayoutTree<region r> {
     useHeightHints: bool;
     hasBaselineMetric: bool;
     cullingEnabled: bool;
+    /// The columns of the frame's lazy grids that mix kinds (GridColumns.of), at most eight grids.
+    tracks: [GridTracks; 8];
+    trackCount: usize;
     /// The element whose children are grouped as they are made, if any (beginGrouping).
     grouping: Grouping;
 
@@ -346,7 +394,7 @@ public struct LayoutTree<region r> {
         let snapshot = Snapshot { dims: Dims { w: 0.0, h: 0.0 }, minDims: Dims { w: 0.0, h: 0.0 }, heightMax: 0.0 };
         let snapshots = memory.allocArray(n, snapshot)?;
         let scratch = memory.allocArray(n, 0usize)?;
-        let remembered = memory.allocArray(n * 2, Remembered { id: 0, area: Rect.zero(), frame: 0 })?;
+        let remembered = memory.allocArray(n * 2, nothingRemembered())?;
         let pointerOver = memory.allocArray(n, 0u32)?;
         return Ok(LayoutTree {
             nodes: FixedList<Node>.over(nodes),
@@ -377,8 +425,20 @@ public struct LayoutTree<region r> {
             useHeightHints: false,
             hasBaselineMetric: false,
             cullingEnabled: true,
+            tracks: [GridTracks.none(); 8],
+            trackCount: 0,
             grouping: Grouping.none(),
         });
+    }
+
+    /// Keeps `tracks` for this frame: the number to give LayoutConfig.columnTracks, 0 past the eighth.
+    fn mixedColumns(borrow mut this, tracks: GridTracks) -> u32 {
+        if (this.trackCount == this.tracks.length) {
+            return 0;
+        }
+        this.tracks[this.trackCount] = tracks;
+        this.trackCount += 1;
+        return truncate<u32>(this.trackCount);
     }
 
     /// Clay culls commands for elements entirely outside the screen; tests of off-screen geometry turn it off.
@@ -400,6 +460,7 @@ public struct LayoutTree<region r> {
         this.lines.clear();
         this.commands.clear();
         this.linkCount = 0;
+        this.trackCount = 0;
         this.failed = false;
         this.relayoutCandidates = false;
         this.grouping = Grouping.none();
@@ -428,10 +489,12 @@ public struct LayoutTree<region r> {
         let parent = this.openStack.last();
         var node = emptyNode();
         node.decl = decl;
-        node.id = if (id != 0) id else derivedId(
+        let byPlace = derivedId(
             this.nodes.items[parent].id,
             this.nodes.items[parent].childCount + this.nodes.items[parent].floatingCount,
         );
+        node.id = if (id != 0) id else byPlace;
+        node.named = node.id != byPlace;
         node.clipIndex = this.currentClip();
         if (!this.nodes.push(node) || !this.openStack.push(index)) {
             this.failed = true;
@@ -695,6 +758,25 @@ public struct LayoutTree<region r> {
         this.nodes.items[open].decl.path = placed;
     }
 
+    /// `path`, painted with `gradient` over the element's box instead of the look's colour.
+    public fn pathInGradient(borrow mut this, encoded: Slice<u8>, look: PathLook, gradient: Gradient) {
+        this.path(encoded, look);
+        if (this.failed) {
+            return;
+        }
+        let tail = pathGradientBytes(gradient);
+        for (b in tail) {
+            if (!this.bytes.push(b)) {
+                this.failed = true;
+                return;
+            }
+        }
+        let open = this.openStack.last();
+        this.nodes.items[open].decl.path.gradient = true;
+        this.nodes.items[open].decl.path.color = gradient.settled().stops[0].color;
+        this.nodes.items[open].decl.path.length = encoded.length + tail.length;
+    }
+
     /// The box of the element with `id` in the last laid-out frame (during a frame's build: the previous frame's),
     /// or null if it was not in that frame (Clay_GetElementData). This is what @container queries read.
     /// Whether element `id` was laid out in the last layout, not only in the one before it (as `boxOf` allows).
@@ -722,6 +804,18 @@ public struct LayoutTree<region r> {
             return null;
         }
         return entry.area;
+    }
+
+    /// What is remembered of `key` (keyOf) from the layout just made, if it was laid out in it.
+    fn seenNow(borrow this, key: u32) -> Remembered? {
+        let entry = this.remembered.items[this.rememberedSlot(key) ?? { return null; }];
+        return if (entry.id == key && entry.frame == this.frame) Some(entry) else null;
+    }
+
+    /// How element `id` was drawn the frame before this one, being made now; null when it was not.
+    fn lookBefore(borrow this, id: u32) -> SeenLook? {
+        let entry = this.remembered.items[this.rememberedSlot(id) ?? { return null; }];
+        return if (entry.id == id && entry.frame + 1 == this.frame) Some(entry.look) else null;
     }
 
     /// The id an element opened now with `id` gets: `id` itself, or the derived id of an anonymous element
@@ -954,12 +1048,24 @@ public struct LayoutTree<region r> {
         }
         for (i in 0..this.nodes.length()) {
             let node = this.nodes.items[i];
-            if (!node.placed || node.isText) {
+            if (!node.placed) {
                 continue;
             }
-            match (this.rememberedSlot(node.id)) {
+            let key = keyOf(node);
+            match (this.rememberedSlot(key)) {
                 Some(slot) => {
-                    this.remembered.items[slot] = Remembered { id: node.id, area: node.area, frame: this.frame };
+                    let before = this.remembered.items[slot];
+                    let known = before.id == key && before.frame + 1 == this.frame;
+                    this.remembered.items[slot] = Remembered {
+                        id: key,
+                        area: node.area,
+                        frame: this.frame,
+                        was: if (known) before.area else Rect.zero(),
+                        hadWas: known,
+                        children: truncate<u32>(node.childCount),
+                        wasChildren: if (known) before.children else 0,
+                        look: seenLookOf(node.decl),
+                    };
                 }
                 null => {}
             }
@@ -970,6 +1076,7 @@ public struct LayoutTree<region r> {
 fn emptyNode() -> Node => Node {
     decl: Decl.of(),
     id: 0,
+    named: false,
     isText: false,
     text: TextConfig.of(16.0),
     textStart: 0,

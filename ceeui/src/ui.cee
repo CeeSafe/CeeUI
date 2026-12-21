@@ -520,10 +520,6 @@ public struct Ui<region r> {
             null => {}
         }
         let id = this.tree.idFor(style.elementId);
-        // An element with an id may slide to its place (`.animation(spec, value)`, a view leaving beside it).
-        if (style.elementId != 0) {
-            this.noteSlideCandidate(id);
-        }
         var decl = style.began.decl();
         applyProps(mut decl, style.props);
         let enabled = !style.disabledNow;
@@ -545,7 +541,21 @@ public struct Ui<region r> {
                 this.tree.failed = true; // endFrame says it
             }
         }
-        match (style.transitionSpec) {
+        // While `withAnimation`'s change is drawn, a view with no animation of its own eases its looks too.
+        var eases = style.transitionSpec;
+        if (eases == null) {
+            match (this.looksSpec()) {
+                Some(spec) => {
+                    match (this.tree.lookBefore(id)) {
+                        Some(before) => { this.animations.give(id, before, decl, spec); }
+                        null => {}
+                    }
+                }
+                null => {}
+            }
+            eases = this.animations.givenTo(id);
+        }
+        match (eases) {
             Some(spec) => {
                 let dt = this.frameDt;
                 this.animations.apply(id, spec, dt, mut decl);

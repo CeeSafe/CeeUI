@@ -443,3 +443,59 @@ fn aLazyStackMeasuresItsRowsPastItsFirstOnes() -> Result<void, TestFailure> {
     Check.isTrue(coversWindow(d, ui), "fill the window")?;
     return Check.isFalse(ui.needsFrame(), "and settle");
 }
+
+@test
+fn aLazyVGridsColumnsMayBeOfDifferentKinds() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    let items = [GridItem.fixed(60.0), GridItem.flexible(), GridItem.flexible(10.0, 80.0), GridItem.fixed(20.0)];
+    let columns = GridColumns.of(items[..]);
+    for (_ in 0..3) {
+        columnsFrame(columns, mut ui, mut platform)?;
+    }
+    // 400 points less three gaps of 10 and the fixed 80 leave 290: 145 to the first flexible, 80, its most, to the
+    // other.
+    let widths = [60.0f32, 145.0, 80.0, 20.0];
+    var x: f32 = 0.0;
+    for (k in 0usize..4) {
+        let b = ui.boxOfHash(7000 + truncate<u32>(k)) ?? { return Check.fail("an item"); };
+        Check.isTrue((b.w - widths[k]).abs() < 0.1, "as wide as its kind says")?;
+        Check.isTrue((b.x - x).abs() < 0.1, "after the one before and the spacing")?;
+        x += widths[k] + 10.0;
+    }
+    let first = ui.boxOfHash(7000) ?? { return Check.fail("the first"); };
+    let fifth = ui.boxOfHash(7004) ?? { return Check.fail("the fifth"); };
+    // The room left at the end of the row is not a fifth column's.
+    Check.isTrue(fifth.y > first.y && (fifth.x - first.x).abs() < 0.1 && (fifth.w - 60.0).abs() < 0.1, "four to a row")?;
+    return Check.isFalse(ui.needsFrame(), "settled");
+}
+
+@test
+fn anAdaptiveItemFillsItsShareBesideAFixedOne() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    let items = [GridItem.fixed(100.0), GridItem.adaptive(90.0)];
+    let columns = GridColumns.of(items[..]);
+    for (_ in 0..3) {
+        columnsFrame(columns, mut ui, mut platform)?;
+    }
+    // The fixed one and its gap leave 290: three columns of 90 and their two gaps, to the point.
+    let second = ui.boxOfHash(7001) ?? { return Check.fail("the second"); };
+    let fourth = ui.boxOfHash(7003) ?? { return Check.fail("the fourth"); };
+    let fifth = ui.boxOfHash(7004) ?? { return Check.fail("the fifth"); };
+    Check.isTrue((second.w - 90.0).abs() < 0.1 && (fourth.x - 310.0).abs() < 0.1, "three beside the fixed one")?;
+    Check.isTrue(fifth.y > second.y && (fifth.w - 100.0).abs() < 0.1, "then the fixed one again")?;
+    // Narrower, it fits fewer, once a frame has seen the width.
+    platform.size = Dims { w: 320.0, h: 300.0 };
+    for (_ in 0..3) {
+        columnsFrame(columns, mut ui, mut platform)?;
+    }
+    let first = ui.boxOfHash(7000) ?? { return Check.fail("the first"); };
+    let now = ui.boxOfHash(7003) ?? { return Check.fail("the fourth"); };
+    Check.isTrue(now.y > first.y && (now.w - 100.0).abs() < 0.1, "two beside it")?;
+    return Check.isFalse(ui.needsFrame(), "settled");
+}
