@@ -6,6 +6,12 @@
 /// The id of the first symbol drawn as a path: the renderer's icons are below it, and a GPU host keys a symbol's
 /// mask by 12 bits of its id.
 const SYMBOL_PATH_BASE: u32 = 1024;
+/// A symbol drawn at another weight than regular is `SYMBOL_PATH_BASE + weight * SYMBOL_WEIGHT_STEP + k`
+/// (`symbolWeighted`), so that a GPU host keeps each weight's mask apart: 1024 + 8 × 128 + 127 stays in 12 bits.
+const SYMBOL_WEIGHT_STEP: u32 = 128;
+/// The width of a stroked symbol's line in its 24 by 24 box, by weight: regular, then ultralight, thin, light, medium,
+/// semibold, bold, heavy and black (`SymbolWeight.code`).
+const SYMBOL_STROKES: [f32; 9] = [2.0, 0.8, 1.1, 1.5, 2.3, 2.6, 3.0, 3.4, 3.8];
 /// How many symbols are drawn as paths.
 const SYMBOL_COUNT: usize = 97;
 
@@ -328,23 +334,37 @@ public fn symbolNameAt(k: usize) -> StringView? => if (k < SYMBOL_COUNT) Some(SY
 /// The path of symbol `id` (`systemIcon`'s, drawn as a path) into `builder`, and how to draw it in `color` in a 24
 /// by 24 view box over the icon's square; null for the renderer's own icons, or when the path does not fit.
 public fn symbolPath(id: u32, builder: borrow mut PathBuilder, color: Color) -> PathLook? {
-    if (id < SYMBOL_PATH_BASE || id - SYMBOL_PATH_BASE >= truncate<u32>(SYMBOL_COUNT)) {
+    if (id < SYMBOL_PATH_BASE) {
         return null;
     }
-    let k = (id - SYMBOL_PATH_BASE) as usize;
+    let k = ((id - SYMBOL_PATH_BASE) % SYMBOL_WEIGHT_STEP) as usize;
+    let weight = ((id - SYMBOL_PATH_BASE) / SYMBOL_WEIGHT_STEP) as usize;
+    if (k >= SYMBOL_COUNT || weight >= SYMBOL_STROKES.length) {
+        return null;
+    }
     builder.clear();
     if (!builder.svg(SYMBOL_PATHS[k]) || builder.overflowed) {
         return null;
     }
-    let look = if (SYMBOL_FILLED[k]) PathLook.fill(color) else PathLook.stroke(color, 2.0);
+    let look = if (SYMBOL_FILLED[k]) PathLook.fill(color) else PathLook.stroke(color, SYMBOL_STROKES[weight]);
     return Some(look.viewBox(24.0, 24.0));
+}
+
+/// Symbol `id` (`systemIcon`'s) drawn at weight `code` (`SymbolWeight.code`, 0 for regular): another id for a
+/// symbol drawn as a path; the renderer's own icons keep theirs, and take the weight as their line's width.
+fn symbolWeighted(id: u32, code: u32) -> u32 {
+    if (id < SYMBOL_PATH_BASE || id - SYMBOL_PATH_BASE >= truncate<u32>(SYMBOL_COUNT) || code >= 9) {
+        return id;
+    }
+    return id + code * SYMBOL_WEIGHT_STEP;
 }
 
 impl<region r> Ui<r> {
     /// Symbol `icon` (`systemIcon`'s), `size` points square, in `color`; a screen reader passes over it. It is an
     /// icon the backend draws, whose path is built there: it takes none of the frame's bytes.
-    fn symbolBox(borrow mut this, icon: u32, size: f32, color: u32) {
-        this.open(Style.box().size(Size.fixed(size)).icon(icon, color, 0.0));
+    /// `stroke`: the line's width of one of the renderer's own icons (0: its own).
+    fn symbolBox(borrow mut this, icon: u32, size: f32, color: u32, stroke: f32 = 0.0) {
+        this.open(Style.box().size(Size.fixed(size)).icon(icon, color, stroke));
         this.accessHide();
         this.close();
     }

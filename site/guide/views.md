@@ -616,8 +616,9 @@ Image(7).resizable().aspectRatio(16.0 / 9.0).accessibilityLabel("The harbour at 
 ```
 
 `SystemImage(name)` is SwiftUI's `Image(systemName:)`, by the SF Symbol's name. It is 16 points square in the text's
-colour; `.symbolSize(points)` and `.foregroundColor(color)` change that. `Label("Done", "checkmark")` is a symbol and
-a text in a row, SwiftUI's `Label(title, systemImage:)`, and a `Tab` takes the same names. CeeUI draws its own
+colour; `.symbolSize(points)` and `.foregroundColor(color)` change that. `.fontWeight(SymbolWeight.Bold)` draws its
+line heavier, from `UltraLight` to `Black`, and `.imageScale(ImageScale.Large)` or `Small` sizes it beside its size.
+`Label("Done", "checkmark")` is a symbol and a text in a row, SwiftUI's `Label(title, systemImage:)`, and a `Tab` takes the same names. CeeUI draws its own
 symbols, not Apple's, in the same spirit. They are `checkmark`, `chevron.down`, `chevron.right`, `xmark`, `plus`,
 `minus` and `circle.fill`, and these:
 

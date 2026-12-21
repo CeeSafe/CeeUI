@@ -29,7 +29,10 @@ fn everySymbolHasAPathThatReadsWhole() -> Result<void, TestFailure> {
         count += 1;
     }
     Check.isTrue(count > 90, "there are many")?;
-    Check.isTrue(symbolPath(systemIcon("plus"), mut path, Color.hex(WHITE)) == null, "the renderer's own are not paths")?;
+    Check.isTrue(
+        symbolPath(systemIcon("plus"), mut path, Color.hex(WHITE)) == null,
+        "the renderer's own are not paths",
+    )?;
     return Check.isTrue(systemIcon("not.a.symbol") == 0, "an unknown name is no symbol");
 }
 
@@ -75,7 +78,13 @@ fn theRendererDrawsASymbol() -> Result<void, TestFailure> {
     let empty = nothing[0..0];
     ras.begin(Color.rgba(255, 255, 255, 255));
     let id = systemIcon("square.fill");
-    ras.draw(Command.IconDraw(Rect { x: 0.0, y: 0.0, w: 48.0, h: 48.0 }, Icon { id: id, color: Color.rgba(0, 0, 0, 255), stroke: 0.0 }), empty);
+    ras.draw(
+        Command.IconDraw(
+            Rect { x: 0.0, y: 0.0, w: 48.0, h: 48.0 },
+            Icon { id: id, color: Color.rgba(0, 0, 0, 255), stroke: 0.0 },
+        ),
+        empty,
+    );
     ras.finish();
     // square.fill is 4..20 of 24: 8..40 of 48.
     Check.isTrue(ras.pixelAt(24, 24).r < 20, "inside is ink")?;
@@ -116,4 +125,55 @@ fn aLabelAndATabDrawASymbol() -> Result<void, TestFailure> {
         }
     }
     return Check.isTrue(symbols == 3, "the label's and both tabs'");
+}
+
+@builder fn weightedSymbols(ui: borrow mut Ui) {
+    VStack {
+        SystemImage("star").id("plain");
+        SystemImage("star").fontWeight(SymbolWeight.Bold).id("bold");
+        SystemImage("plus").fontWeight(SymbolWeight.Bold).id("plus");
+        SystemImage("star").imageScale(ImageScale.Large).id("large");
+    }
+        .leading();
+}
+
+/// The icon drawn in the element named `name`.
+fn iconIn(ui: borrow Ui, name: StringView) -> Icon? {
+    let b = ui.boxOf(name) ?? { return null; };
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.IconDraw(area, icon) => {
+                if (area.x >= b.x && area.y >= b.y && area.x + area.w <= b.x + b.w + 0.01 &&
+                    area.y + area.h <= b.y + b.h + 0.01) {
+                    return Some(icon);
+                }
+            }
+            _ => {}
+        }
+    }
+    return null;
+}
+
+@test
+fn aSymbolHasAWeightAndAScale() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    weightedSymbols(mut ui);
+    finish(mut ui, mut platform)?;
+    let plain = iconIn(ui, "plain") ?? { return Check.fail("the star"); };
+    let bold = iconIn(ui, "bold") ?? { return Check.fail("the bold star"); };
+    Check.isTrue(bold.id != plain.id, "a bold symbol is another icon, which a GPU host keeps apart")?;
+    var bytes = [0u8; 2048];
+    var path = PathBuilder.over(mut bytes[..]);
+    let regular = symbolPath(plain.id, mut path, Color.hex(WHITE)) ?? { return Check.fail("the star's path"); };
+    let heavy = symbolPath(bold.id, mut path, Color.hex(WHITE)) ?? { return Check.fail("the bold star's path"); };
+    Check.isTrue(heavy.width > regular.width, "drawn with a wider line")?;
+    let plus = iconIn(ui, "plus") ?? { return Check.fail("the plus"); };
+    Check.isTrue(plus.stroke > 2.0, "and one of the renderer's own icons too")?;
+    let small = ui.boxOf("plain") ?? { return Check.fail("the star"); };
+    let large = ui.boxOf("large") ?? { return Check.fail("the large star"); };
+    return Check.isTrue(large.w > small.w * 1.2, "a large scale is larger");
 }

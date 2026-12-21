@@ -482,6 +482,21 @@ public struct SymbolView<region r> {
     icon: u32;
     size: f32;
     color: u32?;
+    weight: SymbolWeight;
+    scale: ImageScale;
+
+    /// Drawn with a line this heavy: SwiftUI's `.fontWeight(.bold)` on a symbol. A filled symbol keeps its shape.
+    public fn fontWeight(this, weight: SymbolWeight) -> SymbolView<r> {
+        var s = this;
+        s.weight = weight;
+        return s;
+    }
+    /// Smaller or larger than its size: SwiftUI's `.imageScale(.large)`.
+    public fn imageScale(this, scale: ImageScale) -> SymbolView<r> {
+        var s = this;
+        s.scale = scale;
+        return s;
+    }
 
     /// `points` square (SwiftUI sizes a symbol by its font).
     public fn symbolSize(this, points: f32) -> SymbolView<r> {
@@ -498,20 +513,82 @@ public struct SymbolView<region r> {
 
     public fn draw<region u>(this, ui: borrow mut Ui<u>) {
         let color = this.color ?? ui.tone(SLATE_100);
-        ui.symbolBox(this.icon, this.size, color);
+        let code = this.weight.code();
+        let icon = symbolWeighted(this.icon, code);
+        // The renderer's own icons take the weight as their line's width (2 points regular).
+        let stroke = if (icon == this.icon && code != 0) SYMBOL_STROKES[code as usize] else 0.0;
+        ui.symbolBox(icon, this.size * this.scale.factor(), color, stroke);
     }
 }
 
 impl<region r> Modified<r> for SymbolView<r> {
     // Rebuilt, not moved in, as a ShapeView is (CEESAFE-FINDINGS R11).
     fn boxed<region u>(this) -> Stack<r, u> =>
-        boxAround(false, OneView.Symbol(SymbolView { icon: this.icon, size: this.size, color: this.color }));
+        boxAround(
+            false,
+            OneView.Symbol(SymbolView {
+                icon: this.icon,
+                size: this.size,
+                color: this.color,
+                weight: this.weight,
+                scale: this.scale,
+            }),
+        );
 }
 impl<region r> Labelled<r> for SymbolView<r> {}
 impl<region r> Identified<r> for SymbolView<r> {}
 
 public fn SystemImage(name: StringView) -> SymbolView<static> =>
-    SymbolView { icon: systemIcon(name), size: 16.0, color: null };
+    SymbolView {
+        icon: systemIcon(name),
+        size: 16.0,
+        color: null,
+        weight: SymbolWeight.Regular,
+        scale: ImageScale.Medium,
+    };
+
+/// How heavy a symbol's line is: SwiftUI's `Font.Weight`, for `.fontWeight` on a SystemImage.
+public enum SymbolWeight {
+    UltraLight,
+    Thin,
+    Light,
+    Regular,
+    Medium,
+    Semibold,
+    Bold,
+    Heavy,
+    Black,
+}
+
+impl SymbolWeight {
+    /// Its place in SYMBOL_STROKES (symbols.cee): regular first.
+    fn code(this) -> u32 => match (this) {
+        SymbolWeight.Regular => 0,
+        SymbolWeight.UltraLight => 1,
+        SymbolWeight.Thin => 2,
+        SymbolWeight.Light => 3,
+        SymbolWeight.Medium => 4,
+        SymbolWeight.Semibold => 5,
+        SymbolWeight.Bold => 6,
+        SymbolWeight.Heavy => 7,
+        SymbolWeight.Black => 8,
+    };
+}
+
+/// A symbol's scale beside its size: SwiftUI's `Image.Scale`, for `.imageScale`.
+public enum ImageScale {
+    Small,
+    Medium,
+    Large,
+}
+
+impl ImageScale {
+    fn factor(this) -> f32 => match (this) {
+        ImageScale.Small => 0.78,
+        ImageScale.Medium => 1.0,
+        ImageScale.Large => 1.29,
+    };
+}
 
 /// `Label("Add", "plus")`: SwiftUI's `Label(title, systemImage:)`, a symbol (SystemImage) and a text in a row. A screen
 /// reader reads the text.

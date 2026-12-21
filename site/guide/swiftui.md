@@ -141,6 +141,7 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `Stepper("Copies", value: $n, in: 1...99)` | `Stepper("Copies", mut app.n, 1, 99)` |
 | `Picker("Size", selection: $s) { ForEach … }` | `Picker("Size", mut app.s, SIZES[..])` |
 | `Image(systemName: "plus")` | `SystemImage("plus")` |
+| `.fontWeight(.bold)`, `.imageScale(.large)` on a symbol | `.fontWeight(SymbolWeight.Bold)`, `.imageScale(ImageScale.Large)` |
 | `Image("photo").resizable()` | `Image(handle)` |
 | `Label("Add", systemImage: "plus")` | `Label("Add", "plus")` |
 | `Button("Delete", role: .destructive)` | `Button("Delete") { … }.role(ButtonRole.Destructive)` |
@@ -253,8 +254,8 @@ hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#layers-s
   stands for it. A view's size changes at once, where SwiftUI eases it; its place slides.
 - Gradients of more than four colours, and an Ellipse or a Path filled with a gradient: an Ellipse takes the
   gradient's first colour.
-- SF Symbols beyond CeeUI's hundred-odd, their weights and scales (`.fontWeight`, `.imageScale`), and multicolour
-  rendering. A symbol is one colour, sized by `.symbolSize`.
+- SF Symbols beyond CeeUI's hundred-odd, and multicolour rendering: a symbol is one colour. A filled symbol keeps its
+  shape at every weight.
 
 The views stand on calls you can use directly: `ui.open(style)`, `ui.label(…)`, `Controls.button(…)`. Views and calls
 mix freely, so a part that has no view yet can be written in calls. See
