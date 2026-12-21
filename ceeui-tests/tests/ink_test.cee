@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: MIT
+// Texts and symbols easing to another colour and size (ink.cee): in a `withAnimation`, and in a view with an animation
+// of its own. Uses ui_test.cee's FakePlatform and platformAt, and controls_test.cee's
+// FixedAdvance.
+
+import ceeui;
+
+const OLD_INK: u32 = 0xFF0000FF;
+const NEW_INK: u32 = 0x0000FFFF;
+
+struct Inks {
+    big: bool;
+    blue: bool;
+    own: bool;
+}
+
+fn inkNow(app: borrow Inks) -> u32 => if (app.blue) NEW_INK else OLD_INK;
+
+@builder fn inksView(app: borrow Inks, words: StringView, ui: borrow mut Ui) {
+    let ink = inkNow(app);
+    let size: f32 = if (app.big) 40.0 else 20.0;
+    let spec = TransitionSpec.all().durationMs(200.0);
+    VStack {
+        if (app.own) {
+            Text(words).foregroundColor(ink).size(size).animation(spec);
+            SystemImage("star").foregroundColor(ink).animation(spec);
+        } else {
+            Text(words).foregroundColor(ink).size(size);
+            SystemImage("star").foregroundColor(ink);
+        }
+    }
+        .frame(300.0, 300.0);
+}
+
+/// The first text drawn, how many lines of it, and where the last is.
+struct SeenText {
+    area: Rect;
+    last: Rect;
+    run: TextRun;
+    lines: usize;
+    symbol: Color;
+}
+
+fn seenText(ui: borrow Ui) -> SeenText? {
+    var seen: SeenText? = null;
+    var symbol = Color.hex(0);
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Text(area, run) => {
+                seen = match (seen) {
+                    Some(s) => {
+                        var more = s;
+                        more.last = area;
+                        more.lines += 1;
+                        Some(more)
+                    }
+                    null => Some(SeenText { area: area, last: area, run: run, lines: 1, symbol: symbol }),
+                };
+            }
+            Command.IconDraw(_, icon) => { symbol = icon.color; }
+            _ => {}
+        }
+    }
+    match (seen) {
+        Some(s) => {
+            var all = s;
+            all.symbol = symbol;
+            return Some(all);
+        }
+        null => { return null; }
+    }
+}
+
+fn inksFrame(
+    app: borrow Inks,
+    words: StringView,
+    eased: bool,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<SeenText, TestFailure> {
+    ui.begin(mut platform);
+    if (eased) {
+        ui.withAnimation(TransitionSpec.all().durationMs(200.0));
+    }
+    inksView(app, words, mut ui);
+    // Letters as wide as their size says, which finish's are not.
+    let metrics = FixedAdvance { unused: 0 };
+    Check.isTrue(ui.endFrame(mut platform, metrics).isOk(), "frame fits")?;
+    let seen = seenText(ui);
+    Check.isTrue(seen != null, "a text")?;
+    return Ok(seen!);
+}
+
+fn middleOf(r: Rect) -> f32 => r.x + r.w / 2.0;
+
+@test
+fn aTextEasesToItsNewSizeAndColour() -> Result<void, TestFailure> {
+    // Both by `withAnimation`, and by the view's own animation.
+    for (own in [false, true]) {
+        var storage = [0u8; 1048576];
+        let memory = FixedBufferAllocator.over(mut storage);
+        var ui = Ui.create(memory, UiCapacity.of(64));
+        var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+        platform.dt = 0.02;
+        var app = Inks { big: false, blue: false, own: own };
+        for (_ in 0..3) {
+            let _ = inksFrame(app, "word", false, mut ui, mut platform)?;
+        }
+        let before = inksFrame(app, "word", false, mut ui, mut platform)?;
+        app.big = true;
+        app.blue = true;
+        var last = before.run.fontSize;
+        var between: usize = 0;
+        for (step in 0..12) {
+            let now = inksFrame(app, "word", step == 0 && !own, mut ui, mut platform)?;
+            Check.isTrue(now.run.fontSize >= last - 0.001, "it only grows")?;
+            if (step == 0) {
+                Check.isTrue(now.run.fontSize < 24.0, "from its old size")?;
+            }
+            if (now.run.fontSize > 21.0 && now.run.fontSize < 39.0) {
+                between += 1;
+                Check.isTrue(now.run.color.r > 0 && now.run.color.b > 0, "between its colours")?;
+                Check.isTrue(now.symbol.same(now.run.color), "the symbol's by the same clock")?;
+                Check.isTrue((now.area.w / now.run.fontSize - before.area.w / before.run.fontSize).abs() < 0.01,
+                    "its box as wide as its letters")?;
+            }
+            Check.isTrue((middleOf(now.area) - middleOf(before.area)).abs() < 0.1, "in the middle all the way")?;
+            last = now.run.fontSize;
+        }
+        Check.isTrue(between >= 4, "seen between its sizes")?;
+        let settled = inksFrame(app, "word", false, mut ui, mut platform)?;
+        Check.isTrue(settled.run.fontSize == 40.0 && settled.run.color.same(Color.hex(NEW_INK)), "there")?;
+        Check.isTrue(settled.symbol.same(Color.hex(NEW_INK)), "the symbol too")?;
+        Check.isFalse(ui.needsFrame(), "settled")?;
+    }
+    return Ok();
+}
+
+@test
+fn aTextChangedWithoutAnimationIsDrawnAtOnce() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = Inks { big: false, blue: false, own: false };
+    for (_ in 0..3) {
+        let _ = inksFrame(app, "word", false, mut ui, mut platform)?;
+    }
+    app.big = true;
+    app.blue = true;
+    let now = inksFrame(app, "word", false, mut ui, mut platform)?;
+    return Check.isTrue(now.run.fontSize == 40.0 && now.run.color.same(Color.hex(NEW_INK)), "at once");
+}
+
+@test
+fn aTextTurnsBackFromWhereItIs() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.02;
+    var app = Inks { big: false, blue: false, own: false };
+    for (_ in 0..3) {
+        let _ = inksFrame(app, "word", false, mut ui, mut platform)?;
+    }
+    app.big = true;
+    app.blue = true;
+    var out = inksFrame(app, "word", true, mut ui, mut platform)?;
+    for (_ in 0..4) {
+        out = inksFrame(app, "word", false, mut ui, mut platform)?;
+    }
+    app.big = false;
+    app.blue = false;
+    let back = inksFrame(app, "word", true, mut ui, mut platform)?;
+    Check.isTrue((back.run.fontSize - out.run.fontSize).abs() < 1.0, "from the size it was drawn at")?;
+    Check.isTrue((middleOf(back.area) - middleOf(out.area)).abs() < 0.1, "and the place")?;
+    Check.isTrue((back.area.y - out.area.y).abs() < 1.5, "up and down too")?;
+    for (_ in 0..12) {
+        out = inksFrame(app, "word", false, mut ui, mut platform)?;
+    }
+    Check.isTrue(out.run.fontSize == 20.0 && out.run.color.same(Color.hex(OLD_INK)), "back")?;
+    return Check.isFalse(ui.needsFrame(), "settled");
+}
+
+@test
+fn wordsWrappedAnewKeepTheirLinesApart() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.02;
+    let words = "a line of words that is wrapped";
+    var app = Inks { big: false, blue: false, own: false };
+    for (_ in 0..3) {
+        let _ = inksFrame(app, words, false, mut ui, mut platform)?;
+    }
+    let before = inksFrame(app, words, false, mut ui, mut platform)?;
+    app.big = true;
+    for (step in 0..12) {
+        let now = inksFrame(app, words, step == 0, mut ui, mut platform)?;
+        Check.isTrue(now.lines > before.lines, "in its new lines")?;
+        let apart = (now.last.y - now.area.y) / round<f32>(truncate<u32>(now.lines - 1));
+        Check.isTrue(apart >= now.area.h - 0.1, "no line over another")?;
+    }
+    return Check.isFalse(ui.needsFrame(), "settled");
+}

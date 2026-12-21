@@ -334,7 +334,8 @@ public struct Editor {
 After the view is gone from the app's code, the Ui draws what it drew last for as long as the transition takes, over
 the rest and where it was. The views around it slide into its room over the same time.
 
-`.animation(spec)` eases every change of a view's colour, opacity, offset and scale, with a
+`.animation(spec)` eases every change of a view's colour, opacity, offset and scale, and of the colour and size of a
+`Text` or the colour of a `SystemImage` it is on, with a
 [TransitionSpec](./styles#transitions): `.animation(TransitionSpec.all().durationMs(300.0))`, or
 `TransitionSpec.spring()` for a spring that goes a little past and comes back. `.animation(spec, value)` is SwiftUI's
 `.animation(_:value:)`: the frame `value` changes, the views in it that the layout moves or sizes anew go from the box
@@ -366,8 +367,8 @@ public struct Todo {
 ```
 
 `.withAnimation()` on a button is SwiftUI's `withAnimation { … }` in its action: everything the action changes is eased,
-wherever it is drawn, with no value to watch. Views slide, grow and shrink, and colours, opacity, offsets and scales are
-eased too:
+wherever it is drawn, with no value to watch. Views slide, grow and shrink, and colours, opacity, offsets, scales and
+the size of texts are eased too:
 
 ```ceesafe
 import ceeui;
@@ -394,9 +395,10 @@ it. For a change the app's own code makes, such as an answer that arrived, call 
 that makes it.
 
 A view is known from one frame to the next by its `.id`, or by its place while its parent has as many children as
-before. So where views come and go, as a list's rows do, give the others an `.id` for them to slide. A text moves, and
-its letters stay the size and colour they are given. At most 64 views slide at once; one past them is in its place at
-once.
+before. So where views come and go, as a list's rows do, give the others an `.id` for them to slide. A text whose words
+wrap anew is in its new lines at once, and its letters grow or shrink there. A text of several looks changes them at
+once, and so does a symbol in several colours. At most 64 views slide at once, and 64 texts and symbols change; one
+past them is there at once.
 
 ## Ids
 

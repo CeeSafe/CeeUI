@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: MIT
+// Texts and symbols easing to another colour, and texts to another size, as SwiftUI's do in a `withAnimation`, under
+// an `.animation(spec, value)` whose value changed, or in a view with `.animation(spec)`. A text is laid out at its new
+// size at once, as a sliding view is in its new place (transition_views.cee), and drawn on its way there from the old.
+
+/// The colour a text or a symbol is drawn in, and a text's size and lines.
+struct Ink {
+    color: Color;
+    size: f32;
+    lines: usize;
+
+    fn none() -> Ink => Ink { color: Color.hex(TRANSPARENT), size: 0.0, lines: 0 };
+
+    /// Whether it is a text's or a symbol's to be seen.
+    fn any(this) -> bool => this.size > 0.0 || this.color.a > 0;
+}
+
+/// What eases of `node`: a text's in one look, or a symbol's in one colour; none for the rest.
+fn inkOf(node: Node) -> Ink {
+    if (node.isText) {
+        return if (node.stylesCount > 0) Ink.none()
+            else Ink { color: node.text.color, size: node.text.fontSize, lines: node.linesCount };
+    }
+    let icon = node.decl.icon;
+    return if (icon.id == 0 || icon.id >= SYMBOL_IN_COLORS) Ink.none()
+        else Ink { color: icon.color, size: 0.0, lines: 0 };
+}
+
+/// A colour and a size on their way, and the size of the text's box.
+struct InkShown {
+    color: ColorF;
+    size: f32;
+    w: f32;
+    h: f32;
+}
+
+/// A text or a symbol easing to its new look from `start`; `shown` is as it was last drawn.
+struct InkEase {
+    /// Its node's key (keyOf).
+    id: u32;
+    start: InkShown;
+    shown: InkShown;
+    elapsed: f32;
+    seconds: f32;
+    ease: Ease;
+}
+
+/// The most texts and symbols easing at once; one past them is in its new look at once.
+const MOST_INK_EASES: usize = 64;
+
+/// An element with an animation of its own (`.animation(spec)`), for the texts and symbols in it.
+struct InkOwner {
+    node: usize;
+    spec: TransitionSpec;
+}
+
+struct InkEases {
+    eases: [InkEase; 64];
+    count: usize;
+    /// This frame's elements with an animation of their own.
+    owners: [InkOwner; 64];
+    ownerCount: usize;
+
+    fn none() -> InkEases {
+        let nothing = InkShown { color: toF(Color.hex(TRANSPARENT)), size: 0.0, w: 0.0, h: 0.0 };
+        return InkEases {
+            eases: [InkEase {
+                id: 0,
+                start: nothing,
+                shown: nothing,
+                elapsed: 0.0,
+                seconds: 0.0,
+                ease: Ease.InOut,
+            }; 64],
+            count: 0,
+            owners: [InkOwner { node: 0, spec: TransitionSpec.all() }; 64],
+            ownerCount: 0,
+        };
+    }
+
+    /// The element at `node` eases its looks over `spec`.
+    fn own(borrow mut this, node: usize, spec: TransitionSpec) {
+        if (this.ownerCount < MOST_INK_EASES) {
+            this.owners[this.ownerCount] = InkOwner { node: node, spec: spec };
+            this.ownerCount += 1;
+        }
+    }
+
+    /// `node`, which is `seen` now, begins to ease over `spec` if its look is not the one it had; from how it is
+    /// drawn, if it is on its way already.
+    fn change(borrow mut this, node: Node, seen: Remembered, spec: TransitionSpec) {
+        let was = seen.wasInk;
+        let now = seen.ink;
+        if (!was.any() || !now.any()) {
+            return;
+        }
+        let recolored = spec.colors && !colorNear(toF(was.color), toF(now.color));
+        let resized = spec.transform && (was.size - now.size).abs() > 0.01;
+        if (!recolored && !resized) {
+            return;
+        }
+        // The same lines go from their old places; words wrapped anew are in their new lines, at the old size.
+        let h = if (was.lines == now.lines || now.size <= 0.0) seen.was.h else node.area.h * was.size / now.size;
+        var start = InkShown { color: toF(was.color), size: was.size, w: seen.was.w, h: h };
+        if (was.color.a == 0) {
+            // From nothing, a colour fades in as itself, not through black.
+            start.color = toF(now.color);
+            start.color.a = 0.0;
+        }
+        var at = this.count;
+        for (k in 0..this.count) {
+            if (this.eases[k].id == seen.id) {
+                at = k;
+                start = this.eases[k].shown;
+            }
+        }
+        if (at == MOST_INK_EASES) {
+            return;
+        }
+        if (!spec.colors) {
+            start.color = toF(now.color);
+        }
+        if (!spec.transform) {
+            start.size = now.size;
+        }
+        this.eases[at] = InkEase {
+            id: seen.id,
+            start: start,
+            shown: start,
+            elapsed: 0.0 - spec.delay,
+            seconds: if (spec.duration > 0.0) spec.duration else 0.15,
+            ease: spec.ease,
+        };
+        this.count = this.count.max(at + 1);
+    }
+
+    fn drop(borrow mut this, k: usize) {
+        for (j in k + 1..this.count) {
+            this.eases[j - 1] = this.eases[j];
+        }
+        this.count -= 1;
+    }
+}
+
+/// A line of a text whose box is `box`, for the text drawn at `shown`, `scale` of its size: as far into the room its
+/// line leaves across, and its middle as far down, as it was laid out.
+fn inkLine(line: Rect, box: Rect, shown: InkShown, scale: f32) -> Rect {
+    let spare = box.w - line.w;
+    let into = if (spare > 0.01) (line.x - box.x) / spare else 0.0;
+    let down = if (box.h > 0.0) (line.y + line.h / 2.0 - box.y) / box.h else 0.5;
+    let w = line.w * scale;
+    let h = line.h * scale;
+    return Rect { x: box.x + into * (shown.w - w), y: box.y + down * shown.h - h / 2.0, w: w, h: h };
+}
+
+impl<region r> Ui<r> {
+    /// After the layout, before the views sliding are moved: the texts and symbols in elements with an animation of
+    /// their own begin to ease if they changed; those easing are drawn as far as they have come, and ask for the next
+    /// frame until they are there.
+    fn inksAfterLayout(borrow mut this) {
+        for (o in 0..this.leaving.inks.ownerCount) {
+            let owner = this.leaving.inks.owners[o];
+            let around = this.tree.nodes.items[owner.node];
+            let seen = this.tree.seenNow(keyOf(around)) ?? { continue; };
+            if (!around.placed || !seen.hadWas || seen.children != seen.wasChildren) {
+                continue;
+            }
+            for (k in 0..around.childCount) {
+                let index = childOf(this.tree, owner.node, k);
+                this.inkChanged(index, owner.spec);
+                this.slideResized(index, owner.spec);
+            }
+        }
+        this.leaving.inks.ownerCount = 0;
+        var k: usize = 0;
+        while (k < this.leaving.inks.count) {
+            this.leaving.inks.eases[k].elapsed += this.frameDt;
+            let s = this.leaving.inks.eases[k];
+            let found = this.tree.placedNode(s.id);
+            if (found == null || s.elapsed >= s.seconds) {
+                this.leaving.inks.drop(k);
+                continue;
+            }
+            this.leaving.inks.eases[k].shown = this.drawInk(this.tree.nodes.items[found!], s);
+            this.requestFrame();
+            k += 1;
+        }
+    }
+
+    /// The text or symbol at `index`, the one of the frame before, begins to ease over `spec` if its look changed.
+    fn inkChanged(borrow mut this, index: usize, spec: TransitionSpec) {
+        let node = this.tree.nodes.items[index];
+        let seen = this.tree.seenNow(keyOf(node)) ?? { return; };
+        if (node.placed && seen.hadWas) {
+            this.leaving.inks.change(node, seen, spec);
+        }
+    }
+
+    /// The text at `index`, in an element with an animation of its own: sized anew, it goes from the place it had too,
+    /// unless a layout animation began to slide it in this frame.
+    fn slideResized(borrow mut this, index: usize, spec: TransitionSpec) {
+        let node = this.tree.nodes.items[index];
+        let seen = this.tree.seenNow(keyOf(node)) ?? { return; };
+        if (!spec.transform || !node.placed || !seen.hadWas || (seen.ink.size - seen.wasInk.size).abs() <= 0.01 ||
+            !seen.ink.any() || !seen.wasInk.any()) {
+            return;
+        }
+        for (k in 0..this.leaving.slides.count) {
+            if (this.leaving.slides.slides[k].id == seen.id && this.leaving.slides.slides[k].elapsed <= 0.0) {
+                return;
+            }
+        }
+        let alone = SlideInside { spec: Some(spec), byPlace: true, follow: Vec2.zero(), carried: Vec2.zero() };
+        let _ = this.slideOne(node, seen.was, alone, spec);
+    }
+
+    /// `node`'s commands, drawn as far as `s` has come; how that is.
+    fn drawInk(borrow mut this, node: Node, s: InkEase) -> InkShown {
+        let now = inkOf(node);
+        let e = applyEase(s.ease, s.elapsed.max(0.0) / s.seconds);
+        let shown = InkShown {
+            color: lerpColor(s.start.color, toF(now.color), e),
+            size: Math.lerp(s.start.size, now.size, e),
+            w: Math.lerp(s.start.w, node.area.w, e),
+            h: Math.lerp(s.start.h, node.area.h, e),
+        };
+        let resized = now.size > 0.0 && (s.start.size - now.size).abs() > 0.01;
+        let scale = if (resized) (shown.size / now.size).max(0.01) else 1.0;
+        for (i in node.commandsFrom..node.commandsTo) {
+            match (this.tree.commands.items[i]) {
+                Command.Text(area, run) => {
+                    if (node.isText) {
+                        var r = run;
+                        r.color = toColor(shown.color);
+                        r.fontSize = run.fontSize * scale;
+                        r.letterSpacing = run.letterSpacing * scale;
+                        r.lineHeight = run.lineHeight * scale;
+                        let to = if (resized) inkLine(area, node.area, shown, scale) else area;
+                        this.tree.commands.items[i] = Command.Text(to, r);
+                    }
+                }
+                Command.IconDraw(area, icon) => {
+                    // Its own, and not one of a view in it.
+                    if (!node.isText && icon.id == node.decl.icon.id && icon.color.same(now.color)) {
+                        var c = icon;
+                        c.color = toColor(shown.color);
+                        this.tree.commands.items[i] = Command.IconDraw(area, c);
+                    }
+                }
+                _ => {}
+            }
+        }
+        return shown;
+    }
+}

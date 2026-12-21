@@ -195,6 +195,8 @@ struct Leaving<region r> {
     goingBytes: SliceMut<r, u8>;
     /// Views sliding to their places (`.animation(spec, value)`, a view leaving beside them).
     slides: Slides;
+    /// Texts and symbols easing to another look (ink.cee).
+    inks: InkEases;
 
     fn create(memory: borrow(r) FixedBufferAllocator, layout: LayoutCapacity) -> Result<Leaving<r>, AllocError> {
         let commands = (layout.commands / 4).min(LEAVING_COMMANDS);
@@ -212,6 +214,7 @@ struct Leaving<region r> {
             goingCommands: memory.allocArray(commands, Command.ClipEnd)?,
             goingBytes: memory.allocArray(bytes, 0u8)?,
             slides: Slides.none(),
+            inks: InkEases.none(),
         });
     }
 
@@ -478,6 +481,7 @@ impl<region r> Ui<r> {
                     Some(spec) => {
                         if (same) {
                             inside = this.slideOne(node, s.was, inside, spec);
+                            this.inkChanged(index, spec);
                         }
                     }
                     null => {}
@@ -498,7 +502,7 @@ impl<region r> Ui<r> {
         let key = keyOf(node);
         let dx = was.x - node.area.x;
         let dy = was.y - node.area.y;
-        // A text is drawn at the size of its letters: it only moves.
+        // A text's letters are sized on their own (ink.cee): its box only moves.
         let dw = if (node.isText) 0.0 else was.w - node.area.w;
         let dh = if (node.isText) 0.0 else was.h - node.area.h;
         var inside = around;
@@ -581,6 +585,7 @@ impl<region r> Ui<r> {
             }
             this.leaving.slides.scopeCount = kept;
         }
+        this.inksAfterLayout();
         if (this.leaving.slides.count == 0) {
             return;
         }
