@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: MIT
+// Keys and text that arrive within one frame do what they do when each has a frame of its own (input_order.cee). The
+// frames run only while the Ui asks for the next, as a host that sleeps between them does.
+
+import ceeui;
+import ceeui_desktop;
+
+struct OrderFields {
+    a: [u8; 128];
+    aLen: usize;
+    aCaret: usize;
+    b: [u8; 128];
+    bLen: usize;
+    bCaret: usize;
+}
+
+fn orderFrame(ui: borrow mut Ui, p: borrow mut DesktopPlatform, f: borrow mut OrderFields) {
+    let m = FixedAdvance { unused: 0 };
+    p.setFrameTime(0.016);
+    ui.begin(mut p);
+    ui.open(Style.column().w(Size.grow()).h(Size.grow()));
+    let _ = Controls.textInputEx(mut ui, m, "a", mut f.a[..], mut f.aLen, mut f.aCaret);
+    let _ = Controls.textInputEx(mut ui, m, "b", mut f.b[..], mut f.bLen, mut f.bCaret);
+    ui.close();
+    ui.endFrame(mut p, m)!;
+    p.endFrame();
+}
+
+/// Frames until the Ui asks for no more; how many ran.
+fn settle(ui: borrow mut Ui, p: borrow mut DesktopPlatform, f: borrow mut OrderFields) -> usize {
+    var frames: usize = 0;
+    loop {
+        orderFrame(mut ui, mut p, mut f);
+        frames += 1;
+        if (!ui.needsFrame() || frames == 400) {
+            return frames;
+        }
+    }
+}
+
+const NONE_HELD: WindowModifiers = WindowModifiers { shift: false, control: false, alt: false, command: false };
+const SHIFT_HELD: WindowModifiers = WindowModifiers { shift: true, control: false, alt: false, command: false };
+
+fn strike(p: borrow mut DesktopPlatform, key: WindowKey, held: WindowModifiers) {
+    p.apply(WindowEvent.Key(key, true, false, held));
+    p.apply(WindowEvent.Key(key, false, false, NONE_HELD));
+}
+
+/// What `script` types: '<' is Backspace, '>' Tab, '^' Home, '[' Left, '!' Enter; the rest letters.
+fn typeAll(p: borrow mut DesktopPlatform, script: StringView) {
+    for (c in script.bytes()) {
+        if (c == '<') {
+            strike(mut p, WindowKey.Backspace, NONE_HELD);
+        } else if (c == '>') {
+            strike(mut p, WindowKey.Tab, NONE_HELD);
+        } else if (c == '^') {
+            strike(mut p, WindowKey.Home, NONE_HELD);
+        } else if (c == '[') {
+            strike(mut p, WindowKey.Left, NONE_HELD);
+        } else if (c == '!') {
+            strike(mut p, WindowKey.Enter, NONE_HELD);
+        } else {
+            p.apply(WindowEvent.Key(WindowKey.Character(c as u32), true, false, NONE_HELD));
+            p.apply(WindowEvent.Text(c as u32));
+            p.apply(WindowEvent.Key(WindowKey.Character(c as u32), false, false, NONE_HELD));
+        }
+    }
+}
+
+/// `script` typed at once into two empty fields, the first with the focus, gives them `a` and `b`; the frames it took.
+fn typedAtOnce(script: StringView, a: StringView, b: StringView) -> Result<usize, TestFailure> {
+    var room = Vector<u8>.create();
+    for (_ in 0..4194304) {
+        room.push(0);
+    }
+    let memory = FixedBufferAllocator.over(mut room.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256))!;
+    var p = DesktopPlatform.create(Dims { w: 400.0, h: 300.0 });
+    var f = OrderFields { a: [0u8; 128], aLen: 0, aCaret: 0, b: [0u8; 128], bLen: 0, bCaret: 0 };
+    let _ = settle(mut ui, mut p, mut f);
+    strike(mut p, WindowKey.Tab, NONE_HELD);
+    let _ = settle(mut ui, mut p, mut f);
+    typeAll(mut p, script);
+    let frames = settle(mut ui, mut p, mut f);
+    Check.equalText(a, StringView.fromUtf8(f.a[0..f.aLen])!)?;
+    Check.equalText(b, StringView.fromUtf8(f.b[0..f.bLen])!)?;
+    return Ok(frames);
+}
+
+@test
+fn keysAndTextKeepTheirOrder() -> Result<void, TestFailure> {
+    let _ = typedAtOnce("teh<<he", "the", "")?;
+    let _ = typedAtOnce("ab>cd", "ab", "cd")?;
+    let _ = typedAtOnce("abc^x", "xabc", "")?;
+    let _ = typedAtOnce("ab[c", "acb", "")?;
+    let _ = typedAtOnce("ab!c", "ab", "")?;
+    let _ = typedAtOnce("abc<<<", "", "")?;
+    return Ok();
+}
+
+@test
+fn aKeyKeepsItsModifiers() -> Result<void, TestFailure> {
+    var p = DesktopPlatform.create(Dims { w: 400.0, h: 300.0 });
+    p.apply(WindowEvent.Text('a'));
+    strike(mut p, WindowKey.Left, SHIFT_HELD);
+    strike(mut p, WindowKey.Left, NONE_HELD);
+    Check.isFalse(p.keyPressed(Key.Left), "not while the text is unread")?;
+    p.endFrame();
+    Check.isTrue(p.keyPressed(Key.Left) && p.keyDown(Key.LeftShift), "Shift+Left, though Shift was let go since")?;
+    p.endFrame();
+    Check.isTrue(p.keyPressed(Key.Left) && !p.keyDown(Key.LeftShift), "then Left alone")?;
+    p.endFrame();
+    Check.isFalse(p.keyDown(Key.Left), "and it went up")?;
+    return Ok();
+}
+
+@test
+fn lettersInARowShareAFrame() -> Result<void, TestFailure> {
+    let frames = typedAtOnce("hello there", "hello there", "")?;
+    Check.isTrue(frames <= 2, "eleven letters take one frame, and the one after it")?;
+    // More letters than a frame has room for lose none.
+    let long = "the quick brown fox jumps over the lazy dog and the quick brown fox again";
+    let _ = typedAtOnce(long, long, "")?;
+    return Ok();
+}
+
+@test
+fn aHeldKeyDoesNotFallBehind() -> Result<void, TestFailure> {
+    var p = DesktopPlatform.create(Dims { w: 400.0, h: 300.0 });
+    // Twenty repeats came during one slow frame: they are one, as before, and none waits.
+    p.apply(WindowEvent.Key(WindowKey.Backspace, true, false, NONE_HELD));
+    for (_ in 0..20) {
+        p.apply(WindowEvent.Key(WindowKey.Backspace, true, true, NONE_HELD));
+    }
+    Check.isTrue(p.keyPressed(Key.Backspace) && p.keyRepeated(Key.Backspace), "went down and repeated")?;
+    p.endFrame();
+    Check.isFalse(p.keyPressed(Key.Backspace) || p.keyRepeated(Key.Backspace), "none waits")?;
+    Check.isTrue(p.keyDown(Key.Backspace), "still held")?;
+    return Ok();
+}
+
+@test
+fn aClickWaitsForTheTextBeforeIt() -> Result<void, TestFailure> {
+    var p = DesktopPlatform.create(Dims { w: 400.0, h: 300.0 });
+    p.apply(WindowEvent.Text('a'));
+    p.apply(WindowEvent.PointerButton(WindowButton.Primary, true, 10.0, 10.0));
+    p.apply(WindowEvent.PointerButton(WindowButton.Primary, false, 10.0, 10.0));
+    p.apply(WindowEvent.Text('b'));
+    Check.isFalse(p.pointer().pressed, "not while the text is unread")?;
+    Check.equalU64('a', p.nextChar() as u64)?;
+    p.endFrame();
+    Check.isTrue(p.pointer().pressed && p.pointer().released, "the click has the next frame")?;
+    Check.equalU64(0, p.nextChar() as u64)?;
+    p.endFrame();
+    Check.equalU64('b', p.nextChar() as u64)?;
+    return Ok();
+}
+
+@test
+fn aFloodIsLetThrough() -> Result<void, TestFailure> {
+    var p = DesktopPlatform.create(Dims { w: 400.0, h: 300.0 });
+    // Far more than wait at most: a frame took many at once, the rest come in turn, and no key is left down.
+    for (_ in 0..201) {
+        strike(mut p, WindowKey.Tab, NONE_HELD);
+        strike(mut p, WindowKey.Left, SHIFT_HELD);
+    }
+    var frames: usize = 0;
+    while (p.keyPressed(Key.Tab) || p.keyPressed(Key.Left)) {
+        p.endFrame();
+        frames += 1;
+    }
+    Check.isTrue(frames < 256, "no more frames than may wait")?;
+    Check.isFalse(p.keyPressed(Key.Tab) || p.keyPressed(Key.Left), "none waits after it")?;
+    Check.isFalse(p.keyDown(Key.Tab) || p.keyDown(Key.Left) || p.keyDown(Key.LeftShift), "none stays down")?;
+    strike(mut p, WindowKey.Tab, NONE_HELD);
+    p.apply(WindowEvent.Text('a'));
+    Check.equalU64(0, p.nextChar() as u64)?; // the order is kept again
+    return Ok();
+}

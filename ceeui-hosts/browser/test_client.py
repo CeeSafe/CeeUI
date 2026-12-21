@@ -64,6 +64,15 @@ class Ws:
         header = bytes([0x81, 0x80 | len(payload)]) + mask
         self.s.sendall(header + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
 
+    def send_all(self, texts):
+        """Several messages in one write, so that the host reads them within one frame."""
+        whole = b""
+        for text in texts:
+            payload = text.encode()
+            mask = os.urandom(4)
+            whole += bytes([0x81, 0x80 | len(payload)]) + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        self.s.sendall(whole)
+
     def _read(self, n):
         while len(self.buf) < n:
             chunk = self.s.recv(1 << 20)
@@ -172,6 +181,15 @@ def main():
     for ch in "CeeSafe":
         ws.send(f"c {ord(ch)}")
         ws.pump(0.03)
+    # A correction typed at once: the host keeps the order of keys and letters that come within one frame.
+    # (The page shows the name at the right, too, where no caret blinks.)
+    shown = lambda: [ws.pixel(x, y) for y in range(172, 192) for x in range(890, 990)]
+    ws.pump(0.3)
+    name = shown()
+    ws.send_all(["c 120", "k Backspace", "K Backspace", "k Backspace", "K Backspace", "c 101"])
+    ws.pump(0.6)
+    ws.save("browser-2-corrected.png")
+    assert shown() == name, "the letters and Backspaces typed at once did not keep their order"
     ws.send("k Tab")
     ws.send("K Tab")
     # The next field's edge is blue while it has the focus.

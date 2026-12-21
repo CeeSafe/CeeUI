@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: MIT
+// The order of a platform's input. A frame sees which keys went down and which characters were typed, not which came
+// first, and a key pressed twice in it counts once. So events that a frame cannot tell apart go to different frames: a
+// key after typed text waits for the next frame, and so does everything after it. Letters typed in a row stay together.
+//
+//     fn apply(borrow mut this, e: Event) {
+//         this.order.push(stepOf(e), e);
+//         this.takeInput();
+//     }
+//     fn takeInput(borrow mut this) {                                // folds what belongs to this frame
+//         loop { match (this.order.next()) { Some(e) => { this.fold(e); } null => { break; } } }
+//     }
+//     fn endFrame(borrow mut this) {
+//         …                                                          // clear this frame's edges, then:
+//         this.order.endFrame();
+//         this.takeInput();
+//     }
+//
+// An event waits only behind one that makes `Ui.needsFrame` true, so a host that sleeps between frames runs the next.
+
+/// How many events wait at most. When that many do, the frames cannot keep up: one frame takes them all.
+const MOST_WAITING: usize = 256;
+
+/// What an event is to the order.
+public enum InputStep {
+    /// The pointer moved or the wheel turned: it may share any frame.
+    Free,
+    /// A typed character.
+    Text,
+    /// A key that types a character went down, without Command or Control.
+    Letter,
+    /// Another key, or a shortcut, went down: a number of its own, the modifiers held (a number for each set of them),
+    /// and whether the system repeats it. A repeat joins the frame that has the key, so a held key never falls behind
+    /// slow frames.
+    Key(u32, u32, bool),
+    /// A key went up, with these modifiers still held: a frame whose key had others keeps them.
+    Up(u32),
+    /// A pointer's button went down.
+    Press,
+    /// A pointer's button came up.
+    Lift,
+}
+
+struct WaitingInput<E: Copy> {
+    step: InputStep;
+    event: E;
+}
+
+/// The events of a platform that wait for a later frame, and what this frame already has.
+public struct InputOrder<E: Copy> {
+    waiting: [WaitingInput<E>; 256];
+    first: usize;
+    count: usize;
+    texts: usize;
+    letters: usize;
+    key: u32?;
+    held: u32;
+    pressed: bool;
+    lifted: bool;
+    flooded: bool;
+
+    /// No events. `empty` is any event; it fills the places of those that wait.
+    public fn create(empty: E) -> InputOrder<E> => InputOrder<E> {
+        waiting: [WaitingInput<E> { step: InputStep.Free, event: empty }; 256],
+        first: 0,
+        count: 0,
+        texts: 0,
+        letters: 0,
+        key: null,
+        held: 0,
+        pressed: false,
+        lifted: false,
+        flooded: false,
+    };
+
+    /// An event arrived; `next` gives it when its frame comes. It is called until it gives null after each event, so
+    /// there is room for this one.
+    public fn push(borrow mut this, step: InputStep, event: E) {
+        if (this.count == MOST_WAITING) {
+            return;
+        }
+        this.waiting[(this.first + this.count) % MOST_WAITING] = WaitingInput<E> { step: step, event: event };
+        this.count += 1;
+        this.flooded = this.flooded || this.count == MOST_WAITING;
+    }
+
+    /// A frame used its input: the next starts with none.
+    public fn endFrame(borrow mut this) {
+        this.texts = 0;
+        this.letters = 0;
+        this.key = null;
+        this.pressed = false;
+        this.lifted = false;
+    }
+
+    /// The next event that belongs to this frame, or null when there is none or it waits for a later one.
+    public fn next(borrow mut this) -> E? {
+        if (this.count == 0) {
+            this.flooded = false;
+            return null;
+        }
+        let waiting = this.waiting[this.first];
+        if (!this.admit(waiting.step) && !this.flooded) {
+            return null;
+        }
+        this.first = (this.first + 1) % MOST_WAITING;
+        this.count -= 1;
+        return waiting.event;
+    }
+
+    /// Whether this frame can take `step` and still tell the order; if so, it has it.
+    fn admit(borrow mut this, step: InputStep) -> bool {
+        let button = this.pressed || this.lifted;
+        let typed = this.texts > 0 || this.letters > 0;
+        match (step) {
+            InputStep.Free => {}
+            InputStep.Text => {
+                if (this.key != null || button || this.texts == 64) {
+                    return false;
+                }
+                this.texts += 1;
+            }
+            InputStep.Letter => {
+                if (this.key != null || button || this.letters == 16) {
+                    return false;
+                }
+                this.letters += 1;
+            }
+            InputStep.Key(k, held, repeat) => {
+                let again = match (this.key) {
+                    Some(had) => repeat && had == k,
+                    null => !typed,
+                };
+                if (button || !again) {
+                    return false;
+                }
+                this.key = k;
+                this.held = held;
+            }
+            InputStep.Up(held) => {
+                if (button || (this.key != null && this.held != held)) {
+                    return false;
+                }
+            }
+            InputStep.Press => {
+                if (this.key != null || button || typed) {
+                    return false;
+                }
+                this.pressed = true;
+            }
+            InputStep.Lift => {
+                if (this.key != null || typed) {
+                    return false;
+                }
+                this.lifted = true;
+            }
+        }
+        return true;
+    }
+}

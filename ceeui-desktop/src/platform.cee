@@ -18,9 +18,18 @@ import ceeui.Modifiers;
 import ceeui.FileDrag;
 import ceeui.Touch;
 import ceeui.TouchPhase;
+import ceeui.InputOrder;
+import ceeui.InputStep;
+import ceeui.KEY_COUNT;
 
 /// Wheel lines to CeeUI's wheel units: what the browser host's page sends for one notch.
 const WHEEL_UNITS: f32 = 2.5;
+
+/// A window's event with the modifiers read after it.
+struct HeldEvent {
+    event: WindowEvent;
+    held: WindowModifiers?;
+}
 
 public struct DesktopPlatform {
     size: Dims;
@@ -58,6 +67,8 @@ public struct DesktopPlatform {
     touches: [Touch; 64];
     touchCount: usize;
     touchRead: usize;
+    /// Events that wait for a later frame, so that keys and text keep their order.
+    order: InputOrder<HeldEvent>;
 
     public fn create(size: Dims) -> DesktopPlatform => DesktopPlatform {
         size: size,
@@ -85,6 +96,7 @@ public struct DesktopPlatform {
         touches: [Touch { id: 0, phase: TouchPhase.Began, position: Vec2.zero(), time: 0.0 }; 64],
         touchCount: 0,
         touchRead: 0,
+        order: InputOrder<HeldEvent>.create(HeldEvent { event: WindowEvent.Closed, held: null }),
     };
 
     /// The window's safe area, which the host reads with the window's events (a change comes as a Resized).
@@ -140,7 +152,7 @@ public struct DesktopPlatform {
         this.clock += seconds as f64;
     }
 
-    /// Clears the one-frame edges after a frame used them.
+    /// Clears the one-frame edges after a frame used them, and starts the next with the events that waited for it.
     public fn endFrame(borrow mut this) {
         this.pointerState.pressed = false;
         this.pointerState.released = false;
@@ -156,6 +168,8 @@ public struct DesktopPlatform {
         this.chosenRead = 0;
         this.touchCount = 0;
         this.touchRead = 0;
+        this.order.endFrame();
+        this.takeInput();
     }
 
     /// After `ui.begin` (whose key bindings turned this frame's shortcuts into edit commands): the clipboard's text
@@ -229,7 +243,30 @@ public struct DesktopPlatform {
 
     /// Folds one window event into this frame's state (Closed is the host's). `held` is `window.modifiers()` read
     /// after the event: a button's or the wheel's modifiers, so a Shift-click is told from a click (CeeSafe ADR 0429).
+    /// An event this frame could not tell the order of waits for the next (InputOrder).
     public fn apply(borrow mut this, e: WindowEvent, held: WindowModifiers? = null) {
+        match (e) {
+            WindowEvent.Resized(_) => {
+                this.fold(e, held); // the window has its new size already
+                return;
+            }
+            _ => {}
+        }
+        this.order.push(stepOf(e), HeldEvent { event: e, held: held });
+        this.takeInput();
+    }
+
+    /// Folds the events that belong to this frame.
+    fn takeInput(borrow mut this) {
+        loop {
+            match (this.order.next()) {
+                Some(e) => { this.fold(e.event, e.held); }
+                null => { return; }
+            }
+        }
+    }
+
+    fn fold(borrow mut this, e: WindowEvent, held: WindowModifiers?) {
         match (e) {
             WindowEvent.PointerButton(_, _, _, _) | WindowEvent.Wheel(_, _) => {
                 match (held) {
@@ -336,6 +373,32 @@ public struct DesktopPlatform {
         this.down = if (held) this.down | bit else this.down & (bit ^ 0xFFFFFFFFFFFFFFFF);
     }
 }
+
+/// What an event is to the order of the input.
+fn stepOf(e: WindowEvent) -> InputStep => match (e) {
+    WindowEvent.Text(_) => InputStep.Text,
+    WindowEvent.PointerButton(_, down, _, _) => if (down) InputStep.Press else InputStep.Lift,
+    WindowEvent.Key(key, down, repeat, m) => {
+        let held: u32 = (if (m.shift) 1u32 else 0) + (if (m.control) 2u32 else 0) + (if (m.alt) 4u32 else 0);
+        if (!down) {
+            return InputStep.Up(held);
+        }
+        return match (ceeuiKey(key)) {
+            Some(k) => InputStep.Key(keyIndex(k), held, repeat),
+            null => match (key) {
+                // Control with Alt is AltGr, which types.
+                WindowKey.Character(c) => if (m.command || (m.control && !m.alt)) InputStep.Key(
+                    KEY_COUNT + c,
+                    held,
+                    repeat,
+                )
+                    else InputStep.Letter,
+                _ => InputStep.Free,
+            },
+        };
+    },
+    _ => InputStep.Free,
+};
 
 impl Platform for DesktopPlatform {
     fn fileDrag(borrow this) -> FileDrag? => this.files;
