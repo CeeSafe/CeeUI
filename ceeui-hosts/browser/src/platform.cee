@@ -8,8 +8,16 @@ import ceeui.Key;
 import ceeui.Dims;
 import ceeui.Vec2;
 import ceeui.keyIndex;
+import ceeui.InputOrder;
+import ceeui.InputStep;
 import ceeui_demo.parseDecimal;
 import ceeui_demo.parseUnsigned;
+
+/// One of the page's messages; the longest it sends is a button's, about 20 bytes.
+struct PageMessage {
+    bytes: [u8; 64];
+    length: usize;
+}
 
 public struct BrowserPlatform {
     size: Dims;
@@ -24,6 +32,8 @@ public struct BrowserPlatform {
     dt: f32;
     clock: f64;
     public cursor: Cursor;
+    /// Messages that wait for a later frame, so that keys and text keep their order.
+    order: InputOrder<PageMessage>;
 
     public fn create(size: Dims) -> BrowserPlatform => BrowserPlatform {
         size: size,
@@ -37,6 +47,7 @@ public struct BrowserPlatform {
         dt: 0.0,
         clock: 0.0,
         cursor: Cursor.Default,
+        order: InputOrder<PageMessage>.create(PageMessage { bytes: [0u8; 64], length: 0 }),
     };
 
     /// Seconds since the previous frame (the host measures it).
@@ -45,7 +56,7 @@ public struct BrowserPlatform {
         this.clock += seconds as f64;
     }
 
-    /// Clears the one-frame edges after a frame used them.
+    /// Clears the one-frame edges after a frame used them, and starts the next with the messages that waited for it.
     public fn endFrame(borrow mut this) {
         this.pointerState.pressed = false;
         this.pointerState.released = false;
@@ -55,13 +66,35 @@ public struct BrowserPlatform {
         this.repeated = 0;
         this.typedCount = 0;
         this.typedRead = 0;
+        this.order.endFrame();
+        this.takeInput();
     }
 
-    /// Folds one message from the page into this frame's state.
+    /// Folds one message from the page into this frame's state, or a later one's when this frame could not tell the
+    /// order (InputOrder).
     public fn apply(borrow mut this, message: Slice<u8>) {
-        if (message.length == 0) {
+        if (message.length == 0 || message.length > 64) {
             return;
         }
+        var kept = PageMessage { bytes: [0u8; 64], length: message.length };
+        for (i in 0..message.length) {
+            kept.bytes[i] = message[i];
+        }
+        this.order.push(stepOf(message), kept);
+        this.takeInput();
+    }
+
+    /// Folds the events that belong to this frame.
+    fn takeInput(borrow mut this) {
+        loop {
+            match (this.order.next()) {
+                Some(e) => { this.fold(e.bytes[0..e.length]); }
+                null => { return; }
+            }
+        }
+    }
+
+    fn fold(borrow mut this, message: Slice<u8>) {
         let kind = message[0];
         let rest = if (message.length > 2) message[2..] else message[0..0];
         let a = field(rest, 0);
@@ -115,6 +148,32 @@ public struct BrowserPlatform {
             this.pointerState.secondaryDown = false;
         }
     }
+}
+
+/// What a message is to the order of the input.
+fn stepOf(message: Slice<u8>) -> InputStep {
+    let kind = message[0];
+    if (kind == 'c') {
+        return InputStep.Text;
+    }
+    if (kind == 'd') {
+        return InputStep.Press;
+    }
+    if (kind == 'u') {
+        return InputStep.Lift;
+    }
+    if (kind == 'k' || kind == 'r' || kind == 'K') {
+        return match (keyNamed(if (message.length > 2) message[2..] else message[0..0])) {
+            // A modifier has messages of its own here: it never shares the frame of a key it was not held for.
+            Some(Key.LeftShift) | Some(Key.RightShift) | Some(Key.LeftControl) | Some(Key.RightControl) | Some(Key.LeftAlt) | Some(Key.RightAlt) =>
+                InputStep.Up(
+                    1,
+                ),
+            Some(k) => if (kind == 'K') InputStep.Up(0) else InputStep.Key(keyIndex(k), 0, kind == 'r'),
+            null => InputStep.Free,
+        };
+    }
+    return InputStep.Free;
 }
 
 impl Platform for BrowserPlatform {
