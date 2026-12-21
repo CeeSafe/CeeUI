@@ -125,16 +125,27 @@ const MOST_SLIDE_CANDIDATES: usize = 64;
 /// Keeps `.animation(spec, value)`'s value apart from `.onChange`'s, watched for the same view.
 const ANIMATION_VALUE_KEY: u32 = 0x51DE0A11;
 
-/// The views sliding, the views with an .id drawn this frame and where they were the frame before, and how long the
-/// layout's changes slide for (`frames`: this frame and the next, which draws what changed after the views before).
+/// A layout animation under way: the views in `owner` (0: every view) the layout moves slide over `spec`, for
+/// `frames` more frames (this and the next, which draws what changed after the views before).
+struct SlideScope {
+    owner: u32;
+    spec: TransitionSpec;
+    frames: u32;
+}
+
+/// The most layout animations at once.
+const MOST_SLIDE_SCOPES: usize = 8;
+
+/// The views sliding, the views with an .id drawn this frame and where they were the frame before, and the layout
+/// animations under way.
 struct Slides {
     slides: [Slide; 32];
     count: usize;
     candidates: [u32; 64];
     was: [Rect; 64];
     candidateCount: usize;
-    spec: TransitionSpec;
-    frames: u32;
+    scopes: [SlideScope; 8];
+    scopeCount: usize;
 
     fn none() -> Slides => Slides {
         slides: [noSlide(); 32],
@@ -142,8 +153,8 @@ struct Slides {
         candidates: [0u32; 64],
         was: [Rect.zero(); 64],
         candidateCount: 0,
-        spec: TransitionSpec.all(),
-        frames: 0,
+        scopes: [SlideScope { owner: 0, spec: TransitionSpec.all(), frames: 0 }; 8],
+        scopeCount: 0,
     };
 }
 
@@ -206,6 +217,18 @@ fn rebased(command: Command, from: usize, to: usize) -> Command => match (comman
     }
     _ => command,
 };
+
+/// Moves the areas of the element at `index` and of what it holds by `dx`, `dy`.
+fn shiftAreas(l: borrow mut LayoutTree, index: usize, dx: f32, dy: f32) {
+    l.nodes.items[index].area.x += dx;
+    l.nodes.items[index].area.y += dy;
+    if (l.nodes.items[index].isText) {
+        return;
+    }
+    for (k in 0..l.nodes.items[index].childCount) {
+        shiftAreas(mut l, childOf(l, index, k), dx, dy);
+    }
+}
 
 /// A run of places in a buffer, `from` up to `to`.
 struct CommandSpan {
@@ -274,12 +297,17 @@ impl<region r> Ui<r> {
         this.leaving.watchedCount = 0;
     }
 
-    /// View `h`, with an .id, is drawn now: where it was the frame before is kept, to slide it from if the layout
+    /// Element `h`, with an id, is drawn now: where it was the frame before is kept, to slide it from if the layout
     /// moves it while the layout's changes slide.
     fn noteSlideCandidate(borrow mut this, h: u32) {
         let n = this.leaving.slides.candidateCount;
         if (n >= MOST_SLIDE_CANDIDATES) {
             return;
+        }
+        for (k in 0..n) {
+            if (this.leaving.slides.candidates[k] == h) {
+                return;
+            }
         }
         let was = this.tree.boxOf(h) ?? { return; };
         this.leaving.slides.candidates[n] = h;
@@ -287,17 +315,51 @@ impl<region r> Ui<r> {
         this.leaving.slides.candidateCount = n + 1;
     }
 
-    /// The layout's changes this frame and the next slide over `spec`: views with an .id it moves go from where they
-    /// were to their new places.
-    fn animateLayout(borrow mut this, spec: TransitionSpec) {
-        this.leaving.slides.spec = spec;
-        this.leaving.slides.frames = 2;
+    /// The layout's changes to the views in `owner` (0: every view) this frame and the next slide over `spec`: views
+    /// with an .id it moves go from where they were to their new places.
+    fn animateLayout(borrow mut this, owner: u32, spec: TransitionSpec) {
+        var at = this.leaving.slides.scopeCount;
+        for (k in 0..this.leaving.slides.scopeCount) {
+            if (this.leaving.slides.scopes[k].owner == owner) {
+                at = k;
+            }
+        }
+        if (at == MOST_SLIDE_SCOPES) {
+            return;
+        }
+        this.leaving.slides.scopes[at] = SlideScope { owner: owner, spec: spec, frames: 2 };
+        if (at == this.leaving.slides.scopeCount) {
+            this.leaving.slides.scopeCount = at + 1;
+        }
+    }
+
+    /// The layout animation view `id` slides by: the innermost stack under way it is in, else one of every view.
+    fn slideScopeOf(borrow this, id: u32) -> SlideScope? {
+        let mine = this.tree.commandRangeOf(id);
+        var inner: SlideScope? = null;
+        var room: usize = 0;
+        var every: SlideScope? = null;
+        for (k in 0..this.leaving.slides.scopeCount) {
+            let scope = this.leaving.slides.scopes[k];
+            if (scope.owner == 0) {
+                every = Some(scope);
+                continue;
+            }
+            let o = this.tree.commandRangeOf(scope.owner) ?? { continue; };
+            let m = mine ?? { continue; };
+            let size = o.to - o.from;
+            if (o.from <= m.from && m.to <= o.to && (inner == null || size < room)) {
+                inner = Some(scope);
+                room = size;
+            }
+        }
+        return if (inner != null) inner else every;
     }
 
     /// After the layout: views with an .id the layout moved slide, if its changes slide now; those sliding are drawn
     /// as far as they have gone, and ask for the next frame until they are in their places.
     fn slidesAfterLayout(borrow mut this) {
-        if (this.leaving.slides.frames > 0) {
+        if (this.leaving.slides.scopeCount > 0) {
             for (k in 0..this.leaving.slides.candidateCount) {
                 let id = this.leaving.slides.candidates[k];
                 let was = this.leaving.slides.was[k];
@@ -305,10 +367,22 @@ impl<region r> Ui<r> {
                 let dx = was.x - now.x;
                 let dy = was.y - now.y;
                 if (dx.abs() + dy.abs() > 0.5) {
-                    this.startSlide(id, dx, dy);
+                    match (this.slideScopeOf(id)) {
+                        Some(scope) => { this.startSlide(id, dx, dy, scope.spec); }
+                        null => {}
+                    }
                 }
             }
-            this.leaving.slides.frames -= 1;
+            var kept: usize = 0;
+            for (k in 0..this.leaving.slides.scopeCount) {
+                var scope = this.leaving.slides.scopes[k];
+                scope.frames -= 1;
+                if (scope.frames > 0) {
+                    this.leaving.slides.scopes[kept] = scope;
+                    kept += 1;
+                }
+            }
+            this.leaving.slides.scopeCount = kept;
         }
         this.leaving.slides.candidateCount = 0;
         var k: usize = 0;
@@ -326,15 +400,20 @@ impl<region r> Ui<r> {
                 for (i in span.from..span.to) {
                     this.tree.commands.items[i] = movedCommand(this.tree.commands.items[i], s.dx * left, s.dy * left);
                 }
+                // Under the pointer where it is drawn: the next frame's hit test reads these areas. Where it was laid
+                // out is remembered already (boxOf).
+                match (this.tree.indexOf(s.id)) {
+                    Some(index) => { shiftAreas(mut this.tree, index, s.dx * left, s.dy * left); }
+                    null => {}
+                }
             }
             this.requestFrame();
             k += 1;
         }
     }
 
-    /// View `id` slides from `dx`, `dy` away; one sliding already goes on from where it is drawn now.
-    fn startSlide(borrow mut this, id: u32, dx: f32, dy: f32) {
-        let spec = this.leaving.slides.spec;
+    /// View `id` slides from `dx`, `dy` away over `spec`; one sliding already goes on from where it is drawn now.
+    fn startSlide(borrow mut this, id: u32, dx: f32, dy: f32, spec: TransitionSpec) {
         let seconds = if (spec.duration > 0.0) spec.duration else 0.15;
         var fresh = Slide { id: id, dx: dx, dy: dy, elapsed: 0.0, seconds: seconds, ease: spec.ease };
         for (k in 0..this.leaving.slides.count) {
@@ -419,7 +498,7 @@ impl<region r> Ui<r> {
         // The views beside it take its room over its time, as SwiftUI's do.
         var spec = TransitionSpec.all();
         spec.duration = s.t.seconds;
-        this.animateLayout(spec);
+        this.animateLayout(0, spec);
     }
 
     /// Draws each view leaving at the end of the frame's commands, faded, scaled and moved as far as its transition

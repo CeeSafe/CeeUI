@@ -87,6 +87,20 @@ struct LazyPlan {
 fn lazySizeOf(sizes: Slice<f32>, k: usize, estimate: f32) -> f32 =>
     if (k < sizes.length && sizes[k] > 0.0) sizes[k] else estimate;
 
+/// The size a stack's rows not drawn yet are taken to be: the mean of those it measured, or `estimate` before it
+/// measured any, so that a stack whose estimate is far out learns its rows' size from a frame of them.
+fn lazyEstimate(sizes: Slice<f32>, estimate: f32) -> f32 {
+    var sum: f32 = 0.0;
+    var count: usize = 0;
+    for (k in 0..sizes.length) {
+        if (sizes[k] > 0.0) {
+            sum += sizes[k];
+            count += 1;
+        }
+    }
+    return if (count == 0) estimate else sum / usizeF(count);
+}
+
 /// How far row `k` begins from the first: the rows before it, a gap after each.
 fn lazyOffsetOf(sizes: Slice<f32>, k: usize, estimate: f32, gap: f32) -> f32 {
     let known = k.min(sizes.length);
@@ -261,7 +275,7 @@ impl<region r> Ui<r> {
                 Some(slot) => this.presenting.lazySizes.of(slot),
                 null => this.presenting.lazySizes.of(0)[0..0],
             };
-            let now = lazyPlan(start, extent, rows, sizes, n.lazy.size, n.gap).range;
+            let now = lazyPlan(start, extent, rows, sizes, lazyEstimate(sizes, n.lazy.size), n.gap).range;
             if (perRow != n.perRow || now.first != n.drawn.first || now.end != n.drawn.end) {
                 this.requestFrame();
             }
@@ -280,22 +294,27 @@ impl<region r> Ui<r> {
             return false;
         }
         var changed = false;
+        let estimate = lazyEstimate(this.presenting.lazySizes.of(slot), n.lazy.size);
         for (j in 0..drawn) {
             let row = n.drawn.first + j;
             if (row >= LAZY_MEASURED_ROWS) {
                 break;
             }
-            let area = this.tree.nodes.items[childOf(this.tree, index, lead + j)].area;
-            // An empty row keeps a sliver, 0 being "not drawn".
-            let size = (if (n.lazy.horizontal) area.w else area.h).max(0.001);
+            let child = childOf(this.tree, index, lead + j);
+            let area = this.tree.nodes.items[child].area;
+            // The room the row takes along the stack, its margins with it; an empty row keeps a sliver, 0 being "not
+            // drawn".
+            let m = marginOf(this.tree, child);
+            let along = if (n.lazy.horizontal) area.w + m.left + m.right else area.h + m.top + m.bottom;
+            let size = along.max(0.001);
             let at = slot * LAZY_MEASURED_ROWS + row;
             // Changed from the size its place was worked out by: as measured before, or the estimate.
             let was = this.presenting.lazySizes.sizes[at];
-            let planned = if (was > 0.0) was else n.lazy.size;
+            let planned = if (was > 0.0) was else estimate;
             if ((planned - size).abs() > 0.5) {
                 changed = true;
             }
-            if ((was - size).abs() > 0.5) {
+            if (was == 0.0 || (was - size).abs() > 0.5) {
                 this.presenting.lazySizes.sizes[at] = size;
             }
         }
@@ -343,7 +362,10 @@ fn drawLazy<region r, region u>(ui: borrow mut Ui<u>, h: u32, body: StackBody<r,
     // A stack's rows are as long as they were laid out when drawn; a grid's rows are each `size`.
     let slot: usize? = if (lazy.columns == null) Some(ui.presenting.lazySizes.slotFor(h)) else null;
     let plan = match (slot) {
-        Some(at) => lazyPlan(start, extent, rows, ui.presenting.lazySizes.of(at), lazy.size, gap),
+        Some(at) => {
+            let sizes = ui.presenting.lazySizes.of(at);
+            lazyPlan(start, extent, rows, sizes, lazyEstimate(sizes, lazy.size), gap)
+        }
         null => lazyPlan(start, extent, rows, ui.presenting.lazySizes.of(0)[0..0], lazy.size, gap),
     };
     let range = plan.range;
@@ -405,7 +427,8 @@ fn lazyStack<region r, region u>(
 }
 
 /// A column that draws only the rows in view: `LazyVStack(count, size) { for (k in ui.lazyFirst()..ui.lazyEnd()) {
-/// … } }`. Its rows may be of any height, one view each: `size` is the height of those not drawn yet. In a
+/// … } }`. Its rows may be of any height, one view each: `size` is the height of those not drawn yet, until it has
+/// measured some. In a
 /// ScrollView, as SwiftUI's; the rows in the window are drawn.
 public fn LazyVStack<region r, region u>(
     count: usize,

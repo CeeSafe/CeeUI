@@ -444,3 +444,136 @@ fn aViewBesideOneLeavingSlidesIntoItsRoom() -> Result<void, TestFailure> {
     let settled = blueY(ui) ?? { return Check.fail("drawn"); };
     return Check.isTrue((settled - placed.y).abs() < 0.01, "and then is in it");
 }
+
+struct Fading {
+    faded: bool;
+}
+
+@builder fn fadingView(app: borrow mut Fading, ui: borrow mut Ui) {
+    VStack {
+        Rectangle().fill(RED_500).frame(80.0, 40.0);
+    }
+        .opacity(if (app.faded) 0.001 else 1.0)
+        .animation(TransitionSpec.spring().durationMs(1000.0));
+}
+
+@test
+fn aSpringingOpacityStaysTransparent() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var app = Fading { faded: false };
+    for (_ in 0..3) {
+        ui.begin(mut platform);
+        fadingView(mut app, mut ui);
+        finish(mut ui, mut platform)?;
+    }
+    // Faded on a spring, which goes past where it goes: never past transparent, to opaque.
+    app.faded = true;
+    for (_ in 0..24) {
+        ui.begin(mut platform);
+        fadingView(mut app, mut ui);
+        finish(mut ui, mut platform)?;
+        var faded = false;
+        for (i in 0..ui.commandCount()) {
+            match (ui.commandAt(i)) {
+                Command.OpacityStart(_, o) => { faded = o < 1.0; }
+                _ => {}
+            }
+        }
+        Check.isTrue(faded, "drawn see-through each frame")?;
+    }
+    return Ok();
+}
+
+struct TwoStacks {
+    version: u64;
+    top: bool;
+    clicks: u32;
+}
+
+@builder fn twoStacksView(app: borrow mut TwoStacks, ui: borrow mut Ui) {
+    let version = app.version;
+    HStack {
+        VStack {
+            if (app.top) {
+                Rectangle().fill(RED_500).frame(80.0, 200.0);
+            }
+            Button("Go") {
+                app.clicks += 1;
+            }
+                .id("go");
+        }
+            .animation(TransitionSpec.all().durationMs(4000.0), version);
+        VStack {
+            if (app.top) {
+                Rectangle().fill(RED_500).frame(80.0, 100.0);
+            }
+            Rectangle().fill(BLUE_500).frame(80.0, 40.0).id("plain");
+        }
+    }
+        .top();
+}
+
+fn twoStacksFrame(
+    app: borrow mut TwoStacks,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    twoStacksView(mut app, mut ui);
+    return finish(mut ui, mut platform);
+}
+
+@test
+fn aLayoutAnimationSlidesOnlyTheViewsInIt() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var app = TwoStacks { version: 0, top: true, clicks: 0 };
+    for (_ in 0..3) {
+        twoStacksFrame(mut app, mut ui, mut platform)?;
+    }
+    // Both stacks lose their top boxes the frame the first's value changes: the second's view, outside the
+    // animation, takes its place at once.
+    app.top = false;
+    app.version += 1;
+    twoStacksFrame(mut app, mut ui, mut platform)?;
+    let placed = ui.boxOf("plain") ?? { return Check.fail("laid out"); };
+    let drawn = blueY(ui) ?? { return Check.fail("drawn"); };
+    return Check.isTrue((drawn - placed.y).abs() < 0.01, "in its place at once");
+}
+
+@test
+fn aSlidingButtonIsClickedWhereItIsDrawn() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var app = TwoStacks { version: 0, top: true, clicks: 0 };
+    for (_ in 0..3) {
+        twoStacksFrame(mut app, mut ui, mut platform)?;
+    }
+    let before = ui.boxOf("go") ?? { return Check.fail("the button"); };
+    app.top = false;
+    app.version += 1;
+    twoStacksFrame(mut app, mut ui, mut platform)?;
+    // It slides over four seconds; clicked where it is drawn, near where it was, it is clicked.
+    platform.pointerState.position = Vec2 { x: before.x + before.w * 0.5, y: before.y + before.h * 0.5 };
+    twoStacksFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    twoStacksFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.pressed = false;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    twoStacksFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.released = false;
+    twoStacksFrame(mut app, mut ui, mut platform)?;
+    return Check.isTrue(app.clicks == 1, "the button where it is drawn");
+}

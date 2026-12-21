@@ -344,3 +344,63 @@ fn aLazyStacksRowsMayBeOfAnySize() -> Result<void, TestFailure> {
     Check.isTrue(d.count < 60, "and not many more")?;
     return Check.isFalse(ui.needsFrame(), "settled");
 }
+
+fn marginedRow(s: Style) -> Style => s.my(5.0);
+
+@builder fn marginedView(shift: f32, empty: bool, ui: borrow mut Ui) {
+    VStack {
+        // Rows 20 points tall with 5 points of margin above and below: 30 along the stack, as estimated; or empty.
+        LazyVStack(ROWS, if (empty) 20.0 else 30.0) {
+            for (k in ui.lazyFirst()..ui.lazyEnd()) {
+                if (empty) {
+                    Rectangle().fill(BLUE_500).frame(100.0, 0.0).idHash(hashId("margined") ^ truncate<u32>(k));
+                } else {
+                    Rectangle().fill(BLUE_500).frame(100.0, 20.0).styled(marginedRow);
+                }
+            }
+        }
+            .spacing(if (empty) 8.0 else 0.0)
+            .id("margined")
+            .offset(0.0, shift);
+    }
+        .leading();
+}
+
+fn marginedFrames(
+    shift: f32,
+    empty: bool,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    for (_ in 0..6) {
+        ui.begin(mut platform);
+        marginedView(shift, empty, mut ui);
+        finish(mut ui, mut platform)?;
+    }
+    return Ok();
+}
+
+@test
+fn aLazyStackKeepsItsRowsMarginsWithTheirSizes() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    marginedFrames(0.0, false, mut ui, mut platform)?;
+    let first = ui.boxOf("margined") ?? { return Check.fail("the stack"); };
+    Check.isTrue(first.h == 1000.0 * 30.0, "the room of all its rows, margins and all")?;
+    // Moved down, the rows it drew are spacers: as long as they were, margins and all.
+    marginedFrames(-3000.0, false, mut ui, mut platform)?;
+    let moved = ui.boxOf("margined") ?? { return Check.fail("the stack"); };
+    return Check.isTrue(moved.h == first.h, "the same room");
+}
+
+@test
+fn aLazyStackOfEmptyRowsSettles() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    marginedFrames(0.0, true, mut ui, mut platform)?;
+    return Check.isFalse(ui.needsFrame(), "its rows, empty, are measured once and it settles");
+}

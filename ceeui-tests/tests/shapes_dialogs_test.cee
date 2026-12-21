@@ -342,3 +342,29 @@ fn aGradientViewHasUpToFourColoursAndAPathMayBeBuilt() -> Result<void, TestFailu
     Check.isTrue(stops == 4 && third, "red, green, amber and blue, in order")?;
     return Check.isTrue(path, "and the path built with calls is drawn");
 }
+
+fn fourOnMd(s: Style) -> Style =>
+    s.md(Style.of().gradient(GradientDir.ToRight, RED_500, BLUE_500).via(GREEN_500).via(AMBER_500));
+
+@test
+fn aGradientInAVariantKeepsItsFourColours() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(1024.0, 400.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    Rectangle().fill(SLATE_500).frame(120.0, 20.0).styled(fourOnMd).draw(mut ui);
+    finish(mut ui, mut platform)?;
+    var stops: usize = 0;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.GradientFill(area, g, _) => {
+                if (area.w == 120.0) {
+                    stops = g.stopCount;
+                }
+            }
+            _ => {}
+        }
+    }
+    return Check.isTrue(stops == 4, "four colours through a screen-size variant too");
+}
