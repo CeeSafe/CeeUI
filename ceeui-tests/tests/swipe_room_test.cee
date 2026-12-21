@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: MIT
+// The room a swiped row leaves is filled, as a phone's own lists fill it: pulled farther than its buttons are wide, the
+// strip stays at the row's edge, the colour of the button beside the room filling the rest; past a full swipe the
+// first button alone fills it, so what letting go does shows before it is done. Uses swipe_test.cee's SwipeState,
+// swipeFrame and swipeSettle, and ui_test.cee's FakePlatform.
+
+import ceeui;
+
+/// The finger (the pointer) pressed at x on the row at y.
+fn roomPress(
+    app: borrow mut SwipeState,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    x: f32,
+    y: f32,
+) -> Result<void, TestFailure> {
+    platform.pointerState.position = Vec2 { x: x, y: y };
+    swipeFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    return swipeFrame(mut app, mut ui, mut platform);
+}
+
+/// The finger, still down, moved to x.
+fn roomHold(
+    app: borrow mut SwipeState,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    x: f32,
+    y: f32,
+) -> Result<void, TestFailure> {
+    platform.pointerState.position = Vec2 { x: x, y: y };
+    swipeFrame(mut app, mut ui, mut platform)?;
+    return swipeFrame(mut app, mut ui, mut platform); // a box is known a frame after it is drawn
+}
+
+/// The finger lifted where it is.
+fn roomLetGo(app: borrow mut SwipeState, ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<void, TestFailure> {
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    return swipeFrame(mut app, mut ui, mut platform);
+}
+
+@test
+fn aSwipedRowsRoomIsFilledAndAFullSwipeShows() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = swipeState();
+    swipeFrame(mut app, mut ui, mut platform)?;
+    let bob = ui.boxOfHash(hashId("Bob")) ?? { return Check.fail("the second row"); };
+    let y = bob.y + 8.0;
+    let strip = hashId("Bob") ^ 0x726F77 ^ 0x73776970;
+    let room = strip ^ 0x726F6F6D;
+    let delete = strip ^ 0x64656C;
+    let edge: f32 = 368.0; // the list's end (swipe_test.cee)
+
+    roomPress(mut app, mut ui, mut platform, 300.0, y)?;
+    roomHold(mut app, mut ui, mut platform, 280.0, y)?;
+    let buttons = ui.boxOfHash(strip) ?? { return Check.fail("a short pull shows the buttons"); };
+    Check.isTrue(ui.boxOfHash(room) == null && buttons.x + buttons.w > edge, "sliding in, no room to fill yet")?;
+    Check.isTrue(buttons.w == 92.0, "Delete is 92 wide")?;
+
+    // Farther than the buttons are wide: they stay at the edge, and the room up to the row is filled.
+    roomHold(mut app, mut ui, mut platform, 300.0 - 142.0, y)?;
+    let filled = ui.boxOfHash(room) ?? { return Check.fail("the room is filled"); };
+    let atEdge = ui.boxOfHash(strip) ?? { return Check.fail("the buttons"); };
+    Check.isTrue(atEdge.x + atEdge.w == edge && atEdge.w == 92.0, "the buttons stay at the edge, as wide as they are")?;
+    Check.isTrue(filled.x + filled.w == edge && filled.w == 142.0, "and the room, as far as the row moved, is filled")?;
+    let moved = ui.boxOfHash(hashId("Bob")) ?? { return Check.fail("the row"); };
+    Check.isTrue(moved.x == bob.x - 142.0, "the row follows the finger")?;
+
+    // Past a full swipe: Delete alone fills the room; drawn back, it is a button again; let go past it, it acts.
+    roomHold(mut app, mut ui, mut platform, 40.0, y)?;
+    let all = ui.boxOfHash(room) ?? { return Check.fail("the room"); };
+    let wide = ui.boxOfHash(delete) ?? { return Check.fail("Delete"); };
+    Check.isTrue(wide.x == all.x && wide.w == all.w && wide.x + wide.w == edge, "Delete fills the room")?;
+    Check.isTrue(ui.boxOfHash(strip) == null && app.gone == -1, "and nothing is deleted while the finger is down")?;
+    roomHold(mut app, mut ui, mut platform, 300.0 - 142.0, y)?;
+    let again = ui.boxOfHash(delete) ?? { return Check.fail("Delete"); };
+    Check.isTrue(again.w == 92.0, "drawn back, Delete is its own width again")?;
+    roomHold(mut app, mut ui, mut platform, 40.0, y)?;
+    roomLetGo(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.gone == 1, "let go past a full swipe, Delete acts")?;
+    let easing = ui.boxOfHash(hashId("Bob")) ?? { return Check.fail("the row"); };
+    Check.isTrue(easing.x < bob.x && ui.needsFrame(), "the row eases back, and does not jump")?;
+    swipeSettle(mut app, mut ui, mut platform)?;
+    let back = ui.boxOfHash(hashId("Bob")) ?? { return Check.fail("the row"); };
+    Check.isTrue(back.x == bob.x && ui.boxOfHash(strip) == null, "and rests shut")?;
+
+    // A row with two buttons: past a full swipe, only the first shows, filling the room.
+    let open = ui.boxOf("openRow") ?? { return Check.fail("the button row"); };
+    let oy = open.y + open.h / 2.0;
+    roomPress(mut app, mut ui, mut platform, 300.0, oy)?;
+    roomHold(mut app, mut ui, mut platform, 120.0, oy)?;
+    Check.isTrue(ui.boxOf("pin") != null && ui.boxOf("rowDelete") != null, "both buttons show")?;
+    let del = ui.boxOf("rowDelete") ?? { return Check.fail("Delete"); };
+    Check.isTrue(del.x + del.w == edge, "the strip at the edge")?;
+    roomHold(mut app, mut ui, mut platform, 40.0, oy)?;
+    let pin = ui.boxOf("pin") ?? { return Check.fail("Pin"); };
+    Check.isTrue(ui.boxOf("rowDelete") == null && pin.x + pin.w == edge && pin.w > 200.0, "Pin alone fills it")?;
+    roomLetGo(mut app, mut ui, mut platform)?;
+    swipeSettle(mut app, mut ui, mut platform)?;
+    return Check.isTrue(app.pinned == 1 && app.opened == 0, "and letting go pins, opening nothing");
+}

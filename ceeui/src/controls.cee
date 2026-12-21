@@ -103,15 +103,29 @@ public struct Controls {
         return hit;
     }
 
-    /// A row's swipe action: its label in white on red (`destructive`) or grey, as tall as the row.
+    /// A row's swipe action: its label in white on red (`destructive`) or grey, as tall as the row. Past a full swipe
+    /// (swipe_views.cee) the first fills the room the row leaves, its label beside the row, and the others are not
+    /// drawn.
     public fn swipeButtonHash(ui: borrow mut Ui, h: u32, label: StringView, destructive: bool) -> bool {
+        let index = ui.presenting.swipeIndex;
+        ui.presenting.swipeIndex = index + 1;
+        let full = ui.presenting.swipeFull;
+        if (full && index > 0) {
+            return false;
+        }
+        let colour = if (destructive) RED_500 else ui.tone(SLATE_500);
+        if (index == 0 || ui.presenting.swipeLeading) {
+            ui.presenting.swipeEdge = colour; // the first at the end, the last at the start, is beside the room
+        }
         ui.registerFocusable(h);
         let focused = ui.hasFocus(h);
-        ui.open(
-            Style.row().idHash(h).h(Size.grow()).px(space(4.0)).alignXY(AxisAlign.Center, AxisAlign.Center)
-                .bg(if (destructive) RED_500 else ui.tone(SLATE_500)).cursor(Cursor.Pointer)
-                .isFocused(focused).focus(Style.of().ring(2.0, ui.palette().ring, 0.0)),
-        );
+        let along = if (!full) AxisAlign.Center else if (ui.presenting.swipeLeading) AxisAlign.End else AxisAlign.Start;
+        var style = Style.row().idHash(h).h(Size.grow()).px(space(4.0)).alignXY(along, AxisAlign.Center).bg(colour)
+            .cursor(Cursor.Pointer).isFocused(focused).focus(Style.of().ring(2.0, ui.palette().ring, 0.0));
+        if (full) {
+            style = style.w(Size.grow());
+        }
+        ui.open(style);
         // A full swipe presses the first of a row's buttons.
         let fired = ui.presenting.swipeFire;
         ui.presenting.swipeFire = false;
