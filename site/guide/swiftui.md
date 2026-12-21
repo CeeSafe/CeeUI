@@ -139,6 +139,7 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `Image(systemName: "bell.badge").symbolRenderingMode(.multicolor)` | `SystemImage("bell.badge").symbolRenderingMode(SymbolRenderingMode.Multicolor)` |
 | `.symbolRenderingMode(.hierarchical)` | `.symbolRenderingMode(SymbolRenderingMode.Hierarchical)` |
 | `Image(systemName: "wifi").foregroundStyle(.blue, .gray)` | `SystemImage("wifi").foregroundColors(BLUE_500, SLATE_400)` |
+| `.strokeBorder(LinearGradient(…), lineWidth: 4)` | `.strokeGradient(from, to, dir, 4.0)`, on a shape or a `Path` |
 | `Path { p in p.move(to: …); p.addLine(to: …) }` | `PathOf(p.bytes())` after `p.moveTo(…)`, `p.lineTo(…)` on a `PathBuilder`; or `Path("M0 0 L10 10")`, SVG path data |
 | `Text("\(count) items")` | Text written with a `TextWriter` ([below](#text-with-values-in-it)) |
 | `TextField("Name", text: $name)` | `TextField("Name", mut app.name)`, `name` a `FieldText` |
@@ -259,7 +260,7 @@ three hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#la
   all align their items alike.
 - `withAnimation { … }` as a block: an action cannot reach the Ui, so `.withAnimation(spec)` is on the button. A text's
   colour and size change at once, and a text that wraps anew is in its new lines at once.
-- Gradients of more than eight colours, and a stroke in a gradient.
+- Gradients of more than eight colours.
 - SF Symbols beyond CeeUI's almost three hundred. A filled symbol keeps its shape at every weight.
 
 The views stand on calls you can use directly: `ui.open(style)`, `ui.label(…)`, `Controls.button(…)`. Views and calls

@@ -604,7 +604,8 @@ A shape is filled with the theme's ink unless `.fill(color)` (or `.foregroundCol
 `Capsule` is a pill, and an `Ellipse` fills its box. `.fillGradient(from, to, dir)` fills a shape with a gradient
 along a `GradientDir` (`ToRight`, `ToBottom`, …, or `Radial` from its centre out), and an `Ellipse` or a `Path` as well.
 `LinearGradient(from, to, dir)` and `RadialGradient(from, to)` are rectangles filled with one, as SwiftUI's gradients
-are views. `.via(color)`, up to six times, takes a gradient through more colours, evenly spaced, as SwiftUI's
+are views. `.strokeGradient(from, to, dir, width)` draws an outline in one, on any of them.
+`.via(color)`, up to six times, takes a gradient through more colours, evenly spaced, as SwiftUI's
 `LinearGradient(colors: [a, b, c, d], …)`:
 
 ```ceesafe view

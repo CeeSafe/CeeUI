@@ -154,6 +154,26 @@ impl<region r> PathBuilder<r> {
         this.close();
     }
 
+    /// A rectangle with corners rounded by `radius`, at most half its shorter side, as a closed subpath.
+    public fn roundedRect(borrow mut this, x: f32, y: f32, w: f32, h: f32, radius: f32) {
+        let r = radius.min(w * 0.5).min(h * 0.5);
+        if (r <= 0.0) {
+            this.rect(x, y, w, h);
+            return;
+        }
+        let k = r * (1.0 - 0.5522847498);
+        this.moveTo(x + r, y);
+        this.lineTo(x + w - r, y);
+        this.cubicTo(x + w - k, y, x + w, y + k, x + w, y + r);
+        this.lineTo(x + w, y + h - r);
+        this.cubicTo(x + w, y + h - k, x + w - k, y + h, x + w - r, y + h);
+        this.lineTo(x + r, y + h);
+        this.cubicTo(x + k, y + h, x, y + h - k, x, y + h - r);
+        this.lineTo(x, y + r);
+        this.cubicTo(x, y + k, x + k, y, x + r, y);
+        this.close();
+    }
+
     /// A circle (four cubics), as a closed subpath.
     public fn circle(borrow mut this, cx: f32, cy: f32, radius: f32) {
         let k = radius * 0.5522847498;
@@ -388,6 +408,19 @@ impl<region r> PathBuilder<r> {
         this.buffer[this.used + 3] = truncate<u8>(bits >> 24);
         this.used += 4;
     }
+}
+
+/// An element's outline in a gradient (LayoutTree.outlineInGradient): the layout makes a path of it once it knows the
+/// element's size.
+struct GradientOutline {
+    /// How thick it is, inside the element's edge; 0 for none.
+    width: f32;
+    /// About the ellipse in the element's box, not about the box with its rounded corners.
+    ellipse: bool;
+    /// Where its gradient's bytes (pathGradientBytes) are in the frame's buffer.
+    paint: u32;
+
+    fn none() -> GradientOutline => GradientOutline { width: 0.0, ellipse: false, paint: 0 };
 }
 
 /// The bytes a gradient takes after a path's: a byte that is no verb, its kind, its spread, how many stops, its

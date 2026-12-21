@@ -69,3 +69,58 @@ fn aGradientHasUpToEightColoursOnShapesEllipsesAndPaths() -> Result<void, TestFa
     Check.isTrue(top.g > 225 && top.b < 30, "the path green at its top")?;
     return Check.isTrue(bottom.b > 225 && bottom.g < 30, "and blue at its bottom");
 }
+
+@builder fn outlinesView(bytes: Slice<u8>, ui: borrow mut Ui) {
+    VStack {
+        Rectangle().strokeGradient(0xFF0000FF, 0x0000FFFF, GradientDir.ToRight, 6.0).frame(100.0, 40.0);
+        Capsule().fill(0x00FF00FF).strokeGradient(0xFF0000FF, 0x0000FFFF, GradientDir.ToRight, 6.0)
+            .via(0xFFFFFFFF).frame(100.0, 40.0);
+        Ellipse().strokeGradient(0xFF0000FF, 0x0000FFFF, GradientDir.ToRight, 6.0).frame(100.0, 40.0);
+        PathOf(bytes).strokeGradient(0xFF0000FF, 0x0000FFFF, GradientDir.ToRight, 8.0).frame(100.0, 40.0);
+    }
+        .spacing(0.0)
+        .leading();
+}
+
+fn redInk(c: Color) -> bool => c.r > 215 && c.g < 40 && c.b < 40;
+fn blueInk(c: Color) -> bool => c.b > 215 && c.g < 40 && c.r < 40;
+fn noInk(c: Color) -> bool => c.r < 10 && c.g < 10 && c.b < 10;
+
+@test
+fn anOutlineMayBeInAGradient() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(120.0, 160.0, -1.0, -1.0);
+    var buffer = [0u8; 64];
+    var p = PathBuilder.over(mut buffer[..]);
+    p.moveTo(6.0, 20.0);
+    p.lineTo(94.0, 20.0);
+    ui.begin(mut platform);
+    outlinesView(p.bytes(), mut ui);
+    finish(mut ui, mut platform)?;
+    // Right in its first frame, an ellipse's too: the layout makes them.
+    Check.isFalse(ui.needsFrame(), "settled")?;
+    var room = heap(67108864);
+    let rasterMemory = FixedBufferAllocator.over(mut room.viewMut());
+    var ras = Raster.create(rasterMemory, RasterCapacity.of(120, 160))!;
+    ras.begin(Color.rgb(0, 0, 0));
+    ui.renderInto(mut ras);
+    ras.finish();
+    // The rectangle: its corners too, 6 points wide, and nothing inside.
+    Check.isTrue(redInk(ras.pixelAt(1, 1)) && blueInk(ras.pixelAt(98, 38)), "red to blue along its box")?;
+    Check.isTrue(redInk(ras.pixelAt(5, 20)) && noInk(ras.pixelAt(6, 20)), "6 points, inside its edge")?;
+    Check.isTrue(noInk(ras.pixelAt(100, 20)), "none outside")?;
+    // The capsule, filled: round at its ends, white in the middle of its line.
+    Check.isTrue(noInk(ras.pixelAt(1, 41)) && redInk(ras.pixelAt(2, 60)), "round at its end")?;
+    let middle = ras.pixelAt(50, 42);
+    let fill = ras.pixelAt(50, 60);
+    Check.isTrue(middle.r > 240 && middle.g > 240 && middle.b > 240, "through the colour between")?;
+    Check.isTrue(fill.g > 250 && fill.r < 5, "over its fill")?;
+    // The ellipse, a ring.
+    Check.isTrue(redInk(ras.pixelAt(3, 100)) && blueInk(ras.pixelAt(96, 100)), "at both its ends")?;
+    Check.isTrue(noInk(ras.pixelAt(50, 100)) && noInk(ras.pixelAt(2, 82)), "none inside or in its corners")?;
+    // The path's line, 8 points wide.
+    Check.isTrue(redInk(ras.pixelAt(6, 137)) && blueInk(ras.pixelAt(94, 142)), "along the line")?;
+    return Check.isTrue(noInk(ras.pixelAt(50, 130)), "and nowhere else");
+}

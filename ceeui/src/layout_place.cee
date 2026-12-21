@@ -392,6 +392,9 @@ fn placeElementIn<M: TextMetrics>(l: borrow mut LayoutTree, index: usize, positi
                 ok = ok && emitDividers(mut l, index, area, scroll);
             }
         }
+        if (decl.outline.width > 0.0) {
+            ok = ok && emitOutline(mut l, area, radius.topLeft, decl.outline);
+        }
         if (decl.clip.any()) {
             ok = ok && emit(mut l, Command.ClipEnd);
         }
@@ -425,6 +428,52 @@ fn placeElementIn<M: TextMetrics>(l: borrow mut LayoutTree, index: usize, positi
     l.nodes.items[index].commandsFrom = drawnFrom;
     l.nodes.items[index].commandsTo = l.commands.length();
     return true;
+}
+
+/// An element's outline in a gradient: the ring between its edge and one the outline's width inside, as a path. Its view
+/// box is the element's, so that it follows a box easing to another size.
+fn emitOutline(l: borrow mut LayoutTree, area: Rect, radius: f32, outline: GradientOutline) -> bool {
+    if (area.w <= 0.0 || area.h <= 0.0) {
+        return true;
+    }
+    let w = outline.width;
+    let innerW = area.w - w * 2.0;
+    let innerH = area.h - w * 2.0;
+    let hollow = innerW > 0.0 && innerH > 0.0;
+    var buffer = [0u8; 384];
+    var ring = PathBuilder.over(mut buffer[..]);
+    if (outline.ellipse) {
+        ring.ellipse(area.w * 0.5, area.h * 0.5, area.w * 0.5, area.h * 0.5);
+        if (hollow) {
+            ring.ellipse(area.w * 0.5, area.h * 0.5, innerW * 0.5, innerH * 0.5);
+        }
+    } else {
+        let r = radius.min(area.w * 0.5).min(area.h * 0.5);
+        ring.roundedRect(0.0, 0.0, area.w, area.h, r);
+        if (hollow) {
+            ring.roundedRect(w, w, innerW, innerH, r - w);
+        }
+    }
+    var look = PathLook.fill(Color.rgba(255, 255, 255, 255)).viewBox(area.w, area.h).withEvenOdd();
+    look.gradient = true;
+    look.start = l.bytes.length();
+    for (b in ring.bytes()) {
+        if (!l.bytes.push(b)) {
+            return false;
+        }
+    }
+    for (k in 0..PATH_GRADIENT_BYTES) {
+        let b = l.bytes.items[outline.paint as usize + k];
+        if (!l.bytes.push(b)) {
+            return false;
+        }
+    }
+    look.length = l.bytes.length() - look.start;
+    match (pathGradient(l.bytes.items[look.start..look.start + look.length], look)) {
+        Some(g) => { look.color = g.from; }
+        null => {}
+    }
+    return emit(mut l, Command.Path(area, look));
 }
 
 /// Border `betweenChildren` dividers, centred in the gaps (Clay emits these as rectangles).

@@ -777,6 +777,25 @@ public struct LayoutTree<region r> {
         this.nodes.items[open].decl.path.length = encoded.length + tail.length;
     }
 
+    /// Outlines the open element with a `width`-point line in `gradient` inside its edge: its box's, its corners
+    /// rounded as its own, or with `ellipse` the ellipse's in it.
+    fn outlineInGradient(borrow mut this, gradient: Gradient, width: f32, ellipse: bool) {
+        if (this.failed || this.openStack.length() == 0) {
+            this.failed = true;
+            return;
+        }
+        let at = this.bytes.length();
+        for (b in pathGradientBytes(gradient)) {
+            if (!this.bytes.push(b)) {
+                this.failed = true;
+                return;
+            }
+        }
+        let open = this.openStack.last();
+        this.nodes.items[open].decl.outline =
+            GradientOutline { width: width.max(0.0), ellipse: ellipse, paint: truncate<u32>(at) };
+    }
+
     /// The box of the element with `id` in the last laid-out frame (during a frame's build: the previous frame's),
     /// or null if it was not in that frame (Clay_GetElementData). This is what @container queries read.
     /// Whether element `id` was laid out in the last layout, not only in the one before it (as `boxOf` allows).
