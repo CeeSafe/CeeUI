@@ -83,18 +83,47 @@ struct LazyPlan {
     after: f32;
 }
 
-/// Row `k`'s size along its stack: as it was laid out when drawn (`sizes`, 0 where it was not), else `estimate`.
-fn lazySizeOf(sizes: Slice<f32>, k: usize, estimate: f32) -> f32 =>
-    if (k < sizes.length && sizes[k] > 0.0) sizes[k] else estimate;
+/// The size a stack takes a row it has not measured to be: `before` (the stack's `size`) above `pivot`, the first
+/// row it drew the frame before, so that where it is does not move as it learns its rows; from it on, `after`, the
+/// mean of those it measured, so that a stack whose `size` is far out learns its rows' size from a frame of them.
+struct LazyGuess {
+    pivot: usize;
+    before: f32;
+    after: f32;
 
-/// The size a stack's rows not drawn yet are taken to be: the mean of those it measured, or `estimate` before it
-/// measured any, so that a stack whose estimate is far out learns its rows' size from a frame of them.
-fn lazyEstimate(sizes: Slice<f32>, estimate: f32) -> f32 {
+    fn of(estimate: f32) -> LazyGuess => LazyGuess { pivot: 0, before: estimate, after: estimate };
+    fn at(this, k: usize) -> f32 => if (k < this.pivot) this.before else this.after;
+}
+
+/// Row `k`'s size along its stack: as it was laid out when drawn, from its first rows' sizes (`near`, 0 where not
+/// drawn) or those of the rows from `farBase` on (`far`), else its guess.
+fn lazySizeOf(near: Slice<f32>, far: Slice<f32>, farBase: usize, k: usize, guess: LazyGuess) -> f32 {
+    if (k < near.length && near[k] > 0.0) {
+        return near[k];
+    }
+    if (k >= farBase && k - farBase < far.length && far[k - farBase] > 0.0) {
+        return far[k - farBase];
+    }
+    return guess.at(k);
+}
+
+/// Whether row `k`'s size may be known: among the first rows, or the rows from `farBase` on.
+fn lazyKept(near: Slice<f32>, far: Slice<f32>, farBase: usize, k: usize) -> bool =>
+    k < near.length || (k >= farBase && k - farBase < far.length);
+
+/// The mean size of the rows measured, or `estimate` before any is.
+fn lazyMean(near: Slice<f32>, far: Slice<f32>, estimate: f32) -> f32 {
     var sum: f32 = 0.0;
     var count: usize = 0;
-    for (k in 0..sizes.length) {
-        if (sizes[k] > 0.0) {
-            sum += sizes[k];
+    for (k in 0..near.length) {
+        if (near[k] > 0.0) {
+            sum += near[k];
+            count += 1;
+        }
+    }
+    for (k in 0..far.length) {
+        if (far[k] > 0.0) {
+            sum += far[k];
             count += 1;
         }
     }
@@ -102,39 +131,78 @@ fn lazyEstimate(sizes: Slice<f32>, estimate: f32) -> f32 {
 }
 
 /// How far row `k` begins from the first: the rows before it, a gap after each.
-fn lazyOffsetOf(sizes: Slice<f32>, k: usize, estimate: f32, gap: f32) -> f32 {
-    let known = k.min(sizes.length);
+fn lazyOffsetOf(near: Slice<f32>, far: Slice<f32>, farBase: usize, k: usize, guess: LazyGuess, gap: f32) -> f32 {
+    let known = k.min(near.length);
     var at: f32 = 0.0;
     for (j in 0..known) {
-        at += lazySizeOf(sizes, j, estimate) + gap;
+        at += lazySizeOf(near, far, farBase, j, guess) + gap;
     }
-    return at + usizeF(k - known) * (estimate + gap);
+    // The rest each as guessed, split at the pivot; then the far rows among them that were measured, by how much
+    // they differ.
+    let split = guess.pivot.max(known).min(k);
+    at += usizeF(split - known) * (guess.before + gap) + usizeF(k - split) * (guess.after + gap);
+    for (j in 0..far.length) {
+        let row = farBase + j;
+        if (row >= near.length && row < k && far[j] > 0.0) {
+            at += far[j] - guess.at(row);
+        }
+    }
+    return at;
 }
 
 /// The rows of `rows` a stack starting at `start` draws in a window `extent` long, and a few either side, its rows
-/// as long as `sizes` says (`estimate` past it, or where it has none), `gap` apart.
-fn lazyPlan(start: f32, extent: f32, rows: usize, sizes: Slice<f32>, estimate: f32, gap: f32) -> LazyPlan {
-    let pitch = estimate + gap;
+/// as long as were measured (as guessed where none was), `gap` apart.
+fn lazyPlan(
+    start: f32,
+    extent: f32,
+    rows: usize,
+    near: Slice<f32>,
+    far: Slice<f32>,
+    farBase: usize,
+    guess: LazyGuess,
+    gap: f32,
+) -> LazyPlan {
     var range = LazyRange { first: 0, end: rows };
-    if (pitch > 0.0) {
+    if (guess.before + gap > 0.0 && guess.after + gap > 0.0) {
         // The first row whose end is past the window's start, and the first that begins past its end.
         var y = start;
         var k: usize = 0;
         var first: usize? = null;
         var end = rows;
         while (k < rows) {
-            if (k >= sizes.length) {
-                // Every row from here on is `pitch` along: counted, not stepped through.
+            if (!lazyKept(near, far, farBase, k)) {
+                // Every row up to the far rows, the pivot or the last is as guessed: counted, not stepped through.
+                var stop = rows;
+                if (k < farBase) {
+                    stop = stop.min(farBase);
+                }
+                if (k < guess.pivot) {
+                    stop = stop.min(guess.pivot);
+                }
+                let pitch = guess.at(k) + gap;
                 if (first == null) {
-                    let skip = lazyRowAt((0.0 - y) / pitch - 1.0, rows - k);
+                    let skip = lazyRowAt((0.0 - y) / pitch - 1.0, stop - k);
                     k += skip;
                     y += usizeF(skip) * pitch;
+                    if (k == stop) {
+                        continue;
+                    }
                     first = Some(k);
                 }
-                end = if (y > extent) k else (k + lazyRowAt((extent - y) / pitch, rows - k)).min(rows);
-                break;
+                if (y > extent) {
+                    end = k;
+                    break;
+                }
+                let fit = lazyRowAt((extent - y) / pitch, stop - k);
+                if (k + fit < stop) {
+                    end = k + fit;
+                    break;
+                }
+                y += usizeF(stop - k) * pitch;
+                k = stop;
+                continue;
             }
-            let along = lazySizeOf(sizes, k, estimate) + gap;
+            let along = lazySizeOf(near, far, farBase, k, guess) + gap;
             if (first == null && y + along > 0.0) {
                 first = Some(k);
             }
@@ -150,24 +218,30 @@ fn lazyPlan(start: f32, extent: f32, rows: usize, sizes: Slice<f32>, estimate: f
         let at = if (from > spare) from - spare else 0;
         range = LazyRange { first: at, end: (end + spare).min(rows).max(at) };
     }
-    let total = lazyOffsetOf(sizes, rows, estimate, gap);
+    let total = lazyOffsetOf(near, far, farBase, rows, guess, gap);
     return LazyPlan {
         range: range,
-        before: lazyOffsetOf(sizes, range.first, estimate, gap) - gap,
-        after: total - lazyOffsetOf(sizes, range.end, estimate, gap) - gap,
+        before: lazyOffsetOf(near, far, farBase, range.first, guess, gap) - gap,
+        after: total - lazyOffsetOf(near, far, farBase, range.end, guess, gap) - gap,
     };
 }
 
-/// The most rows of a lazy stack it keeps the size of: past them, each is its estimate.
-const LAZY_MEASURED_ROWS: usize = 512;
+/// The first rows of a lazy stack it keeps the size of, and how many rows past them, about those it drew last.
+const LAZY_MEASURED_ROWS: usize = 384;
+const LAZY_FAR_ROWS: usize = 128;
 
-/// The sizes along them the rows of the lazy stacks drawn lately were laid out at (0: not yet drawn), a slot of
-/// LAZY_MEASURED_ROWS to each of MOST_LAZY_NOTES stacks, by its id; a stack new to them takes the slot unused longest.
+/// The sizes along them the rows of the lazy stacks drawn lately were laid out at (0: not yet drawn), a slot to each
+/// of MOST_LAZY_NOTES stacks, by its id: its first LAZY_MEASURED_ROWS rows, and LAZY_FAR_ROWS from `farBase`, past
+/// them, about the rows it drew last. A stack new to them takes the slot unused longest.
 struct LazySizes<region r> {
     ids: [u32; 8];
     used: [u64; 8];
     clock: u64;
     sizes: SliceMut<r, f32>;
+    far: SliceMut<r, f32>;
+    farBase: [usize; 8];
+    /// The first row each drew the frame before (LazyGuess).
+    pivot: [usize; 8];
 
     fn create(memory: borrow(r) FixedBufferAllocator) -> Result<LazySizes<r>, AllocError> {
         let zero: f32 = 0.0;
@@ -176,6 +250,9 @@ struct LazySizes<region r> {
             used: [0u64; 8],
             clock: 0,
             sizes: memory.allocArray(MOST_LAZY_NOTES * LAZY_MEASURED_ROWS, zero)?,
+            far: memory.allocArray(MOST_LAZY_NOTES * LAZY_FAR_ROWS, zero)?,
+            farBase: [LAZY_MEASURED_ROWS; 8],
+            pivot: [0usize; 8],
         });
     }
 
@@ -197,12 +274,93 @@ struct LazySizes<region r> {
         for (i in at * LAZY_MEASURED_ROWS..(at + 1) * LAZY_MEASURED_ROWS) {
             this.sizes[i] = 0.0;
         }
+        for (i in at * LAZY_FAR_ROWS..(at + 1) * LAZY_FAR_ROWS) {
+            this.far[i] = 0.0;
+        }
+        this.farBase[at] = LAZY_MEASURED_ROWS;
+        this.pivot[at] = 0;
         return at;
     }
 
-    /// Slot `slot`'s sizes.
+    /// Slot `slot`'s first rows' sizes, and its far rows'.
     fn of(borrow this, slot: usize) -> Slice<f32> =>
         this.sizes[slot * LAZY_MEASURED_ROWS..(slot + 1) * LAZY_MEASURED_ROWS];
+    fn farOf(borrow this, slot: usize) -> Slice<f32> => this.far[slot * LAZY_FAR_ROWS..(slot + 1) * LAZY_FAR_ROWS];
+
+    /// How slot `slot` guesses the size of a row it has not measured, its stack's `size` being `estimate`.
+    fn guessOf(borrow this, slot: usize, estimate: f32) -> LazyGuess => LazyGuess {
+        pivot: this.pivot[slot],
+        before: estimate,
+        after: lazyMean(this.of(slot), this.farOf(slot), estimate),
+    };
+
+    /// The rows a stack draws (lazyPlan), by its slot's sizes; a grid's (no slot) each `estimate`.
+    fn plan(
+        borrow this,
+        slot: usize?,
+        start: f32,
+        extent: f32,
+        rows: usize,
+        estimate: f32,
+        gap: f32,
+    ) -> LazyPlan {
+        match (slot) {
+            Some(at) => {
+                return lazyPlan(
+                    start,
+                    extent,
+                    rows,
+                    this.of(at),
+                    this.farOf(at),
+                    this.farBase[at],
+                    this.guessOf(at, estimate),
+                    gap,
+                );
+            }
+            null => {
+                let none = this.of(0)[0..0];
+                return lazyPlan(start, extent, rows, none, none, 0, LazyGuess.of(estimate), gap);
+            }
+        }
+    }
+
+    /// Slot `slot`'s far rows to begin at `base`, keeping those they had that are still among them.
+    fn moveFar(borrow mut this, slot: usize, base: usize) {
+        let was = this.farBase[slot];
+        let at = slot * LAZY_FAR_ROWS;
+        if (base > was) {
+            let by = base - was;
+            for (i in 0..LAZY_FAR_ROWS) {
+                this.far[at + i] = if (i + by < LAZY_FAR_ROWS) this.far[at + i + by] else 0.0;
+            }
+        } else if (base < was) {
+            let by = was - base;
+            var i = LAZY_FAR_ROWS;
+            while (i > 0) {
+                i -= 1;
+                this.far[at + i] = if (i >= by) this.far[at + i - by] else 0.0;
+            }
+        }
+        this.farBase[slot] = base;
+    }
+
+    /// Where slot `slot` keeps row `row`'s size, if it does: in `sizes`, or in `far` (`inFar`).
+    fn placeOf(borrow this, slot: usize, row: usize) -> LazyPlace? {
+        if (row < LAZY_MEASURED_ROWS) {
+            return Some(LazyPlace { at: slot * LAZY_MEASURED_ROWS + row, inFar: false });
+        }
+        let base = this.farBase[slot];
+        if (row >= base && row - base < LAZY_FAR_ROWS) {
+            return Some(LazyPlace { at: slot * LAZY_FAR_ROWS + row - base, inFar: true });
+        }
+        return null;
+    }
+}
+
+/// Where a row's size is kept in LazySizes.
+struct LazyPlace {
+    at: usize;
+    inFar: bool;
 }
 
 /// A lazy stack drawn this frame: the rows it drew, and what to know which it would draw where it was laid out.
@@ -271,11 +429,7 @@ impl<region r> Ui<r> {
             let extent = if (horizontal) screen.w else screen.h;
             let perRow = lazyPerRow(n.lazy, (if (horizontal) b.h else b.w) - n.across, n.gap);
             let rows = (n.lazy.count + perRow - 1) / perRow;
-            let sizes = match (n.slot) {
-                Some(slot) => this.presenting.lazySizes.of(slot),
-                null => this.presenting.lazySizes.of(0)[0..0],
-            };
-            let now = lazyPlan(start, extent, rows, sizes, lazyEstimate(sizes, n.lazy.size), n.gap).range;
+            let now = this.presenting.lazySizes.plan(n.slot, start, extent, rows, n.lazy.size, n.gap).range;
             if (perRow != n.perRow || now.first != n.drawn.first || now.end != n.drawn.end) {
                 this.requestFrame();
             }
@@ -294,12 +448,19 @@ impl<region r> Ui<r> {
             return false;
         }
         var changed = false;
-        let estimate = lazyEstimate(this.presenting.lazySizes.of(slot), n.lazy.size);
+        let guess = this.presenting.lazySizes.guessOf(slot, n.lazy.size);
+        // The rows drawn past the first rows are kept as the far rows: moved to begin with them if they do not hold
+        // them.
+        if (n.drawn.end > LAZY_MEASURED_ROWS) {
+            let from = n.drawn.first.max(LAZY_MEASURED_ROWS);
+            let base = this.presenting.lazySizes.farBase[slot];
+            if (from < base || n.drawn.end > base + LAZY_FAR_ROWS) {
+                this.presenting.lazySizes.moveFar(slot, from);
+            }
+        }
         for (j in 0..drawn) {
             let row = n.drawn.first + j;
-            if (row >= LAZY_MEASURED_ROWS) {
-                break;
-            }
+            let place = this.presenting.lazySizes.placeOf(slot, row) ?? { break; };
             let child = childOf(this.tree, index, lead + j);
             let area = this.tree.nodes.items[child].area;
             // The room the row takes along the stack, its margins with it; an empty row keeps a sliver, 0 being "not
@@ -307,15 +468,19 @@ impl<region r> Ui<r> {
             let m = marginOf(this.tree, child);
             let along = if (n.lazy.horizontal) area.w + m.left + m.right else area.h + m.top + m.bottom;
             let size = along.max(0.001);
-            let at = slot * LAZY_MEASURED_ROWS + row;
             // Changed from the size its place was worked out by: as measured before, or the estimate.
-            let was = this.presenting.lazySizes.sizes[at];
-            let planned = if (was > 0.0) was else estimate;
+            let was = if (place.inFar) this.presenting.lazySizes.far[place.at]
+                else this.presenting.lazySizes.sizes[place.at];
+            let planned = if (was > 0.0) was else guess.at(row);
             if ((planned - size).abs() > 0.5) {
                 changed = true;
             }
             if (was == 0.0 || (was - size).abs() > 0.5) {
-                this.presenting.lazySizes.sizes[at] = size;
+                if (place.inFar) {
+                    this.presenting.lazySizes.far[place.at] = size;
+                } else {
+                    this.presenting.lazySizes.sizes[place.at] = size;
+                }
             }
         }
         return changed;
@@ -361,13 +526,11 @@ fn drawLazy<region r, region u>(ui: borrow mut Ui<u>, h: u32, body: StackBody<r,
     };
     // A stack's rows are as long as they were laid out when drawn; a grid's rows are each `size`.
     let slot: usize? = if (lazy.columns == null) Some(ui.presenting.lazySizes.slotFor(h)) else null;
-    let plan = match (slot) {
-        Some(at) => {
-            let sizes = ui.presenting.lazySizes.of(at);
-            lazyPlan(start, extent, rows, sizes, lazyEstimate(sizes, lazy.size), gap)
-        }
-        null => lazyPlan(start, extent, rows, ui.presenting.lazySizes.of(0)[0..0], lazy.size, gap),
-    };
+    let plan = ui.presenting.lazySizes.plan(slot, start, extent, rows, lazy.size, gap);
+    match (slot) {
+        Some(at) => { ui.presenting.lazySizes.pivot[at] = plan.range.first; }
+        null => {}
+    }
     let range = plan.range;
     let firstRow = range.first;
     let endRow = range.end;
@@ -427,8 +590,8 @@ fn lazyStack<region r, region u>(
 }
 
 /// A column that draws only the rows in view: `LazyVStack(count, size) { for (k in ui.lazyFirst()..ui.lazyEnd()) {
-/// … } }`. Its rows may be of any height, one view each: `size` is the height of those not drawn yet, until it has
-/// measured some. In a
+/// … } }`. Its rows may be of any height, one view each: `size` is the height of those not drawn yet above those it
+/// draws, and of those below until it has measured some. In a
 /// ScrollView, as SwiftUI's; the rows in the window are drawn.
 public fn LazyVStack<region r, region u>(
     count: usize,

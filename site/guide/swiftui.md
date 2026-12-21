@@ -249,7 +249,7 @@ hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#layers-s
 ## Not there yet
 
 - A `LazyVGrid` mixing kinds of columns (one fixed, the rest flexible): its columns are all of one kind, and its
-  rows each `size` tall. A lazy stack's rows past its first 512 are each taken to be as tall as those it measured.
+  rows each `size` tall. A lazy stack's rows it skipped over, never drawn, are each taken to be `size` tall.
 - `withAnimation { … }` itself: an action cannot reach the Ui, so `.animation(spec, value)` on the views that change
   stands for it. A view's size changes at once, where SwiftUI eases it; its place slides.
 - Gradients of more than four colours, and an Ellipse or a Path filled with a gradient: an Ellipse takes the

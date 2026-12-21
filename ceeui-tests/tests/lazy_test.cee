@@ -404,3 +404,42 @@ fn aLazyStackOfEmptyRowsSettles() -> Result<void, TestFailure> {
     marginedFrames(0.0, true, mut ui, mut platform)?;
     return Check.isFalse(ui.needsFrame(), "its rows, empty, are measured once and it settles");
 }
+
+@builder fn farView(d: borrow mut LazyDrawn, shift: f32, ui: borrow mut Ui) {
+    VStack {
+        // Rows 20 points tall up to the 600th, 10 from it on.
+        LazyVStack(ROWS, 20.0) {
+            for (k in ui.lazyFirst()..ui.lazyEnd()) {
+                noteRow(mut d, k);
+                let tall: f32 = if (k < 600) 20.0 else 10.0;
+                Rectangle().fill(BLUE_500).frame(100.0, tall).idHash(hashId("mixed") ^ truncate<u32>(k));
+            }
+        }
+            .spacing(0.0)
+            .id("far")
+            .offset(0.0, shift);
+    }
+        .leading();
+}
+
+@test
+fn aLazyStackMeasuresItsRowsPastItsFirstOnes() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var d = LazyDrawn { first: 0, last: 0, count: 0 };
+    // Moved to about the 650th row: smaller than those it measured first, it learns them there.
+    let shifts: [f32; 2] = [0.0, -13000.0];
+    for (shift in shifts) {
+        for (_ in 0..6) {
+            d.count = 0;
+            ui.begin(mut platform);
+            farView(mut d, shift, mut ui);
+            finish(mut ui, mut platform)?;
+        }
+    }
+    Check.isTrue(d.first > 600, "the rows there")?;
+    Check.isTrue(coversWindow(d, ui), "fill the window")?;
+    return Check.isFalse(ui.needsFrame(), "and settle");
+}

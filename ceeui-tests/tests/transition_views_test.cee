@@ -577,3 +577,126 @@ fn aSlidingButtonIsClickedWhereItIsDrawn() -> Result<void, TestFailure> {
     twoStacksFrame(mut app, mut ui, mut platform)?;
     return Check.isTrue(app.clicks == 1, "the button where it is drawn");
 }
+
+struct Moving {
+    version: u64;
+    above: bool;
+    inside: bool;
+    tall: bool;
+}
+
+@builder fn movingView(app: borrow mut Moving, ui: borrow mut Ui) {
+    let version = app.version;
+    VStack {
+        if (app.above) {
+            Rectangle().fill(RED_500).frame(80.0, 100.0);
+        }
+        if (app.tall) {
+            Rectangle().fill(RED_500).frame(80.0, 500.0);
+        }
+        VStack {
+            if (app.inside) {
+                Rectangle().fill(RED_500).frame(80.0, 50.0);
+            }
+            Rectangle().fill(BLUE_500).frame(80.0, 40.0).id("inner");
+        }
+            .id("outer");
+    }
+        .animation(TransitionSpec.all().durationMs(4000.0), version)
+        .top();
+}
+
+@builder fn delayedView(app: borrow mut Moving, ui: borrow mut Ui) {
+    let version = app.version;
+    VStack {
+        if (app.above) {
+            Rectangle().fill(RED_500).frame(80.0, 100.0);
+        }
+        Rectangle().fill(BLUE_500).frame(80.0, 40.0).id("inner");
+    }
+        .animation(TransitionSpec.all().durationMs(200.0).delayMs(200.0), version)
+        .top();
+}
+
+fn movingFrame(
+    app: borrow mut Moving,
+    delayed: bool,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    if (delayed) {
+        delayedView(mut app, mut ui);
+    } else {
+        movingView(mut app, mut ui);
+    }
+    return finish(mut ui, mut platform);
+}
+
+@test
+fn aViewInsideASlidingOneSlidesByItsOwnMove() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 800.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var app = Moving { version: 0, above: true, inside: true, tall: false };
+    for (_ in 0..3) {
+        movingFrame(mut app, false, mut ui, mut platform)?;
+    }
+    let before = blueY(ui) ?? { return Check.fail("the blue box"); };
+    // The box above the outer stack and the one above the inner box in it go: both slide, the inner box by both.
+    app.above = false;
+    app.inside = false;
+    app.version += 1;
+    movingFrame(mut app, false, mut ui, mut platform)?;
+    let first = blueY(ui) ?? { return Check.fail("drawn"); };
+    return Check.isTrue((first - before).abs() < 2.0, "drawn from where it was, not 50 points up");
+}
+
+@test
+fn aViewSlidingOffTheScreenIsDrawnAsItGoes() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var app = Moving { version: 0, above: false, inside: false, tall: false };
+    for (_ in 0..3) {
+        movingFrame(mut app, false, mut ui, mut platform)?;
+    }
+    let before = blueY(ui) ?? { return Check.fail("the blue box"); };
+    // A box 500 points tall comes above it: its place is off the screen, and it slides there.
+    app.tall = true;
+    app.version += 1;
+    movingFrame(mut app, false, mut ui, mut platform)?;
+    let first = blueY(ui) ?? { return Check.fail("drawn as it goes"); };
+    return Check.isTrue((first - before).abs() < 2.0, "from where it was");
+}
+
+@test
+fn aSlideWaitsForItsDelay() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var app = Moving { version: 0, above: true, inside: false, tall: false };
+    for (_ in 0..3) {
+        movingFrame(mut app, true, mut ui, mut platform)?;
+    }
+    let before = blueY(ui) ?? { return Check.fail("the blue box"); };
+    app.above = false;
+    app.version += 1;
+    for (_ in 0..3) {
+        movingFrame(mut app, true, mut ui, mut platform)?;
+        let drawn = blueY(ui) ?? { return Check.fail("drawn"); };
+        Check.isTrue((drawn - before).abs() < 0.01, "held where it was for the delay")?;
+    }
+    for (_ in 0..8) {
+        movingFrame(mut app, true, mut ui, mut platform)?;
+    }
+    let placed = ui.boxOf("inner") ?? { return Check.fail("laid out"); };
+    let settled = blueY(ui) ?? { return Check.fail("drawn"); };
+    return Check.isTrue((settled - placed.y).abs() < 0.01, "then in its place");
+}

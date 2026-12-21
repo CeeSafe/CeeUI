@@ -106,7 +106,7 @@ fn emptyLeavingView() -> LeavingView => LeavingView {
 };
 
 /// A view sliding from where it was to where the layout put it: its commands drawn `dx`, `dy` away when it begins,
-/// less as it goes, over `seconds`.
+/// less as it goes, over `seconds` after its delay (`elapsed` starts at minus it).
 struct Slide {
     id: u32;
     dx: f32;
@@ -114,6 +114,11 @@ struct Slide {
     elapsed: f32;
     seconds: f32;
     ease: Ease;
+}
+
+impl Slide {
+    /// How much of its way it has left: all of it until its delay is past.
+    fn left(this) -> f32 => 1.0 - applyEase(this.ease, this.elapsed.max(0.0) / this.seconds);
 }
 
 fn noSlide() -> Slide => Slide { id: 0, dx: 0.0, dy: 0.0, elapsed: 0.0, seconds: 0.0, ease: Ease.InOut };
@@ -385,6 +390,10 @@ impl<region r> Ui<r> {
             this.leaving.slides.scopeCount = kept;
         }
         this.leaving.slides.candidateCount = 0;
+        // Each sliding view's commands, and how far from its place it is drawn now.
+        var spans = [CommandSpan { from: 0, to: 0 }; 32];
+        var shownX = [0.0f32; 32];
+        var shownY = [0.0f32; 32];
         var k: usize = 0;
         while (k < this.leaving.slides.count) {
             this.leaving.slides.slides[k].elapsed += this.frameDt;
@@ -394,32 +403,62 @@ impl<region r> Ui<r> {
                 this.dropSlide(k);
                 continue;
             }
-            let left = 1.0 - applyEase(s.ease, s.elapsed / s.seconds);
-            let span = range!;
-            if (!this.slidesInside(k, span)) {
-                for (i in span.from..span.to) {
-                    this.tree.commands.items[i] = movedCommand(this.tree.commands.items[i], s.dx * left, s.dy * left);
-                }
-                // Under the pointer where it is drawn: the next frame's hit test reads these areas. Where it was laid
-                // out is remembered already (boxOf).
-                match (this.tree.indexOf(s.id)) {
-                    Some(index) => { shiftAreas(mut this.tree, index, s.dx * left, s.dy * left); }
-                    null => {}
-                }
-            }
-            this.requestFrame();
+            spans[k] = range!;
+            let left = s.left();
+            shownX[k] = s.dx * left;
+            shownY[k] = s.dy * left;
             k += 1;
         }
+        // One inside another sliding view is moved with it; it moves by its own offset less that one's, the nearest
+        // around it, so that it is drawn where it slides to on its own.
+        for (m in 0..this.leaving.slides.count) {
+            var mx = shownX[m];
+            var my = shownY[m];
+            match (this.slidingAround(m, spans, this.leaving.slides.count)) {
+                Some(j) => {
+                    mx -= shownX[j];
+                    my -= shownY[j];
+                }
+                null => {}
+            }
+            let span = spans[m];
+            for (i in span.from..span.to) {
+                this.tree.commands.items[i] = movedCommand(this.tree.commands.items[i], mx, my);
+            }
+            // Under the pointer where it is drawn: the next frame's hit test reads these areas. Where it was laid out
+            // is remembered already (boxOf).
+            match (this.tree.indexOf(this.leaving.slides.slides[m].id)) {
+                Some(index) => { shiftAreas(mut this.tree, index, mx, my); }
+                null => {}
+            }
+        }
+        if (this.leaving.slides.count > 0) {
+            this.requestFrame();
+        }
+    }
+
+    /// Whether element `id` is sliding now, or may begin to as a layout animation is under way: drawn even off the
+    /// screen, as it may be drawn on it as it goes.
+    fn slideMayDraw(borrow this, id: u32) -> bool {
+        if (this.leaving.slides.scopeCount > 0) {
+            return true;
+        }
+        for (k in 0..this.leaving.slides.count) {
+            if (this.leaving.slides.slides[k].id == id) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// View `id` slides from `dx`, `dy` away over `spec`; one sliding already goes on from where it is drawn now.
     fn startSlide(borrow mut this, id: u32, dx: f32, dy: f32, spec: TransitionSpec) {
         let seconds = if (spec.duration > 0.0) spec.duration else 0.15;
-        var fresh = Slide { id: id, dx: dx, dy: dy, elapsed: 0.0, seconds: seconds, ease: spec.ease };
+        var fresh = Slide { id: id, dx: dx, dy: dy, elapsed: 0.0 - spec.delay, seconds: seconds, ease: spec.ease };
         for (k in 0..this.leaving.slides.count) {
             let s = this.leaving.slides.slides[k];
             if (s.id == id) {
-                let left = 1.0 - applyEase(s.ease, s.elapsed / s.seconds);
+                let left = s.left();
                 fresh.dx = dx + s.dx * left;
                 fresh.dy = dy + s.dy * left;
                 this.leaving.slides.slides[k] = fresh;
@@ -441,18 +480,27 @@ impl<region r> Ui<r> {
         this.leaving.slides.count = n - 1;
     }
 
-    /// Whether slide `k`'s commands, `span`, are inside another view's sliding: that one moves them.
-    fn slidesInside(borrow this, k: usize, span: CommandSpan) -> bool {
-        for (j in 0..this.leaving.slides.count) {
-            if (j == k) {
+    /// The nearest sliding view around slide `k` (its commands, `spans[k]`, in that one's): of two that drew the same
+    /// commands, the first is around the other.
+    fn slidingAround(borrow this, k: usize, spans: [CommandSpan; 32], count: usize) -> usize? {
+        let span = spans[k];
+        var found: usize? = null;
+        var room: usize = 0;
+        for (j in 0..count) {
+            let o = spans[j];
+            if (j == k || o.from > span.from || span.to > o.to) {
                 continue;
             }
-            let o = this.tree.commandRangeOf(this.leaving.slides.slides[j].id) ?? { continue; };
-            if (o.from <= span.from && span.to <= o.to && (o.to - o.from > span.to - span.from || j < k)) {
-                return true;
+            let size = o.to - o.from;
+            if (size == span.to - span.from && j > k) {
+                continue;
+            }
+            if (found == null || size < room) {
+                found = Some(j);
+                room = size;
             }
         }
-        return false;
+        return found;
     }
 
     /// Whether kept snapshot `k` is inside another that leaves now: what that one drew holds it, so it is not
