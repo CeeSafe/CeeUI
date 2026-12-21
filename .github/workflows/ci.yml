@@ -205,6 +205,29 @@ jobs:
           path: ${{ runner.temp }}/frames
           if-no-files-found: ignore
 
+      # The GPU host's shaders run, not only compiled: every tab and the drawn scenes through Direct3D 12, on WARP
+      # (Windows' own software device, as a runner has no GPU), against the software renderer. CeeUI PR #8's shaders
+      # compiled and broke every path there (PR #9).
+      - name: GPU host against the software renderer (Direct3D 12)
+        if: runner.os == 'Windows'
+        working-directory: ceeui-hosts/gpu
+        run: |
+          mkdir -p "$RUNNER_TEMP/gpu-frames"
+          status=0
+          CW_TRACE=1 CEEUI_D3D12_WARP=1 CEEUI_COMPARE="$(cygpath -m "$RUNNER_TEMP/gpu-frames")" \
+            timeout 300 ./out/gpu.exe > gpu.log 2>&1 || status=$?
+          cat gpu.log
+          grep -q "using Direct3D 12" gpu.log # not Vulkan, which it falls back to
+          exit $status
+
+      - name: Keep the GPU host's frames
+        if: failure() && runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpu-frames-${{ matrix.os }}
+          path: ${{ runner.temp }}/gpu-frames
+          if-no-files-found: ignore
+
       - name: Benchmarks
         run: |
           python3 tools/bench.py --json "bench-${{ matrix.os }}.json" --markdown "$GITHUB_STEP_SUMMARY"
