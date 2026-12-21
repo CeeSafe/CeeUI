@@ -34,6 +34,7 @@ The roles:
 | `Image` | An image |
 | `Group`, `List`, `Menu`, `MenuBar`, `TabList`, `Table`, `Row`, `Cell` | Containers: see [Containers](#containers) |
 | `ColumnHeader` | The title of a table's column |
+| `Dialog` | A sheet's, an alert's or a dialog's card: a container |
 
 The state flags:
 
@@ -168,6 +169,7 @@ reader says where the child is: "3 of 40".
 | `Table` | A table's `Row`s |
 | `Row` | A table row's `Cell`s and `ColumnHeader`s |
 | `Cell` | What is drawn in the cell |
+| `Dialog` | What a sheet, an alert or a dialog shows, over the rest of the window |
 
 A `ColumnHeader` is not a container: it holds its text, as a control does. Containers nest up to 16 deep.
 

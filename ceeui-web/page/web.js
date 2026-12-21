@@ -248,10 +248,11 @@ function textInput(state) {
 // listbox of options, a table a grid of rows of gridcells under columnheaders; an element says its place and its
 // container its counts where the app gave them (a virtual list's), and the browser counts the rest.
 const ROLES = ['paragraph', 'button', 'checkbox', 'radio', 'textbox', 'slider', 'tab', 'button', 'menuitem', 'button', 'img',
-  'group', 'listbox', 'menu', 'menubar', 'tablist', 'grid', 'row', 'gridcell', 'columnheader'];
+  'group', 'listbox', 'menu', 'menubar', 'tablist', 'grid', 'row', 'gridcell', 'columnheader', 'dialog'];
 const TEXT_ROLE = 0, CHECKBOX = 2, RADIO = 3, TEXTBOX = 4, SLIDER = 5, TAB = 6, LIST_ITEM = 7, DROPDOWN = 9;
 const GROUP = 11, LIST = 12, MENU = 13, MENU_BAR = 14, TAB_LIST = 15, TABLE = 16, ROW = 17, CELL = 18, COLUMN_HEADER = 19;
-const holds = (role) => role >= GROUP && role <= CELL;
+const DIALOG = 20;
+const holds = (role) => (role >= GROUP && role <= CELL) || role === DIALOG;
 // What an element is to ARIA: a list's row is an option of its listbox; one outside a list is a button, as it was.
 const ariaRole = (node, inside) => node.role === LIST_ITEM && inside === LIST ? 'option' : ROLES[node.role] || 'paragraph';
 const CHECKED = 1, SELECTED = 2, FOCUSED = 4, DISABLED = 8, EXPANDED = 16, SECURE = 32;

@@ -42,6 +42,11 @@ struct Moving {
     before: [u32; 128];
     beforeCount: usize;
     beforeList: u32;
+    /// How many movable rows the Lists drew the frame before, each (`countOf`): Alt and the arrows move a row
+    /// within its List's.
+    countLists: [u32; 8];
+    counts: [usize; 8];
+    countsNext: usize;
 
     fn none() -> Moving => Moving {
         list: 0,
@@ -54,7 +59,33 @@ struct Moving {
         before: [0u32; 128],
         beforeCount: 0,
         beforeList: 0,
+        countLists: [0u32; 8],
+        counts: [0usize; 8],
+        countsNext: 0,
     };
+
+    /// How many movable rows the List `list` drew when it was drawn last: none if it is not known.
+    fn countOf(borrow this, list: u32) -> usize {
+        for (k in 0..8) {
+            if (this.countLists[k] == list && list != 0) {
+                return this.counts[k];
+            }
+        }
+        return 0;
+    }
+
+    /// The List `list` drew `count` movable rows.
+    fn noteCount(borrow mut this, list: u32, count: usize) {
+        for (k in 0..8) {
+            if (this.countLists[k] == list) {
+                this.counts[k] = count;
+                return;
+            }
+        }
+        this.countLists[this.countsNext] = list;
+        this.counts[this.countsNext] = count;
+        this.countsNext = (this.countsNext + 1) % 8;
+    }
 }
 
 impl<region r> Ui<r> {
@@ -67,6 +98,10 @@ impl<region r> Ui<r> {
     /// A List has drawn its rows: its movable ones are kept for the frames after, to place a drop among. While a
     /// row is dragged only its List's are, so that other Lists drawn in the same frame do not take their place.
     fn moveListEnd(borrow mut this, list: u32) {
+        if (this.presenting.moving.rowsList == list) {
+            let count = this.presenting.moving.count;
+            this.presenting.moving.noteCount(list, count);
+        }
         let moving = this.presenting.moving.list;
         if (this.presenting.moving.rowsList == list && this.presenting.moving.count > 0 &&
             (moving == 0 || moving == list)) {

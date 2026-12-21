@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: MIT
+// SwiftUI's lazy stacks and grids (lazy_views.cee): a lazy stack draws the rows in view and keeps the room of the
+// rest, a Grid lines its cells up in columns, and a LazyVGrid puts its items in equal columns. Uses ui_test.cee's
+// FakePlatform, platformAt and finish.
+
+import ceeui;
+
+const ROWS: usize = 1000;
+
+struct LazyDrawn {
+    first: usize;
+    last: usize;
+    count: usize;
+}
+
+fn noteRow(d: borrow mut LazyDrawn, k: usize) {
+    if (d.count == 0 || k < d.first) {
+        d.first = k;
+    }
+    if (d.count == 0 || k > d.last) {
+        d.last = k;
+    }
+    d.count += 1;
+}
+
+@builder fn feedView(d: borrow mut LazyDrawn, shift: f32, ui: borrow mut Ui) {
+    VStack {
+        LazyVStack(ROWS, 20.0) {
+            for (k in ui.lazyFirst()..ui.lazyEnd()) {
+                noteRow(mut d, k);
+                Text("row").frame(100.0, 20.0);
+            }
+        }
+            .spacing(4.0)
+            .id("feed")
+            .offset(0.0, shift);
+    }
+        .leading();
+}
+
+fn feedFrame(
+    d: borrow mut LazyDrawn,
+    shift: f32,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    d.count = 0;
+    ui.begin(mut platform);
+    feedView(mut d, shift, mut ui);
+    return finish(mut ui, mut platform);
+}
+
+@test
+fn aLazyStackDrawsTheRowsInView() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var d = LazyDrawn { first: 0, last: 0, count: 0 };
+    feedFrame(mut d, 0.0, mut ui, mut platform)?;
+    feedFrame(mut d, 0.0, mut ui, mut platform)?;
+    Check.isTrue(d.first == 0 && d.count > 10 && d.count < 30, "the first rows, about a window of them")?;
+    let feed = ui.boxOf("feed") ?? { return Check.fail("the stack"); };
+    Check.isTrue(feed.h == 1000.0 * 24.0 - 4.0, "and the room of all of them")?;
+    // Moved up by 10000 points, the rows in the window are about the 417th on.
+    feedFrame(mut d, -10000.0, mut ui, mut platform)?;
+    feedFrame(mut d, -10000.0, mut ui, mut platform)?;
+    Check.isTrue(d.first <= 416 && d.first > 400 && d.last >= 429 && d.count < 30, "the rows in view")?;
+    let moved = ui.boxOf("feed") ?? { return Check.fail("the stack"); };
+    return Check.isTrue(moved.h == feed.h, "with the same room");
+}
+
+@builder fn gridView(ui: borrow mut Ui) {
+    Grid {
+        GridRow {
+            Text("a").id("a1");
+            Text("a longer cell").id("a2");
+        }
+        GridRow {
+            Text("a wider first").id("b1");
+            Text("b").id("b2");
+        }
+    }
+        .horizontalSpacing(10.0)
+        .padding(10.0);
+}
+
+@test
+fn aGridLinesItsCellsUpInColumns() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    gridView(mut ui);
+    finish(mut ui, mut platform)?;
+    let a1 = ui.boxOf("a1") ?? { return Check.fail("a1"); };
+    let a2 = ui.boxOf("a2") ?? { return Check.fail("a2"); };
+    let b1 = ui.boxOf("b1") ?? { return Check.fail("b1"); };
+    let b2 = ui.boxOf("b2") ?? { return Check.fail("b2"); };
+    Check.isTrue(a1.x == b1.x && a1.w == b1.w, "the first column's cells are as wide as its widest")?;
+    Check.isTrue(a2.x == b2.x, "the second column starts at one place")?;
+    return Check.isTrue(a2.x == b1.x + b1.w + 10.0, "after the widest first cell and the spacing");
+}
+
+@builder fn tilesView(ui: borrow mut Ui) {
+    LazyVGrid(100, 4, 30.0) {
+        for (k in ui.lazyFirst()..ui.lazyEnd()) {
+            Rectangle().fill(BLUE_500).frame(20.0, 30.0).idHash(hashId("tile") ^ truncate<u32>(k));
+        }
+    }
+        .spacing(8.0)
+        .id("tiles");
+}
+
+@test
+fn aLazyGridPutsItsItemsInEqualColumns() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    tilesView(mut ui);
+    finish(mut ui, mut platform)?;
+    let t0 = ui.boxOfHash(hashId("tile") ^ 0) ?? { return Check.fail("the first tile"); };
+    let t1 = ui.boxOfHash(hashId("tile") ^ 1) ?? { return Check.fail("the second tile"); };
+    let t4 = ui.boxOfHash(hashId("tile") ^ 4) ?? { return Check.fail("the fifth tile"); };
+    Check.isTrue(t4.x == t0.x && t4.y > t0.y, "the fifth starts the second row")?;
+    Check.isTrue(t1.x > t0.x + 90.0 && t1.y == t0.y, "four to a row, a quarter of the width apart")?;
+    let tiles = ui.boxOf("tiles") ?? { return Check.fail("the grid"); };
+    Check.isTrue(tiles.h == 25.0 * 38.0 - 8.0, "the room of all 25 rows")?;
+    return Check.isTrue(ui.boxOfHash(hashId("tile") ^ 99) == null, "the last rows are not drawn");
+}
+
+@test
+fn aLazyStackMovedFarAsksForAFrameToDrawItsRows() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var d = LazyDrawn { first: 0, last: 0, count: 0 };
+    feedFrame(mut d, 0.0, mut ui, mut platform)?;
+    feedFrame(mut d, 0.0, mut ui, mut platform)?;
+    Check.isFalse(ui.needsFrame(), "settled")?;
+    // Moved far in one frame, its rows were picked by where it was: the window shows none of them, so another
+    // frame is asked for, which draws those in view and settles.
+    feedFrame(mut d, -10000.0, mut ui, mut platform)?;
+    Check.isTrue(d.first < 400, "the rows of where it was")?;
+    Check.isTrue(ui.needsFrame(), "and another frame asked for")?;
+    feedFrame(mut d, -10000.0, mut ui, mut platform)?;
+    Check.isTrue(d.first <= 416 && d.first > 400 && d.last >= 429, "which draws the rows in view")?;
+    return Check.isFalse(ui.needsFrame(), "and settles");
+}
+
+@builder fn paddedFeedView(d: borrow mut LazyDrawn, shift: f32, ui: borrow mut Ui) {
+    VStack {
+        LazyVStack(ROWS, 20.0) {
+            for (k in ui.lazyFirst()..ui.lazyEnd()) {
+                noteRow(mut d, k);
+                Text("row").frame(100.0, 20.0);
+            }
+        }
+            .spacing(4.0)
+            .paddingTop(1000.0)
+            .id("padded")
+            .offset(0.0, shift);
+    }
+        .leading();
+}
+
+fn paddedFeedFrame(
+    d: borrow mut LazyDrawn,
+    shift: f32,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    d.count = 0;
+    ui.begin(mut platform);
+    paddedFeedView(mut d, shift, mut ui);
+    return finish(mut ui, mut platform);
+}
+
+@test
+fn aLazyStackCountsItsPaddingBeforeItsRows() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var d = LazyDrawn { first: 0, last: 0, count: 0 };
+    // Moved up by its padding, its first row is at the window's top.
+    for (_ in 0..3) {
+        paddedFeedFrame(mut d, -1000.0, mut ui, mut platform)?;
+    }
+    return Check.isTrue(d.first == 0 && d.count > 10, "the first rows drawn");
+}
+
+@builder fn gridFooterView(ui: borrow mut Ui) {
+    Grid {
+        GridRow {
+            Text("a").id("g1");
+            Text("b").id("g2");
+        }
+        HStack {
+            Text("a footer much wider than the cells").id("footer");
+        }
+    }
+}
+
+@test
+fn aGridsOtherRowsAreNotGridRows() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(600.0, 300.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    gridFooterView(mut ui);
+    finish(mut ui, mut platform)?;
+    let cell = ui.boxOf("g1") ?? { return Check.fail("the cell"); };
+    let footer = ui.boxOf("footer") ?? { return Check.fail("the footer"); };
+    return Check.isTrue(cell.w < footer.w / 4.0, "an HStack in a Grid is no GridRow: its views make no column wider");
+}

@@ -197,6 +197,10 @@ struct Props {
     filter: FilterMode?;
     filterAmount: f32;
     invisible: bool;
+    grid: bool;
+    gridRow: bool;
+    keepDrawn: bool;
+    columns: u32;
 }
 
 fn noProps() -> Props => Props {
@@ -267,6 +271,10 @@ fn noProps() -> Props => Props {
     filter: null,
     filterAmount: 0.0,
     invisible: false,
+    grid: false,
+    gridRow: false,
+    keepDrawn: false,
+    columns: 0,
 };
 
 /// The default light-gray text/icon color of renderer.h (229, 231, 235).
@@ -401,6 +409,10 @@ fn applyProps(d: borrow mut Decl, p: Props) {
     }
     // Among its siblings too, when it is not floating (a floating one is ordered among the roots).
     d.layout.order = p.z;
+    d.layout.grid = p.grid;
+    d.layout.gridRow = p.gridRow;
+    d.layout.keepDrawn = p.keepDrawn;
+    d.layout.columns = p.columns;
     match (p.icon) {
         Some(i) => { d.icon = i; }
         null => {}
@@ -1099,6 +1111,32 @@ public struct Style {
     public fn mr(this, v: f32) -> Style {
         var s = this;
         s.props.marRight = v;
+        return s;
+    }
+    /// A column whose rows' cells line up: each is as wide as the widest of its column, and each row's gap is this
+    /// column's horizontal one (`gapX`). SwiftUI's Grid.
+    public fn grid(this) -> Style {
+        var s = this;
+        s.props.grid = true;
+        return s;
+    }
+    /// A row of a Grid (`grid`): its views are cells, one to a column. Its other children keep their sizes.
+    public fn gridRow(this) -> Style {
+        var s = this;
+        s.props.gridRow = true;
+        return s;
+    }
+    /// Drawn even where it is off the screen, with what it holds, for what moves it onto the screen after the
+    /// layout (a List's header kept at its top).
+    fn keepDrawn(this) -> Style {
+        var s = this;
+        s.props.keepDrawn = true;
+        return s;
+    }
+    /// A wrapping row whose children are each as wide as one of `n` equal columns, with `gapX` between them.
+    public fn columns(this, n: u32) -> Style {
+        var s = this;
+        s.props.columns = n;
         return s;
     }
     public fn gap(this, v: f32) -> Style {

@@ -77,11 +77,14 @@ empty, look for a missing `@builder`.
 | `Spacer()` | Takes the space a stack has left; `.height(v)`, `.width(v)` or `.frame(w, h)` fix its size instead |
 | `Divider()` | A one-point line across a column |
 | `ZStack { … }` | Views over one another, the later over the earlier |
-| `Rectangle()`, `RoundedRectangle(radius)`, `Circle()`, `Capsule()` | A shape that takes the room it is given |
+| `Rectangle()`, `RoundedRectangle(radius)`, `Circle()`, `Capsule()`, `Ellipse()` | A shape that takes the room it is given |
+| `LinearGradient(from, to, dir)`, `RadialGradient(from, to)` | A gradient that takes the room it is given |
+| `Path(svgData)` | A vector path, from SVG path data |
 | `Image(handle)` | An image of the Raster |
 | `SystemImage(name)`, `Label(title, systemImage)` | A symbol, and a symbol with a text |
 | `List { … }`, `Form { … }`, `Section(header) { … }` | Rows in cards, with a line between each two |
 | `Sheet(name) { … }`, `Alert(name, title, message) { … }` | A sheet or an alert, while it is presented |
+| `ConfirmationDialog(name, title) { … }` | A card of choices at the bottom of the window, while it is presented |
 | `MenuButton(title) { … }` | A button that opens a menu |
 | `TabView { Tab(title, systemImage) { … } }` | Tabs, and the open one's content |
 | `NavigationStack { … }`, `NavigationLink(title, value)` | Pages pushed and popped, with a bar and Back |
@@ -124,8 +127,8 @@ The first four are for stacks only:
 | `blur(radius)` | Drawn blurred |
 | `zIndex(i)` | Drawn above siblings with a lower index |
 | `help(text)` | A tip beside the pointer while it is over the view |
-| `overlay { … }`, `overlayAt(alignment) { … }` | Views over it, in a box as large as it is |
-| `backgroundView { … }`, `backgroundViewAt(alignment) { … }` | Views behind it, in a box as large as it is |
+| `overlay { … }`, `overlay(alignment) { … }` | Views over it, in a box as large as it is |
+| `backgroundView { … }`, `backgroundView(alignment) { … }` | Views behind it, in a box as large as it is |
 | `alignment(Alignment)` | Where a ZStack's children, or a box's view, go when there is room to spare |
 | `contextMenu { … }` | A menu of buttons, on a secondary click or a long press |
 | `navigationTitle(title)` | The title of the NavigationStack around, while the view is drawn |
@@ -138,6 +141,8 @@ The first four are for stacks only:
 | `scrolls()` | Scrolls what it holds vertically (stacks only) |
 | `id(name)`, `idHash(hash)` | Its id: see [Ids](#ids) |
 | `onTapGesture { … }`, `focusable()` | Presses: see [A row that is pressed](#a-row-that-is-pressed) |
+| `transition(t)`, `animation(spec)` | Ease the view in and out as it comes and goes, or ease its changes: see [Coming and going](#coming-and-going) |
+| `onAppear { … }`, `onChange(value) { … }` | Run a block when the view comes, or when a value changes: see [Appearing and changing](#appearing-and-changing) |
 | `accessibilityLabel(name)`, `accessibilityRole(role)`, `accessibilitySelected(on)`, `accessibilityHidden()` | What a screen reader is told: see [Accessibility](./accessibility#views) |
 | `styled((s) => …)` | Anything else [Style](./styles) has |
 
@@ -162,6 +167,12 @@ which names the button, not its box. After them, `bold()`, `font` and `foregroun
 inside takes.
 
 `Spacer` is not put in a box, which would stop it growing: it takes only `width`, `height` and `frame`.
+
+The modifiers come from one interface, `Modified<region r>`, as SwiftUI's come from the `View` protocol: a view
+gives only `boxed()`, the box it is put in, and each modifier is a default method that calls it and is the box's
+(CeeSafe ADR 0427, an interface with a region). So every view takes the same list, and a new modifier of a stack is
+every view's once it is added to the interface. `Labelled` adds `accessibilityLabel` for the views without one of
+their own, and `Identified` adds `id` and `idHash`.
 
 ### Where they differ from SwiftUI
 
@@ -253,6 +264,77 @@ public struct Profile {
 
 The block runs during the frame, when its view has been drawn. What it changes shows in the views after it, and in
 the rest of the window on the next frame.
+
+## Appearing and changing
+
+The views are drawn again each frame, so CeeUI compares each frame with the one before:
+
+- `.onAppear { … }` runs its block the first frame the view is drawn. If the view goes away and comes back, the block
+  runs again.
+- `.onChange(value) { … }` runs its block when `value`, a `u64`, differs from the frame before. It does not run the
+  first frame. For a text, pass its hash, worked out before the view that edits it, as below.
+- `ui.appeared(name)` and `ui.disappeared(name)` are true for one frame, the frame after the view with that
+  [id](#ids) came or went. A view that is no longer drawn cannot run a block, so this is how to do what SwiftUI's
+  `.onDisappear` does. Ask each frame. The Ui draws one more frame when a view comes or goes, so the answer is not
+  late.
+
+```ceesafe
+import ceeui;
+
+public struct Search {
+    public query: FieldText;
+    public searches: u32;
+    public opened: u32;
+    public closed: u32;
+}
+
+@builder public fn searchView(ui: borrow mut Ui, app: borrow mut Search) {
+    if (ui.disappeared("results")) {
+        app.closed += 1;
+    }
+    let queryHash = hashBytes(app.query.bytes()) as u64;
+    VStack {
+        TextField("Search", mut app.query).onChange(queryHash) { app.searches += 1; };
+        if (app.query.view().length > 0) {
+            Text("Results").id("results").onAppear { app.opened += 1; };
+        }
+    }
+}
+```
+
+Work that takes time, as SwiftUI's `.task` starts, belongs in [background work](./app#background-work): start it in
+`.onAppear`, and stop it when `ui.disappeared` says the view went.
+
+### Coming and going
+
+`.transition(t)` eases a view in the first frame it is drawn and out after the last. `t` is a `ViewTransition`:
+`ViewTransition.opacity()`, `ViewTransition.scale(from)`, `ViewTransition.moved(edge, distance)`, or two of them
+`.combined(…)`. Each takes 0.25 s unless `.durationMs(ms)` says otherwise:
+
+```ceesafe
+import ceeui;
+
+public struct Editor {
+    public saved: bool;
+}
+
+@builder public fn editorView(ui: borrow mut Ui, app: borrow mut Editor) {
+    VStack {
+        if (app.saved) {
+            Text("Saved")
+                .padding(8.0)
+                .background(Color.green)
+                .transition(ViewTransition.opacity().combined(ViewTransition.moved(Edge.Top, 20.0)));
+        }
+        Button("Save") { app.saved = true; };
+    }
+}
+```
+
+After the view is gone from the app's code, the Ui draws what it drew last for as long as the transition takes, over
+the rest and where it was. The views around it take its room at once. `.animation(spec)` eases every change of a
+view's colour, opacity, place and size, with a [TransitionSpec](./styles#transitions):
+`.animation(TransitionSpec.all().durationMs(300.0))`.
 
 ## Ids
 
@@ -442,14 +524,14 @@ ZStack {
 ```
 
 `.overlay { … }` and `.backgroundView { … }` lay views over a view and behind it, in a box as large as the view; they
-do not make it larger unless what they draw is larger. `.overlayAt(a) { … }` and `.backgroundViewAt(a) { … }` place
+do not make it larger unless what they draw is larger. `.overlay(a) { … }` and `.backgroundView(a) { … }` place
 what they draw, as SwiftUI's `alignment:` argument does:
 
 ```ceesafe view
 Text("Inbox")
     .padding(8.0)
     .backgroundView { RoundedRectangle(8.0).fill(SLATE_800); }
-    .overlayAt(Alignment.TopTrailing) { Circle().fill(Color.red).frame(8.0, 8.0); };
+    .overlay(Alignment.TopTrailing) { Circle().fill(Color.red).frame(8.0, 8.0); };
 ```
 
 SwiftUI's `.background(Color.red)` and `.background { … }` are one name there; CeeSafe has no overloading, so the view
@@ -457,7 +539,26 @@ form is `backgroundView`, and `.background(color)` stays a fill.
 
 A shape is filled with the theme's ink unless `.fill(color)` (or `.foregroundColor(color)`) says otherwise.
 `.stroke(color, lineWidth)` outlines it instead, and with `.fill` too, both. A `Circle` stays as tall as it is wide;
-`Capsule` is a pill.
+`Capsule` is a pill, and an `Ellipse` fills its box. `.fillGradient(from, to, dir)` fills a shape with a gradient
+along a `GradientDir` (`ToRight`, `ToBottom`, …, or `Radial` from its centre out); an Ellipse takes the first colour.
+`LinearGradient(from, to, dir)` and `RadialGradient(from, to)` are rectangles filled with one, as SwiftUI's gradients
+are views:
+
+```ceesafe view
+ZStack {
+    LinearGradient(INDIGO_500, PINK_500, GradientDir.ToBottomRight);
+    Ellipse().stroke(Color.white, 2.0).frame(120.0, 60.0);
+}
+    .frame(200.0, 100.0);
+```
+
+`Path(data)` draws SVG path data ("M2 2 L22 12 L2 22 Z"), as SwiftUI's `Path` is a view. Its points are the view's
+from its top left, unless `.viewBox(w, h)` stretches a `w` × `h` box of its units over it, as an SVG's viewBox does.
+It takes `.fill` and `.stroke` as a shape does; a stroke's width is in its units.
+
+```ceesafe view
+Path("M2 2 L22 12 L2 22 Z").viewBox(24.0, 24.0).fill(Color.green).frame(24.0, 24.0);
+```
 
 `Image(handle)` draws image `handle` of the Raster (see [Drawing](./drawing#images)). The Ui does not know how large an
 image is, so a CeeUI image always fills the room it is given, as a SwiftUI image with `.resizable()` does: `.frame`
@@ -468,10 +569,27 @@ over an image unless `.accessibilityLabel` names it.
 Image(7).resizable().aspectRatio(16.0 / 9.0).accessibilityLabel("The harbour at dawn").frame(160.0, 90.0);
 ```
 
-`SystemImage(name)` is SwiftUI's `Image(systemName:)` for the symbols CeeUI's renderer draws: `checkmark`,
-`chevron.down`, `chevron.right`, `xmark`, `plus`, `minus` and `circle.fill` (`systemIcon(name)` says whether one is
-drawn). It is 16 points square in the text's colour; `.symbolSize(points)` and `.foregroundColor(color)` change that.
-`Label("Done", "checkmark")` is a symbol and a text in a row, SwiftUI's `Label(title, systemImage:)`.
+`SystemImage(name)` is SwiftUI's `Image(systemName:)`, by the SF Symbol's name. It is 16 points square in the text's
+colour; `.symbolSize(points)` and `.foregroundColor(color)` change that. `Label("Done", "checkmark")` is a symbol and
+a text in a row, SwiftUI's `Label(title, systemImage:)`, and a `Tab` takes the same names. CeeUI draws its own
+symbols, not Apple's, in the same spirit. They are `checkmark`, `chevron.down`, `chevron.right`, `xmark`, `plus`,
+`minus` and `circle.fill`, and these:
+
+`chevron.left`, `chevron.up`, `arrow.left`, `arrow.right`, `arrow.up`, `arrow.down`, `arrow.clockwise`,
+`arrow.uturn.backward`, `arrow.uturn.forward`, `arrow.up.arrow.down`, `repeat`, `circle`, `square`, `square.fill`,
+`star`, `star.fill`, `heart`, `heart.fill`, `checkmark.circle`, `checkmark.square`, `xmark.circle`, `plus.circle`,
+`plus.square`, `minus.circle`, `info.circle`, `questionmark.circle`, `exclamationmark.triangle`, `trash`, `pencil`,
+`square.and.pencil`, `square.and.arrow.up`, `magnifyingglass`, `gearshape`, `sun.max`, `moon`, `house`, `house.fill`,
+`person`, `person.fill`, `person.crop.circle`, `bell`, `bell.fill`, `envelope`, `folder`, `folder.fill`, `doc`,
+`doc.on.doc`, `calendar`, `clock`, `lock`, `lock.open`, `key`, `eye`, `eye.slash`, `ellipsis`, `line.3.horizontal`,
+`line.3.horizontal.decrease`, `list.bullet`, `square.grid.2x2`, `slider.horizontal.3`, `sidebar.left`, `play`,
+`play.fill`, `pause.fill`, `stop.fill`, `forward.fill`, `backward.fill`, `speaker.wave.2`, `speaker.slash`, `mic`,
+`bookmark`, `bookmark.fill`, `tag`, `paperplane`, `cart`, `creditcard`, `briefcase`, `gift`, `photo`, `camera`, `link`,
+`globe`, `cloud`, `bolt.fill`, `flag`, `mappin`, `location`, `phone`, `bubble.left`, `wifi`, `printer`, `tray`,
+`archivebox`, `chart.bar`, `lightbulb`, `chevron.left.forwardslash.chevron.right`, `rectangle.portrait.and.arrow.right`
+
+`systemIcon(name)` is 0 for a name not among them, and `symbolNameAt(k)` lists them. Each is drawn by the renderer
+from its path, so a page of them takes none of the frame's text buffer.
 
 ### Colours by name
 
@@ -526,6 +644,56 @@ of their row, after the title. In a List or a Form, a Button is a row in the acc
 
 A struct of your own named `List`, `Form` or `Section` hides the view of that name. Rename the struct.
 
+### Lazy stacks and grids
+
+A `LazyVStack` draws only the rows in the window, so a list of thousands costs what a screenful does. A block takes
+no parameter, so the block asks the stack which rows to draw. Each row is `size` points tall, which is how the stack
+knows where each row is and keeps the room of those it does not draw:
+
+```ceesafe
+import ceeui;
+
+public struct Mail {
+    public subjects: Vector<String>;
+}
+
+@builder public fn inboxView(ui: borrow mut Ui, app: borrow mut Mail) {
+    ScrollView {
+        LazyVStack(app.subjects.length, 44.0) {
+            for (k in ui.lazyFirst()..ui.lazyEnd()) {
+                Text(app.subjects[k].view()).frame(300.0, 44.0);
+            }
+        }
+    }
+}
+```
+
+`LazyHStack(count, size) { … }` does the same along a row. `LazyVGrid(count, columns, size) { … }` puts the items its
+block draws in `columns` equal columns, row by row, and draws only the rows in view.
+
+`Grid { GridRow { … } … }` lines its rows' cells up in columns. Each cell is as wide as the widest cell in its column,
+and starts at the column's leading edge. `.horizontalSpacing(v)` and `.verticalSpacing(v)` set the space between
+columns and between rows. A view between the rows that is not a `GridRow`, such as a `Divider`, takes the whole row:
+
+```ceesafe
+import ceeui;
+
+@builder public fn totalsView(ui: borrow mut Ui) {
+    Grid {
+        GridRow {
+            Text("Item");
+            Text("Price");
+        }
+        Divider();
+        GridRow {
+            Text("Coffee beans");
+            Text("12.50");
+        }
+    }
+        .horizontalSpacing(16.0);
+}
+```
+
 ### Selection
 
 ```ceesafe
@@ -555,6 +723,39 @@ A row with `.tag(value)` is one a click selects. The selected row is drawn on th
 After a click the List has the focus: Up and Down move the selection, and Tab reaches the List as one stop. The Ui
 keeps each List's selection by its id: `ui.selectedTag(name)` is the selected row's tag, null when none is selected,
 and `ui.selectTag(name, tag)` selects one from code, or none for null.
+
+```ceesafe
+import ceeui;
+
+public struct Mail {
+    public subjects: Vector<String>;
+}
+
+@builder public fn mailView(ui: borrow mut Ui, app: borrow mut Mail) {
+    var text = [0u8; 32];
+    var w = TextWriter.create(mut text[..]);
+    w.decimal(ui.selectedTagCount("mail") as u64);
+    w.text(" chosen");
+    let chosen = StringView.fromUtf8(w.written()) ?? "";
+    VStack {
+        Text(chosen);
+        List {
+            for (k in 0..app.subjects.length) {
+                Text(app.subjects[k].view()).tag(truncate<u32>(k));
+            }
+        }
+            .id("mail")
+            .multipleSelection();
+    }
+}
+```
+
+With `.multipleSelection()`, a click chooses a row or unchooses it, as in SwiftUI's edit mode, and a Shift-click
+chooses the rows from the one chosen last to it. With the List
+focused, Up and Down choose the row before or after alone, Shift with them adds it, and Command-A (Control-A off
+macOS) chooses every row. `ui.isTagSelected(name, tag)` says whether a row is chosen, `ui.selectedTagCount(name)`
+how many are, and `ui.selectedTagAt(name, i)` gives each in the order they were chosen. `ui.setTagSelected(name, tag,
+chosen)` and `ui.clearSelection(name)` change them from code.
 
 ### Moving rows
 
@@ -587,6 +788,10 @@ and where it is let go `moved` gets a `RowMove`: `from` is the row's place among
 and `to` the place it has after the move. Remove the item at `from` and insert it at `to`, after the List, as its
 block still reads the rows. Only the handle starts a move, so a drag elsewhere on the row still scrolls, swipes or
 selects.
+
+A row that has `.tag` as well can also be moved from the keyboard: with the List focused, Alt (Option) with Up or
+Down moves the selected row a place up or down. The selection stays with the tag, so tag each row with something that
+moves with it, such as the item's id, and not with its index.
 
 ### Swipe actions
 
@@ -622,11 +827,15 @@ public struct Inbox {
 
 A row dragged to the left shows the buttons of its `.swipeActions { … }` at its end. A drag past half their width
 leaves them open, and a drag across most of the row presses the first. A press anywhere else, or on any of them,
-closes them. `.onDelete { … }` is the same with one red Delete button. A mouse drag swipes as a finger does, and the
-release of a swipe clicks nothing under it.
+closes them. `.onDelete { … }` is the same with one red Delete button. `.leadingSwipeActions { … }` puts buttons at
+the row's start, which a drag to the right shows, as SwiftUI's `.swipeActions(edge: .leading)` does. A row may have
+both. A mouse drag swipes as a finger does, and the release of a swipe clicks nothing under it.
 
 The rows are read while the List is drawn, so its block cannot also remove one. Note what a button asks for in a
 variable, as here, and change the rows after the List.
+
+In a List with `.listStyle(ListStyle.Plain)`, a Section's header stays at the top of the List while the section's
+rows scroll under it, until the section's end pushes it up, as in SwiftUI's plain lists.
 
 For a list of thousands of rows, use the [list control](./lists-grids-charts), which draws only the rows on screen.
 
@@ -684,9 +893,33 @@ page under it takes no presses, and Tab goes only through what is in it.
 `.role(ButtonRole.Destructive)` makes a button's title red, and Escape presses a `ButtonRole.Cancel` button in a sheet
 or an alert.
 
+`ConfirmationDialog(name, title) { … }` is SwiftUI's `.confirmationDialog`: while it is presented, a card at the
+bottom of the window shows its title and its buttons, one under another, as an action sheet does. Any of them closes
+it, and so do Escape, Back and a press beside it.
+
+```ceesafe
+import ceeui;
+
+public struct Draft {
+    public discarded: bool;
+}
+
+@builder public fn draftView(ui: borrow mut Ui, app: borrow mut Draft) {
+    Button("Discard…") {}.presents("discard");
+    ConfirmationDialog("discard", "Discard your changes?") {
+        Button("Discard") { app.discarded = true; }.role(ButtonRole.Destructive);
+        Button("Cancel") {}.role(ButtonRole.Cancel);
+    }
+}
+```
+
+A screen reader hears a sheet's, an alert's or a dialog's card as a dialog.
+
 `.contextMenu { … }` opens a menu at the pointer on a secondary click, or a long press on a touch screen.
 `MenuButton(title) { … }` is a button that opens one below it. Their buttons are menu items, each closing the menu
-after its action, and a `Divider` separates them.
+after its action, and a `Divider` separates them. A `MenuButton` in a menu is a submenu: an item with a chevron that
+opens its own menu beside it when the pointer is over it, when it is pressed, or with Right from the keyboard (Left
+closes it). An item chosen in a submenu closes every menu.
 
 `TabView { … }` shows a bar of its `Tab`s and the open one's content, which fills it. `Tab(title, systemImage) { … }`
 takes `SystemImage`'s names. `ui.selectedTab(name)` and `ui.selectTab(name, index)` read and set the open tab of the

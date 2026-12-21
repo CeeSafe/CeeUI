@@ -26,23 +26,31 @@ struct Swiping {
         Swiping { row: 0, offset: 0.0, tracking: 0, startX: 0.0, startOffset: 0.0, dragging: false };
 }
 
-/// What a row with swipe actions draws this frame: how far it is moved, whether its buttons show, and whether a full
-/// swipe presses the first.
+/// What a row with swipe actions draws this frame: how far it is moved (to the right for those at its start), whether
+/// its buttons show and which, and whether a full swipe presses the first.
 struct SwipeNow {
     offset: f32;
     show: bool;
     fire: bool;
+    leading: bool;
+
+    fn none() -> SwipeNow => SwipeNow { offset: 0.0, show: false, fire: false, leading: false };
 }
 
 /// How far a drag goes before it is a swipe and not a click.
 const SWIPE_SLOP: f32 = 6.0;
 
+/// Farther than a row is wide.
+const SWIPE_FAR: f32 = 1000000.0;
+
 impl<region r> Ui<r> {
-    /// Follows the pointer for the row `h` whose buttons are `actions`, from what the last frame laid out.
-    fn swipeTrack(borrow mut this, h: u32, actions: u32) -> SwipeNow {
+    /// Follows the pointer for the row `h`, with buttons at its end (`trailing`) or its start (`leading`), from what
+    /// the last frame laid out.
+    fn swipeTrack(borrow mut this, h: u32, trailing: bool, leading: bool) -> SwipeNow {
         var s = this.presenting.swiping;
         let p = this.pointerState;
         var fire = false;
+        var fireLeading = false;
         if (p.pressed) {
             if (this.tree.isPointerOver(h)) {
                 s.tracking = h;
@@ -60,14 +68,17 @@ impl<region r> Ui<r> {
             }
             if (s.dragging) {
                 s.row = h;
-                s.offset = (s.startOffset + dx).min(0.0);
+                let low = if (trailing) 0.0 - SWIPE_FAR else 0.0;
+                let high = if (leading) SWIPE_FAR else 0.0;
+                s.offset = (s.startOffset + dx).max(low).min(high);
                 this.pressedIds.clear(); // the drag's release is no click on what it began over
                 this.requestFrame();
             }
         }
         if (s.tracking == h && p.released) {
             s.tracking = 0;
-            let width = match (this.tree.boxOf(actions)) {
+            let side = if (s.offset > 0.0) swipeLeadingId(h) else swipeActionsId(h);
+            let width = match (this.tree.boxOf(side)) {
                 Some(b) => b.w,
                 null => 0.0,
             };
@@ -77,18 +88,21 @@ impl<region r> Ui<r> {
             };
             if (s.dragging) {
                 s.dragging = false;
-                if (0.0 - s.offset > rowWidth * 0.6) {
+                let far = s.offset.abs();
+                if (far > rowWidth * 0.6) {
                     fire = true; // across most of the row: the first button's action, and the row closes
+                    fireLeading = s.offset > 0.0;
                     s.row = 0;
                     s.offset = 0.0;
-                } else if (width > 0.0 && 0.0 - s.offset > width / 2.0) {
-                    s.offset = 0.0 - width;
+                } else if (width > 0.0 && far > width / 2.0) {
+                    s.offset = if (s.offset > 0.0) width else 0.0 - width;
                 } else {
                     s.row = 0;
                     s.offset = 0.0;
                 }
                 this.requestFrame();
-            } else if (s.row == h && !this.tree.isPointerOver(actions)) {
+            } else if (s.row == h && !this.tree.isPointerOver(swipeActionsId(h)) &&
+                !this.tree.isPointerOver(swipeLeadingId(h))) {
                 s.row = 0; // a tap on the row, not on its buttons, closes them
                 s.offset = 0.0;
                 this.requestFrame();
@@ -96,7 +110,13 @@ impl<region r> Ui<r> {
         }
         this.presenting.swiping = s;
         let open = s.row == h;
-        return SwipeNow { offset: if (open) s.offset else 0.0, show: open || fire, fire: fire };
+        let offset = if (open) s.offset else 0.0;
+        return SwipeNow {
+            offset: offset,
+            show: open || fire,
+            fire: fire,
+            leading: if (fire) fireLeading else offset > 0.0,
+        };
     }
 
     /// Closes the row `h`'s buttons, when they are open.
@@ -108,8 +128,11 @@ impl<region r> Ui<r> {
     }
 }
 
-/// The id of row `h`'s strip of buttons.
+/// The id of row `h`'s strip of buttons at its end.
 fn swipeActionsId(h: u32) -> u32 => h ^ 0x73776970;
+
+/// The id of row `h`'s strip of buttons at its start.
+fn swipeLeadingId(h: u32) -> u32 => h ^ 0x6C656164;
 
 /// Opens the box a row with swipe actions is drawn in, moved as far as it is swiped, before the row.
 fn swipeBegin<region u>(ui: borrow mut Ui<u>, h: u32, offset: f32) {
@@ -119,49 +142,73 @@ fn swipeBegin<region u>(ui: borrow mut Ui<u>, h: u32, offset: f32) {
     ui.open(Style.row().w(Size.grow()).alignXY(AxisAlign.Start, AxisAlign.Center).translate(offset, 0.0));
 }
 
-/// After the row: its buttons at its end, slid in as far as the row is moved, and the box closed.
+/// After the row: the buttons on the side it is swiped to, slid in as far as the row is moved, and the box closed.
 fn swipeEnd<region r, region u>(
     ui: borrow mut Ui<u>,
     h: u32,
     now: SwipeNow,
     actions: (borrow mut(r) fn(borrow mut Ui<u>))?,
     onDelete: (borrow mut(r) fn())?,
+    leadingActions: (borrow mut(r) fn(borrow mut Ui<u>))?,
 ) {
     ui.close();
     if (now.show) {
-        let id = swipeActionsId(h);
-        let width = match (ui.tree.boxOf(id)) {
-            Some(b) => b.w,
-            null => 0.0,
-        };
-        ui.open(Style.row().idHash(id).h(Size.grow()).translate(width + now.offset, 0.0));
-        let saved = ui.aroundBegin(false, true);
-        let swipeMode = ui.presenting.swipeMode;
-        ui.presenting.swipeMode = true;
-        ui.presenting.swipeFire = now.fire;
-        match (actions) {
-            Some(draw) => { draw(mut ui); }
-            null => {
-                match (onDelete) {
-                    Some(action) => {
-                        let hit = Controls.swipeButtonHash(mut ui, id ^ 0x64656C, "Delete", true);
-                        if (hit || ui.presenting.swipeFire) {
-                            ui.presenting.swipeFire = false;
-                            action();
-                            ui.presenting.dismissWanted = true;
-                        }
-                    }
-                    null => {}
-                }
+        if (now.leading) {
+            if (leadingActions != null) {
+                swipeStrip(mut ui, h, swipeLeadingId(h), now, leadingActions, null);
             }
-        }
-        ui.presenting.swipeFire = false;
-        ui.presenting.swipeMode = swipeMode;
-        let chose = ui.aroundEnd(saved);
-        ui.close();
-        if (chose) {
-            ui.swipeClose(h);
+        } else {
+            swipeStrip(mut ui, h, swipeActionsId(h), now, actions, onDelete);
         }
     }
     ui.close();
+}
+
+/// A strip of row `h`'s buttons, `id`: at the row's end, or at its start for `now.leading`, in as far as it is moved.
+fn swipeStrip<region r, region u>(
+    ui: borrow mut Ui<u>,
+    h: u32,
+    id: u32,
+    now: SwipeNow,
+    actions: (borrow mut(r) fn(borrow mut Ui<u>))?,
+    onDelete: (borrow mut(r) fn())?,
+) {
+    let width = match (ui.tree.boxOf(id)) {
+        Some(b) => b.w,
+        null => 0.0,
+    };
+    let rowWidth = match (ui.tree.boxOf(h)) {
+        Some(b) => b.w,
+        null => 0.0,
+    };
+    // The box lines its children up at its end: a strip at the start is moved back across the row.
+    let dx = if (now.leading) now.offset - rowWidth else width + now.offset;
+    ui.open(Style.row().idHash(id).h(Size.grow()).translate(dx, 0.0));
+    let saved = ui.aroundBegin(false, true);
+    let swipeMode = ui.presenting.swipeMode;
+    ui.presenting.swipeMode = true;
+    ui.presenting.swipeFire = now.fire;
+    match (actions) {
+        Some(draw) => { draw(mut ui); }
+        null => {
+            match (onDelete) {
+                Some(action) => {
+                    let hit = Controls.swipeButtonHash(mut ui, id ^ 0x64656C, "Delete", true);
+                    if (hit || ui.presenting.swipeFire) {
+                        ui.presenting.swipeFire = false;
+                        action();
+                        ui.presenting.dismissWanted = true;
+                    }
+                }
+                null => {}
+            }
+        }
+    }
+    ui.presenting.swipeFire = false;
+    ui.presenting.swipeMode = swipeMode;
+    let chose = ui.aroundEnd(saved);
+    ui.close();
+    if (chose) {
+        ui.swipeClose(h);
+    }
 }

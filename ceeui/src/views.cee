@@ -57,6 +57,18 @@ public struct Stack<region r, region u> {
         s.look.props.gap = v;
         return s;
     }
+    /// A Grid's space between its columns, in points.
+    public fn horizontalSpacing(this, v: f32) -> Stack<r, u> {
+        var s = this;
+        s.look.props.gapX = v;
+        return s;
+    }
+    /// A Grid's space between its rows, in points.
+    public fn verticalSpacing(this, v: f32) -> Stack<r, u> {
+        var s = this;
+        s.look.props.gapY = v;
+        return s;
+    }
     /// Space inside the stack's edges, in points, on every side.
     public fn padding(this, v: f32) -> Stack<r, u> {
         var s = this;
@@ -245,6 +257,35 @@ public struct Stack<region r, region u> {
         s.tap = Some(action);
         return s;
     }
+    /// Comes and goes as `t` says: eased in the first frame it is drawn, and out after the last. SwiftUI's
+    /// `.transition(_:)`.
+    public fn transition(this, t: ViewTransition) -> Stack<r, u> {
+        var s = this;
+        s.presents.transition = Some(t);
+        return s;
+    }
+    /// Eases its changes, of colour, opacity, place and size, over `spec`: SwiftUI's `.animation(_:value:)`, for
+    /// every change (TransitionSpec.all().durationMs(300.0)).
+    public fn animation(this, spec: TransitionSpec) -> Stack<r, u> {
+        var s = this;
+        s.look = s.look.transition(spec);
+        return s;
+    }
+    /// Runs the block the first frame the view is drawn: when it was not drawn the frame before. SwiftUI's
+    /// `.onAppear`; for `.onDisappear`, ask `ui.disappeared(name)`.
+    public fn onAppear(this, action: borrow mut(r) fn()) -> Stack<r, u> {
+        var s = this;
+        s.presents.appear = Some(action);
+        return s;
+    }
+    /// Runs the block when `value` is not what it was the last frame the view was drawn, as SwiftUI's
+    /// `.onChange(of:)`; not the first frame. A text or a struct is watched by its hash (`hashBytes`).
+    public fn onChange(this, value: u64, action: borrow mut(r) fn()) -> Stack<r, u> {
+        var s = this;
+        s.presents.change = Some(action);
+        s.presents.changeValue = value;
+        return s;
+    }
     /// Tab reaches it, and Enter or Space taps it. With a tap gesture it is a button to a screen reader, named by the
     /// texts in it unless `.accessibilityLabel` names it.
     public fn focusable(this) -> Stack<r, u> {
@@ -359,6 +400,20 @@ public struct Stack<region r, region u> {
         s.presents.swipe = Some(content);
         return s;
     }
+    /// In a List, buttons at its start that a drag to the right shows: SwiftUI's `.swipeActions(edge: .leading)`. A
+    /// drag across most of the row presses the first.
+    public fn leadingSwipeActions(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> {
+        var s = this;
+        s.presents.leadingSwipe = Some(content);
+        return s;
+    }
+    /// A List whose tagged rows are chosen many at a time: a click chooses a row or unchooses it, and
+    /// `ui.isTagSelected(name, tag)` says which are. SwiftUI's `List(selection:)` with a set.
+    public fn multipleSelection(this) -> Stack<r, u> {
+        var s = this;
+        s.presents.multiSelect = true;
+        return s;
+    }
     /// In a List, a handle at its end that a drag moves it by. Let go, it sets `moved` to where it went from and to,
     /// among the List's rows with `.onMove`: move the item after the List, as its block still reads them.
     public fn onMove(this, moved: borrow mut(r) (RowMove?)) -> Stack<r, u> {
@@ -396,30 +451,29 @@ public struct Stack<region r, region u> {
         s.look.props.justify = null;
         return s;
     }
-    /// What the block draws, over it and in its middle: a badge, a shape's outline. It is laid out in a box as large
-    /// as the view, and does not make the view larger unless it is larger itself.
-    public fn overlay(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-        this.overlayAt(Alignment.Center, content);
-    /// The same, placed in the view by `a`: SwiftUI's `.overlay(alignment: .topTrailing) { … }`.
-    public fn overlayAt(this, a: Alignment, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> {
+    /// What the block draws, over it, placed by `alignment` and in its middle if that is left out: a badge, a shape's
+    /// outline. SwiftUI's `.overlay(alignment: .topTrailing) { … }` is `.overlay(Alignment.TopTrailing) { … }`. It is
+    /// laid out in a box as large as the view, and does not make the view larger unless it is larger itself.
+    public fn overlay(
+        this,
+        alignment: Alignment = Alignment.Center,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> {
         var s = this;
         s.over = Some(content);
-        s.overAlign = a;
+        s.overAlign = alignment;
         return s;
     }
-    /// What the block draws, behind it: SwiftUI's `.background { … }` (`.background(color)` is a fill). A shape in it
-    /// is as large as the view: `.backgroundView { RoundedRectangle(8.0).fill(Color.blue); }`.
-    public fn backgroundView(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-        this.backgroundViewAt(Alignment.Center, content);
-    /// The same, placed in the view by `a`.
-    public fn backgroundViewAt(
+    /// What the block draws, behind it, placed as by `overlay`: SwiftUI's `.background { … }` (`.background(color)` is
+    /// a fill). A shape in it is as large as the view: `.backgroundView { RoundedRectangle(8.0).fill(Color.blue); }`.
+    public fn backgroundView(
         this,
-        a: Alignment,
+        alignment: Alignment = Alignment.Center,
         content: borrow mut(r) @builder fn(borrow mut Ui<u>),
     ) -> Stack<r, u> {
         var s = this;
         s.under = Some(content);
-        s.underAlign = a;
+        s.underAlign = alignment;
         return s;
     }
     /// The text inside in bold.
@@ -466,16 +520,19 @@ public struct Stack<region r, region u> {
         let movable = presents.moved != null && moveList != 0;
         let moveId = if (view.hash != 0) view.hash ^ 0x6D6F76 else ui.tree.idFor(0);
         var moveNow = MoveNow { offset: 0.0, done: null };
+        var moveIndex: usize = 0;
         if (movable) {
             let index = ui.noteMovableRow(moveList, moveId);
+            moveIndex = index;
             moveNow = ui.moveTrack(moveList, index, moveHandleId(moveId));
             moveBegin(mut ui, moveId, moveNow.offset);
         }
         // A row with swipe actions is drawn in a box it slides in, its buttons beside it.
-        let swipes = presents.swipe != null || presents.onDelete != null;
+        let trailingSwipe = presents.swipe != null || presents.onDelete != null;
+        let swipes = trailingSwipe || presents.leadingSwipe != null;
         let swipeId = if (view.hash != 0) view.hash ^ 0x726F77 else ui.tree.idFor(0);
-        let swiped = if (swipes) ui.swipeTrack(swipeId, swipeActionsId(swipeId))
-            else SwipeNow { offset: 0.0, show: false, fire: false };
+        let swiped = if (swipes) ui.swipeTrack(swipeId, trailingSwipe, presents.leadingSwipe != null)
+            else SwipeNow.none();
         if (swipes) {
             swipeBegin(mut ui, swipeId, swiped.offset);
         }
@@ -493,8 +550,39 @@ public struct Stack<region r, region u> {
             }
         }
         let h = if (view.hash != 0) view.hash else ui.tree.idFor(0);
+        match (presents.transition) {
+            Some(t) => {
+                view.look = view.look.transition(t.spec());
+                ui.transitionView(h, t);
+            }
+            null => {}
+        }
+        // .onAppear and .onChange, before what it draws, as SwiftUI's run before the view is shown.
+        match (presents.appear) {
+            Some(action) => {
+                if (ui.appearsNow(h)) {
+                    action();
+                    ui.requestFrame(); // what it changed is drawn, also what was drawn before it
+                }
+            }
+            null => {}
+        }
+        match (presents.change) {
+            Some(action) => {
+                if (ui.valueChanged(h, presents.changeValue)) {
+                    action();
+                    ui.requestFrame(); // what it changed is drawn, also what was drawn before it
+                }
+            }
+            null => {}
+        }
         view.look.elementId = h;
-        if (presents.menuOnTap) {
+        // A MenuButton in a menu is a submenu's item.
+        let inMenu = presents.menuOnTap && ui.presenting.menuMode;
+        if (inMenu) {
+            view.look = submenuLook(ui, h);
+            view.role = Some(AccessRole.MenuItem);
+        } else if (presents.menuOnTap) {
             view.look = menuButtonLook(mut ui, view.look, h);
         }
         if (presents.list) {
@@ -505,7 +593,8 @@ public struct Stack<region r, region u> {
         let selectable = presents.tagged && selectList != 0;
         var picked = false;
         if (selectable) {
-            picked = ui.tagSelectedHash(selectList) == Some(presents.tag);
+            picked = if (ui.presenting.choosing.list == selectList) ui.presenting.choosing.has(selectList, presents.tag)
+                else ui.tagSelectedHash(selectList) == Some(presents.tag);
             ui.noteRowTag(presents.tag);
             view.look = selectionLook(ui, view.look, picked);
         }
@@ -544,11 +633,14 @@ public struct Stack<region r, region u> {
             drawBody(mut ui, view.body);
             ui.endNavigation(h, saved);
         } else if (presents.list) {
-            drawList(mut ui, h, view.body, presents.listPlain);
+            drawList(mut ui, h, view.body, presents.listPlain, presents.multiSelect);
         } else if (presents.section) {
-            drawSection(mut ui, view.body, presents.sectionHeader, presents.sectionFooter);
+            drawSection(mut ui, h, view.body, presents.sectionHeader, presents.sectionFooter);
         } else {
-            drawBody(mut ui, view.body);
+            match (presents.lazy) {
+                Some(lazy) => { drawLazy(mut ui, h, view.body, lazy, view.look.props.gap ?? 0.0); }
+                null => { drawBody(mut ui, view.body); }
+            }
         }
         ui.close();
         if (layered) {
@@ -559,7 +651,7 @@ public struct Stack<region r, region u> {
             ui.close();
         }
         if (swipes) {
-            swipeEnd(mut ui, swipeId, swiped, presents.swipe, presents.onDelete);
+            swipeEnd(mut ui, swipeId, swiped, presents.swipe, presents.onDelete, presents.leadingSwipe);
         }
         if (movable) {
             moveEnd(mut ui, moveId);
@@ -568,6 +660,13 @@ public struct Stack<region r, region u> {
                     match (moveNow.done) {
                         Some(m) => { giveMove(mut moved, m); }
                         null => {}
+                    }
+                    // The selected row moves with Alt and the arrows.
+                    if (presents.tagged && ui.tagSelectedHash(moveList) == Some(presents.tag)) {
+                        match (ui.moveByKey(moveList, moveIndex)) {
+                            Some(m) => { giveMove(mut moved, m); }
+                            null => {}
+                        }
                     }
                 }
                 null => {}
@@ -579,7 +678,11 @@ public struct Stack<region r, region u> {
         }
         let pressed = ui.clickedHash(h) || (view.takesFocus && ui.activatedByKey(h));
         if (selectable && ui.clickedHash(h)) {
-            ui.selectTagHash(selectList, Some(presents.tag));
+            if (ui.presenting.choosing.list == selectList) {
+                ui.noteChoosingClick(selectList, presents.tag);
+            } else {
+                ui.selectTagHash(selectList, Some(presents.tag));
+            }
             ui.setFocus(selectList); // the arrows move the selection from here
         }
         match (view.tap) {
@@ -593,7 +696,10 @@ public struct Stack<region r, region u> {
         // Its menu: a MenuButton's opens below it when it is pressed, a context menu at the pointer on a secondary press.
         match (presents.menu) {
             Some(menu) => {
-                if (presents.menuOnTap && pressed) {
+                if (inMenu) {
+                    ui.openSubmenuFrom(h, pressed);
+                    ui.presentSubmenu(h, menu);
+                } else if (presents.menuOnTap && pressed) {
                     match (ui.boxOfHash(h)) {
                         Some(b) => { ui.openMenuAt(h, b.x, b.y + b.h + 4.0); }
                         null => {}
@@ -602,7 +708,9 @@ public struct Stack<region r, region u> {
                     let at = ui.pointer().position;
                     ui.openMenuAt(h, at.x, at.y);
                 }
-                ui.presentMenu(h, menu);
+                if (!inMenu) {
+                    ui.presentMenu(h, menu);
+                }
             }
             null => {}
         }
@@ -622,9 +730,10 @@ enum OneView<region r> {
     Stepper(StepperView<r>),
     Picker(PickerView<r>),
     Progress(ProgressViewView<r>),
-    Shape(ShapeView),
+    Shape(ShapeView<r>),
+    Path(PathView<r>),
     Image(ImageView<r>),
-    Symbol(SymbolView),
+    Symbol(SymbolView<r>),
     Label(LabelView<r>),
     MenuLabel(StringView<r>),
     NavigationLink(NavigationLinkView<r>),
@@ -638,6 +747,85 @@ enum StackBody<region r, region u> {
 
 fn stackOf<region r, region u>(content: borrow mut(r) fn(borrow mut Ui<u>), look: Style) -> Stack<r, u> =>
     stackAround(StackBody.Block(content), look.items(Items.Center).gap(defaultSpacing()));
+
+/// The modifiers every view takes, as SwiftUI's views take theirs: each puts the view in a box (`boxed`) and is the
+/// box's modifier of that name, which leaves a Stack to chain on (`Text("Hi").padding(8.0).background(Color.blue)`).
+/// A view writes only `boxed`; the modifiers are these default methods (CeeSafe ADR 0427: an interface with a region,
+/// the region of what the modifiers borrow, and methods with regions of their own, the Ui's).
+public interface Modified<region r> {
+    /// The view in a box of its own, sized as the view is.
+    fn boxed<region u>(this) -> Stack<r, u>;
+    fn padding<region u>(this, v: f32) -> Stack<r, u> => this.boxed().padding(v);
+    fn paddingX<region u>(this, v: f32) -> Stack<r, u> => this.boxed().paddingX(v);
+    fn paddingY<region u>(this, v: f32) -> Stack<r, u> => this.boxed().paddingY(v);
+    fn paddingTop<region u>(this, v: f32) -> Stack<r, u> => this.boxed().paddingTop(v);
+    fn paddingBottom<region u>(this, v: f32) -> Stack<r, u> => this.boxed().paddingBottom(v);
+    fn paddingLeading<region u>(this, v: f32) -> Stack<r, u> => this.boxed().paddingLeading(v);
+    fn paddingTrailing<region u>(this, v: f32) -> Stack<r, u> => this.boxed().paddingTrailing(v);
+    fn frame<region u>(this, width: f32, height: f32) -> Stack<r, u> => this.boxed().frame(width, height);
+    fn width<region u>(this, v: f32) -> Stack<r, u> => this.boxed().width(v);
+    fn height<region u>(this, v: f32) -> Stack<r, u> => this.boxed().height(v);
+    fn maxWidth<region u>(this) -> Stack<r, u> => this.boxed().maxWidth();
+    fn maxHeight<region u>(this) -> Stack<r, u> => this.boxed().maxHeight();
+    fn background<region u>(this, color: u32) -> Stack<r, u> => this.boxed().background(color);
+    fn cornerRadius<region u>(this, radius: Radius) -> Stack<r, u> => this.boxed().cornerRadius(radius);
+    fn border<region u>(this, color: u32, width: f32) -> Stack<r, u> => this.boxed().border(color, width);
+    fn clipped<region u>(this) -> Stack<r, u> => this.boxed().clipped();
+    fn opacity<region u>(this, o: f32) -> Stack<r, u> => this.boxed().opacity(o);
+    fn shadow<region u>(this, size: ShadowSize) -> Stack<r, u> => this.boxed().shadow(size);
+    fn offset<region u>(this, x: f32, y: f32) -> Stack<r, u> => this.boxed().offset(x, y);
+    fn rotationEffect<region u>(this, degrees: f32) -> Stack<r, u> => this.boxed().rotationEffect(degrees);
+    fn scaleEffect<region u>(this, factor: f32) -> Stack<r, u> => this.boxed().scaleEffect(factor);
+    fn blur<region u>(this, radius: f32) -> Stack<r, u> => this.boxed().blur(radius);
+    fn zIndex<region u>(this, index: i32) -> Stack<r, u> => this.boxed().zIndex(index);
+    fn hidden<region u>(this) -> Stack<r, u> => this.boxed().hidden();
+    fn help<region u>(this, text: StringView<r>) -> Stack<r, u> => this.boxed().help(text);
+    fn alignment<region u>(this, a: Alignment) -> Stack<r, u> => this.boxed().alignment(a);
+    fn overlay<region u>(
+        this,
+        alignment: Alignment = Alignment.Center,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> =>
+        this.boxed().overlay(alignment, content);
+    fn backgroundView<region u>(
+        this,
+        alignment: Alignment = Alignment.Center,
+        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+    ) -> Stack<r, u> =>
+        this.boxed().backgroundView(alignment, content);
+    fn contextMenu<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        this.boxed().contextMenu(content);
+    fn navigationTitle<region u>(this, title: StringView<r>) -> Stack<r, u> => this.boxed().navigationTitle(title);
+    fn swipeActions<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        this.boxed().swipeActions(content);
+    fn leadingSwipeActions<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+        this.boxed().leadingSwipeActions(content);
+    fn onDelete<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> => this.boxed().onDelete(action);
+    fn tag<region u>(this, value: u32) -> Stack<r, u> => this.boxed().tag(value);
+    fn onMove<region u>(this, moved: borrow mut(r) (RowMove?)) -> Stack<r, u> => this.boxed().onMove(moved);
+    fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> => this.boxed().onTapGesture(action);
+    fn onAppear<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> => this.boxed().onAppear(action);
+    fn transition<region u>(this, t: ViewTransition) -> Stack<r, u> => this.boxed().transition(t);
+    fn animation<region u>(this, spec: TransitionSpec) -> Stack<r, u> => this.boxed().animation(spec);
+    fn onChange<region u>(this, value: u64, action: borrow mut(r) fn()) -> Stack<r, u> =>
+        this.boxed().onChange(value, action);
+    fn focusable<region u>(this) -> Stack<r, u> => this.boxed().focusable();
+    fn accessibilityHidden<region u>(this) -> Stack<r, u> => this.boxed().accessibilityHidden();
+    fn accessibilityRole<region u>(this, role: AccessRole) -> Stack<r, u> => this.boxed().accessibilityRole(role);
+    fn accessibilitySelected<region u>(this, on: bool) -> Stack<r, u> => this.boxed().accessibilitySelected(on);
+    fn styled<region u>(this, change: borrow fn(Style) -> Style) -> Stack<r, u> => this.boxed().styled(change);
+}
+
+/// `accessibilityLabel`, for the views that have none of their own (an Image's names the picture).
+public interface Labelled<region r>: Modified<r> {
+    fn accessibilityLabel<region u>(this, name: StringView<r>) -> Stack<r, u> => this.boxed().accessibilityLabel(name);
+}
+
+/// `id` and `idHash`, for the views that have none of their own: the box's name, to find it by.
+public interface Identified<region r>: Modified<r> {
+    fn id<region u>(this, name: StringView) -> Stack<r, u> => this.boxed().id(name);
+    fn idHash<region u>(this, hash: u32) -> Stack<r, u> => this.boxed().idHash(hash);
+}
 
 /// The box a modifier puts one view in: it fits the view and centres it, as SwiftUI's `.frame` does; for a view that
 /// fills its row (a toggle, a divider) it is as wide as the parent lets it be.
@@ -663,6 +851,7 @@ fn drawBody<region r, region u>(ui: borrow mut Ui<u>, body: StackBody<r, u>) {
         StackBody.One(OneView.Picker(picker)) => { picker.draw(mut ui); }
         StackBody.One(OneView.Progress(progress)) => { progress.draw(mut ui); }
         StackBody.One(OneView.Shape(shape)) => { shape.draw(mut ui); }
+        StackBody.One(OneView.Path(path)) => { path.draw(mut ui); }
         StackBody.One(OneView.Image(image)) => { image.draw(mut ui); }
         StackBody.One(OneView.Symbol(symbol)) => { symbol.draw(mut ui); }
         StackBody.One(OneView.Label(label)) => { label.draw(mut ui); }
@@ -802,95 +991,16 @@ public struct TextView<region r> {
         return s;
     }
 
-    // The modifiers every view takes (tools/gen_view_modifiers.py): each puts the text in a box and is the box's.
-    // modifiers: Text text id idHash
-    public fn padding<region u>(this, v: f32) -> Stack<r, u> => boxAround(false, OneView.Text(this)).padding(v);
-    public fn paddingX<region u>(this, v: f32) -> Stack<r, u> => boxAround(false, OneView.Text(this)).paddingX(v);
-    public fn paddingY<region u>(this, v: f32) -> Stack<r, u> => boxAround(false, OneView.Text(this)).paddingY(v);
-    public fn paddingTop<region u>(this, v: f32) -> Stack<r, u> => boxAround(false, OneView.Text(this)).paddingTop(v);
-    public fn paddingBottom<region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).paddingBottom(v);
-    public fn paddingLeading<region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).paddingLeading(v);
-    public fn paddingTrailing<region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).paddingTrailing(v);
-    public fn frame<region u>(this, width: f32, height: f32) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).frame(width, height);
-    public fn width<region u>(this, v: f32) -> Stack<r, u> => boxAround(false, OneView.Text(this)).width(v);
-    public fn height<region u>(this, v: f32) -> Stack<r, u> => boxAround(false, OneView.Text(this)).height(v);
-    public fn maxWidth<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Text(this)).maxWidth();
-    public fn maxHeight<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Text(this)).maxHeight();
-    public fn background<region u>(this, color: u32) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).background(color);
-    public fn cornerRadius<region u>(this, radius: Radius) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).cornerRadius(radius);
-    public fn border<region u>(this, color: u32, width: f32) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).border(color, width);
-    public fn clipped<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Text(this)).clipped();
-    public fn opacity<region u>(this, o: f32) -> Stack<r, u> => boxAround(false, OneView.Text(this)).opacity(o);
-    public fn shadow<region u>(this, size: ShadowSize) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).shadow(size);
-    public fn offset<region u>(this, x: f32, y: f32) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).offset(x, y);
-    public fn rotationEffect<region u>(this, degrees: f32) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).rotationEffect(degrees);
-    public fn scaleEffect<region u>(this, factor: f32) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).scaleEffect(factor);
-    public fn blur<region u>(this, radius: f32) -> Stack<r, u> => boxAround(false, OneView.Text(this)).blur(radius);
-    public fn zIndex<region u>(this, index: i32) -> Stack<r, u> => boxAround(false, OneView.Text(this)).zIndex(index);
-    public fn hidden<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Text(this)).hidden();
-    public fn help<region u>(this, text: StringView<r>) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).help(text);
-    public fn alignment<region u>(this, a: Alignment) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).alignment(a);
-    public fn overlay<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).overlay(content);
-    public fn overlayAt<region u>(
-        this,
-        a: Alignment,
-        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
-    ) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).overlayAt(a, content);
-    public fn backgroundView<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).backgroundView(content);
-    public fn backgroundViewAt<region u>(
-        this,
-        a: Alignment,
-        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
-    ) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).backgroundViewAt(a, content);
-    public fn contextMenu<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).contextMenu(content);
-    public fn navigationTitle<region u>(this, title: StringView<r>) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).navigationTitle(title);
-    public fn swipeActions<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).swipeActions(content);
-    public fn onDelete<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).onDelete(action);
-    public fn tag<region u>(this, value: u32) -> Stack<r, u> => boxAround(false, OneView.Text(this)).tag(value);
-    public fn onMove<region u>(this, moved: borrow mut(r) (RowMove?)) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).onMove(moved);
-    public fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).onTapGesture(action);
-    public fn focusable<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Text(this)).focusable();
-    public fn accessibilityLabel<region u>(this, name: StringView<r>) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).accessibilityLabel(name);
-    public fn accessibilityHidden<region u>(this) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).accessibilityHidden();
-    public fn accessibilityRole<region u>(this, role: AccessRole) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).accessibilityRole(role);
-    public fn accessibilitySelected<region u>(this, on: bool) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).accessibilitySelected(on);
-    public fn styled<region u>(this, change: borrow fn(Style) -> Style) -> Stack<r, u> =>
-        boxAround(false, OneView.Text(this)).styled(change);
-    public fn id<region u>(this, name: StringView) -> Stack<r, u> => boxAround(false, OneView.Text(this)).id(name);
-    public fn idHash<region u>(this, hash: u32) -> Stack<r, u> => boxAround(false, OneView.Text(this)).idHash(hash);
-    // end of modifiers
-
     public fn draw<region u>(this, ui: borrow mut Ui<u>) {
         ui.label(this.text, this.look);
     }
 }
+
+impl<region r> Modified<r> for TextView<r> {
+    fn boxed<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Text(this));
+}
+impl<region r> Labelled<r> for TextView<r> {}
+impl<region r> Identified<r> for TextView<r> {}
 
 /// A label: `Text("Contacts").bold()`.
 public fn Text<region r>(text: StringView<r>) -> TextView<r> => TextView { text: text, look: TextStyle.inherit() };
@@ -933,90 +1043,6 @@ public struct ButtonView<region r> {
         return s;
     }
 
-    // The modifiers every view takes (tools/gen_view_modifiers.py): each puts the button in a box and is the box's.
-    // `.id` names the button itself, so give it before them.
-    // modifiers: Button text
-    public fn padding<region u>(this, v: f32) -> Stack<r, u> => boxAround(false, OneView.Button(this)).padding(v);
-    public fn paddingX<region u>(this, v: f32) -> Stack<r, u> => boxAround(false, OneView.Button(this)).paddingX(v);
-    public fn paddingY<region u>(this, v: f32) -> Stack<r, u> => boxAround(false, OneView.Button(this)).paddingY(v);
-    public fn paddingTop<region u>(this, v: f32) -> Stack<r, u> => boxAround(false, OneView.Button(this)).paddingTop(v);
-    public fn paddingBottom<region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).paddingBottom(v);
-    public fn paddingLeading<region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).paddingLeading(v);
-    public fn paddingTrailing<region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).paddingTrailing(v);
-    public fn frame<region u>(this, width: f32, height: f32) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).frame(width, height);
-    public fn width<region u>(this, v: f32) -> Stack<r, u> => boxAround(false, OneView.Button(this)).width(v);
-    public fn height<region u>(this, v: f32) -> Stack<r, u> => boxAround(false, OneView.Button(this)).height(v);
-    public fn maxWidth<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Button(this)).maxWidth();
-    public fn maxHeight<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Button(this)).maxHeight();
-    public fn background<region u>(this, color: u32) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).background(color);
-    public fn cornerRadius<region u>(this, radius: Radius) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).cornerRadius(radius);
-    public fn border<region u>(this, color: u32, width: f32) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).border(color, width);
-    public fn clipped<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Button(this)).clipped();
-    public fn opacity<region u>(this, o: f32) -> Stack<r, u> => boxAround(false, OneView.Button(this)).opacity(o);
-    public fn shadow<region u>(this, size: ShadowSize) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).shadow(size);
-    public fn offset<region u>(this, x: f32, y: f32) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).offset(x, y);
-    public fn rotationEffect<region u>(this, degrees: f32) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).rotationEffect(degrees);
-    public fn scaleEffect<region u>(this, factor: f32) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).scaleEffect(factor);
-    public fn blur<region u>(this, radius: f32) -> Stack<r, u> => boxAround(false, OneView.Button(this)).blur(radius);
-    public fn zIndex<region u>(this, index: i32) -> Stack<r, u> => boxAround(false, OneView.Button(this)).zIndex(index);
-    public fn hidden<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Button(this)).hidden();
-    public fn help<region u>(this, text: StringView<r>) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).help(text);
-    public fn alignment<region u>(this, a: Alignment) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).alignment(a);
-    public fn overlay<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).overlay(content);
-    public fn overlayAt<region u>(
-        this,
-        a: Alignment,
-        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
-    ) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).overlayAt(a, content);
-    public fn backgroundView<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).backgroundView(content);
-    public fn backgroundViewAt<region u>(
-        this,
-        a: Alignment,
-        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
-    ) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).backgroundViewAt(a, content);
-    public fn contextMenu<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).contextMenu(content);
-    public fn navigationTitle<region u>(this, title: StringView<r>) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).navigationTitle(title);
-    public fn swipeActions<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).swipeActions(content);
-    public fn onDelete<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).onDelete(action);
-    public fn tag<region u>(this, value: u32) -> Stack<r, u> => boxAround(false, OneView.Button(this)).tag(value);
-    public fn onMove<region u>(this, moved: borrow mut(r) (RowMove?)) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).onMove(moved);
-    public fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).onTapGesture(action);
-    public fn focusable<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Button(this)).focusable();
-    public fn accessibilityLabel<region u>(this, name: StringView<r>) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).accessibilityLabel(name);
-    public fn accessibilityHidden<region u>(this) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).accessibilityHidden();
-    public fn accessibilityRole<region u>(this, role: AccessRole) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).accessibilityRole(role);
-    public fn accessibilitySelected<region u>(this, on: bool) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).accessibilitySelected(on);
-    public fn styled<region u>(this, change: borrow fn(Style) -> Style) -> Stack<r, u> =>
-        boxAround(false, OneView.Button(this)).styled(change);
-    // end of modifiers
-
     public fn draw<region u>(this, ui: borrow mut Ui<u>) {
         let h = if (this.hash != 0) this.hash else ui.tree.idFor(0);
         let destructive = match (this.buttonRole) {
@@ -1048,6 +1074,11 @@ public struct ButtonView<region r> {
         }
     }
 }
+
+impl<region r> Modified<r> for ButtonView<r> {
+    fn boxed<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Button(this));
+}
+impl<region r> Labelled<r> for ButtonView<r> {}
 
 /// A button: `Button("Save") { save(); }`.
 public fn Button<region r>(title: StringView<r>, action: borrow mut(r) fn()) -> ButtonView<r> =>
@@ -1088,102 +1119,12 @@ public struct ToggleView<region r> {
         return s;
     }
 
-    // The modifiers every view takes (tools/gen_view_modifiers.py): each puts the toggle in a box and is the box's.
-    // `.id` names the switch itself, so give it before them.
-    // modifiers: Toggle own font foregroundColor bold
-    public fn padding<region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).padding(v);
-    public fn paddingX<region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).paddingX(v);
-    public fn paddingY<region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).paddingY(v);
-    public fn paddingTop<region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).paddingTop(v);
-    public fn paddingBottom<region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).paddingBottom(v);
-    public fn paddingLeading<region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).paddingLeading(v);
-    public fn paddingTrailing<region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).paddingTrailing(v);
-    public fn frame<region u>(this, width: f32, height: f32) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).frame(width, height);
-    public fn width<region u>(this, v: f32) -> Stack<r, u> => boxAround(this.fills(), OneView.Toggle(this)).width(v);
-    public fn height<region u>(this, v: f32) -> Stack<r, u> => boxAround(this.fills(), OneView.Toggle(this)).height(v);
-    public fn maxWidth<region u>(this) -> Stack<r, u> => boxAround(this.fills(), OneView.Toggle(this)).maxWidth();
-    public fn maxHeight<region u>(this) -> Stack<r, u> => boxAround(this.fills(), OneView.Toggle(this)).maxHeight();
-    public fn background<region u>(this, color: u32) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).background(color);
-    public fn cornerRadius<region u>(this, radius: Radius) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).cornerRadius(radius);
-    public fn border<region u>(this, color: u32, width: f32) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).border(color, width);
-    public fn clipped<region u>(this) -> Stack<r, u> => boxAround(this.fills(), OneView.Toggle(this)).clipped();
-    public fn opacity<region u>(this, o: f32) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).opacity(o);
-    public fn shadow<region u>(this, size: ShadowSize) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).shadow(size);
-    public fn offset<region u>(this, x: f32, y: f32) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).offset(x, y);
-    public fn rotationEffect<region u>(this, degrees: f32) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).rotationEffect(degrees);
-    public fn scaleEffect<region u>(this, factor: f32) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).scaleEffect(factor);
-    public fn blur<region u>(this, radius: f32) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).blur(radius);
-    public fn zIndex<region u>(this, index: i32) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).zIndex(index);
-    public fn hidden<region u>(this) -> Stack<r, u> => boxAround(this.fills(), OneView.Toggle(this)).hidden();
-    public fn help<region u>(this, text: StringView<r>) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).help(text);
-    public fn alignment<region u>(this, a: Alignment) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).alignment(a);
-    public fn overlay<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).overlay(content);
-    public fn overlayAt<region u>(
-        this,
-        a: Alignment,
-        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
-    ) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).overlayAt(a, content);
-    public fn backgroundView<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).backgroundView(content);
-    public fn backgroundViewAt<region u>(
-        this,
-        a: Alignment,
-        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
-    ) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).backgroundViewAt(a, content);
-    public fn contextMenu<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).contextMenu(content);
-    public fn navigationTitle<region u>(this, title: StringView<r>) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).navigationTitle(title);
-    public fn swipeActions<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).swipeActions(content);
-    public fn onDelete<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).onDelete(action);
-    public fn tag<region u>(this, value: u32) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).tag(value);
-    public fn onMove<region u>(this, moved: borrow mut(r) (RowMove?)) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).onMove(moved);
-    public fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).onTapGesture(action);
-    public fn focusable<region u>(this) -> Stack<r, u> => boxAround(this.fills(), OneView.Toggle(this)).focusable();
-    public fn accessibilityLabel<region u>(this, name: StringView<r>) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).accessibilityLabel(name);
-    public fn accessibilityHidden<region u>(this) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).accessibilityHidden();
-    public fn accessibilityRole<region u>(this, role: AccessRole) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).accessibilityRole(role);
-    public fn accessibilitySelected<region u>(this, on: bool) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).accessibilitySelected(on);
-    public fn styled<region u>(this, change: borrow fn(Style) -> Style) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).styled(change);
-    public fn font<region u>(this, look: TextStyle) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).font(look);
-    public fn foregroundColor<region u>(this, color: u32) -> Stack<r, u> =>
-        boxAround(this.fills(), OneView.Toggle(this)).foregroundColor(color);
-    public fn bold<region u>(this) -> Stack<r, u> => boxAround(this.fills(), OneView.Toggle(this)).bold();
-    // end of modifiers
+    /// Its box's `font`, as the modifiers of Modified are.
+    public fn font<region u>(this, look: TextStyle) -> Stack<r, u> => this.boxed().font(look);
+    /// Its box's `foregroundColor`, as the modifiers of Modified are.
+    public fn foregroundColor<region u>(this, color: u32) -> Stack<r, u> => this.boxed().foregroundColor(color);
+    /// Its box's `bold`, as the modifiers of Modified are.
+    public fn bold<region u>(this) -> Stack<r, u> => this.boxed().bold();
 
     public fn draw<region u>(this, ui: borrow mut Ui<u>) {
         match (this.look) {
@@ -1201,6 +1142,11 @@ public struct ToggleView<region r> {
         }
     }
 }
+
+impl<region r> Modified<r> for ToggleView<r> {
+    fn boxed<region u>(this) -> Stack<r, u> => boxAround(this.fills(), OneView.Toggle(this));
+}
+impl<region r> Labelled<r> for ToggleView<r> {}
 
 /// A switch: `Toggle("Dark mode", mut dark)`.
 public fn Toggle<region r>(title: StringView<r>, isOn: borrow mut(r) bool) -> ToggleView<r> =>
@@ -1241,103 +1187,7 @@ public struct SpacerView {
 public fn Spacer() -> SpacerView => SpacerView { look: Style.separator() };
 
 /// `Divider()`: a one-point line across a column, in the theme's border colour.
-public struct DividerView {
-    // The modifiers every view takes (tools/gen_view_modifiers.py): each puts the divider in a box as wide as its
-    // parent lets it be, and is the box's.
-    // modifiers: Divider fills
-    public fn padding<region r, region u>(this, v: f32) -> Stack<r, u> => boxAround(true, OneView.Divider).padding(v);
-    public fn paddingX<region r, region u>(this, v: f32) -> Stack<r, u> => boxAround(true, OneView.Divider).paddingX(v);
-    public fn paddingY<region r, region u>(this, v: f32) -> Stack<r, u> => boxAround(true, OneView.Divider).paddingY(v);
-    public fn paddingTop<region r, region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).paddingTop(v);
-    public fn paddingBottom<region r, region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).paddingBottom(v);
-    public fn paddingLeading<region r, region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).paddingLeading(v);
-    public fn paddingTrailing<region r, region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).paddingTrailing(v);
-    public fn frame<region r, region u>(this, width: f32, height: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).frame(width, height);
-    public fn width<region r, region u>(this, v: f32) -> Stack<r, u> => boxAround(true, OneView.Divider).width(v);
-    public fn height<region r, region u>(this, v: f32) -> Stack<r, u> => boxAround(true, OneView.Divider).height(v);
-    public fn maxWidth<region r, region u>(this) -> Stack<r, u> => boxAround(true, OneView.Divider).maxWidth();
-    public fn maxHeight<region r, region u>(this) -> Stack<r, u> => boxAround(true, OneView.Divider).maxHeight();
-    public fn background<region r, region u>(this, color: u32) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).background(color);
-    public fn cornerRadius<region r, region u>(this, radius: Radius) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).cornerRadius(radius);
-    public fn border<region r, region u>(this, color: u32, width: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).border(color, width);
-    public fn clipped<region r, region u>(this) -> Stack<r, u> => boxAround(true, OneView.Divider).clipped();
-    public fn opacity<region r, region u>(this, o: f32) -> Stack<r, u> => boxAround(true, OneView.Divider).opacity(o);
-    public fn shadow<region r, region u>(this, size: ShadowSize) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).shadow(size);
-    public fn offset<region r, region u>(this, x: f32, y: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).offset(x, y);
-    public fn rotationEffect<region r, region u>(this, degrees: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).rotationEffect(degrees);
-    public fn scaleEffect<region r, region u>(this, factor: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).scaleEffect(factor);
-    public fn blur<region r, region u>(this, radius: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).blur(radius);
-    public fn zIndex<region r, region u>(this, index: i32) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).zIndex(index);
-    public fn hidden<region r, region u>(this) -> Stack<r, u> => boxAround(true, OneView.Divider).hidden();
-    public fn help<region r, region u>(this, text: StringView<r>) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).help(text);
-    public fn alignment<region r, region u>(this, a: Alignment) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).alignment(a);
-    public fn overlay<region r, region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).overlay(content);
-    public fn overlayAt<region r, region u>(
-        this,
-        a: Alignment,
-        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
-    ) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).overlayAt(a, content);
-    public fn backgroundView<region r, region u>(
-        this,
-        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
-    ) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).backgroundView(content);
-    public fn backgroundViewAt<region r, region u>(
-        this,
-        a: Alignment,
-        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
-    ) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).backgroundViewAt(a, content);
-    public fn contextMenu<region r, region u>(
-        this,
-        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
-    ) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).contextMenu(content);
-    public fn navigationTitle<region r, region u>(this, title: StringView<r>) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).navigationTitle(title);
-    public fn swipeActions<region r, region u>(
-        this,
-        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
-    ) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).swipeActions(content);
-    public fn onDelete<region r, region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).onDelete(action);
-    public fn tag<region r, region u>(this, value: u32) -> Stack<r, u> => boxAround(true, OneView.Divider).tag(value);
-    public fn onMove<region r, region u>(this, moved: borrow mut(r) (RowMove?)) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).onMove(moved);
-    public fn onTapGesture<region r, region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).onTapGesture(action);
-    public fn focusable<region r, region u>(this) -> Stack<r, u> => boxAround(true, OneView.Divider).focusable();
-    public fn accessibilityLabel<region r, region u>(this, name: StringView<r>) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).accessibilityLabel(name);
-    public fn accessibilityHidden<region r, region u>(this) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).accessibilityHidden();
-    public fn accessibilityRole<region r, region u>(this, role: AccessRole) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).accessibilityRole(role);
-    public fn accessibilitySelected<region r, region u>(this, on: bool) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).accessibilitySelected(on);
-    public fn styled<region r, region u>(this, change: borrow fn(Style) -> Style) -> Stack<r, u> =>
-        boxAround(true, OneView.Divider).styled(change);
-    // end of modifiers
-
+public struct DividerView<region r> {
     public fn draw<region u>(this, ui: borrow mut Ui<u>) {
         if (ui.presenting.menuMode) {
             Controls.menuSeparator(mut ui); // between a menu's items
@@ -1348,4 +1198,9 @@ public struct DividerView {
     }
 }
 
-public fn Divider() -> DividerView => DividerView {};
+impl<region r> Modified<r> for DividerView<r> {
+    fn boxed<region u>(this) -> Stack<r, u> => boxAround(true, OneView.Divider);
+}
+impl<region r> Labelled<r> for DividerView<r> {}
+
+public fn Divider() -> DividerView<static> => DividerView {};

@@ -102,12 +102,19 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `@State var x` | A field of the app's state struct |
 | `@Binding var x: T` | A parameter `x: borrow mut T`; at the call, `mut app.x` |
 | `ForEach(items) { item in … }` | `for (item in items) { … }` |
+| `LazyVStack { ForEach(items) { … } }` | `LazyVStack(count, rowHeight) { for (k in ui.lazyFirst()..ui.lazyEnd()) { … } }` |
+| `LazyHStack { … }` | `LazyHStack(count, itemWidth) { … }`, as `LazyVStack` |
+| `LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4)) { … }` | `LazyVGrid(count, 4, rowHeight) { … }`, as `LazyVStack` |
+| `Grid { GridRow { … } }` | `Grid { GridRow { … } }`; `.horizontalSpacing(v)`, `.verticalSpacing(v)` |
 | `List { … }`, `List(items) { item in … }` | `List { … }`, with a `for` in it |
 | `Form { … }` | `Form { … }` |
 | `Section("Account") { … } footer: { Text("…") }` | `Section("Account") { … }.footer("…")` |
 | `.listStyle(.plain)` | `.listStyle(ListStyle.Plain)` |
 | `.swipeActions { … }` | `.swipeActions { … }` on the row |
+| `.swipeActions(edge: .leading) { … }` | `.leadingSwipeActions { … }` on the row |
 | `List(selection: $sel) { … .tag(x) }` | `List { … .tag(x) }.id("name")`, `ui.selectedTag("name")` |
+| `List(selection: $set) { … .tag(x) }` (a `Set`) | `List { … .tag(x) }.id("name").multipleSelection()`, `ui.isTagSelected("name", x)` |
+| Section headers pinned in a plain `List` | `.listStyle(ListStyle.Plain)`: they stay at the top |
 | `ForEach … .onMove { from, to in … }` | `.onMove(mut moved)` on each row; `moved` is a `RowMove` after the List |
 | `ForEach … .onDelete { offsets in … }` | `.onDelete { gone = Some(k); }` on each row, removed after the List |
 | `VStack(alignment: .leading, spacing: 4)` | `VStack { … }.leading().spacing(4.0)` |
@@ -119,8 +126,12 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `.foregroundStyle(.red)` | `.foregroundColor(Color.red)` |
 | `.background(.blue)` | `.background(Color.blue)` |
 | `.background { RoundedRectangle(…) }` | `.backgroundView { RoundedRectangle(8.0).fill(…); }` |
-| `.overlay(alignment: .topTrailing) { … }` | `.overlayAt(Alignment.TopTrailing) { … }` |
+| `.overlay(alignment: .topTrailing) { … }` | `.overlay(Alignment.TopTrailing) { … }` |
 | `.clipShape(RoundedRectangle(cornerRadius: 8))` | `.cornerRadius(Radius.Md).clipped()` |
+| `Ellipse()`, `Capsule()` | `Ellipse()`, `Capsule()` |
+| `LinearGradient(colors: [.red, .blue], startPoint: .leading, endPoint: .trailing)` | `LinearGradient(RED_500, BLUE_500, GradientDir.ToRight)` |
+| `RadialGradient(…)`, `.fill(LinearGradient(…))` | `RadialGradient(from, to)`, `.fillGradient(from, to, dir)` |
+| `Path { p in p.move(to: …); p.addLine(to: …) }` | `Path("M0 0 L10 10")`, SVG path data |
 | `Text("\(count) items")` | Text written with a `TextWriter` ([below](#text-with-values-in-it)) |
 | `TextField("Name", text: $name)` | `TextField("Name", mut app.name)`, `name` a `FieldText` |
 | `Slider(value: $v, in: 0...1)` | `Slider("Volume", mut app.v, 0.0, 1.0)` |
@@ -132,8 +143,10 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `Button("Delete", role: .destructive)` | `Button("Delete") { … }.role(ButtonRole.Destructive)` |
 | `.sheet(isPresented: $show) { … }` | `Sheet("name") { … }`, shown by `.presents("name")` or `ui.present("name")` |
 | `.alert("Title", isPresented: $show) { … } message: { … }` | `Alert("name", "Title", "Message") { … }` |
+| `.confirmationDialog("Title", isPresented: $show) { … }` | `ConfirmationDialog("name", "Title") { … }` |
 | `@Environment(\.dismiss)` | `.dismisses()` on the button that dismisses |
 | `Menu("Sort") { … }` | `MenuButton("Sort") { … }` |
+| A `Menu` inside a `Menu` | A `MenuButton` inside a `MenuButton`: a submenu |
 | `.contextMenu { … }` | `.contextMenu { … }` |
 | `TabView(selection: $tab) { … .tabItem { … } }` | `TabView { Tab("Inbox", "plus") { … } }.id("tabs")`, `ui.selectedTab("tabs")` |
 | `NavigationStack(path: $path) { … }` | `NavigationStack { … }.id("nav")`, `ui.navigationPath("nav")` |
@@ -141,8 +154,14 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `NavigationLink("Alice", value: 7)` | `NavigationLink("Alice", 7)` |
 | `@FocusState` | `ui.hasFocusNamed("name")`, `ui.setFocus(hashId("name"))` |
 | `GeometryReader` | `ui.containerSize("name")`: the size a named element had last frame |
-| `.animation`, `withAnimation` | A transition on the style: `.styled((s) => s.transition(TransitionSpec.all()))` ([Transitions](./styles#transitions)) |
+| `.animation(.easeInOut, value: x)`, `withAnimation { … }` | `.animation(TransitionSpec.all())` on the views that change: every change of theirs is eased |
+| `.transition(.opacity)`, `.scale`, `.move(edge: .top)` | `.transition(ViewTransition.opacity())`, `ViewTransition.scale(0.0)`, `ViewTransition.moved(Edge.Top, distance)` |
+| `.transition(.opacity.combined(with: .scale))` | `ViewTransition.opacity().combined(ViewTransition.scale(0.5))` |
 | `.onTapGesture { … }`, `.help("…")`, `.hidden()` | The same |
+| `.onAppear { … }` | The same |
+| `.onChange(of: value) { … }` | `.onChange(value) { … }`, `value` a `u64` (a text by its `hashBytes(…) as u64`) |
+| `.onDisappear { … }` | `if (ui.disappeared("name")) { … }`, for the view with `.id("name")` |
+| `.task { … }` | `.onAppear { … }` starting [background work](./app#background-work), stopped when `ui.disappeared` |
 | `.accessibilityLabel("…")`, `.accessibilityHidden(true)` | `.accessibilityLabel("…")`, `.accessibilityHidden()` |
 
 ## Modifiers
@@ -167,7 +186,8 @@ A modifier says what SwiftUI's argument labels say (`.spacing(12.0)`, `.alignmen
 argument is given. Where SwiftUI has one name for two things, CeeUI has two names:
 
 - `.background(color)` is a fill, and `.backgroundView { … }` draws views behind.
-- `.overlay { … }` is centred, and `.overlayAt(alignment) { … }` places what it draws.
+- `.overlay { … }` is centred, and `.overlay(alignment) { … }` places what it draws: the alignment is a parameter
+  with a default, written before the block.
 - `Image(handle)` is a picture, and `SystemImage(name)` a symbol.
 
 ### Text with values in it
@@ -218,21 +238,21 @@ a view: for SwiftUI's `Color.blue` as a view, write `Rectangle().fill(Color.blue
 ### Images do not know their size
 
 The Ui does not know how large an image is, so `Image(handle)` always fills the room it is given, as a resizable
-SwiftUI image does. Size it with `.frame`, and keep its shape with `.aspectRatio`. `SystemImage` draws the seven
-symbols CeeUI's renderer has: `checkmark`, `chevron.down`, `chevron.right`, `xmark`, `plus`, `minus` and
-`circle.fill`.
+SwiftUI image does. Size it with `.frame`, and keep its shape with `.aspectRatio`. `SystemImage` draws more than a
+hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#layers-shapes-and-images) is in Views.
 
 ## Not there yet
 
-- `LazyVStack` and `Grid` as views, moving rows from the keyboard, a selection of several rows, swipe actions on the
-  leading edge, and section headers that stay at the top. For thousands of rows, the
-  [list and grid controls](./lists-grids-charts) draw only those on screen.
-- `.onAppear`, `.task` and `.onChange`. Work that is not drawing belongs in the frame's code or in
-  [background work](./app#background-work).
-- `withAnimation`, and transitions of views appearing and leaving. Style transitions are there.
-- `Ellipse`, paths as views, gradients as views (`Style.gradient` through `styled` draws one), `.confirmationDialog`,
-  submenus, and a dialog role for screen readers.
-- SF Symbols beyond the seven above.
+- Lazy stacks whose rows are not all one size, and grid columns that are fixed or adaptive (`GridItem(.fixed)`,
+  `.adaptive`); a `LazyVGrid`'s columns are equal.
+- `withAnimation` around a change in the app's state: CeeUI eases the views that have `.animation`, whatever changed
+  them. Spring curves, and the views around a leaving view moving into its room over time; they take it at once.
+- Gradients of more than two colours as views (`Style.gradient` with `via` through `styled` draws one), an Ellipse
+  filled with a gradient, and a `Path` built with calls rather than SVG data (`PathBuilder` and `ui.path` draw one).
+- A dialog role for screen readers on the desktop: CeeSafe's window library has none yet, so the desktop reports a
+  dialog's card as a group. The web reports it as a dialog.
+- SF Symbols beyond CeeUI's hundred-odd, their weights and scales (`.fontWeight`, `.imageScale`), and multicolour
+  rendering. A symbol is one colour, sized by `.symbolSize`.
 
 The views stand on calls you can use directly: `ui.open(style)`, `ui.label(…)`, `Controls.button(…)`. Views and calls
 mix freely, so a part that has no view yet can be written in calls. See

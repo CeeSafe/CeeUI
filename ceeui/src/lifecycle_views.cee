@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: MIT
+// SwiftUI's lifecycle modifiers, for views that are drawn again each frame: `.onAppear { … }` runs its block the first
+// frame a view is drawn, `.onChange(value) { … }` when the value it is given is not what it was the frame before, and
+// `ui.appeared(name)` and `ui.disappeared(name)` say, for the frame after, that a view with that id came or went.
+//
+//     Text("Inbox").onAppear { app.opened += 1; };
+//     Text(app.title.view()).onChange(hashBytes(app.title.bytes()) as u64) { app.edits += 1; };
+//     if (ui.disappeared("detail")) { app.stopLoading(); }
+//
+// A view appears when its element was not laid out the frame before. A block cannot run for a view that is no longer
+// drawn, since nothing calls it then; that is what `ui.disappeared` is for, as SwiftUI's `.onDisappear`.
+
+const MOST_WATCHED: usize = 64;
+const MOST_PRESENCES: usize = 32;
+
+/// The values `.onChange` watches, by view id, and the frame each was last seen in; and the ids `ui.appeared` and
+/// `ui.disappeared` are asked about, whether each was laid out, and whether it came or went at the last layout.
+struct Lifecycle {
+    frame: u64;
+    ids: [u32; 64];
+    values: [u64; 64];
+    frames: [u64; 64];
+    count: usize;
+    presenceIds: [u32; 32];
+    present: [bool; 32];
+    came: [bool; 32];
+    went: [bool; 32];
+    presenceCount: usize;
+
+    fn none() -> Lifecycle => Lifecycle {
+        frame: 0,
+        ids: [0u32; 64],
+        values: [0u64; 64],
+        frames: [0u64; 64],
+        count: 0,
+        presenceIds: [0u32; 32],
+        present: [false; 32],
+        came: [false; 32],
+        went: [false; 32],
+        presenceCount: 0,
+    };
+}
+
+impl<region r> Ui<r> {
+    /// Whether view `h`'s element was laid out the frame before: if not, it appears this frame.
+    fn appearsNow(borrow this, h: u32) -> bool => this.tree.boxOf(h) == null;
+
+    /// Whether `value`, watched for view `h`, is not what it was the last frame `h` was drawn; it is kept for the
+    /// next. The first frame a view is drawn it has nothing to differ from.
+    fn valueChanged(borrow mut this, h: u32, value: u64) -> bool {
+        let frame = this.presenting.life.frame;
+        for (k in 0..this.presenting.life.count) {
+            if (this.presenting.life.ids[k] == h) {
+                let changed = this.presenting.life.values[k] != value && this.presenting.life.frames[k] + 1 >= frame;
+                this.presenting.life.values[k] = value;
+                this.presenting.life.frames[k] = frame;
+                return changed;
+            }
+        }
+        // A new one: in a free place, or in the place of the one seen longest ago.
+        var at = this.presenting.life.count;
+        if (at == MOST_WATCHED) {
+            at = 0;
+            for (k in 1..MOST_WATCHED) {
+                if (this.presenting.life.frames[k] < this.presenting.life.frames[at]) {
+                    at = k;
+                }
+            }
+        } else {
+            this.presenting.life.count += 1;
+        }
+        this.presenting.life.ids[at] = h;
+        this.presenting.life.values[at] = value;
+        this.presenting.life.frames[at] = frame;
+        return false;
+    }
+
+    /// A new frame for the watched values.
+    fn lifecycleBegin(borrow mut this) {
+        this.presenting.life.frame += 1;
+    }
+
+    /// After the layout: whether each id asked about came or went in it; a frame more when one did, for the app to
+    /// see it in.
+    fn lifecycleAfterLayout(borrow mut this) {
+        var changed = false;
+        for (k in 0..this.presenting.life.presenceCount) {
+            let id = this.presenting.life.presenceIds[k];
+            let now = this.tree.laidOutLast(id);
+            let before = this.presenting.life.present[k];
+            this.presenting.life.came[k] = now && !before;
+            this.presenting.life.went[k] = before && !now;
+            this.presenting.life.present[k] = now;
+            changed = changed || now != before;
+        }
+        if (changed) {
+            this.requestFrame();
+        }
+    }
+
+    /// The place of id `h` among those asked about; it is noted, as laid out or not the frame before, when it is new.
+    fn presenceOf(borrow mut this, h: u32) -> usize? {
+        for (k in 0..this.presenting.life.presenceCount) {
+            if (this.presenting.life.presenceIds[k] == h) {
+                return Some(k);
+            }
+        }
+        if (this.presenting.life.presenceCount == MOST_PRESENCES) {
+            return null;
+        }
+        let k = this.presenting.life.presenceCount;
+        this.presenting.life.presenceIds[k] = h;
+        this.presenting.life.present[k] = this.tree.boxOf(h) != null;
+        this.presenting.life.came[k] = false;
+        this.presenting.life.went[k] = false;
+        this.presenting.life.presenceCount += 1;
+        return Some(k);
+    }
+
+    /// Whether the view whose id is `name` was laid out the frame before and not two frames before: it appeared.
+    /// SwiftUI's `.onAppear`, asked where the view is not. Ask each frame, from before it appears.
+    public fn appeared(borrow mut this, name: StringView) -> bool => this.appearedHash(hashId(name));
+
+    public fn appearedHash(borrow mut this, h: u32) -> bool => match (this.presenceOf(h)) {
+        Some(k) => this.presenting.life.came[k],
+        null => false,
+    };
+
+    /// Whether the view whose id is `name` was laid out two frames before and not the frame before: it went away.
+    /// SwiftUI's `.onDisappear`: a view that is no longer drawn runs no block, so the app asks. Ask each frame, from
+    /// while the view is shown.
+    public fn disappeared(borrow mut this, name: StringView) -> bool => this.disappearedHash(hashId(name));
+
+    public fn disappearedHash(borrow mut this, h: u32) -> bool => match (this.presenceOf(h)) {
+        Some(k) => this.presenting.life.went[k],
+        null => false,
+    };
+}

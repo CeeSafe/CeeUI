@@ -1,0 +1,297 @@
+// SPDX-License-Identifier: MIT
+// Shapes and dialogs (shape_views.cee, presentation.cee): an Ellipse, gradients and a Path as views, a confirmation
+// dialog at the bottom of the window with the dialog role, and a submenu beside its menu. Uses ui_test.cee's
+// FakePlatform, platformAt and finish.
+
+import ceeui;
+
+enum ShapeScene {
+    Shapes,
+    Dialog,
+    Menus,
+}
+
+struct ShapeApp {
+    discarded: i32;
+    pdf: i32;
+}
+
+@builder fn shapeScene(app: borrow mut ShapeApp, ui: borrow mut Ui, scene: ShapeScene) {
+    match (scene) {
+        ShapeScene.Shapes => {
+            VStack {
+                Ellipse().fill(RED_500).frame(200.0, 100.0);
+                Ellipse().stroke(BLUE_500, 4.0).frame(100.0, 50.0);
+                LinearGradient(RED_500, BLUE_500, GradientDir.ToRight).frame(100.0, 20.0);
+                RadialGradient(RED_500, BLUE_500).frame(20.0, 20.0);
+                Path("M0 0 L10 0 L10 10 Z").viewBox(10.0, 10.0).fill(GREEN_500).frame(40.0, 40.0);
+            }
+                .leading();
+        }
+        ShapeScene.Dialog => {
+            Button("Discard…") {}.id("ask").presents("discard");
+            ConfirmationDialog("discard", "Discard your changes?") {
+                Button("Discard") { app.discarded += 1; }.id("discard").role(ButtonRole.Destructive);
+                Button("Cancel") {}.id("cancel").role(ButtonRole.Cancel);
+            }
+        }
+        ShapeScene.Menus => {
+            VStack {
+                MenuButton("File") {
+                    Button("New") {}.id("new");
+                    MenuButton("Export") {
+                        Button("PDF") { app.pdf += 1; }.id("pdf");
+                        MenuButton("More") { Button("Deep") {}.id("deep"); }.id("more");
+                    }
+                        .id("export");
+                }
+                    .id("file");
+            }
+                .leading()
+                .padding(20.0);
+        }
+    }
+}
+
+fn shapeFrame(
+    app: borrow mut ShapeApp,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    scene: ShapeScene,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    shapeScene(mut app, mut ui, scene);
+    finish(mut ui, mut platform)?;
+    platform.pointerState.pressed = false;
+    platform.pointerState.released = false;
+    return Ok();
+}
+
+/// A click in the middle of the element named `name`.
+fn shapeClick(
+    app: borrow mut ShapeApp,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    scene: ShapeScene,
+    name: StringView,
+) -> Result<void, TestFailure> {
+    let b = ui.boxOf(name) ?? { return Check.fail(name); };
+    platform.pointerState.position = Vec2 { x: b.x + b.w / 2.0, y: b.y + b.h / 2.0 };
+    shapeFrame(mut app, mut ui, mut platform, scene)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    shapeFrame(mut app, mut ui, mut platform, scene)?;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    shapeFrame(mut app, mut ui, mut platform, scene)?;
+    return shapeFrame(mut app, mut ui, mut platform, scene);
+}
+
+/// Whether the element named `name` was laid out in the last frame (`boxOf` keeps a box one frame longer).
+fn drawnNow(ui: borrow Ui, name: StringView) -> bool => ui.layout().laidOutLast(hashId(name));
+
+@test
+fn anEllipseGradientsAndAPathAreViews() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = ShapeApp { discarded: 0, pdf: 0 };
+    shapeFrame(mut app, mut ui, mut platform, ShapeScene.Shapes)?;
+    shapeFrame(mut app, mut ui, mut platform, ShapeScene.Shapes)?;
+    var filled = false;
+    var ring = false;
+    var path = false;
+    var linear = false;
+    var radial = false;
+    for (k in 0..ui.commandCount()) {
+        match (ui.commandAt(k)) {
+            Command.Path(area, look) => {
+                if (area.w == 200.0 && area.h == 100.0 && look.viewWidth == 2.0 && !look.evenOdd) {
+                    filled = true; // stretched over its box: an ellipse 200 by 100
+                }
+                if (area.w == 100.0 && area.h == 50.0 && look.evenOdd && look.color.same(Color.hex(BLUE_500))) {
+                    ring = true;
+                }
+                if (look.viewWidth == 10.0 && look.color.same(Color.hex(GREEN_500))) {
+                    path = true;
+                }
+            }
+            Command.GradientFill(area, g, _) => {
+                if (area.w == 100.0 && g.kind == GradientKind.Linear) {
+                    linear = true;
+                }
+                if (area.w == 20.0 && g.kind == GradientKind.Radial) {
+                    radial = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    Check.isTrue(filled, "an Ellipse fills its box")?;
+    Check.isTrue(ring, "a stroked Ellipse is a ring")?;
+    Check.isTrue(linear && radial, "LinearGradient and RadialGradient draw gradients")?;
+    return Check.isTrue(path, "a Path draws its path");
+}
+
+@test
+fn aConfirmationDialogSitsAtTheBottomAndCloses() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = ShapeApp { discarded: 0, pdf: 0 };
+    let scene = ShapeScene.Dialog;
+    shapeFrame(mut app, mut ui, mut platform, scene)?;
+    Check.isTrue(ui.boxOf("discard") == null, "not shown at first")?;
+    shapeClick(mut app, mut ui, mut platform, scene, "ask")?;
+    let discard = ui.boxOf("discard") ?? { return Check.fail("the button pressed shows it"); };
+    let cancel = ui.boxOf("cancel") ?? { return Check.fail("both buttons"); };
+    Check.isTrue(cancel.y > discard.y && cancel.x == discard.x, "one under another")?;
+    Check.isTrue(cancel.y + cancel.h > 300.0, "at the bottom of the window")?;
+    var dialog = false;
+    for (i in 0..ui.accessCount()) {
+        if (ui.accessAt(i).role == AccessRole.Dialog) {
+            dialog = true;
+        }
+    }
+    Check.isTrue(dialog, "a dialog to a screen reader")?;
+    shapeClick(mut app, mut ui, mut platform, scene, "discard")?;
+    Check.isTrue(app.discarded == 1, "its button acts")?;
+    return Check.isTrue(!drawnNow(ui, "discard"), "and closes it");
+}
+
+@test
+fn aMenuButtonInAMenuOpensASubmenu() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = ShapeApp { discarded: 0, pdf: 0 };
+    let scene = ShapeScene.Menus;
+    shapeFrame(mut app, mut ui, mut platform, scene)?;
+    shapeClick(mut app, mut ui, mut platform, scene, "file")?;
+    let item = ui.boxOf("new") ?? { return Check.fail("the menu opens"); };
+    let export = ui.boxOf("export") ?? { return Check.fail("with the submenu's item"); };
+    Check.isTrue(export.w == item.w, "as wide as the other items")?;
+    Check.isTrue(ui.boxOf("pdf") == null, "its submenu closed")?;
+    // The pointer over the item opens the submenu beside it.
+    platform.pointerState.position = Vec2 { x: export.x + 10.0, y: export.y + export.h / 2.0 };
+    shapeFrame(mut app, mut ui, mut platform, scene)?;
+    shapeFrame(mut app, mut ui, mut platform, scene)?;
+    shapeFrame(mut app, mut ui, mut platform, scene)?;
+    let pdf = ui.boxOf("pdf") ?? { return Check.fail("the pointer over it opens the submenu"); };
+    Check.isTrue(pdf.x >= export.x + export.w, "beside the menu")?;
+    // Over another item of the menu, the submenu closes; back over its item, it opens again.
+    platform.pointerState.position = Vec2 { x: item.x + 10.0, y: item.y + item.h / 2.0 };
+    shapeFrame(mut app, mut ui, mut platform, scene)?;
+    shapeFrame(mut app, mut ui, mut platform, scene)?;
+    Check.isTrue(!drawnNow(ui, "pdf"), "another item closes it")?;
+    platform.pointerState.position = Vec2 { x: export.x + 10.0, y: export.y + export.h / 2.0 };
+    shapeFrame(mut app, mut ui, mut platform, scene)?;
+    shapeFrame(mut app, mut ui, mut platform, scene)?;
+    shapeFrame(mut app, mut ui, mut platform, scene)?;
+    shapeClick(mut app, mut ui, mut platform, scene, "pdf")?;
+    Check.isTrue(app.pdf == 1, "its item acts")?;
+    Check.isTrue(!drawnNow(ui, "pdf") && !drawnNow(ui, "new"), "and every menu closes")?;
+    return Ok();
+}
+
+@test
+fn leftClosesOnlyTheInnermostSubmenu() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = ShapeApp { discarded: 0, pdf: 0 };
+    let scene = ShapeScene.Menus;
+    shapeFrame(mut app, mut ui, mut platform, scene)?;
+    shapeClick(mut app, mut ui, mut platform, scene, "file")?;
+    let export = ui.boxOf("export") ?? { return Check.fail("the menu opens"); };
+    platform.pointerState.position = Vec2 { x: export.x + 10.0, y: export.y + export.h / 2.0 };
+    for (_ in 0..3) {
+        shapeFrame(mut app, mut ui, mut platform, scene)?;
+    }
+    let more = ui.boxOf("more") ?? { return Check.fail("the submenu opens"); };
+    platform.pointerState.position = Vec2 { x: more.x + 10.0, y: more.y + more.h / 2.0 };
+    for (_ in 0..3) {
+        shapeFrame(mut app, mut ui, mut platform, scene)?;
+    }
+    Check.isTrue(drawnNow(ui, "deep"), "and the submenu in it")?;
+    // The pointer away from the menus, Left closes the innermost submenu, and only it.
+    platform.pointerState.position = Vec2 { x: 390.0, y: 390.0 };
+    shapeFrame(mut app, mut ui, mut platform, scene)?;
+    Check.isTrue(drawnNow(ui, "deep"), "both stay open")?;
+    platform.pressed = 1u64 << (keyIndex(Key.Left) as u64);
+    shapeFrame(mut app, mut ui, mut platform, scene)?;
+    platform.pressed = 0;
+    shapeFrame(mut app, mut ui, mut platform, scene)?;
+    Check.isTrue(!drawnNow(ui, "deep"), "Left closes the innermost submenu")?;
+    return Check.isTrue(drawnNow(ui, "pdf"), "and leaves the one around it open");
+}
+
+@builder fn ringView(width: f32, ui: borrow mut Ui) {
+    VStack {
+        Ellipse().stroke(BLUE_500, 4.0).frame(width, 50.0);
+    }
+        .leading();
+}
+
+fn ringFrame(width: f32, ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    ringView(width, mut ui);
+    return finish(mut ui, mut platform);
+}
+
+@test
+fn aStrokedEllipseResizedAsksForAFrameForItsRing() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    for (_ in 0..3) {
+        ringFrame(100.0, mut ui, mut platform)?;
+    }
+    Check.isFalse(ui.needsFrame(), "settled")?;
+    // Wider with no input: its ring was built for the box it had, so another frame is asked for, and settles.
+    ringFrame(200.0, mut ui, mut platform)?;
+    Check.isTrue(ui.needsFrame(), "another frame asked for")?;
+    ringFrame(200.0, mut ui, mut platform)?;
+    return Check.isFalse(ui.needsFrame(), "and then settled");
+}
+
+@builder fn unstrokedPathView(ui: borrow mut Ui) {
+    VStack {
+        Path("M0 0 L10 0 L10 10 Z").viewBox(10.0, 10.0).stroke(RED_500, 0.0).frame(40.0, 40.0);
+        Path("M0 0 L10 0 L10 10 Z").viewBox(10.0, 10.0).fill(GREEN_500).stroke(RED_500, 0.0).frame(40.0, 40.0);
+    }
+        .leading();
+}
+
+@test
+fn aPathStrokedZeroWideDrawsNoOutline() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    unstrokedPathView(mut ui);
+    finish(mut ui, mut platform)?;
+    var red = 0;
+    var green = 0;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Path(_, look) => {
+                if (look.color.same(Color.hex(RED_500))) {
+                    red += 1;
+                }
+                if (look.color.same(Color.hex(GREEN_500))) {
+                    green += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    Check.isTrue(red == 0, "no red: a stroke of width 0 is not drawn, and is no fill")?;
+    return Check.isTrue(green == 1, "and the fill is drawn");
+}

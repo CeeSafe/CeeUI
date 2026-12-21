@@ -105,6 +105,12 @@ struct Anim {
     shown: Values;
     start: Values;
     target: Values;
+    /// A view that comes with a transition (`enter`): its first sighting eases from these instead of snapping.
+    entering: bool;
+    enterFades: bool;
+    enterScale: f32;
+    enterDx: f32;
+    enterDy: f32;
 }
 
 fn zeroValues() -> Values {
@@ -122,6 +128,11 @@ fn freeAnim() -> Anim => Anim {
     shown: zeroValues(),
     start: zeroValues(),
     target: zeroValues(),
+    entering: false,
+    enterFades: false,
+    enterScale: 1.0,
+    enterDx: 0.0,
+    enterDy: 0.0,
 };
 
 /// CeeUI__ease.
@@ -179,7 +190,26 @@ public struct Transitions<region r> {
         let slot = this.slotFor(id);
         this.anims[slot].lastFrame = this.frame;
         let duration = if (spec.duration > 0.0) spec.duration else 0.15;
-        if (!this.anims[slot].active) {
+        if (!this.anims[slot].active && this.anims[slot].entering) {
+            // A view coming with a transition: from faded, scaled or moved, to the target.
+            let a = this.anims[slot];
+            var start = target;
+            if (a.enterFades) {
+                start.opacity = 0.001; // 0 is no opacity set
+            }
+            start.scale = target.scale * a.enterScale;
+            start.tx = target.tx + a.enterDx;
+            start.ty = target.ty + a.enterDy;
+            this.anims[slot].active = true;
+            this.anims[slot].entering = false;
+            this.anims[slot].shown = start;
+            this.anims[slot].start = start;
+            this.anims[slot].target = target;
+            this.anims[slot].duration = duration;
+            this.anims[slot].ease = spec.ease;
+            this.anims[slot].elapsed = 0.0;
+            this.moving = true;
+        } else if (!this.anims[slot].active) {
             // First sighting: snap to the target.
             this.anims[slot].active = true;
             this.anims[slot].shown = target;
@@ -240,6 +270,22 @@ public struct Transitions<region r> {
         }
     }
 
+    /// Element `id` comes with a transition: its next first sighting eases from faded (`fades`), `scale` of its size
+    /// and `dx`, `dy` away, instead of snapping.
+    public fn enter(borrow mut this, id: u32, fades: bool, scale: f32, dx: f32, dy: f32) {
+        if (this.anims.length == 0) {
+            return;
+        }
+        let slot = this.slotFor(id);
+        this.anims[slot].lastFrame = this.frame;
+        this.anims[slot].active = false;
+        this.anims[slot].entering = true;
+        this.anims[slot].enterFades = fades;
+        this.anims[slot].enterScale = scale;
+        this.anims[slot].enterDx = dx;
+        this.anims[slot].enterDy = dy;
+    }
+
     /// The displayed background of element `id` in float channels (for tests), or null.
     public fn shownBackground(borrow this, id: u32) -> Color? {
         for (i in 0..this.anims.length) {
@@ -256,10 +302,10 @@ public struct Transitions<region r> {
         var oldest: usize = 0;
         for (i in 0..this.anims.length) {
             let a = this.anims[i];
-            if (a.active && a.id == id) {
+            if ((a.active || a.entering) && a.id == id) {
                 return i;
             }
-            if (!a.active && freeSlot == null) {
+            if (!a.active && !a.entering && freeSlot == null) {
                 freeSlot = i;
             }
             if (a.lastFrame < this.anims[oldest].lastFrame) {

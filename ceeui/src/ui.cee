@@ -94,6 +94,8 @@ public struct UiCapacity {
 public struct Ui<region r> {
     tree: LayoutTree<r>;
     animations: Transitions<r>;
+    /// Views with a transition, and those leaving (transition_views.cee).
+    leaving: Leaving<r>;
     scrolls: FixedList<r, ScrollState>;
     pressedIds: FixedList<r, u32>;
     clickedIds: FixedList<r, u32>;
@@ -237,6 +239,7 @@ public struct Ui<region r> {
     public fn create(memory: borrow(r) FixedBufferAllocator, capacity: UiCapacity) -> Result<Ui<r>, AllocError> {
         let tree = LayoutTree.create(memory, capacity.layout)?;
         let animations = Transitions.create(memory, capacity.animations)?;
+        let leaving = Leaving.create(memory, capacity.layout)?;
         let empty = ScrollState {
             id: 0,
             position: Vec2.zero(),
@@ -278,6 +281,7 @@ public struct Ui<region r> {
         var ui = Ui {
             tree: tree,
             animations: animations,
+            leaving: leaving,
             scrolls: FixedList<ScrollState>.over(scrolls),
             pressedIds: FixedList<u32>.over(pressed),
             clickedIds: FixedList<u32>.over(clicked),
@@ -429,6 +433,7 @@ public struct Ui<region r> {
         this.inputSeen = this.inputSeen || this.chars.length() > 0;
         this.focusables.clear();
         this.presenting.begin();
+        this.lifecycleBegin();
         this.commands = 0;
         this.pastedLength = 0;
         this.hasCopied = false;
@@ -1208,6 +1213,11 @@ impl<region r> Ui<r> {
         this.endTextFocus();
         this.drawInspector();
         let result = this.tree.endLayout(metrics);
+        this.lifecycleAfterLayout();
+        this.pinHeadersAfterLayout();
+        this.leavingAfterLayout();
+        this.lazyAfterLayout();
+        this.sizesAfterLayout();
         // The views' text fields, measured as their text was laid out: their caret, selection and where carets go.
         this.placeFieldMarks(metrics);
         // Scroll containers that were declared this frame record their size and content; the rest go away.

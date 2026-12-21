@@ -552,3 +552,58 @@ Status in ceesafec 0.95.113 (2026-12-19), which CeeUI now needs:
   conflicts as before, and only blocks that use other fields than the binding would gain.
 - R7 is fixed by ADR 0420: the example is N0249 ("remove 'mut'"), not a panic.
 - R2, R3 and R4 are open.
+
+Found while closing the gaps to SwiftUI (2026-12-20, ceesafec 0.95.113):
+
+- **R8. A view statement in a function that is not a builder body checks, and its C does not compile.**
+  `VStack { Text("Home page"); }.leading();` in a plain function (a `@test`) passes `ceesafec check`, and the C
+  compiler then stops at "expected ')'": the block's parameter, which ADR 0357 §2.3 names `builder target` so that no
+  source can name it, reached C as the local `v_builder target_1`. The views' tests draw in `@builder` functions.
+- **R9. A click does not say which modifier keys are held.** `WindowEvent.PointerButton` carries none, and a modifier
+  key alone sends no `Key` event, so the desktop host cannot tell a Shift-click or a Command-click from a click: a
+  multi-selection List takes them in tests and on the web, not in a desktop window.
+- **R10. `std/window` has no dialog role.** The Ui's `AccessRole.Dialog` becomes `WindowAccessRole.Group` on the
+  desktop, so a screen reader does not say "dialog" and can leave an open sheet or alert for the views behind it.
+
+Proposed upstream, 2026-12-20 (CeeSafe branch `adr-ceeui-gaps`), each for the owner to accept:
+
+- R8: ADR 0425 (a local's C name keeps only a C identifier's bytes). Implemented on the branch, with a corpus test.
+- R3: ADR 0426 (`String.truncate` and `String.popChar`).
+- R2: ADR 0427 (interfaces with region parameters, and interface methods with regions of their own). Default
+  methods exist already (ADR 0086); the gap is that neither an interface nor its methods can name a region (N0216),
+  and every modifier returns a `Stack<r, u>`.
+- R4: ADR 0428 (default values for trailing parameters, with a trailing block after omitted ones). It folds
+  `overlayAt` into `overlay` and `backgroundViewAt` into `backgroundView`; `.background(color)` and a background view
+  keep two names, since that would need overloading, which CeeSafe refuses.
+- R9: ADR 0429 (`Window.modifiers()`, the modifiers held at the last button, key or wheel event).
+- R10: ADR 0430 (`WindowAccessRole.Dialog`, a modal container).
+
+Released in ceesafec 0.95.114 (2026-12-20, CeeSafe PR #33, ADRs 0425-0430 accepted), which CeeUI now needs:
+
+- R2 is fixed by ADR 0427. The views take their modifiers from one interface, `Modified<region r>` (views.cee): a
+  view writes only `boxed()`, and the 45 modifiers are default methods that are the box's. `Labelled` adds
+  `accessibilityLabel` for the views without one of their own (an Image's names the picture) and `Identified` adds
+  `id` and `idHash`. tools/gen_view_modifiers.py and its CI step are gone, and ceeui/src is 1,276 lines shorter (15 views).
+  `ShapeView`, `SymbolView` and `DividerView` take a region no field uses, so they can be `Modified<r>`; their
+  constructors make them at `static`, which narrows where a modifier borrows. The desktop binary is the same size.
+- R4 is fixed by ADR 0428: `.overlay(alignment) { … }` and `.backgroundView(alignment) { … }`, with
+  `Alignment.Center` when it is left out; `overlayAt` and `backgroundViewAt` are gone.
+- R9 is fixed by ADR 0429: the desktop host passes `window.modifiers()` with each event (a default parameter of
+  `DesktopPlatform.apply`), so a Shift-click chooses a range in a List on the desktop too.
+- R10 is fixed by ADR 0430: the desktop host gives a sheet or alert `WindowAccessRole.Dialog`.
+- R8 is fixed by ADR 0425; the tests still draw in `@builder` functions, which is what an app does.
+- R3 is fixed by ADR 0426, for programs with a `String`; the views' `TextField` still edits a `FieldText`, since the
+  library is freestanding.
+
+Found while using them (2026-12-20, ceesafec 0.95.114):
+
+- **R11. A type whose region no field uses is taken as borrowing from itself through an interface.** An impl of
+  `Modified<r>` for `ShapeView<r>` (a region no field names) whose `boxed` puts `this` in the box is N0245 ("the
+  result may be derived from parameter 'this', but the interface's method declares no such flow"); for a
+  `TextView<r>`, whose fields name `r`, the same `boxed` checks. ADR 0357 §2.6's `lendsRegion` finds the region lent
+  (no field names it outside a function type's parameters, vacuously), so the receiver has no flow name for it,
+  while the body treats the value as holding loans, as a scoped type. `ShapeView` and `SymbolView` rebuild
+  themselves field by field in `boxed` instead. A region that no field names at all could count as held, not lent.
+- **R12. `ceesafec fmt` spaced an interface's region parameters**, `interface Modified < region r > {`, since it
+  passed them over (ADR 0427's formatter). Fixed in ceesafec 0.95.115 (CeeSafe PR #35), with a snapshot; views.cee
+  is written as it formats them, so CeeUI needs 0.95.115.

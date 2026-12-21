@@ -227,8 +227,22 @@ public struct DesktopPlatform {
         }
     }
 
-    /// Folds one window event into this frame's state (Closed is the host's).
-    public fn apply(borrow mut this, e: WindowEvent) {
+    /// Folds one window event into this frame's state (Closed is the host's). `held` is `window.modifiers()` read
+    /// after the event: a button's or the wheel's modifiers, so a Shift-click is told from a click (CeeSafe ADR 0429).
+    public fn apply(borrow mut this, e: WindowEvent, held: WindowModifiers? = null) {
+        match (e) {
+            WindowEvent.PointerButton(_, _, _, _) | WindowEvent.Wheel(_, _) => {
+                match (held) {
+                    Some(m) => {
+                        this.hold(Key.LeftShift, m.shift);
+                        this.hold(Key.LeftControl, m.control);
+                        this.hold(Key.LeftAlt, m.alt);
+                    }
+                    null => {}
+                }
+            }
+            _ => {}
+        }
         match (e) {
             WindowEvent.Resized(s) => { this.size = Dims { w: round<f32>(s.width), h: round<f32>(s.height) }; }
             WindowEvent.PointerMoved(x, y) => { this.pointerState.position = Vec2 { x: x, y: y }; }

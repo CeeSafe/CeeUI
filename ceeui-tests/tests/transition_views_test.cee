@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: MIT
+// Views that come and go with a transition (transition_views.cee): faded or moved in the first frames they are drawn,
+// and drawn fading out after they went. Uses ui_test.cee's FakePlatform, platformAt and finish.
+
+import ceeui;
+
+struct Banner {
+    show: bool;
+    moves: bool;
+}
+
+@builder fn bannerView(app: borrow mut Banner, ui: borrow mut Ui) {
+    VStack {
+        if (app.show) {
+            if (app.moves) {
+                Rectangle().fill(RED_500).frame(80.0, 30.0).id("banner")
+                    .transition(ViewTransition.moved(Edge.Top, 40.0).durationMs(200.0));
+            } else {
+                Rectangle().fill(RED_500).frame(80.0, 30.0).id("banner")
+                    .transition(ViewTransition.opacity().durationMs(200.0));
+            }
+        }
+    }
+        .padding(60.0);
+}
+
+fn bannerFrame(
+    app: borrow mut Banner,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    bannerView(mut app, mut ui);
+    return finish(mut ui, mut platform);
+}
+
+/// The red fill's box, and the opacity it is drawn with (1 outside any opacity), or null when it is not drawn.
+struct RedFill {
+    area: Rect;
+    opacity: f32;
+}
+
+/// How many red fills the frame draws.
+fn redFills(ui: borrow Ui) -> i32 {
+    var n: i32 = 0;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Fill(_, c, _) => {
+                if (c.same(Color.hex(RED_500))) {
+                    n += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    return n;
+}
+
+fn redFill(ui: borrow Ui) -> RedFill? {
+    var opacity: f32 = 1.0;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.OpacityStart(_, o) => { opacity = o; }
+            Command.OpacityEnd(_) => { opacity = 1.0; }
+            Command.Fill(area, c, _) => {
+                if (c.same(Color.hex(RED_500))) {
+                    return Some(RedFill { area: area, opacity: opacity });
+                }
+            }
+            _ => {}
+        }
+    }
+    return null;
+}
+
+@test
+fn aViewFadesInAndOut() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var app = Banner { show: false, moves: false };
+    bannerFrame(mut app, mut ui, mut platform)?;
+    app.show = true;
+    bannerFrame(mut app, mut ui, mut platform)?;
+    let first = redFill(ui) ?? { return Check.fail("drawn the frame it comes"); };
+    Check.isTrue(first.opacity < 0.1, "faded at first")?;
+    bannerFrame(mut app, mut ui, mut platform)?;
+    let half = redFill(ui) ?? { return Check.fail("drawn"); };
+    Check.isTrue(half.opacity > first.opacity && half.opacity < 1.0, "coming in")?;
+    for (_ in 0..5) {
+        bannerFrame(mut app, mut ui, mut platform)?;
+    }
+    let shown = redFill(ui) ?? { return Check.fail("drawn"); };
+    Check.isTrue(shown.opacity == 1.0, "and then whole")?;
+    // Gone from the app's view, it is still drawn, fading, where it was.
+    app.show = false;
+    bannerFrame(mut app, mut ui, mut platform)?;
+    let going = redFill(ui) ?? { return Check.fail("drawn as it leaves"); };
+    Check.isTrue(going.opacity < 1.0 && going.area.y == shown.area.y, "fading where it was")?;
+    Check.isTrue(ui.needsFrame(), "with a frame more asked for")?;
+    for (_ in 0..6) {
+        bannerFrame(mut app, mut ui, mut platform)?;
+    }
+    Check.isTrue(redFill(ui) == null, "and then gone")?;
+    return Check.isFalse(ui.isLeaving(), "with nothing leaving");
+}
+
+@test
+fn aViewMovesInFromItsEdge() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var app = Banner { show: true, moves: true };
+    bannerFrame(mut app, mut ui, mut platform)?;
+    let first = redFill(ui) ?? { return Check.fail("drawn the frame it comes"); };
+    for (_ in 0..6) {
+        bannerFrame(mut app, mut ui, mut platform)?;
+    }
+    let settled = redFill(ui) ?? { return Check.fail("drawn"); };
+    Check.isTrue(first.area.y == settled.area.y - 40.0, "it comes from 40 points above")?;
+    app.show = false;
+    bannerFrame(mut app, mut ui, mut platform)?;
+    bannerFrame(mut app, mut ui, mut platform)?;
+    let going = redFill(ui) ?? { return Check.fail("drawn as it leaves"); };
+    return Check.isTrue(going.area.y < settled.area.y, "and goes back up");
+}
+
+@test
+fn aViewBackBeforeItLeftIsDrawnOnce() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var app = Banner { show: true, moves: true };
+    for (_ in 0..6) {
+        bannerFrame(mut app, mut ui, mut platform)?;
+    }
+    app.show = false;
+    bannerFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(redFills(ui) == 1, "drawn as it leaves")?;
+    // Back while it was leaving: the view comes in again, and what was leaving is gone.
+    app.show = true;
+    bannerFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(redFills(ui) == 1, "drawn once")?;
+    bannerFrame(mut app, mut ui, mut platform)?;
+    return Check.isTrue(redFills(ui) == 1, "and once the next frame");
+}
+
+struct Notice {
+    show: bool;
+}
+
+@builder fn noticeView(app: borrow mut Notice, ui: borrow mut Ui) {
+    VStack {
+        Text("forty bytes of text that stay on screen");
+        if (app.show) {
+            Text("notice").id("notice").transition(ViewTransition.opacity().durationMs(200.0));
+        } else {
+            Text("thirty bytes in its place, ok");
+        }
+    }
+}
+
+/// One frame of the notice, and whether it fit.
+fn noticeFits(app: borrow mut Notice, ui: borrow mut Ui, platform: borrow mut FakePlatform) -> bool {
+    ui.begin(mut platform);
+    noticeView(mut app, mut ui);
+    let measure = ClayMeasure { unused: 0 };
+    return match (ui.endFrame(mut platform, measure)) {
+        Ok() => true,
+        Err(_) => false,
+    };
+}
+
+/// The frame's opacity starts, and those of them not ended.
+struct Opacities {
+    starts: i32;
+    open: i32;
+}
+
+fn opacities(ui: borrow Ui) -> Opacities {
+    var o = Opacities { starts: 0, open: 0 };
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.OpacityStart(_, _) => {
+                o.starts += 1;
+                o.open += 1;
+            }
+            Command.OpacityEnd(_) => { o.open -= 1; }
+            _ => {}
+        }
+    }
+    return o;
+}
+
+@test
+fn aViewLeavingWithNoRoomLeavesTheFrameWhole() -> Result<void, TestFailure> {
+    // Rooms for the frame's text from too small to enough: where the leaving view's text has no room, it goes at
+    // once, and leaves no opacity begun.
+    var dropped = false;
+    var bytes: usize = 40;
+    while (bytes < 200) {
+        var storage = [0u8; 1048576];
+        let memory = FixedBufferAllocator.over(mut storage);
+        var capacity = UiCapacity.of(64);
+        capacity.layout.textBytes = bytes;
+        var ui = Ui.create(memory, capacity);
+        var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+        platform.dt = 0.05;
+        var app = Notice { show: true };
+        var fits = true;
+        for (_ in 0..6) {
+            fits = fits && noticeFits(mut app, mut ui, mut platform);
+        }
+        app.show = false;
+        fits = fits && noticeFits(mut app, mut ui, mut platform);
+        if (fits) {
+            let o = opacities(ui);
+            Check.isTrue(o.open == 0, "every opacity begun is ended")?;
+            if (o.starts == 0) {
+                dropped = true;
+            }
+        }
+        bytes += 1;
+    }
+    return Check.isTrue(dropped, "with some room too small for it");
+}
+
+struct Nest {
+    show: bool;
+}
+
+@builder fn nestView(app: borrow mut Nest, ui: borrow mut Ui) {
+    VStack {
+        if (app.show) {
+            VStack {
+                Rectangle().fill(RED_500).frame(80.0, 30.0).id("inner")
+                    .transition(ViewTransition.moved(Edge.Leading, 40.0).durationMs(200.0));
+            }
+                .id("outer")
+                .transition(ViewTransition.moved(Edge.Top, 40.0).durationMs(200.0));
+        }
+    }
+        .padding(60.0);
+}
+
+fn nestFrame(app: borrow mut Nest, ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    nestView(mut app, mut ui);
+    return finish(mut ui, mut platform);
+}
+
+@test
+fn aViewLeavingInsideAnotherIsDrawnOnce() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var app = Nest { show: true };
+    for (_ in 0..6) {
+        nestFrame(mut app, mut ui, mut platform)?;
+    }
+    Check.isTrue(redFills(ui) == 1, "drawn once")?;
+    app.show = false;
+    nestFrame(mut app, mut ui, mut platform)?;
+    nestFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.isLeaving(), "leaving")?;
+    return Check.isTrue(redFills(ui) == 1, "drawn once as it leaves, with what holds it");
+}
+
+struct Veiled {
+    show: bool;
+}
+
+@builder fn veiledView(app: borrow mut Veiled, ui: borrow mut Ui) {
+    VStack {
+        VStack {
+            if (app.show) {
+                Rectangle().fill(RED_500).frame(80.0, 30.0).id("veiled")
+                    .transition(ViewTransition.opacity().durationMs(200.0));
+            }
+        }
+            .hidden();
+        Rectangle().fill(BLUE_500).frame(80.0, 30.0);
+    }
+        .padding(60.0);
+}
+
+fn veiledFrame(
+    app: borrow mut Veiled,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    veiledView(mut app, mut ui);
+    return finish(mut ui, mut platform);
+}
+
+/// How many fills the frame draws.
+fn allFills(ui: borrow Ui) -> i32 {
+    var n: i32 = 0;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Fill(_, _, _) => { n += 1; }
+            _ => {}
+        }
+    }
+    return n;
+}
+
+@test
+fn aViewLeavingInsideAHiddenOneDrawsNothing() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    platform.dt = 0.05;
+    var app = Veiled { show: true };
+    for (_ in 0..6) {
+        veiledFrame(mut app, mut ui, mut platform)?;
+    }
+    Check.isTrue(redFills(ui) == 0, "hidden, it is not drawn")?;
+    let fills = allFills(ui);
+    app.show = false;
+    veiledFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(redFills(ui) == 0, "nor as it leaves")?;
+    return Check.isTrue(allFills(ui) == fills, "and nothing else is drawn in its place");
+}

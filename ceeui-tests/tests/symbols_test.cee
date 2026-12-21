@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: MIT
+// SF Symbols drawn as paths (symbols.cee): every name has a path that reads whole, the renderer draws one, and a
+// Label and a Tab draw them as icons, which take none of the frame's bytes. Uses ui_test.cee's FakePlatform,
+// platformAt and finish.
+
+import ceeui;
+
+@builder fn manySymbols(ui: borrow mut Ui) {
+    VStack {
+        for (k in 0..200) {
+            match (symbolNameAt(k)) {
+                Some(name) => { SystemImage(name).symbolSize(8.0); }
+                null => {}
+            }
+        }
+    }
+        .leading();
+}
+
+@test
+fn everySymbolHasAPathThatReadsWhole() -> Result<void, TestFailure> {
+    var bytes = [0u8; 2048];
+    var path = PathBuilder.over(mut bytes[..]);
+    var count: usize = 0;
+    while (symbolNameAt(count) != null) {
+        let id = systemIcon(symbolNameAt(count) ?? "");
+        Check.isTrue(id != 0, "each name is a symbol")?;
+        Check.isTrue(symbolPath(id, mut path, Color.hex(WHITE)) != null, symbolNameAt(count) ?? "")?;
+        count += 1;
+    }
+    Check.isTrue(count > 90, "there are many")?;
+    Check.isTrue(symbolPath(systemIcon("plus"), mut path, Color.hex(WHITE)) == null, "the renderer's own are not paths")?;
+    return Check.isTrue(systemIcon("not.a.symbol") == 0, "an unknown name is no symbol");
+}
+
+@test
+fn aHundredSymbolsTakeNoneOfTheFramesBytes() -> Result<void, TestFailure> {
+    var storage = [0u8; 2097152];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(400.0, 2000.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    manySymbols(mut ui);
+    finish(mut ui, mut platform)?;
+    var icons: usize = 0;
+    for (k in 0..ui.commandCount()) {
+        match (ui.commandAt(k)) {
+            Command.IconDraw(area, icon) => {
+                if (area.w == 8.0 && symbolNameAt(0) != null && icon.id >= systemIcon(symbolNameAt(0) ?? "")) {
+                    icons += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    var count: usize = 0;
+    while (symbolNameAt(count) != null) {
+        count += 1;
+    }
+    return Check.isTrue(icons == count, "each is an icon");
+}
+
+@test
+fn theRendererDrawsASymbol() -> Result<void, TestFailure> {
+    var storage = Vector<u8>.withCapacity(4194304);
+    for (_ in 0..4194304) {
+        storage.push(0);
+    }
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var c = RasterCapacity.of(48, 48);
+    c.imagePixels = 4;
+    c.fontBytes = 16;
+    var ras = Raster.create(memory, c);
+    let nothing = [0u8; 1];
+    let empty = nothing[0..0];
+    ras.begin(Color.rgba(255, 255, 255, 255));
+    let id = systemIcon("square.fill");
+    ras.draw(Command.IconDraw(Rect { x: 0.0, y: 0.0, w: 48.0, h: 48.0 }, Icon { id: id, color: Color.rgba(0, 0, 0, 255), stroke: 0.0 }), empty);
+    ras.finish();
+    // square.fill is 4..20 of 24: 8..40 of 48.
+    Check.isTrue(ras.pixelAt(24, 24).r < 20, "inside is ink")?;
+    return Check.isTrue(ras.pixelAt(4, 4).r > 235, "outside is not");
+}
+
+@builder fn labelAndTabs(ui: borrow mut Ui) {
+    VStack {
+        Label("Trash", "trash");
+        TabView {
+            Tab("Home", "house") { Text("Home page"); }
+            Tab("Settings", "gearshape") { Text("Settings page"); }
+        }
+            .id("tabs");
+    }
+        .leading();
+}
+
+@test
+fn aLabelAndATabDrawASymbol() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    labelAndTabs(mut ui);
+    finish(mut ui, mut platform)?;
+    var symbols: usize = 0;
+    for (k in 0..ui.commandCount()) {
+        match (ui.commandAt(k)) {
+            Command.IconDraw(_, icon) => {
+                if (icon.id == systemIcon("trash") || icon.id == systemIcon("house") ||
+                    icon.id == systemIcon("gearshape")) {
+                    symbols += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    return Check.isTrue(symbols == 3, "the label's and both tabs'");
+}

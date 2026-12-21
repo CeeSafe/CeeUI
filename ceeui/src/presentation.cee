@@ -83,6 +83,17 @@ struct Presenting<region r> {
     selCount: usize;
     /// A row dragged by its handle, and the movable rows (move_views.cee).
     moving: Moving;
+    /// Rows chosen many at a time, and section headers kept at the top (choosing_views.cee).
+    choosing: Choosing;
+    /// What `.onChange` watches and `ui.appeared` asks about (lifecycle_views.cee).
+    life: Lifecycle;
+    /// The items a lazy stack's block draws now (lazy_views.cee).
+    lazyFirst: usize;
+    lazyEnd: usize;
+    /// The lazy stacks drawn this frame, checked after the layout (lazy_views.cee).
+    lazyNotes: LazyNotes;
+    /// The views drawn from their size the frame before, checked after the layout (shape_views.cee).
+    sizeNotes: SizeNotes;
     /// Buttons drawn now close what holds them when pressed (an alert's, a menu's).
     buttonsDismiss: bool;
     /// A button asked to close the sheet, alert or menu around it.
@@ -94,6 +105,12 @@ struct Presenting<region r> {
     /// The open menu's view (0: none), and where it opens.
     openMenu: u32;
     menuX: f32;
+    /// The submenus open in the open menu, a MenuButton's in it and one in that (by depth), where each opens, and
+    /// how deep the menu being drawn is.
+    subOpen: [u32; 4];
+    subX: [f32; 4];
+    subY: [f32; 4];
+    subDepth: usize;
     menuY: f32;
     /// The focusables of the topmost sheet or alert this frame, whose Tab stays among them, its z and its card.
     trapped: bool;
@@ -148,12 +165,22 @@ struct Presenting<region r> {
         selHas: [false; 8],
         selCount: 0,
         moving: Moving.none(),
+        choosing: Choosing.none(),
+        life: Lifecycle.none(),
+        lazyFirst: 0,
+        lazyEnd: 0,
+        lazyNotes: LazyNotes.none(),
+        sizeNotes: SizeNotes.none(),
         buttonsDismiss: false,
         dismissWanted: false,
         modalDepth: 0,
         escapeTaken: false,
         openMenu: 0,
         menuX: 0.0,
+        subOpen: [0u32; 4],
+        subX: [0.0f32; 4],
+        subY: [0.0f32; 4],
+        subDepth: 0,
         menuY: 0.0,
         trapped: false,
         trapStart: 0,
@@ -193,6 +220,8 @@ struct Presenting<region r> {
         this.swipeFire = false;
         this.selectList = 0;
         this.rowTagCount = 0;
+        this.choosing.list = 0;
+        this.choosing.pinCount = 0;
         this.buttonsDismiss = false;
         this.dismissWanted = false;
         this.modalDepth = 0;
@@ -379,7 +408,7 @@ impl<region r> Ui<r> {
 
     /// Opens a modal's backdrop, which covers the window above the page and takes the pointer from it, and its card,
     /// at least `width` wide (exactly, when `fixed`).
-    fn openModal(borrow mut this, h: u32, z: i32, width: f32, fixed: bool, name: StringView) -> ModalIds {
+    fn openModal(borrow mut this, h: u32, z: i32, width: f32, fixed: bool, name: StringView, bottom: bool) -> ModalIds {
         let ids = ModalIds {
             scrim: ControlId.hashed(h).part("scrim", -1),
             card: ControlId.hashed(h).part("card", -1),
@@ -389,17 +418,15 @@ impl<region r> Ui<r> {
         };
         this.presenting.currentCard = ids.card;
         let screen = this.screenSize();
-        this.open(
-            Style.box().idHash(ids.scrim).fixed().z(z).w(Size.grow()).h(Size.grow()).center().bg(
-                withAlpha(BLACK, 0x99),
-            ),
-        );
+        let scrim = Style.box().idHash(ids.scrim).fixed().z(z).w(Size.grow()).h(Size.grow()).bg(withAlpha(BLACK, 0x99));
+        // A confirmation dialog's card is at the bottom, as an action sheet is.
+        this.open(if (bottom) scrim.alignXY(AxisAlign.Center, AxisAlign.End).pb(24.0) else scrim.center());
         var card = Style.column().idHash(ids.card).bg(this.tone(SLATE_900)).rounded(Radius.Xl).p(20.0).gap(12.0)
             .border(1.0, this.tone(SLATE_700)).shadow(ShadowSize.Xl).maxW((screen.w - 32.0).max(width))
             .maxH((screen.h - 32.0).max(80.0));
         card = if (fixed) card.w(Size.fixed(width)) else card.minW(width);
         this.open(card);
-        let _ = this.access(ids.card, AccessRole.Group, name.bytes());
+        let _ = this.access(ids.card, AccessRole.Dialog, name.bytes());
         this.wantBack();
         this.presenting.modalDepth += 1;
         return ids;
@@ -529,9 +556,7 @@ impl<region r> Ui<r> {
             let ink = if (on) this.tone(SLATE_100) else this.tone(SLATE_400);
             let symbol = this.presenting.tabSymbols[k];
             if (symbol != 0) {
-                this.open(Style.box().size(Size.fixed(14.0)).icon(symbol, ink, 0.0));
-                this.accessHide();
-                this.close();
+                this.symbolBox(symbol, 14.0, ink);
             }
             this.labelBytes(title[0..length], TextStyle.of().color(ink));
             this.close();
@@ -637,17 +662,113 @@ impl<region r> Ui<r> {
             return;
         }
         let saved = this.aroundBegin(true, true);
+        let depth = this.presenting.subDepth;
+        this.presenting.subDepth = 0;
         this.open(Style.column().minW(180.0));
         let _ = this.access(ControlId.hashed(h).part("items", -1), AccessRole.Menu, "".bytes());
         content(mut this);
         this.close();
+        this.presenting.subDepth = depth;
         let chose = this.aroundEnd(saved);
-        Controls.popupEndHash(mut this, pop, mut open);
+        this.closeSubmenuOff(pop, 0);
+        this.close();
+        // A press outside the menu and its open submenus, or Escape, closes it.
+        if (this.pointerState.pressed && !this.overMenus(pop)) {
+            open = false;
+        }
         if (this.keyPressed(Key.Escape)) {
+            open = false;
             this.presenting.escapeTaken = true; // the menu's, not a sheet's under it
         }
         if (chose || !open) {
             this.presenting.openMenu = 0;
+            this.presenting.subOpen = [0u32; 4];
+        }
+    }
+
+    /// Whether the pointer is over the menu `pop` or one of its open submenus.
+    fn overMenus(borrow this, pop: u32) -> bool {
+        if (this.tree.isPointerOver(pop)) {
+            return true;
+        }
+        for (d in 0..4) {
+            let sub = this.presenting.subOpen[d];
+            if (sub != 0 && this.tree.isPointerOver(ControlId.hashed(sub).part("menu", -1))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// The pointer moved onto another item of the menu `pop` at `depth`: the submenu open from it closes.
+    fn closeSubmenuOff(borrow mut this, pop: u32, depth: usize) {
+        let sub = this.presenting.subOpen[depth];
+        if (sub == 0 || !this.tree.isPointerOver(pop) || this.tree.isPointerOver(sub) ||
+            this.tree.isPointerOver(ControlId.hashed(sub).part("menu", -1))) {
+            return;
+        }
+        for (d in depth..4) {
+            this.presenting.subOpen[d] = 0;
+        }
+        this.requestFrame();
+    }
+
+    /// A MenuButton `h` in a menu, at the depth drawn now: the pointer over it, a press, or Right with the focus on it
+    /// opens its submenu beside it.
+    fn openSubmenuFrom(borrow mut this, h: u32, pressed: bool) {
+        let depth = this.presenting.subDepth;
+        if (depth >= 4 || this.presenting.subOpen[depth] == h) {
+            return;
+        }
+        if (!pressed && !this.tree.isPointerOver(h) && !(this.hasFocus(h) && this.keyPressed(Key.Right))) {
+            return;
+        }
+        let b = this.boxOfHash(h) ?? { return; };
+        this.presenting.subOpen[depth] = h;
+        this.presenting.subX[depth] = b.x + b.w;
+        this.presenting.subY[depth] = b.y - space(1.0);
+        for (d in depth + 1..4) {
+            this.presenting.subOpen[d] = 0;
+        }
+        this.requestFrame();
+    }
+
+    /// The submenu of MenuButton `h` in a menu, while it is open: a popup beside it, whose buttons are menu items;
+    /// one chosen closes every menu, and Left closes it when no submenu in it is open.
+    fn presentSubmenu(borrow mut this, h: u32, content: borrow mut fn(borrow mut Ui<r>)) {
+        let depth = this.presenting.subDepth;
+        if (depth >= 4 || this.presenting.subOpen[depth] != h) {
+            return;
+        }
+        let pop = ControlId.hashed(h).part("menu", -1);
+        var open = true;
+        if (!Controls.popupHash(mut this, pop, mut open, this.presenting.subX[depth], this.presenting.subY[depth])) {
+            return;
+        }
+        // Whether this is the innermost submenu open, before those in it may close and after they may open: Left
+        // closes only that one.
+        let innermost = depth + 1 >= 4 || this.presenting.subOpen[depth + 1] == 0;
+        let saved = this.aroundBegin(true, true);
+        this.presenting.subDepth = depth + 1;
+        this.open(Style.column().minW(180.0));
+        let _ = this.access(ControlId.hashed(h).part("items", -1), AccessRole.Menu, "".bytes());
+        content(mut this);
+        this.close();
+        this.presenting.subDepth = depth;
+        let chose = this.aroundEnd(saved);
+        if (depth + 1 < 4) {
+            this.closeSubmenuOff(pop, depth + 1);
+        }
+        this.close();
+        let stillInnermost = innermost && (depth + 1 >= 4 || this.presenting.subOpen[depth + 1] == 0);
+        if (stillInnermost && this.keyPressed(Key.Left)) {
+            for (d in depth..4) {
+                this.presenting.subOpen[d] = 0;
+            }
+            this.setFocus(h);
+        }
+        if (chose) {
+            this.presenting.dismissWanted = true; // the menus around it close too
         }
     }
 
@@ -667,7 +788,7 @@ fn presentSheet<region u>(ui: borrow mut Ui<u>, h: u32, content: borrow mut fn(b
         return;
     }
     let saved = ui.aroundBegin(false, false);
-    let ids = ui.openModal(h, SHEET_Z, 320.0, false, "");
+    let ids = ui.openModal(h, SHEET_Z, 320.0, false, "", false);
     content(mut ui);
     let closing = ui.closeModal(ids);
     if (ui.aroundEnd(saved) || closing) {
@@ -687,7 +808,7 @@ fn presentAlert<region u>(
     if (!ui.isPresentedHash(h)) {
         return;
     }
-    let ids = ui.openModal(h, ALERT_Z, 300.0, true, title);
+    let ids = ui.openModal(h, ALERT_Z, 300.0, true, title, false);
     ui.label(title, TextStyle.of().bold().color(ui.tone(SLATE_100)));
     if (message.length > 0) {
         ui.label(message, TextStyle.of().color(ui.tone(SLATE_300)));
@@ -744,107 +865,60 @@ public fn Alert<region r, region u>(
     actions: borrow mut(r) @builder fn(borrow mut Ui<u>),
 ) -> AlertView<r, u> => AlertView { hash: hashId(name), title: title, message: message, actions: actions };
 
+/// The confirmation dialog named by `h` while it is presented: `title` (none when empty) over a column of the buttons
+/// `actions` draws, as a menu's items, in a card at the bottom of the window; any of them closes it, as Escape, Back
+/// and a press beside it do.
+fn presentConfirmation<region u>(
+    ui: borrow mut Ui<u>,
+    h: u32,
+    title: StringView,
+    actions: borrow mut fn(borrow mut Ui<u>),
+) {
+    if (!ui.isPresentedHash(h)) {
+        return;
+    }
+    let ids = ui.openModal(h, ALERT_Z, 320.0, true, title, true);
+    if (title.length > 0) {
+        ui.open(Style.box().w(Size.grow()).center());
+        ui.label(title, TextStyle.of().size(13.0).color(ui.tone(SLATE_400)));
+        ui.close();
+    }
+    ui.open(Style.column().w(Size.grow()).items(Items.Stretch).gap(2.0));
+    let saved = ui.aroundBegin(true, true);
+    actions(mut ui);
+    let chose = ui.aroundEnd(saved);
+    ui.close();
+    let closing = ui.closeModal(ids);
+    if (chose || closing) {
+        ui.dismissHash(h);
+    }
+}
+
+/// `ConfirmationDialog("discard", "Discard your changes?") { Button("Discard") { … }.role(ButtonRole.Destructive);
+/// Button("Cancel") {}.role(ButtonRole.Cancel); }`: SwiftUI's `.confirmationDialog`, a statement of its own. While it
+/// is presented (`.presents("discard")`, `ui.present("discard")`), a card at the bottom of the window shows its title
+/// and its buttons, one under another; any of them closes it, and Escape presses a Cancel button.
+public struct ConfirmationDialogView<region r, region u> {
+    hash: u32;
+    title: StringView<r>;
+    actions: borrow mut(r) fn(borrow mut Ui<u>);
+
+    public fn draw(this, ui: borrow mut Ui<u>) {
+        presentConfirmation(mut ui, this.hash, this.title, this.actions);
+    }
+}
+
+public fn ConfirmationDialog<region r, region u>(
+    name: StringView,
+    title: StringView<r>,
+    actions: borrow mut(r) @builder fn(borrow mut Ui<u>),
+) -> ConfirmationDialogView<r, u> => ConfirmationDialogView { hash: hashId(name), title: title, actions: actions };
+
 /// `NavigationLink("Alice", 7)`: a row that pushes `value` on the NavigationStack around it, with a chevron at its
 /// end. The stack's block shows the new top (`ui.navigationTop()`) from the next frame.
 public struct NavigationLinkView<region r> {
     title: StringView<r>;
     value: u32;
-
-    // The modifiers every view takes (tools/gen_view_modifiers.py): each puts the link in a box as wide as its parent
-    // lets it be, and is the box's.
-    // modifiers: NavigationLink fills id idHash
-    public fn padding<region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).padding(v);
-    public fn paddingX<region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).paddingX(v);
-    public fn paddingY<region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).paddingY(v);
-    public fn paddingTop<region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).paddingTop(v);
-    public fn paddingBottom<region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).paddingBottom(v);
-    public fn paddingLeading<region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).paddingLeading(v);
-    public fn paddingTrailing<region u>(this, v: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).paddingTrailing(v);
-    public fn frame<region u>(this, width: f32, height: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).frame(width, height);
-    public fn width<region u>(this, v: f32) -> Stack<r, u> => boxAround(true, OneView.NavigationLink(this)).width(v);
-    public fn height<region u>(this, v: f32) -> Stack<r, u> => boxAround(true, OneView.NavigationLink(this)).height(v);
-    public fn maxWidth<region u>(this) -> Stack<r, u> => boxAround(true, OneView.NavigationLink(this)).maxWidth();
-    public fn maxHeight<region u>(this) -> Stack<r, u> => boxAround(true, OneView.NavigationLink(this)).maxHeight();
-    public fn background<region u>(this, color: u32) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).background(color);
-    public fn cornerRadius<region u>(this, radius: Radius) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).cornerRadius(radius);
-    public fn border<region u>(this, color: u32, width: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).border(color, width);
-    public fn clipped<region u>(this) -> Stack<r, u> => boxAround(true, OneView.NavigationLink(this)).clipped();
-    public fn opacity<region u>(this, o: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).opacity(o);
-    public fn shadow<region u>(this, size: ShadowSize) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).shadow(size);
-    public fn offset<region u>(this, x: f32, y: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).offset(x, y);
-    public fn rotationEffect<region u>(this, degrees: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).rotationEffect(degrees);
-    public fn scaleEffect<region u>(this, factor: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).scaleEffect(factor);
-    public fn blur<region u>(this, radius: f32) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).blur(radius);
-    public fn zIndex<region u>(this, index: i32) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).zIndex(index);
-    public fn hidden<region u>(this) -> Stack<r, u> => boxAround(true, OneView.NavigationLink(this)).hidden();
-    public fn help<region u>(this, text: StringView<r>) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).help(text);
-    public fn alignment<region u>(this, a: Alignment) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).alignment(a);
-    public fn overlay<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).overlay(content);
-    public fn overlayAt<region u>(
-        this,
-        a: Alignment,
-        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
-    ) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).overlayAt(a, content);
-    public fn backgroundView<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).backgroundView(content);
-    public fn backgroundViewAt<region u>(
-        this,
-        a: Alignment,
-        content: borrow mut(r) @builder fn(borrow mut Ui<u>),
-    ) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).backgroundViewAt(a, content);
-    public fn contextMenu<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).contextMenu(content);
-    public fn navigationTitle<region u>(this, title: StringView<r>) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).navigationTitle(title);
-    public fn swipeActions<region u>(this, content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).swipeActions(content);
-    public fn onDelete<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).onDelete(action);
-    public fn tag<region u>(this, value: u32) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).tag(value);
-    public fn onMove<region u>(this, moved: borrow mut(r) (RowMove?)) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).onMove(moved);
-    public fn onTapGesture<region u>(this, action: borrow mut(r) fn()) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).onTapGesture(action);
-    public fn focusable<region u>(this) -> Stack<r, u> => boxAround(true, OneView.NavigationLink(this)).focusable();
-    public fn accessibilityLabel<region u>(this, name: StringView<r>) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).accessibilityLabel(name);
-    public fn accessibilityHidden<region u>(this) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).accessibilityHidden();
-    public fn accessibilityRole<region u>(this, role: AccessRole) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).accessibilityRole(role);
-    public fn accessibilitySelected<region u>(this, on: bool) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).accessibilitySelected(on);
-    public fn styled<region u>(this, change: borrow fn(Style) -> Style) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).styled(change);
-    public fn id<region u>(this, name: StringView) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).id(name);
-    public fn idHash<region u>(this, hash: u32) -> Stack<r, u> =>
-        boxAround(true, OneView.NavigationLink(this)).idHash(hash);
-    // end of modifiers
 
     public fn draw<region u>(this, ui: borrow mut Ui<u>) {
         let h = ui.tree.idFor(0);
@@ -867,15 +941,36 @@ public struct NavigationLinkView<region r> {
     }
 }
 
+impl<region r> Modified<r> for NavigationLinkView<r> {
+    fn boxed<region u>(this) -> Stack<r, u> => boxAround(true, OneView.NavigationLink(this));
+}
+impl<region r> Labelled<r> for NavigationLinkView<r> {}
+impl<region r> Identified<r> for NavigationLinkView<r> {}
+
 public fn NavigationLink<region r>(title: StringView<r>, value: u32) -> NavigationLinkView<r> =>
     NavigationLinkView { title: title, value: value };
 
-/// A MenuButton's face: its title and a chevron, in the button its stack is.
+/// A MenuButton's face: its title and a chevron, in the button its stack is; in a menu, a submenu's item, its chevron
+/// at its end pointing to where the submenu opens.
 fn drawMenuLabel<region u>(ui: borrow mut Ui<u>, title: StringView) {
     ui.label(title, TextStyle.of().color(ui.tone(SLATE_100)));
+    if (ui.presenting.menuMode) {
+        ui.open(Style.box().w(Size.grow()));
+        ui.close();
+        ui.open(Style.box().size(Size.fixed(12.0)).icon(ICON_CHEVRON_RIGHT, ui.tone(SLATE_400), 0.0));
+        ui.close();
+        return;
+    }
     ui.open(Style.box().size(Size.fixed(12.0)).icon(ICON_CHEVRON_DOWN, ui.tone(SLATE_400), 0.0));
     ui.close();
 }
+
+/// A MenuButton in a menu: a row as wide as the menu, as its items are.
+fn submenuLook<region u>(ui: borrow Ui<u>, h: u32) -> Style =>
+    Style.row().idHash(h).w(Size.grow()).gap(6.0).px(space(3.0)).py(space(2.0)).rounded(Radius.Sm)
+        .alignXY(AxisAlign.Start, AxisAlign.Center).cursor(Cursor.Pointer)
+        .bg(if (ui.presenting.subOpen[ui.presenting.subDepth.min(3)] == h) ui.palette().chosen else TRANSPARENT)
+        .hover(Style.of().bg(ui.palette().chosen));
 
 /// `MenuButton("Sort") { Button("Name") { … }; … }`: SwiftUI's `Menu`, a button that opens a menu of the buttons its
 /// block draws, below it. (CeeSafe's standard library has a `Menu`, the system's menus, which the name would hide.)
@@ -946,10 +1041,21 @@ struct Presents<region r, region u> {
     sectionHeader: StringView<r>?;
     sectionFooter: StringView<r>?;
     swipe: (borrow mut(r) fn(borrow mut Ui<u>))?;
+    leadingSwipe: (borrow mut(r) fn(borrow mut Ui<u>))?;
+    /// A List whose rows are chosen many at a time (choosing_views.cee).
+    multiSelect: bool;
     tagged: bool;
     tag: u32;
     moved: (borrow mut(r) (RowMove?))?;
     onDelete: (borrow mut(r) fn())?;
+    /// `.onAppear`'s block, and `.onChange`'s with the value it watches.
+    appear: (borrow mut(r) fn())?;
+    change: (borrow mut(r) fn())?;
+    changeValue: u64;
+    /// A lazy stack's or grid's rows (lazy_views.cee).
+    lazy: LazyRows?;
+    /// How it comes and goes (transition_views.cee).
+    transition: ViewTransition?;
     /// `.navigationTitle`.
     title: StringView<r>?;
 }
@@ -967,10 +1073,17 @@ fn noPresents<region r, region u>() -> Presents<r, u> => Presents {
     sectionHeader: null,
     sectionFooter: null,
     swipe: null,
+    leadingSwipe: null,
+    multiSelect: false,
     tagged: false,
     tag: 0,
     moved: null,
     onDelete: null,
+    appear: null,
+    change: null,
+    changeValue: 0,
+    lazy: null,
+    transition: null,
     title: null,
 };
 
