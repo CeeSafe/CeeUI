@@ -1,7 +1,7 @@
 """Writes ceeui/src/symbols.cee: SF Symbol names drawn as SVG paths in a 24 x 24 box (CeeUI's own drawings).
 
 `--check` fails when the file is not as this writes it; `--names` prints the names, for the guide; `--sheet FILE` writes
-an SVG page of every symbol, in one colour and in its own, to look them over."""
+an SVG page of every symbol, in one colour, in its own, in strengths and in a palette, to look them over."""
 import math
 
 def circ(cx, cy, r):
@@ -423,6 +423,8 @@ SYMBOLS = [
 
 # A symbol in its own colours (SwiftUI's `.symbolRenderingMode(.multicolor)`): its layers from the back, each a path, how
 # it is drawn, and its colour, 0 for the symbol's own (`.foregroundColor`). One not here has one colour in both.
+# In the hierarchical and palette modes the last layer is the primary one and one behind it the secondary, but for those
+# of FIRST_LEADS, whose first is the primary one.
 RED, ORANGE, YELLOW, GREEN = 0xFF3B30FF, 0xFF9500FF, 0xFFCC00FF, 0x34C759FF
 CYAN, BLUE, GRAY, WHITE, BLACK = 0x32ADE6FF, 0x007AFFFF, 0x8E8E93FF, 0xFFFFFFFF, 0x000000FF
 CLOUD_GRAY = 0xC7C7CCFF
@@ -442,8 +444,8 @@ COLORS = {
     "checkmark.seal.fill": [(seal(), F, BLUE), (CHECK, F, WHITE)],
     "heart.fill": [(HEART, F, RED)],
     "star.fill": [(STAR, F, YELLOW)],
-    "sun.max.fill": [(circ(12, 12, 5) + sun_rays(12, 12, 7, 10.5), F, YELLOW)],
-    "sun.max": [(circ(12, 12, 4) + rays(), S, YELLOW)],
+    "sun.max.fill": [(sun_rays(12, 12, 7, 10.5), F, YELLOW), (circ(12, 12, 5), F, YELLOW)],
+    "sun.max": [(rays(), S, YELLOW), (circ(12, 12, 4), S, YELLOW)],
     "cloud.fill": [(CLOUD, F, CLOUD_GRAY)],
     "cloud.rain.fill": [(HIGH_CLOUD, F, CLOUD_GRAY), (RAIN, F, CYAN)],
     "cloud.bolt.fill": [(HIGH_CLOUD, F, CLOUD_GRAY), ("M12.5 16h4l-2 2.5h2.5L11.5 23l1.5-3.5h-2.5z", F, YELLOW)],
@@ -466,13 +468,89 @@ COLORS = {
     "phone.fill": [(HANDSET, F, GREEN)],
     "record.circle": [(C, S, 0), (circ(12, 12, 5), F, RED)],
 }
+FIRST_LEADS = {"cloud.rain.fill", "cloud.bolt.fill", "lightbulb.fill"}
+
+# Symbols of one colour with parts for the hierarchical and palette modes: the parts of the path that are not its
+# primary one, each cut out of the drawing above, with its level (1 secondary, 2 tertiary).
+SLASH = "M3 3l18 18"
+def slashed(name):
+    """A slashed symbol: the slash leads."""
+    d, how = DRAWN[name]
+    assert d.endswith(SLASH)
+    return [(d[:-len(SLASH)], how, 1), (SLASH, how, 0)]
+
+def parted(name, *behind):
+    d, how = DRAWN[name]
+    out = []
+    for part, level in behind:
+        assert d.count(part) == 1, (name, part)
+        d = d.replace(part, "")
+        out.append((part, how, level))
+    return out + [(d, how, 0)]
+
+DRAWN = {name: (d, how) for name, d, how in SYMBOLS}
+SQUARE = "M4 4h16v16H4z"
+PARTS = {name: slashed(name) for name in ("eye.slash", "bell.slash", "heart.slash", "mic.slash", "bookmark.slash")}
+# A mark in a circle: the mark leads.
+for name, (d, how) in DRAWN.items():
+    for ring in (C, D):
+        if d.startswith(ring) and d != ring and name not in COLORS and name != "circle.lefthalf.filled":
+            PARTS[name] = [(ring, F if how == E else how, 1), (d[len(ring):], how, 0)]
+PARTS.update({
+    "checkmark.square": parted("checkmark.square", (SQUARE, 1)),
+    "plus.square": parted("plus.square", (SQUARE, 1)),
+    "checkmark.square.fill": parted("checkmark.square.fill", ("M3 3h18v18H3z", 1)),
+    "plus.square.fill": parted("plus.square.fill", ("M3 3h18v18H3z", 1)),
+    "exclamationmark.triangle": parted("exclamationmark.triangle", ("M12 4L2.5 20h19z", 1)),
+    "checkmark.shield": parted("checkmark.shield", (SHIELD, 1)),
+    "checkmark.seal": parted("checkmark.seal", (seal(), 1)),
+    "square.and.arrow.up": parted("square.and.arrow.up", ("M5 11v9h14v-9", 1)),
+    "square.and.arrow.down": parted("square.and.arrow.down", ("M5 11v9h14v-9", 1)),
+    "square.and.pencil": parted("square.and.pencil", ("M11 4H4v16h16v-7", 1)),
+    "rectangle.portrait.and.arrow.right": parted("rectangle.portrait.and.arrow.right", ("M10 4H4v16h6", 1)),
+    "speaker.wave.2": parted("speaker.wave.2", ("M18.5 6.5a7.5 7.5 0 0 1 0 11", 2), ("M16 9a4 4 0 0 1 0 6", 1)),
+    "speaker.wave.2.fill": parted("speaker.wave.2.fill", (outline(arc(12, 12, 9, -45, 45), 2), 2),
+                                  (outline(arc(12, 12, 5.5, -40, 40), 2), 1)),
+    "speaker.slash": parted("speaker.slash", (SPEAKER, 1)),
+    "speaker.slash.fill": parted("speaker.slash.fill", (SPEAKER, 1)),
+    "wifi": parted("wifi", ("M2 9a15 15 0 0 1 20 0", 2), ("M5.5 12.5a10 10 0 0 1 13 0", 1)),
+    "antenna.radiowaves.left.and.right": parted("antenna.radiowaves.left.and.right",
+                                                ("M5 18a10 10 0 0 1 0-14M19 4a10 10 0 0 1 0 14", 2),
+                                                ("M8 15a5.5 5.5 0 0 1 0-8M16 7a5.5 5.5 0 0 1 0 8", 1)),
+    "person.2": parted("person.2", ("M15.5 4.8a3.5 3.5 0 0 1 0 6.4M18 14.5c2.5.7 4 2.5 4 5.5", 1)),
+    "person.2.fill": parted("person.2.fill", ("M15 3.9a4 4 0 0 1 0 7.2c1-2.2 1-5 0-7.2zM17 14c3.5.5 6 2.7 6 6.5h-4c0-2.7-.6-4.8-2-6.5z", 1)),
+    "doc.on.doc": parted("doc.on.doc", ("M16 8V3H4v13h4", 1)),
+    "square.on.square": parted("square.on.square", ("M16 8V4H4v12h4", 1)),
+    "square.stack": parted("square.stack", ("M8 3h8", 2), ("M6 6.5h12", 1)),
+    "photo.on.rectangle": parted("photo.on.rectangle", ("M17 5V4H3v12h1", 1)),
+    "bubble.left.and.bubble.right": parted("bubble.left.and.bubble.right", ("M18 9h3v11l-4-3H9v-2", 1)),
+    "list.bullet": parted("list.bullet", ("M9 6h11M9 12h11M9 18h11", 1)),
+    "list.number": parted("list.number", ("M10 5h11v2H10zM10 11h11v2H10zM10 17h11v2H10z", 1)),
+    "checklist": parted("checklist", ("M12 6h9M12 13h9M12 20h9", 1)),
+    "chart.line.uptrend.xyaxis": parted("chart.line.uptrend.xyaxis", ("M4 3v17h17", 1)),
+    "lock": parted("lock", ("M8 11V7a4 4 0 0 1 8 0v4", 1)),
+    "lock.open": parted("lock.open", ("M8 11V7a4 4 0 0 1 7.5-2", 1)),
+    "cloud.rain": parted("cloud.rain", ("M8 18l-1 3M12.5 18l-1 3M17 18l-1 3", 1)),
+    "cloud.bolt": parted("cloud.bolt", ("M13 11l-3 5h4l-2 5", 1)),
+    "cloud.sun": [(DRAWN["cloud.sun"][0][len(LOW_CLOUD):], S, 1), (LOW_CLOUD, S, 0)],
+    "sun.min": parted("sun.min", ("M12 5h.01M12 19h.01M5 12h.01M19 12h.01M7 7h.01M17 17h.01M7 17h.01M17 7h.01", 1)),
+    "mappin.and.ellipse": parted("mappin.and.ellipse", ("M6 15.5c-1.8.6-3 1.5-3 2.5 0 1.7 4 3 9 3s9-1.3 9-3c0-1-1.2-1.9-3-2.5", 1)),
+    "exclamationmark.circle": [(C, S, 1), (DRAWN["exclamationmark.circle"][0][len(C):], S, 0)],
+})
+assert not set(PARTS) & set(COLORS)
 
 names = [n for n, _, _ in SYMBOLS]
 assert len(names) == len(set(names))
 assert all(k in names for k in COLORS)
 n = len(SYMBOLS)
-LAYERS = [(names.index(k), d, how, color) for k, layers in COLORS.items() for d, how, color in layers]
-PATHS = [(d, how) for _, d, how in SYMBOLS] + [(d, how) for _, d, how, _ in LAYERS]
+def level(name, k, count):
+    lead = 0 if name in FIRST_LEADS else count - 1
+    return 0 if k == lead else 1
+# Each layer: its symbol, path, how it is drawn, colour and level.
+LAYERS = [(names.index(name), d, how, color, level(name, k, len(layers)))
+          for name, layers in COLORS.items() for k, (d, how, color) in enumerate(layers)]
+LAYERS += [(names.index(name), d, how, 0, lv) for name, layers in PARTS.items() for d, how, lv in layers]
+PATHS = [(d, how) for _, d, how in SYMBOLS] + [(d, how) for _, d, how, _, _ in LAYERS]
 assert len(PATHS) <= 1024
 
 def tidy(d):
@@ -495,15 +573,17 @@ const SYMBOL_PATH_BASE: u32 = 1024;
 /// A symbol drawn at another weight than regular is `SYMBOL_PATH_BASE + weight * SYMBOL_WEIGHT_STEP + k`
 /// (`symbolWeighted`), so that a GPU host keeps each weight's mask apart.
 const SYMBOL_WEIGHT_STEP: u32 = 1024;
-/// Added to a symbol's id: drawn in its own colours. The layout draws it as an icon for each of its layers
-/// (`symbolLayer`), so no backend sees it.
+/// Added to a symbol's id: drawn in layers, in their own colours, or each as strong as its level, or with a colour for
+/// each level. The layout draws it as an icon for each of its layers (`symbolLayer`), so no backend sees it.
 const SYMBOL_IN_COLORS: u32 = 1048576;
+const SYMBOL_IN_STRENGTHS: u32 = 2097152;
+const SYMBOL_IN_PALETTE: u32 = 4194304;
 /// The width of a stroked symbol's line in its 24 by 24 box, by weight: regular, then ultralight, thin, light, medium,
 /// semibold, bold, heavy and black (`SymbolWeight.code`).
 const SYMBOL_STROKES: [f32; 9] = [2.0, 0.8, 1.1, 1.5, 2.3, 2.6, 3.0, 3.4, 3.8];
 /// How many symbols are drawn as paths.
 const SYMBOL_COUNT: usize = {n};
-/// How many layers the symbols with colours of their own have together. Their paths follow the symbols'.
+/// How many layers the symbols that have some have together. Their paths follow the symbols'.
 const SYMBOL_LAYERS: usize = {len(LAYERS)};
 
 /// Their SF Symbol names.
@@ -513,9 +593,11 @@ const SYMBOL_LAYERS: usize = {len(LAYERS)};
 /// How each is drawn: 0 stroked, 1 filled, 2 filled by the even-odd rule.
 {arr("SYMBOL_KINDS", "u8", [how for _, how in PATHS])}
 /// The symbol each layer is of, a symbol's from the back.
-{arr("LAYER_SYMBOLS", "u32", [k for k, _, _, _ in LAYERS])}
+{arr("LAYER_SYMBOLS", "u32", [k for k, _, _, _, _ in LAYERS])}
 /// The colour of each layer, 0 for the symbol's own.
-{arr("LAYER_COLORS", "u32", [f"0x{c:08X}" for _, _, _, c in LAYERS])}
+{arr("LAYER_COLORS", "u32", [f"0x{c:08X}" for _, _, _, c, _ in LAYERS])}
+/// The level of each layer: 0 primary, 1 secondary, 2 tertiary.
+{arr("LAYER_LEVELS", "u8", [lv for _, _, _, _, lv in LAYERS])}
 /// The id of the symbol called `name` drawn as a path, or 0.
 fn pathSymbol(name: StringView) -> u32 {{
     for (k in 0..SYMBOL_COUNT) {{
@@ -561,33 +643,45 @@ fn symbolWeighted(id: u32, code: u32) -> u32 {{
     return id + code * SYMBOL_WEIGHT_STEP;
 }}
 
-/// Symbol `id`, weighted or not, in its own colours: another id for a symbol that has them.
-fn symbolInColors(id: u32) -> u32 {{
+/// Symbol `id`, weighted or not, drawn in layers as `mode` says (SYMBOL_IN_COLORS, SYMBOL_IN_STRENGTHS or
+/// SYMBOL_IN_PALETTE): another id for a symbol that has some, and for SYMBOL_IN_COLORS some with a colour.
+fn symbolLayered(id: u32, mode: u32) -> u32 {{
     if (id < SYMBOL_PATH_BASE) {{
         return id;
     }}
     let k = (id - SYMBOL_PATH_BASE) % SYMBOL_WEIGHT_STEP;
-    for (symbol in LAYER_SYMBOLS) {{
-        if (symbol == k) {{
-            return id + SYMBOL_IN_COLORS;
+    for (at in 0..SYMBOL_LAYERS) {{
+        if (LAYER_SYMBOLS[at] == k && (mode != SYMBOL_IN_COLORS || LAYER_COLORS[at] != 0)) {{
+            return id + mode;
         }}
     }}
     return id;
 }}
 
-/// `icon`, a symbol in its own colours, as layer `at` of all the layers draws it; null for a layer of another symbol.
-/// A layer's colour is as transparent as the icon's.
-fn symbolLayer(icon: Icon, at: usize) -> Icon? {{
-    let id = icon.id - SYMBOL_IN_COLORS;
+/// `icon`, a symbol drawn in layers, as layer `at` of all the layers draws it; null for a layer of another symbol.
+/// `inks`: a palette's second and third colours. A layer is as transparent as the icon, a secondary one half as strong
+/// and a tertiary one a quarter when drawn in strengths.
+fn symbolLayer(icon: Icon, inks: [Color; 2], at: usize) -> Icon? {{
+    let id = icon.id % SYMBOL_IN_COLORS;
+    let mode = icon.id - id;
     let k = (id - SYMBOL_PATH_BASE) % SYMBOL_WEIGHT_STEP;
     if (LAYER_SYMBOLS[at] != k) {{
         return null;
     }}
     var layer = icon;
     layer.id = id - k + truncate<u32>(SYMBOL_COUNT + at);
-    if (LAYER_COLORS[at] != 0) {{
-        layer.color = Color.hex(LAYER_COLORS[at]);
-        layer.color.a = icon.color.a;
+    let level = LAYER_LEVELS[at] as usize;
+    if (mode == SYMBOL_IN_COLORS) {{
+        if (LAYER_COLORS[at] != 0) {{
+            layer.color = Color.hex(LAYER_COLORS[at]);
+            layer.color.a = icon.color.a;
+        }}
+    }} else if (level > 0) {{
+        if (mode == SYMBOL_IN_PALETTE) {{
+            layer.color = inks[level - 1];
+        }} else {{
+            layer.color.a = icon.color.a / (if (level == 1) 2 else 4);
+        }}
     }}
     return Some(layer);
 }}
@@ -596,8 +690,19 @@ impl<region r> Ui<r> {{
     /// Symbol `icon` (`systemIcon`'s), `size` points square, in `color`; a screen reader passes over it. It is an
     /// icon the backend draws, whose path is built there: it takes none of the frame's bytes.
     /// `stroke`: the line's width of one of the renderer's own icons (0: its own).
-    fn symbolBox(borrow mut this, icon: u32, size: f32, color: u32, stroke: f32 = 0.0) {{
-        this.open(Style.box().size(Size.fixed(size)).icon(icon, color, stroke));
+    /// `second`, `third`: a palette's other colours.
+    fn symbolBox(
+        borrow mut this,
+        icon: u32,
+        size: f32,
+        color: u32,
+        stroke: f32 = 0.0,
+        second: u32 = 0,
+        third: u32 = 0,
+    ) {{
+        var look = Style.box().size(Size.fixed(size)).icon(icon, color, stroke);
+        look.props.symbolInks = [Color.hex(second), Color.hex(third)];
+        this.open(look);
         this.accessHide();
         this.close();
     }}
@@ -618,6 +723,10 @@ elif "--sheet" in sys.argv[1:]:
         return f'<path d="{d}" fill="{ink}" fill-rule="{"evenodd" if how == E else "nonzero"}"/>'
     cells = [(name, [(d, how, "#111")]) for name, d, how in SYMBOLS]
     cells += [(name, [(d, how, f"#{c:08X}" if c else "#111") for d, how, c in layers]) for name, layers in COLORS.items()]
+    # Those with layers, in strengths and in a palette.
+    for inks in (("#0a5cff", "#0a5cff80", "#0a5cff40"), ("#111", "#ff3b30", "#34c759")):
+        cells += [(name, [(d, how, inks[lv]) for k, d, how, _, lv in LAYERS if names[k] == name])
+                  for name in names if name in PARTS or len(COLORS.get(name, [])) > 1]
     across, w, h = 18, 76, 72
     page = "".join(
         f'<g transform="translate({k % across * w + 14} {k // across * h + 6}) scale(2)">'
