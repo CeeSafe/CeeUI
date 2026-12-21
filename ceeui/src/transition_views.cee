@@ -432,6 +432,29 @@ impl<region r> Ui<r> {
                 null => {}
             }
         }
+        // A link in a sliding view's text is pressed where it is drawn: moved by the nearest sliding view around it,
+        // by the box it was laid out in.
+        for (i in 0..this.tree.linkCount) {
+            let link = this.tree.links[i].area;
+            var nearest: usize? = null;
+            var room: f32 = 0.0;
+            for (m in 0..this.leaving.slides.count) {
+                let b = this.tree.boxOf(this.leaving.slides.slides[m].id) ?? { continue; };
+                let inside = link.x >= b.x && link.y >= b.y && link.x + link.w <= b.x + b.w + 0.01 &&
+                    link.y + link.h <= b.y + b.h + 0.01;
+                if (inside && (nearest == null || b.w * b.h < room)) {
+                    nearest = Some(m);
+                    room = b.w * b.h;
+                }
+            }
+            match (nearest) {
+                Some(m) => {
+                    this.tree.links[i].area.x += shownX[m];
+                    this.tree.links[i].area.y += shownY[m];
+                }
+                null => {}
+            }
+        }
         if (this.leaving.slides.count > 0) {
             this.requestFrame();
         }
