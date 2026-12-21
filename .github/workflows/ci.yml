@@ -60,11 +60,11 @@ jobs:
       - name: Toolchain
         run: ceesafec --version
 
-      # wasm-ld (lld) for the web host; Vulkan's headers for the GPU host; Liberation fonts, which have Arial's and Courier New's metrics, for the
-      # headless and browser hosts.
+      # wasm-ld (lld) for the web host; a screen in memory (xvfb) to open windows on; Vulkan's headers for the GPU
+      # host; Liberation fonts, which have Arial's and Courier New's metrics, for the headless and browser hosts.
       - name: Libraries (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libvulkan-dev fonts-liberation lld
+        run: sudo apt-get update && sudo apt-get install -y libvulkan-dev fonts-liberation lld xvfb
 
       # The GPU host's Vulkan backend includes <vulkan/vulkan.h> from $VULKAN_SDK/Include; the headers alone do.
       - name: Vulkan headers (Windows)
@@ -88,8 +88,17 @@ jobs:
         working-directory: ceeui-capi
         run: ./examples/build.sh
 
+      # ceeui_run's own window, which the other languages use too: it opens and stays open.
+      - name: The C API's example, started
+        run: |
+          case "$(uname -s)" in
+          Linux) xvfb-run -a python3 tools/stays_open.py ceeui-capi/out/counter ;;
+          Darwin) python3 tools/stays_open.py ceeui-capi/out/counter ;;
+          *) python tools/stays_open.py ceeui-capi/out/counter.exe ;;
+          esac
+
       # The bindings over the C API (ceeui-capi/bindings), built against its archive: Rust everywhere, Swift on
-      # macOS, Kotlin through JNI on macOS and Linux. Built only: a runner has no screen to run their windows on.
+      # macOS, Kotlin through JNI on macOS and Linux. Built only: the window they open is the C example's.
       - name: The C API's Rust binding
         working-directory: ceeui-capi/bindings/rust
         run: cargo build --example counter
@@ -171,16 +180,28 @@ jobs:
           cd "$RUNNER_TEMP"
           "$GITHUB_WORKSPACE/ceeui-pack/out/ceeui_pack" new ci_app --ceeui "$GITHUB_WORKSPACE"
           cd ci_app && ceesafec fetch && ceesafec check && ceesafec fmt --check && ceesafec build
-          # It starts, and stays open (a window needs a desktop: the macOS runner has one).
-          if [ "$(uname -s)" = Darwin ]; then
-            ./out/ci_app & app=$!
-            sleep 5
-            kill $app # fails when the app has quit
-          fi
+          # It starts, and stays open.
+          screen=
+          if [ "$(uname -s)" = Linux ]; then screen="xvfb-run -a"; fi
+          $screen python3 "$GITHUB_WORKSPACE/tools/stays_open.py" ./out/ci_app
           # A relative --ceeui is from here, not from the app.
           cd .. && ln -sfn "$GITHUB_WORKSPACE" ci_ceeui
           "$GITHUB_WORKSPACE/ceeui-pack/out/ceeui_pack" new ci_relative --ceeui ci_ceeui
           cd ci_relative && ceesafec fetch && ceesafec check
+
+      # The same app where ceeui-pack does not run: its files, with the names ceeui-pack fills in.
+      - name: A new app from the template (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          set -e
+          cp -r ceeui-pack/template "$RUNNER_TEMP/ci_app"
+          cd "$RUNNER_TEMP/ci_app"
+          sed -i 's/__NAME__/ci_app/g; /__DEPS__/d' ceesafe.toml src/main.cee
+          for p in ceeui ceeui-fonts ceeui-desktop; do
+            echo "$(echo $p | tr - _) = { path = \"$(cygpath -m "$GITHUB_WORKSPACE")/$p\" }" >> ceesafe.toml
+          done
+          ceesafec fetch && ceesafec check && ceesafec build
+          python "$GITHUB_WORKSPACE/tools/stays_open.py" ./out/ci_app.exe
 
       - name: Terminal host, one frame
         working-directory: ceeui-hosts/terminal
