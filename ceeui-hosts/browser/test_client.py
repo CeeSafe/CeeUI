@@ -174,12 +174,16 @@ def main():
         ws.pump(0.03)
     ws.send("k Tab")
     ws.send("K Tab")
+    # The next field's edge is blue while it has the focus.
+    focused = lambda: ws.pixel(480, 223)[2] > 200
+    assert ws.pump_until(focused), "Tab did not give the next field the focus"
     ws.pump(0.5)
     ws.save("browser-2-typed.png")
     # Enter leaves the field; then T (no field focused) switches to light mode: the background turns light.
     ws.send("k Enter")
     ws.send("K Enter")
-    ws.pump(0.1)
+    # Seen to have left it: on a slow machine a T sent too soon comes in the same frame, and is typed in the field.
+    assert ws.pump_until(lambda: not focused()), "Enter did not leave the field"
     ws.send("c 84")
     ws.pump_until(lambda: sum(ws.pixel(1000, 630)) > 600)
     bg = ws.pixel(1000, 630)
