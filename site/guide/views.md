@@ -721,6 +721,37 @@ The others are in one colour either way. These have their own:
 `bell.badge.fill`, `folder.badge.plus`, `doc.badge.plus`, `person.badge.plus`, `crown.fill`, `flag.fill`, `gift.fill`,
 `lightbulb.fill`, `battery.25`, `battery.100`, `phone.fill`, `record.circle`
 
+Two more modes draw a symbol by its parts. `SymbolRenderingMode.Hierarchical` keeps one colour, the secondary parts
+half as strong as the primary ones and the tertiary ones a quarter. `.foregroundColors(first, second)` gives the parts
+colours of your own, with a `third` if you like, as SwiftUI's palette does:
+
+```ceesafe view
+HStack {
+    SystemImage("wifi").symbolSize(24.0).symbolRenderingMode(SymbolRenderingMode.Hierarchical);
+    SystemImage("person.crop.circle.fill").symbolSize(24.0).foregroundColors(WHITE, INDIGO_500);
+}
+```
+
+These have parts, and the others are in the first colour:
+
+`checkmark.circle`, `checkmark.square`, `xmark.circle`, `plus.circle`, `plus.square`, `minus.circle`, `info.circle`,
+`questionmark.circle`, `exclamationmark.triangle`, `square.and.pencil`, `square.and.arrow.up`, `sun.max`,
+`person.crop.circle`, `doc.on.doc`, `clock`, `lock`, `lock.open`, `eye.slash`, `list.bullet`, `speaker.wave.2`,
+`speaker.slash`, `globe`, `wifi`, `rectangle.portrait.and.arrow.right`, `checkmark.circle.fill`, `xmark.circle.fill`,
+`plus.circle.fill`, `minus.circle.fill`, `info.circle.fill`, `questionmark.circle.fill`, `exclamationmark.circle`,
+`exclamationmark.circle.fill`, `exclamationmark.triangle.fill`, `checkmark.square.fill`, `plus.square.fill`,
+`ellipsis.circle`, `ellipsis.circle.fill`, `arrow.up.circle`, `arrow.down.circle`, `arrow.left.circle`,
+`arrow.right.circle`, `arrow.up.circle.fill`, `arrow.down.circle.fill`, `arrow.left.circle.fill`,
+`arrow.right.circle.fill`, `chevron.down.circle`, `chevron.right.circle`, `square.and.arrow.down`, `doc.badge.plus`,
+`folder.badge.plus`, `sun.max.fill`, `sun.min`, `cloud.rain`, `cloud.rain.fill`, `cloud.bolt`, `cloud.bolt.fill`,
+`cloud.sun`, `cloud.sun.fill`, `flame.fill`, `bell.slash`, `bell.badge`, `bell.badge.fill`, `person.2`,
+`person.2.fill`, `person.badge.plus`, `person.crop.circle.fill`, `face.smiling`, `heart.slash`, `checkmark.shield`,
+`checkmark.shield.fill`, `checkmark.seal`, `checkmark.seal.fill`, `play.circle`, `play.circle.fill`, `pause.circle`,
+`pause.circle.fill`, `record.circle`, `speaker.wave.2.fill`, `speaker.slash.fill`, `mic.slash`, `photo.on.rectangle`,
+`bookmark.slash`, `flag.fill`, `mappin.and.ellipse`, `bubble.left.and.bubble.right`, `gift.fill`, `clock.fill`,
+`battery.100`, `battery.25`, `antenna.radiowaves.left.and.right`, `dollarsign.circle`, `list.number`, `checklist`,
+`square.stack`, `square.on.square`, `lightbulb.fill`, `chart.line.uptrend.xyaxis`
+
 ### Colours by name
 
 `Color.red`, `Color.orange`, `Color.yellow`, `Color.green`, `Color.mint`, `Color.teal`, `Color.cyan`, `Color.blue`,

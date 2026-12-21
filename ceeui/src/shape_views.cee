@@ -525,12 +525,24 @@ public struct SymbolView<region r> {
     weight: SymbolWeight;
     scale: ImageScale;
     rendering: SymbolRenderingMode;
+    /// A palette's other colours.
+    second: u32?;
+    third: u32?;
 
-    /// Drawn in its own colours, for a symbol that has some, or in one: SwiftUI's
-    /// `.symbolRenderingMode(.multicolor)`. A part with no colour of its own is in the symbol's.
+    /// How its parts are coloured, for a symbol that has some: SwiftUI's `.symbolRenderingMode(.hierarchical)`.
     public fn symbolRenderingMode(this, mode: SymbolRenderingMode) -> SymbolView<r> {
         var s = this;
         s.rendering = mode;
+        return s;
+    }
+    /// Its primary parts in `first`, its secondary ones in `second` and its tertiary ones in `third` (`second` when
+    /// left out): SwiftUI's `.foregroundStyle(first, second, third)`, which draws a symbol in a palette.
+    public fn foregroundColors(this, first: u32, second: u32, third: u32? = null) -> SymbolView<r> {
+        var s = this;
+        s.color = first;
+        s.second = second;
+        s.third = third;
+        s.rendering = SymbolRenderingMode.Palette;
         return s;
     }
     /// Drawn with a line this heavy: SwiftUI's `.fontWeight(.bold)` on a symbol. A filled symbol keeps its shape.
@@ -567,9 +579,14 @@ public struct SymbolView<region r> {
         let stroke = if (icon == this.icon && code != 0) SYMBOL_STROKES[code as usize] else 0.0;
         let shown = match (this.rendering) {
             SymbolRenderingMode.Monochrome => icon,
-            SymbolRenderingMode.Multicolor => symbolInColors(icon),
+            SymbolRenderingMode.Multicolor => symbolLayered(icon, SYMBOL_IN_COLORS),
+            SymbolRenderingMode.Hierarchical => symbolLayered(icon, SYMBOL_IN_STRENGTHS),
+            // In one colour a palette is its strengths.
+            SymbolRenderingMode.Palette =>
+                symbolLayered(icon, if (this.second == null) SYMBOL_IN_STRENGTHS else SYMBOL_IN_PALETTE),
         };
-        ui.symbolBox(shown, this.size * this.scale.factor(), color, stroke);
+        let second = this.second ?? color;
+        ui.symbolBox(shown, this.size * this.scale.factor(), color, stroke, second, this.third ?? second);
     }
 }
 
@@ -585,6 +602,8 @@ impl<region r> Modified<r> for SymbolView<r> {
                 weight: this.weight,
                 scale: this.scale,
                 rendering: this.rendering,
+                second: this.second,
+                third: this.third,
             }),
         );
 }
@@ -599,14 +618,21 @@ public fn SystemImage(name: StringView) -> SymbolView<static> =>
         weight: SymbolWeight.Regular,
         scale: ImageScale.Medium,
         rendering: SymbolRenderingMode.Monochrome,
+        second: null,
+        third: null,
     };
 
 /// The colours a symbol is drawn in: SwiftUI's `SymbolRenderingMode`, for `.symbolRenderingMode`.
 public enum SymbolRenderingMode {
     /// All in the symbol's one colour.
     Monochrome,
-    /// Each part in its own colour: a green disc with a white check, a red dot on a bell.
+    /// Each part in its own colour: a green disc with a white check, a red dot on a bell. A part with none is in the
+    /// symbol's.
     Multicolor,
+    /// In the symbol's one colour, its secondary parts half as strong and its tertiary ones a quarter.
+    Hierarchical,
+    /// Its parts in the colours of `.foregroundColors(first, second, third)`; with only one colour, as Hierarchical.
+    Palette,
 }
 
 /// How heavy a symbol's line is: SwiftUI's `Font.Weight`, for `.fontWeight` on a SystemImage.
@@ -672,7 +698,7 @@ public struct LabelView<region r> {
         s.symbol = s.symbol.foregroundColor(color);
         return s;
     }
-    /// The symbol in its own colours, or in one (a SystemImage's `symbolRenderingMode`).
+    /// How the symbol's parts are coloured (a SystemImage's `symbolRenderingMode`).
     public fn symbolRenderingMode(this, mode: SymbolRenderingMode) -> LabelView<r> {
         var s = this;
         s.symbol = s.symbol.symbolRenderingMode(mode);

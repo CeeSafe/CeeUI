@@ -226,3 +226,48 @@ fn aSymbolIsDrawnInItsOwnColours() -> Result<void, TestFailure> {
     }
     return Check.isTrue(seen == colours.length, "every layer");
 }
+
+@builder fn layeredSymbols(ui: borrow mut Ui) {
+    HStack {
+        SystemImage("wifi").foregroundColor(0x112233FF).symbolRenderingMode(SymbolRenderingMode.Hierarchical);
+        SystemImage("wifi").foregroundColors(0x112233FF, 0x445566FF, 0x778899FF);
+        SystemImage("wifi").foregroundColors(0x112233FF, 0x445566FF);
+        SystemImage("bell.slash").foregroundColor(0x112233FF).symbolRenderingMode(SymbolRenderingMode.Palette);
+        SystemImage("gearshape").foregroundColors(0x112233FF, 0x445566FF);
+        // It has parts, but none with a colour of its own.
+        SystemImage("wifi").foregroundColor(0x112233FF).symbolRenderingMode(SymbolRenderingMode.Multicolor);
+    }
+        .spacing(0.0);
+}
+
+@test
+fn aSymbolsPartsAreDrawnByTheirLevels() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 100.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    layeredSymbols(mut ui);
+    finish(mut ui, mut platform)?;
+    // From the back: the outer arc, the middle one, then the dot and the inner one.
+    let colours = [
+        0x1122333Fu32, 0x1122337F, 0x112233FF, // strengths
+        0x778899FF, 0x445566FF, 0x112233FF, // three colours
+        0x445566FF, 0x445566FF, 0x112233FF, // two
+        0x1122337F, 0x112233FF, // a palette of one is its strengths
+        0x112233FF, // no parts
+        0x112233FF, // none coloured
+    ];
+    var seen: usize = 0;
+    for (k in 0..ui.commandCount()) {
+        match (ui.commandAt(k)) {
+            Command.IconDraw(_, icon) => {
+                Check.isTrue(seen < colours.length, "no more than their layers")?;
+                Check.isTrue(icon.color.same(Color.hex(colours[seen])), "each layer as its level says")?;
+                seen += 1;
+            }
+            _ => {}
+        }
+    }
+    return Check.isTrue(seen == colours.length, "every layer");
+}
