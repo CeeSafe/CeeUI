@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: MIT
+// Swipe actions by touch: a finger's sideways pan on a row in a list that scrolls slides the row and shows its buttons,
+// and the list does not scroll; an upright pan scrolls the list and slides no row. Uses ui_test.cee's FakePlatform,
+// platformAt and finish, and swipe_test.cee's SwipeState.
+
+import ceeui;
+
+@builder fn touchSwipeRows(app: borrow mut SwipeState, ui: borrow mut Ui) {
+    var gone: usize? = null;
+    List {
+        let rows: usize = 20;
+        for (k in 0..rows) {
+            Text("Row").idHash(7000 + truncate<u32>(k)).onDelete { gone = Some(k); }
+        }
+    }
+    match (gone) {
+        Some(k) => { app.gone = truncate<i32>(k); }
+        null => {}
+    }
+}
+
+/// A frame with this frame's touches; they are spent after it.
+fn touchSwipeFrame(
+    app: borrow mut SwipeState,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    touchSwipeRows(mut app, mut ui);
+    let ok = finish(mut ui, mut platform);
+    platform.touchCount = 0;
+    platform.touchRead = 0;
+    platform.clock += platform.dt as f64;
+    return ok;
+}
+
+fn swipeFinger(platform: borrow mut FakePlatform, phase: TouchPhase, x: f32, y: f32) {
+    platform.touches[platform.touchCount] = Touch { id: 1, phase: phase, position: Vec2 { x: x, y: y }, time: platform.clock };
+    platform.touchCount += 1;
+}
+
+/// A finger from (x0, y0) to (x1, y1) in four moves, and lifted.
+fn fingerDrag(
+    app: borrow mut SwipeState,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    x0: f32, y0: f32, x1: f32, y1: f32,
+) -> Result<void, TestFailure> {
+    swipeFinger(mut platform, TouchPhase.Began, x0, y0);
+    touchSwipeFrame(mut app, mut ui, mut platform)?;
+    for (step in 1..5) {
+        let f = round<f32>(step) / 4.0;
+        swipeFinger(mut platform, TouchPhase.Moved, x0 + (x1 - x0) * f, y0 + (y1 - y0) * f);
+        touchSwipeFrame(mut app, mut ui, mut platform)?;
+    }
+    swipeFinger(mut platform, TouchPhase.Ended, x1, y1);
+    touchSwipeFrame(mut app, mut ui, mut platform)?;
+    touchSwipeFrame(mut app, mut ui, mut platform)?;
+    return Ok();
+}
+
+@test
+fn aFingerSwipesARowAndAnUprightPanScrolls() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var app = swipeState();
+    touchSwipeFrame(mut app, mut ui, mut platform)?;
+    touchSwipeFrame(mut app, mut ui, mut platform)?;
+    let row = ui.boxOfHash(7001) ?? { return Check.fail("the second row"); };
+    let strip = 7001u32 ^ 0x726F77 ^ 0x73776970;
+    let y = row.y + row.h / 2.0;
+
+    // Sideways: the row slides, its Delete shows, and the list stays put.
+    fingerDrag(mut app, mut ui, mut platform, 300.0, y, 190.0, y + 3.0)?;
+    let buttons = ui.boxOfHash(strip) ?? { return Check.fail("a finger's swipe leaves the buttons open"); };
+    Check.isTrue(buttons.x + buttons.w == 368.0, "at the row's end")?;
+    let moved = ui.boxOfHash(7001) ?? { return Check.fail("the row"); };
+    Check.isTrue(moved.x < row.x && moved.y == row.y, "the row slid aside, and nothing scrolled")?;
+    Check.isTrue(app.gone == -1, "and nothing was deleted")?;
+
+    // A tap elsewhere closes them; an upright pan scrolls and slides nothing.
+    swipeFinger(mut platform, TouchPhase.Began, 200.0, 250.0);
+    touchSwipeFrame(mut app, mut ui, mut platform)?;
+    swipeFinger(mut platform, TouchPhase.Ended, 200.0, 250.0);
+    touchSwipeFrame(mut app, mut ui, mut platform)?;
+    touchSwipeFrame(mut app, mut ui, mut platform)?;
+    touchSwipeFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.boxOfHash(strip) == null, "closed")?;
+    fingerDrag(mut app, mut ui, mut platform, 300.0, 250.0, 296.0, 150.0)?;
+    let scrolled = ui.boxOfHash(7001) ?? { return Check.fail("the row, scrolled"); };
+    Check.isTrue(scrolled.y < row.y && scrolled.x == row.x, "the list scrolled, and no row slid")?;
+    return Ok();
+}
