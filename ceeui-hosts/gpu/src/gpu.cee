@@ -247,7 +247,7 @@ public struct GpuBackend<region r> {
     public approximated: u32;
     /// Whether a mask did not fit the atlas.
     public atlasFull: bool;
-    /// How many times a full atlas or image atlas was emptied to start over (at the next frame's begin).
+    /// How many times a full atlas or image atlas was emptied to start over (by `frame`, or at the next frame's begin).
     public atlasResets: u32;
     /// The pixel boxes this frame redraws (x0 y0 x1 y1 each), the rest kept from the last frame; none for the whole
     /// frame (`limitTo`).
@@ -411,6 +411,18 @@ impl<region r> GpuBackend<r> {
             boxes: [0.0f32; 16],
             boxCount: 0,
         };
+    }
+
+    /// `ui`'s frame, of `width` × `height` pixels at `ratio` pixels per point, ready to upload. One that fills the atlas
+    /// part way is built again with the atlas emptied for it, so that nothing is left out for want of room the frames
+    /// before took: text easing to another size takes new masks each frame.
+    public fn frame<region u>(borrow mut this, ui: borrow Ui<u>, width: u32, height: u32, ratio: f32) {
+        this.begin(width, height, ratio);
+        ui.renderInto(mut this);
+        if (this.atlasFull || this.imagesFull) {
+            this.begin(width, height, ratio);
+            ui.renderInto(mut this);
+        }
     }
 
     /// Starts a frame of `width` × `height` pixels at `ratio` pixels per point.
