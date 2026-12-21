@@ -352,8 +352,7 @@ fn interactive(ui: borrow mut Ui, gpu: borrow mut GpuBackend) -> i32 {
         let clear = Color.hex(pageBg(ui));
         let boxes = damage.plan(ui, gpu.raster, clear, width as usize, height as usize, scale);
         if (boxes > 0 && onScreen) {
-            gpu.begin(width, height, scale);
-            ui.renderInto(mut gpu);
+            gpu.frame(ui, width, height, scale);
             if (!whole) {
                 gpu.limitTo(damage);
             }
@@ -477,16 +476,14 @@ fn compare(ui: borrow mut Ui, gpu: borrow mut GpuBackend, dir: StringView) -> i3
             ui.renderInto(mut reference);
             reference.finish();
             r1 = nanos();
-            gpu.begin(width, height, ratio);
-            ui.renderInto(mut gpu);
+            gpu.frame(ui, width, height, ratio);
             if (gpu.renderTo(width, height, clear, mut pixels.viewMut()) != 0) {
                 Console.writeErrorLine("gpu: the offscreen frame failed");
                 return 1;
             }
             // A second pass, now that the atlas holds every mask: the steady-state cost.
             r2 = nanos();
-            gpu.begin(width, height, ratio);
-            ui.renderInto(mut gpu);
+            gpu.frame(ui, width, height, ratio);
             let ignored = gpu.renderTo(width, height, clear, mut pixels.viewMut());
             r3 = nanos();
         } else {
@@ -551,8 +548,7 @@ fn compare(ui: borrow mut Ui, gpu: borrow mut GpuBackend, dir: StringView) -> i3
         let before = Color.hex(pageBg(ui));
         damage.invalidate();
         let whole = damage.plan(ui, gpu.raster, before, width as usize, height as usize, ratio);
-        gpu.begin(width, height, ratio);
-        ui.renderInto(mut gpu);
+        gpu.frame(ui, width, height, ratio);
         if (gpu.renderTo(width, height, before, mut pixels.viewMut()) != 0) {
             Console.writeErrorLine("gpu: the offscreen frame failed");
             return 1;
@@ -570,8 +566,7 @@ fn compare(ui: borrow mut Ui, gpu: borrow mut GpuBackend, dir: StringView) -> i3
         ui.renderInto(mut reference);
         reference.finish();
         let r1 = nanos();
-        gpu.begin(width, height, ratio);
-        ui.renderInto(mut gpu);
+        gpu.frame(ui, width, height, ratio);
         gpu.limitTo(damage);
         if (gpu.renderTo(width, height, clear, mut pixels.viewMut()) != 0) {
             Console.writeErrorLine("gpu: the offscreen frame failed");
@@ -582,8 +577,7 @@ fn compare(ui: borrow mut Ui, gpu: borrow mut GpuBackend, dir: StringView) -> i3
             bad = true;
         }
         // The same frame redrawn whole: a partial frame must give its pixels exactly.
-        gpu.begin(width, height, ratio);
-        ui.renderInto(mut gpu);
+        gpu.frame(ui, width, height, ratio);
         if (gpu.renderTo(width, height, clear, mut full.viewMut()) != 0) {
             Console.writeErrorLine("gpu: the offscreen frame failed");
             return 1;
@@ -622,6 +616,9 @@ fn compare(ui: borrow mut Ui, gpu: borrow mut GpuBackend, dir: StringView) -> i3
         Console.write(systemFonts.loadedFile(k));
     }
     Console.writeLine("");
+    if (!refills(mut ui, mut gpu)) {
+        bad = true;
+    }
     if (gpu.atlasFull) {
         Console.writeLine("the atlas filled up");
     }
@@ -629,6 +626,35 @@ fn compare(ui: borrow mut Ui, gpu: borrow mut GpuBackend, dir: StringView) -> i3
         Console.writeLine("the image atlas filled up");
     }
     return if (bad || mismatched) 1 else 0;
+}
+
+/// Large text at another size each frame, as it eases, until its masks have filled the atlas: the frame that fills it is
+/// built again in an empty one, so that it lacks no letter. False when a frame lacked some, or none filled it.
+fn refills(ui: borrow mut Ui, gpu: borrow mut GpuBackend) -> bool {
+    let none = [0u8; 1];
+    var platform = ScriptPlatform.create(none[0..0], Dims { w: 1024.0, h: 640.0 });
+    let before = gpu.atlasResets;
+    for (f in 0u32..60) {
+        platform.beginFrame();
+        ui.begin(mut platform);
+        ui.open(Style.column());
+        for (k in 0u32..6) {
+            ui.label("Sphinx of black quartz, judge my vow", TextStyle.of().size(40.0 + round<f32>(f * 6 + k) * 0.1));
+        }
+        ui.close();
+        ui.endFrame(mut platform, gpu.raster);
+        platform.endFrame();
+        gpu.frame(ui, 2048, 1280, 2.0);
+        if (gpu.atlasFull) {
+            Console.writeLine("a frame lacks letters: the atlas filled up, and it was not built again");
+            return false;
+        }
+        if (gpu.atlasResets != before) {
+            return true;
+        }
+    }
+    Console.writeLine("text at sixty sizes did not fill the atlas: the check of it checks nothing");
+    return false;
 }
 
 /// Whether a frame with `over8` and `over32` per cent of its pixels more than 8 and 32 levels off is wrong, not only
@@ -1264,8 +1290,7 @@ fn bench(ui: borrow mut Ui, gpu: borrow mut GpuBackend, frames: u64) -> i32 {
         ui.endFrame(mut platform, gpu.raster);
         platform.endFrame();
         let t1 = nanos();
-        gpu.begin(width, height, ratio);
-        ui.renderInto(mut gpu);
+        gpu.frame(ui, width, height, ratio);
         let t2 = nanos();
         let ignored = gpu.renderOnly(width, height, Color.hex(pageBg(ui)));
         let t3 = nanos();
@@ -1310,8 +1335,7 @@ fn bench(ui: borrow mut Ui, gpu: borrow mut GpuBackend, frames: u64) -> i32 {
         platform.endFrame();
         let clear = Color.hex(pageBg(ui));
         let boxes = damage.plan(ui, gpu.raster, clear, width as usize, height as usize, ratio);
-        gpu.begin(width, height, ratio);
-        ui.renderInto(mut gpu);
+        gpu.frame(ui, width, height, ratio);
         gpu.limitTo(damage);
         let ignored = gpu.renderOnly(width, height, clear);
         let t1 = nanos();
