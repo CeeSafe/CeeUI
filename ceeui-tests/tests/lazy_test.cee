@@ -288,3 +288,59 @@ fn aLazyVGridsAdaptiveColumnsFitItsWidth() -> Result<void, TestFailure> {
     Check.isTrue(b.y == a.y && c.y > a.y, "two to a row in 200 points")?;
     return Check.isFalse(ui.needsFrame(), "and settled");
 }
+
+@builder fn mixedView(d: borrow mut LazyDrawn, shift: f32, ui: borrow mut Ui) {
+    VStack {
+        // Rows of two sizes, 10 and 30 points, and an estimate of 40.
+        LazyVStack(ROWS, 40.0) {
+            for (k in ui.lazyFirst()..ui.lazyEnd()) {
+                noteRow(mut d, k);
+                let tall: f32 = if (k % 2 == 1) 30.0 else 10.0;
+                Rectangle().fill(BLUE_500).frame(100.0, tall).idHash(hashId("mixed") ^ truncate<u32>(k));
+            }
+        }
+            .spacing(2.0)
+            .id("mixed")
+            .offset(0.0, shift);
+    }
+        .leading();
+}
+
+fn mixedFrames(
+    d: borrow mut LazyDrawn,
+    shift: f32,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    for (_ in 0..6) {
+        d.count = 0;
+        ui.begin(mut platform);
+        mixedView(mut d, shift, mut ui);
+        finish(mut ui, mut platform)?;
+    }
+    return Check.isTrue(true, "drawn");
+}
+
+/// Whether the rows drawn cover the 300-point window.
+fn coversWindow(d: borrow LazyDrawn, ui: borrow Ui) -> bool {
+    let top = ui.boxOfHash(hashId("mixed") ^ truncate<u32>(d.first)) ?? { return false; };
+    let bottom = ui.boxOfHash(hashId("mixed") ^ truncate<u32>(d.last)) ?? { return false; };
+    return top.y <= 0.0 && bottom.y + bottom.h >= 300.0;
+}
+
+@test
+fn aLazyStacksRowsMayBeOfAnySize() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var d = LazyDrawn { first: 0, last: 0, count: 0 };
+    mixedFrames(mut d, 0.0, mut ui, mut platform)?;
+    Check.isTrue(coversWindow(d, ui), "the rows drawn fill the window, though smaller than their estimate")?;
+    Check.isFalse(ui.needsFrame(), "and settle")?;
+    // Moved far down, past rows never drawn: the rows drawn are those in the window.
+    mixedFrames(mut d, -3000.0, mut ui, mut platform)?;
+    Check.isTrue(coversWindow(d, ui), "far down too")?;
+    Check.isTrue(d.count < 60, "and not many more")?;
+    return Check.isFalse(ui.needsFrame(), "settled");
+}

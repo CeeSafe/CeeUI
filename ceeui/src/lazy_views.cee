@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SwiftUI's lazy stacks and grids. A lazy stack draws only the rows in view: its block asks which, since a block takes
-// no parameter, and the stack stands spacers for the rows above and below. Its rows are each `size` points along it.
+// no parameter, and the stack stands spacers for the rows above and below. Its rows may be of any size: it measures
+// those it draws, and takes `size` points along it for each of the others.
 //
 //     ScrollView {
 //         LazyVStack(app.mail.length, 44.0) {
@@ -75,17 +76,119 @@ struct LazyRange {
     end: usize;
 }
 
-/// The rows of `rows`, each `pitch` along, in a window `extent` long for a stack starting at `start`, and a few either
-/// side.
-fn lazyRange(start: f32, extent: f32, rows: usize, pitch: f32) -> LazyRange {
-    if (pitch <= 0.0) {
-        return LazyRange { first: 0, end: rows };
+/// Where a lazy stack's rows go: those it draws, and the room of the rows before and after them, less a gap.
+struct LazyPlan {
+    range: LazyRange;
+    before: f32;
+    after: f32;
+}
+
+/// Row `k`'s size along its stack: as it was laid out when drawn (`sizes`, 0 where it was not), else `estimate`.
+fn lazySizeOf(sizes: Slice<f32>, k: usize, estimate: f32) -> f32 =>
+    if (k < sizes.length && sizes[k] > 0.0) sizes[k] else estimate;
+
+/// How far row `k` begins from the first: the rows before it, a gap after each.
+fn lazyOffsetOf(sizes: Slice<f32>, k: usize, estimate: f32, gap: f32) -> f32 {
+    let known = k.min(sizes.length);
+    var at: f32 = 0.0;
+    for (j in 0..known) {
+        at += lazySizeOf(sizes, j, estimate) + gap;
     }
-    var first = lazyRowAt((0.0 - start) / pitch - LAZY_SPARE_ROWS, rows);
-    if (first > 0) {
-        first -= 1; // the row the window's edge cuts
+    return at + usizeF(k - known) * (estimate + gap);
+}
+
+/// The rows of `rows` a stack starting at `start` draws in a window `extent` long, and a few either side, its rows
+/// as long as `sizes` says (`estimate` past it, or where it has none), `gap` apart.
+fn lazyPlan(start: f32, extent: f32, rows: usize, sizes: Slice<f32>, estimate: f32, gap: f32) -> LazyPlan {
+    let pitch = estimate + gap;
+    var range = LazyRange { first: 0, end: rows };
+    if (pitch > 0.0) {
+        // The first row whose end is past the window's start, and the first that begins past its end.
+        var y = start;
+        var k: usize = 0;
+        var first: usize? = null;
+        var end = rows;
+        while (k < rows) {
+            if (k >= sizes.length) {
+                // Every row from here on is `pitch` along: counted, not stepped through.
+                if (first == null) {
+                    let skip = lazyRowAt((0.0 - y) / pitch - 1.0, rows - k);
+                    k += skip;
+                    y += usizeF(skip) * pitch;
+                    first = Some(k);
+                }
+                end = if (y > extent) k else (k + lazyRowAt((extent - y) / pitch, rows - k)).min(rows);
+                break;
+            }
+            let along = lazySizeOf(sizes, k, estimate) + gap;
+            if (first == null && y + along > 0.0) {
+                first = Some(k);
+            }
+            if (y > extent) {
+                end = k;
+                break;
+            }
+            y += along;
+            k += 1;
+        }
+        let spare = truncate<usize>(LAZY_SPARE_ROWS);
+        let from = (first ?? rows).min(rows);
+        let at = if (from > spare) from - spare else 0;
+        range = LazyRange { first: at, end: (end + spare).min(rows).max(at) };
     }
-    return LazyRange { first: first, end: lazyRowAt((extent - start) / pitch + LAZY_SPARE_ROWS, rows).max(first) };
+    let total = lazyOffsetOf(sizes, rows, estimate, gap);
+    return LazyPlan {
+        range: range,
+        before: lazyOffsetOf(sizes, range.first, estimate, gap) - gap,
+        after: total - lazyOffsetOf(sizes, range.end, estimate, gap) - gap,
+    };
+}
+
+/// The most rows of a lazy stack it keeps the size of: past them, each is its estimate.
+const LAZY_MEASURED_ROWS: usize = 512;
+
+/// The sizes along them the rows of the lazy stacks drawn lately were laid out at (0: not yet drawn), a slot of
+/// LAZY_MEASURED_ROWS to each of MOST_LAZY_NOTES stacks, by its id; a stack new to them takes the slot unused longest.
+struct LazySizes<region r> {
+    ids: [u32; 8];
+    used: [u64; 8];
+    clock: u64;
+    sizes: SliceMut<r, f32>;
+
+    fn create(memory: borrow(r) FixedBufferAllocator) -> Result<LazySizes<r>, AllocError> {
+        let zero: f32 = 0.0;
+        return Ok(LazySizes {
+            ids: [0u32; 8],
+            used: [0u64; 8],
+            clock: 0,
+            sizes: memory.allocArray(MOST_LAZY_NOTES * LAZY_MEASURED_ROWS, zero)?,
+        });
+    }
+
+    /// Stack `id`'s slot: its own, or the one unused longest, emptied for it.
+    fn slotFor(borrow mut this, id: u32) -> usize {
+        this.clock += 1;
+        var at: usize = 0;
+        for (k in 0..MOST_LAZY_NOTES) {
+            if (this.ids[k] == id) {
+                this.used[k] = this.clock;
+                return k;
+            }
+            if (this.used[k] < this.used[at]) {
+                at = k;
+            }
+        }
+        this.ids[at] = id;
+        this.used[at] = this.clock;
+        for (i in at * LAZY_MEASURED_ROWS..(at + 1) * LAZY_MEASURED_ROWS) {
+            this.sizes[i] = 0.0;
+        }
+        return at;
+    }
+
+    /// Slot `slot`'s sizes.
+    fn of(borrow this, slot: usize) -> Slice<f32> =>
+        this.sizes[slot * LAZY_MEASURED_ROWS..(slot + 1) * LAZY_MEASURED_ROWS];
 }
 
 /// A lazy stack drawn this frame: the rows it drew, and what to know which it would draw where it was laid out.
@@ -98,6 +201,11 @@ struct LazyNote {
     across: f32;
     perRow: usize;
     drawn: LazyRange;
+    /// A stack's slot of LazySizes (a grid's rows are each `size`), and whether a spacer stands before and after
+    /// the rows it drew, to tell its rows among its children.
+    slot: usize?;
+    spacerBefore: bool;
+    spacerAfter: bool;
 }
 
 /// The most lazy stacks a frame checks after its layout.
@@ -119,30 +227,79 @@ impl LazyNotes {
             across: 0.0,
             perRow: 1,
             drawn: LazyRange { first: 0, end: 0 },
+            slot: null,
+            spacerBefore: false,
+            spacerAfter: false,
         }; 8],
         count: 0,
     };
 }
 
 impl<region r> Ui<r> {
-    /// After the layout: a lazy stack whose rows were picked by where it was the frame before, and which would draw
-    /// others where it is now (moved far, or with more rows), asks for a frame, which draws those.
+    /// After the layout: a lazy stack keeps the sizes its rows were laid out at; one whose rows were picked by where
+    /// it was the frame before, or by sizes it had not measured, and which would draw others where it is now (moved
+    /// far, with more rows, its rows of other sizes), asks for a frame, which draws those.
     fn lazyAfterLayout(borrow mut this) {
         let screen = this.screenSize();
         for (k in 0..this.presenting.lazyNotes.count) {
             let n = this.presenting.lazyNotes.notes[k];
             let b = this.tree.boxOf(n.id) ?? { continue; };
             let horizontal = n.lazy.horizontal;
+            match (n.slot) {
+                Some(slot) => {
+                    if (this.measureLazyRows(n, slot)) {
+                        this.requestFrame();
+                    }
+                }
+                null => {}
+            }
             let start = (if (horizontal) b.x else b.y) + n.lead;
             let extent = if (horizontal) screen.w else screen.h;
             let perRow = lazyPerRow(n.lazy, (if (horizontal) b.h else b.w) - n.across, n.gap);
             let rows = (n.lazy.count + perRow - 1) / perRow;
-            let now = lazyRange(start, extent, rows, n.lazy.size + n.gap);
+            let sizes = match (n.slot) {
+                Some(slot) => this.presenting.lazySizes.of(slot),
+                null => this.presenting.lazySizes.of(0)[0..0],
+            };
+            let now = lazyPlan(start, extent, rows, sizes, n.lazy.size, n.gap).range;
             if (perRow != n.perRow || now.first != n.drawn.first || now.end != n.drawn.end) {
                 this.requestFrame();
             }
         }
         this.presenting.lazyNotes.count = 0;
+    }
+
+    /// Keeps the sizes along it of the rows stack `n` drew, into its slot; whether one changed. A stack whose rows
+    /// are not one element each (its children are not its spacers and a row to each) keeps none.
+    fn measureLazyRows(borrow mut this, n: LazyNote, slot: usize) -> bool {
+        let index = this.tree.indexOf(n.id) ?? { return false; };
+        let lead: usize = if (n.spacerBefore) 1 else 0;
+        let drawn = n.drawn.end - n.drawn.first;
+        let tail: usize = if (n.spacerAfter) 1 else 0;
+        if (this.tree.nodes.items[index].childCount != lead + drawn + tail) {
+            return false;
+        }
+        var changed = false;
+        for (j in 0..drawn) {
+            let row = n.drawn.first + j;
+            if (row >= LAZY_MEASURED_ROWS) {
+                break;
+            }
+            let area = this.tree.nodes.items[childOf(this.tree, index, lead + j)].area;
+            // An empty row keeps a sliver, 0 being "not drawn".
+            let size = (if (n.lazy.horizontal) area.w else area.h).max(0.001);
+            let at = slot * LAZY_MEASURED_ROWS + row;
+            // Changed from the size its place was worked out by: as measured before, or the estimate.
+            let was = this.presenting.lazySizes.sizes[at];
+            let planned = if (was > 0.0) was else n.lazy.size;
+            if ((planned - size).abs() > 0.5) {
+                changed = true;
+            }
+            if ((was - size).abs() > 0.5) {
+                this.presenting.lazySizes.sizes[at] = size;
+            }
+        }
+        return changed;
     }
 }
 
@@ -183,7 +340,13 @@ fn drawLazy<region r, region u>(ui: borrow mut Ui<u>, h: u32, body: StackBody<r,
         Some(b) => (if (lazy.horizontal) b.x else b.y) + lead,
         null => 0.0,
     };
-    let range = lazyRange(start, extent, rows, pitch);
+    // A stack's rows are as long as they were laid out when drawn; a grid's rows are each `size`.
+    let slot: usize? = if (lazy.columns == null) Some(ui.presenting.lazySizes.slotFor(h)) else null;
+    let plan = match (slot) {
+        Some(at) => lazyPlan(start, extent, rows, ui.presenting.lazySizes.of(at), lazy.size, gap),
+        null => lazyPlan(start, extent, rows, ui.presenting.lazySizes.of(0)[0..0], lazy.size, gap),
+    };
+    let range = plan.range;
     let firstRow = range.first;
     let endRow = range.end;
     let noted = ui.presenting.lazyNotes.count;
@@ -196,11 +359,14 @@ fn drawLazy<region r, region u>(ui: borrow mut Ui<u>, h: u32, body: StackBody<r,
             across: across,
             perRow: perRow,
             drawn: range,
+            slot: slot,
+            spacerBefore: plan.before > 0.0,
+            spacerAfter: plan.after > 0.0,
         };
         ui.presenting.lazyNotes.count = noted + 1;
     }
     // A spacer and the gap after it take the room of the rows before; the same after.
-    lazySpacer(mut ui, lazy.horizontal, usizeF(firstRow) * pitch - gap);
+    lazySpacer(mut ui, lazy.horizontal, plan.before);
     let savedFirst = ui.presenting.lazyFirst;
     let savedEnd = ui.presenting.lazyEnd;
     ui.presenting.lazyFirst = firstRow * perRow;
@@ -225,7 +391,7 @@ fn drawLazy<region r, region u>(ui: borrow mut Ui<u>, h: u32, body: StackBody<r,
     }
     ui.presenting.lazyFirst = savedFirst;
     ui.presenting.lazyEnd = savedEnd;
-    lazySpacer(mut ui, lazy.horizontal, usizeF(rows - endRow) * pitch - gap);
+    lazySpacer(mut ui, lazy.horizontal, plan.after);
 }
 
 fn lazyStack<region r, region u>(
@@ -239,7 +405,8 @@ fn lazyStack<region r, region u>(
 }
 
 /// A column that draws only the rows in view: `LazyVStack(count, size) { for (k in ui.lazyFirst()..ui.lazyEnd()) {
-/// … } }`, each row `size` points tall. In a ScrollView, as SwiftUI's; the rows in the window are drawn.
+/// … } }`. Its rows may be of any height, one view each: `size` is the height of those not drawn yet. In a
+/// ScrollView, as SwiftUI's; the rows in the window are drawn.
 public fn LazyVStack<region r, region u>(
     count: usize,
     size: f32,
@@ -247,7 +414,8 @@ public fn LazyVStack<region r, region u>(
 ) -> Stack<r, u> =>
     lazyStack(content, Style.column(), LazyRows { count: count, size: size, horizontal: false, columns: null });
 
-/// A row that draws only the items in view, each `size` points wide: `LazyHStack(count, size) { … }`.
+/// A row that draws only the items in view, of any width: `LazyHStack(count, size) { … }`, `size` the width of those
+/// not drawn yet.
 public fn LazyHStack<region r, region u>(
     count: usize,
     size: f32,

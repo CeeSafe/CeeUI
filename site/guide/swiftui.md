@@ -102,8 +102,8 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `@State var x` | A field of the app's state struct |
 | `@Binding var x: T` | A parameter `x: borrow mut T`; at the call, `mut app.x` |
 | `ForEach(items) { item in … }` | `for (item in items) { … }` |
-| `LazyVStack { ForEach(items) { … } }` | `LazyVStack(count, rowHeight) { for (k in ui.lazyFirst()..ui.lazyEnd()) { … } }` |
-| `LazyHStack { … }` | `LazyHStack(count, itemWidth) { … }`, as `LazyVStack` |
+| `LazyVStack { ForEach(items) { … } }` | `LazyVStack(count, estimatedRowHeight) { for (k in ui.lazyFirst()..ui.lazyEnd()) { … } }`: rows of any height |
+| `LazyHStack { … }` | `LazyHStack(count, estimatedItemWidth) { … }`, as `LazyVStack` |
 | `LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4)) { … }` | `LazyVGrid(count, GridColumns.flexible(4), rowHeight) { … }`, as `LazyVStack` |
 | `GridItem(.fixed(100))`, three of them | `GridColumns.fixed(3, 100.0)` |
 | `GridItem(.adaptive(minimum: 80))` | `GridColumns.adaptive(80.0)` |
@@ -248,8 +248,8 @@ hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#layers-s
 
 ## Not there yet
 
-- Lazy stacks whose rows are not all one size, and a `LazyVGrid` mixing kinds of columns (one fixed, the rest
-  flexible); its columns are all of one kind.
+- A `LazyVGrid` mixing kinds of columns (one fixed, the rest flexible): its columns are all of one kind, and its
+  rows each `size` tall. A lazy stack's rows past its first 512 are each taken to be its estimate until drawn.
 - `withAnimation { … }` itself: an action cannot reach the Ui, so `.animation(spec, value)` on the views that change
   stands for it. A view's size changes at once, where SwiftUI eases it; its place slides.
 - Gradients of more than four colours, and an Ellipse or a Path filled with a gradient: an Ellipse takes the

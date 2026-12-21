@@ -694,8 +694,10 @@ A struct of your own named `List`, `Form` or `Section` hides the view of that na
 ### Lazy stacks and grids
 
 A `LazyVStack` draws only the rows in the window, so a list of thousands costs what a screenful does. A block takes
-no parameter, so the block asks the stack which rows to draw. Each row is `size` points tall, which is how the stack
-knows where each row is and keeps the room of those it does not draw:
+no parameter, so the block asks the stack which rows to draw. Its rows may be of any height, one view to each: the
+stack measures the rows it draws, and takes each row it has not drawn yet to be `size` points tall, which is how it
+knows where each row is and keeps the room of those it does not draw. The nearer `size` is to its rows, the less the
+stack moves them as it learns their sizes:
 
 ```ceesafe
 import ceeui;
