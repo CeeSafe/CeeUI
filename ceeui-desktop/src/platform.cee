@@ -25,10 +25,11 @@ import ceeui.KEY_COUNT;
 /// Wheel lines to CeeUI's wheel units: what the browser host's page sends for one notch.
 const WHEEL_UNITS: f32 = 2.5;
 
-/// A window's event with the modifiers read after it.
+/// A window's event with the modifiers read after it, or a touch (then the event is not read).
 struct HeldEvent {
     event: WindowEvent;
     held: WindowModifiers?;
+    touch: WindowTouch?;
 }
 
 public struct DesktopPlatform {
@@ -67,11 +68,9 @@ public struct DesktopPlatform {
     touches: [Touch; 64];
     touchCount: usize;
     touchRead: usize;
-    /// Events that wait for a later frame, so that keys and text keep their order.
+    /// Events and touches that wait for a later frame, so that keys, text and taps keep their order: a second tap
+    /// waits for the frame after the first's, and a letter typed after a tap for the frame after the tap's.
     order: InputOrder<HeldEvent>;
-    /// Touches that wait: a second tap, for the frame after the first's. The window keeps them apart from its events
-    /// (CeeSafe ADR 0155), so their order among keys and text is not known here.
-    touchOrder: InputOrder<WindowTouch>;
 
     public fn create(size: Dims) -> DesktopPlatform => DesktopPlatform {
         size: size,
@@ -99,10 +98,7 @@ public struct DesktopPlatform {
         touches: [Touch { id: 0, phase: TouchPhase.Began, position: Vec2.zero(), time: 0.0 }; 64],
         touchCount: 0,
         touchRead: 0,
-        order: InputOrder<HeldEvent>.create(HeldEvent { event: WindowEvent.Closed, held: null }),
-        touchOrder: InputOrder<WindowTouch>.create(
-            WindowTouch { id: 0, phase: WindowTouchPhase.Moved, x: 0.0, y: 0.0, time: 0 },
-        ),
+        order: InputOrder<HeldEvent>.create(HeldEvent { event: WindowEvent.Closed, held: null, touch: null }),
     };
 
     /// The window's safe area, which the host reads with the window's events (a change comes as a Resized).
@@ -115,23 +111,66 @@ public struct DesktopPlatform {
         this.keyboard = inset;
     }
 
-    /// A touch from the window, for this frame, or for a later one when this has a whole tap already.
+    /// A touch from the window, for this frame, or for a later one when this has a whole tap already. Touches and
+    /// events share one order, so give them in the order they came: `takeWindow` does.
     public fn touch(borrow mut this, t: WindowTouch) {
-        this.touchOrder.push(match (t.phase) {
+        this.order.push(match (t.phase) {
             WindowTouchPhase.Moved => InputStep.Free,
             WindowTouchPhase.Began => InputStep.Touch(true),
             _ => InputStep.Touch(false),
-        }, t);
-        this.takeTouches();
+        }, HeldEvent { event: WindowEvent.Closed, held: null, touch: t });
+        this.takeInput();
     }
 
-    /// Takes the touches that belong to this frame.
-    fn takeTouches(borrow mut this) {
+    /// Takes the window's queued events and touches in the order they came (CeeSafe ADR 0431: the window numbers
+    /// both from one count), so a tap between two typed letters stays between them. True when the window asks to
+    /// close; what was queued after that is left.
+    public fn takeWindow(borrow mut this, window: borrow mut Window) -> bool {
+        var event: HeldEvent? = null;
+        var eventAt: u64 = 0;
+        var touch: WindowTouch? = null;
+        var touchAt: u64 = 0;
         loop {
-            match (this.touchOrder.next()) {
-                Some(t) => { this.foldTouch(t); }
-                null => { return; }
+            if (event == null) {
+                match (window.nextEvent()) {
+                    Some(e) => {
+                        event = HeldEvent { event: e, held: window.modifiers(), touch: null };
+                        eventAt = window.eventOrder();
+                    }
+                    null => {}
+                }
             }
+            if (touch == null) {
+                match (window.nextTouch()) {
+                    Some(t) => {
+                        touch = t;
+                        touchAt = window.touchOrder();
+                    }
+                    null => {}
+                }
+            }
+            let touchFirst = match (touch) {
+                Some(_) => event == null || touchAt < eventAt,
+                null => false,
+            };
+            if (touchFirst) {
+                match (touch) {
+                    Some(t) => { this.touch(t); }
+                    null => {}
+                }
+                touch = null;
+                continue;
+            }
+            match (event) {
+                Some(e) => {
+                    match (e.event) {
+                        WindowEvent.Closed => { return true; }
+                        _ => { this.apply(e.event, e.held); }
+                    }
+                }
+                null => { return false; }
+            }
+            event = null;
         }
     }
 
@@ -194,9 +233,7 @@ public struct DesktopPlatform {
         this.touchCount = 0;
         this.touchRead = 0;
         this.order.endFrame();
-        this.touchOrder.endFrame();
         this.takeInput();
-        this.takeTouches();
     }
 
     /// After `ui.begin` (whose key bindings turned this frame's shortcuts into edit commands): the clipboard's text
@@ -279,7 +316,7 @@ public struct DesktopPlatform {
             }
             _ => {}
         }
-        this.order.push(stepOf(e), HeldEvent { event: e, held: held });
+        this.order.push(stepOf(e), HeldEvent { event: e, held: held, touch: null });
         this.takeInput();
     }
 
@@ -287,7 +324,12 @@ public struct DesktopPlatform {
     fn takeInput(borrow mut this) {
         loop {
             match (this.order.next()) {
-                Some(e) => { this.fold(e.event, e.held); }
+                Some(e) => {
+                    match (e.touch) {
+                        Some(t) => { this.foldTouch(t); }
+                        null => { this.fold(e.event, e.held); }
+                    }
+                }
                 null => { return; }
             }
         }
