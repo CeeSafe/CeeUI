@@ -358,6 +358,9 @@ fn placeElementIn<M: TextMetrics>(l: borrow mut LayoutTree, index: usize, positi
             }
             ok = ok && emit(mut l, Command.GradientFill(area, g, radius));
         }
+        if (decl.outline.filled) {
+            ok = ok && emitOutline(mut l, area, radius.topLeft, decl.outline);
+        }
         if (decl.icon.id >= SYMBOL_IN_COLORS) {
             // A symbol drawn in layers is an icon for each of them (symbols.cee), from the back.
             for (k in 0..SYMBOL_LAYERS) {
@@ -430,8 +433,8 @@ fn placeElementIn<M: TextMetrics>(l: borrow mut LayoutTree, index: usize, positi
     return true;
 }
 
-/// An element's outline in a gradient: the ring between its edge and one the outline's width inside, as a path. Its view
-/// box is the element's, so that it follows a box easing to another size.
+/// An element's outline in a gradient: the ring between its edge and one the outline's width inside, or all within its
+/// edge, as a path. Its view box is the element's, so that it follows a box easing to another size.
 fn emitOutline(l: borrow mut LayoutTree, area: Rect, radius: f32, outline: GradientOutline) -> bool {
     if (area.w <= 0.0 || area.h <= 0.0) {
         return true;
@@ -439,7 +442,7 @@ fn emitOutline(l: borrow mut LayoutTree, area: Rect, radius: f32, outline: Gradi
     let w = outline.width;
     let innerW = area.w - w * 2.0;
     let innerH = area.h - w * 2.0;
-    let hollow = innerW > 0.0 && innerH > 0.0;
+    let hollow = !outline.filled && innerW > 0.0 && innerH > 0.0;
     var buffer = [0u8; 384];
     var ring = PathBuilder.over(mut buffer[..]);
     if (outline.ellipse) {
@@ -462,7 +465,7 @@ fn emitOutline(l: borrow mut LayoutTree, area: Rect, radius: f32, outline: Gradi
             return false;
         }
     }
-    for (k in 0..PATH_GRADIENT_BYTES) {
+    for (k in 0..outline.paintLength as usize) {
         let b = l.bytes.items[outline.paint as usize + k];
         if (!l.bytes.push(b)) {
             return false;
@@ -470,7 +473,7 @@ fn emitOutline(l: borrow mut LayoutTree, area: Rect, radius: f32, outline: Gradi
     }
     look.length = l.bytes.length() - look.start;
     match (pathGradient(l.bytes.items[look.start..look.start + look.length], look)) {
-        Some(g) => { look.color = g.from; }
+        Some(g) => { look.color = g.stops[0].color; }
         null => {}
     }
     return emit(mut l, Command.Path(area, look));

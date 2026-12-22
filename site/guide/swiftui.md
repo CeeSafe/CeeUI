@@ -135,7 +135,8 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `.clipShape(RoundedRectangle(cornerRadius: 8))` | `.cornerRadius(Radius.Md).clipped()` |
 | `Ellipse()`, `Capsule()` | `Ellipse()`, `Capsule()` |
 | `LinearGradient(colors: [.red, .blue], startPoint: .leading, endPoint: .trailing)` | `LinearGradient(RED_500, BLUE_500, GradientDir.ToRight)` |
-| `LinearGradient(colors: [.red, .green, .blue], …)` | `LinearGradient(RED_500, BLUE_500, dir).via(GREEN_500)`; eight colours at most |
+| `LinearGradient(colors: [.red, .green, .blue], …)` | `LinearGradient(RED_500, BLUE_500, dir).via(GREEN_500)`; eight colours at most, and `.fillStops(stops, dir)` for more |
+| `LinearGradient(stops: [.init(color: .red, location: 0.2), …], …)` | `Rectangle().fillStops(stops, dir)`, of `GradientStop { color: Color.hex(RED_500), position: 0.2 }`; `.strokeStops(stops, dir, width)` for an outline; 32 stops at most |
 | `RadialGradient(…)`, `.fill(LinearGradient(…))` | `RadialGradient(from, to)`, `.fillGradient(from, to, dir)`, on an `Ellipse` and a `Path` too |
 | `Image(systemName: "bell.badge").symbolRenderingMode(.multicolor)` | `SystemImage("bell.badge").symbolRenderingMode(SymbolRenderingMode.Multicolor)` |
 | `.symbolRenderingMode(.hierarchical)` | `.symbolRenderingMode(SymbolRenderingMode.Hierarchical)` |
@@ -260,7 +261,6 @@ three hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#la
 
 - A text with right-to-left words that wraps anew is in its new lines at once, and a text of several looks changes its
   colours and sizes at once.
-- Gradients of more than eight colours.
 - SF Symbols beyond CeeUI's almost three hundred. A filled symbol keeps its shape at every weight.
 
 The views stand on calls you can use directly: `ui.open(style)`, `ui.label(…)`, `Controls.button(…)`. Views and calls

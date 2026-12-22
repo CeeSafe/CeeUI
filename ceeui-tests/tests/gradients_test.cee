@@ -124,3 +124,96 @@ fn anOutlineMayBeInAGradient() -> Result<void, TestFailure> {
     Check.isTrue(redInk(ras.pixelAt(6, 137)) && blueInk(ras.pixelAt(94, 142)), "along the line")?;
     return Check.isTrue(noInk(ras.pixelAt(50, 130)), "and nowhere else");
 }
+
+/// Bands of colour, each `1 / count` of the way: two stops to a band, black and white in turn, the last one red.
+fn bandStops(count: usize) -> [GradientStop; 40] {
+    var stops = [GradientStop { color: Color.hex(0x000000FF), position: 1.0 }; 40];
+    for (k in 0..count) {
+        let color: u32 = if (k + 1 == count) 0xFF0000FF else if (k % 2 == 0) 0x000000FF else 0xFFFFFFFF;
+        let share = 1.0 / round<f32>(truncate<u32>(count));
+        stops[k * 2] = GradientStop { color: Color.hex(color), position: round<f32>(truncate<u32>(k)) * share };
+        stops[k * 2 + 1] = GradientStop { color: Color.hex(color), position: round<f32>(truncate<u32>(k + 1)) * share };
+    }
+    return stops;
+}
+
+@builder fn stopsView(stops: Slice<GradientStop>, path: Slice<u8>, ui: borrow mut Ui) {
+    VStack {
+        Rectangle().fillStops(stops, GradientDir.ToRight).frame(160.0, 20.0);
+        Capsule().fillStops(stops, GradientDir.ToRight).strokeGradient(0x00FF00FF, 0x00FF00FF, GradientDir.ToRight, 2.0)
+            .frame(160.0, 20.0);
+        Ellipse().fillStops(stops, GradientDir.ToRight).frame(160.0, 20.0);
+        PathOf(path).fillStops(stops, GradientDir.ToRight).frame(160.0, 20.0);
+        Rectangle().strokeStops(stops, GradientDir.ToRight, 5.0).frame(160.0, 20.0);
+        PathOf(path).strokeStops(stops, GradientDir.ToRight, 8.0).via(0x00FF00FF).frame(160.0, 20.0);
+    }
+        .spacing(0.0)
+        .leading();
+}
+
+@test
+fn aGradientHasAsManyStopsAsItIsGiven() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(160.0, 120.0, -1.0, -1.0);
+    var buffer = [0u8; 128];
+    var p = PathBuilder.over(mut buffer[..]);
+    p.moveTo(0.0, 5.0);
+    p.lineTo(160.0, 5.0);
+    p.lineTo(160.0, 15.0);
+    p.lineTo(0.0, 15.0);
+    p.close();
+    // Eight bands, 20 points each, of sixteen stops.
+    let stops = bandStops(8);
+    ui.begin(mut platform);
+    stopsView(stops[0..16], p.bytes(), mut ui);
+    finish(mut ui, mut platform)?;
+    Check.isFalse(ui.needsFrame(), "at once")?;
+    var room = heap(67108864);
+    let rasterMemory = FixedBufferAllocator.over(mut room.viewMut());
+    var ras = Raster.create(rasterMemory, RasterCapacity.of(160, 120))!;
+    ras.begin(Color.hex(0x0000FFFF));
+    ui.renderInto(mut ras);
+    ras.finish();
+    // Down the middle of each fill, and along the top of each outline.
+    for (y in [10usize, 30, 50, 70, 82, 105]) {
+        for (band in 0usize..8) {
+            let c = ras.pixelAt(band * 20 + 10, y);
+            let light = band % 2 == 1 && band != 7;
+            Check.isTrue(if (band == 7) redInk(c) else if (light) c.r > 250 && c.g > 250 else noInk(c), "its band")?;
+        }
+    }
+    let line = ras.pixelAt(80, 21);
+    Check.isTrue(line.g > 250 && line.r < 5, "the capsule's outline over its fill")?;
+    Check.isTrue(blueInk(ras.pixelAt(0, 20)) && blueInk(ras.pixelAt(1, 41)), "none in a capsule's or an ellipse's corner")?;
+    return Check.isTrue(blueInk(ras.pixelAt(50, 90)), "nor inside an outline");
+}
+
+@test
+fn aGradientOfMoreStopsThanItHoldsKeepsItsLast() -> Result<void, TestFailure> {
+    let stops = bandStops(20);
+    let g = PathGradient.through(stops[..], GradientDir.ToBottom) ?? { return Check.fail("a gradient"); };
+    Check.isTrue(g.stopCount == 32 && g.angle == 180.0, "thirty-two, downward")?;
+    Check.isTrue(g.stops[30].color.same(stops[30].color) && g.stops[31].color.same(stops[39].color), "and the last")?;
+    Check.isTrue(g.stops[31].position == 1.0, "at the end")?;
+    // As bytes after a path's, and back; the path's own are what they were.
+    var bytes = [0u8; 400];
+    for (k in 0..13) {
+        bytes[k] = truncate<u8>(k + 1);
+    }
+    let length = pathGradientBytes(g, mut bytes[13..400]);
+    Check.isTrue(length == 264, "eight to a stop, and eight")?;
+    Check.isTrue(pathGradientBytes(g, mut bytes[200..400]) == 0, "none where they do not fit")?;
+    var look = PathLook.fill(Color.hex(WHITE));
+    look.gradient = true;
+    let _ = pathGradientBytes(g, mut bytes[13..400]);
+    let back = pathGradient(bytes[0..13 + length], look) ?? { return Check.fail("read back"); };
+    Check.isTrue(back.stopCount == 32 && back.angle == 180.0 && back.stops[31].color.same(g.stops[31].color), "the same")?;
+    Check.isTrue(pathVerbs(bytes[0..13 + length], look).length == 13, "after the path")?;
+    // Stops out of order go to the one before; one alone is its colour; none, no gradient.
+    let odd = [GradientStop { color: Color.hex(WHITE), position: 0.6 }, GradientStop { color: Color.hex(WHITE), position: 0.2 }];
+    let settled = PathGradient.through(odd[..], GradientDir.Radial) ?? { return Check.fail("two stops"); };
+    Check.isTrue(settled.stops[1].position == 0.6, "no stop before the last")?;
+    return Check.isTrue(PathGradient.through(odd[0..0], GradientDir.Radial) == null, "none of no stops");
+}

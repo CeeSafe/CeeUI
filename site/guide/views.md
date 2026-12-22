@@ -625,6 +625,19 @@ ZStack {
     .frame(200.0, 100.0);
 ```
 
+`.fillStops(stops, dir)` puts each colour where you say, as SwiftUI's `LinearGradient(stops: …)`, and takes up to 32 of
+them; `.strokeStops(stops, dir, width)` does so for an outline. Two stops at one place make a hard edge:
+
+```ceesafe view
+let stops = [
+    GradientStop { color: Color.hex(INDIGO_500), position: 0.0 },
+    GradientStop { color: Color.hex(SKY_500), position: 0.2 },
+    GradientStop { color: Color.hex(AMBER_500), position: 0.2 },
+    GradientStop { color: Color.hex(PINK_500), position: 1.0 },
+];
+Capsule().fillStops(stops[..], GradientDir.ToRight).frame(200.0, 40.0);
+```
+
 `Path(data)` draws SVG path data ("M2 2 L22 12 L2 22 Z"), as SwiftUI's `Path` is a view. Its points are the view's
 from its top left, unless `.viewBox(w, h)` stretches a `w` × `h` box of its units over it, as an SVG's viewBox does.
 It takes `.fill` and `.stroke` as a shape does; a stroke's width is in its units.
