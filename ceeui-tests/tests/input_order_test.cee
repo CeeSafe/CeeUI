@@ -280,3 +280,49 @@ fn twoTapsInOneFrameAreTwo() -> Result<void, TestFailure> {
     Check.isTrue(both == 2 && count == 2, "a double tap, though its frames are slow")?;
     return Ok();
 }
+
+/// A tap between two typed letters, all in one frame, as a phone's window gives them in the order they came
+/// (DesktopPlatform.takeWindow, CeeSafe ADR 0431): the first letter, then the tap, then the second letter, each in a
+/// later frame than the one before, so the second letter goes to what the tap focused.
+@test
+fn aTapBetweenLettersStaysBetween() -> Result<void, TestFailure> {
+    var p = DesktopPlatform.create(Dims { w: 400.0, h: 300.0 });
+    p.apply(WindowEvent.Text('a'));
+    fingerTap(mut p, 1, 10.0, 10.0, 1000000);
+    p.apply(WindowEvent.Text('b'));
+    var first: usize = 99;
+    var began: usize = 99;
+    var ended: usize = 99;
+    var second: usize = 99;
+    for (frame in 0usize..8) {
+        loop {
+            let c = p.nextChar();
+            if (c == 0) {
+                break;
+            }
+            if (c == 'a') {
+                first = frame;
+            } else {
+                second = frame;
+            }
+        }
+        loop {
+            match (p.nextTouch()) {
+                Some(t) => {
+                    match (t.phase) {
+                        TouchPhase.Began => { began = frame; }
+                        TouchPhase.Ended => { ended = frame; }
+                        _ => {}
+                    }
+                }
+                null => { break; }
+            }
+        }
+        p.endFrame();
+    }
+    Check.equalU64(0, first as u64)?;
+    Check.isTrue(first < began, "the tap after the first letter's frame")?;
+    Check.isTrue(began <= ended && ended < 99, "the whole tap")?;
+    Check.isTrue(ended < second && second < 99, "the second letter after the tap's frame")?;
+    return Ok();
+}
