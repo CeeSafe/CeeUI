@@ -421,6 +421,453 @@ SYMBOLS = [
     ("chart.line.uptrend.xyaxis", "M4 3v17h17M7.5 15l4-5 3 3L20 6M16 6h4v4", S),
 ]
 
+# More of them, many made of those above: moved() into a circle or turned over, struck through, or with a badge.
+def path_of(name):
+    return next(d for s, d, _ in SYMBOLS if s == name)
+
+def moved(d, s=1.0, dx=0.0, dy=0.0, flipx=False, flipy=False):
+    """Path `d`, `s` times as large about the middle of the box, turned over across or down, then moved."""
+    import re
+    x = y = x0 = y0 = 0.0
+    fx, fy = -s if flipx else s, -s if flipy else s
+    def at(px, py):
+        return f"{12 + (px - 12) * fx + dx:.2f} {12 + (py - 12) * fy + dy:.2f}"
+    out = []
+    for verb, rest in re.findall(r"([A-Za-z])([^A-Za-z]*)", d):
+        up, rel = verb.upper(), verb.islower()
+        if up == "Z":
+            out.append("z")
+            x, y = x0, y0
+            continue
+        size = {"M": 2, "L": 2, "H": 1, "V": 1, "C": 6, "S": 4, "Q": 4, "A": 7}[up]
+        nums = [float(v) for v in re.findall(r"-?(?:\d+\.\d*|\.\d+|\d+)", rest)]
+        assert nums and len(nums) % size == 0, (verb, rest)
+        for i in range(0, len(nums), size):
+            v = nums[i:i + size]
+            bx, by = (x, y) if rel else (0.0, 0.0)
+            if up == "H":
+                x = bx + v[0]
+                out.append("L" + at(x, y))
+            elif up == "V":
+                y = by + v[0]
+                out.append("L" + at(x, y))
+            elif up == "A":
+                x, y = bx + v[5], by + v[6]
+                sweep = int(v[4]) ^ (flipx != flipy)
+                out.append(f"A{v[0] * s:.2f} {v[1] * s:.2f} 0 {int(v[3])} {sweep} {at(x, y)}")
+            else:
+                pts = [(bx + v[k], by + v[k + 1]) for k in range(0, size, 2)]
+                x, y = pts[-1]
+                name = "L" if up == "M" and i > 0 else up
+                out.append(name + " ".join(at(*p) for p in pts))
+                if name == "M":
+                    x0, y0 = x, y
+    return "".join(out)
+
+def spark(cx, cy, r):
+    """A star of four points with hollow sides."""
+    k = r * 0.18
+    return (f"M{cx:g} {cy - r:g}C{cx + k:g} {cy - k:g} {cx + k:g} {cy - k:g} {cx + r:g} {cy:g}"
+            f"C{cx + k:g} {cy + k:g} {cx + k:g} {cy + k:g} {cx:g} {cy + r:g}"
+            f"C{cx - k:g} {cy + k:g} {cx - k:g} {cy + k:g} {cx - r:g} {cy:g}"
+            f"C{cx - k:g} {cy - k:g} {cx - k:g} {cy - k:g} {cx:g} {cy - r:g}z")
+
+def cog(cx, cy, r, hole):
+    """A small gear."""
+    pts = []
+    for t in range(8):
+        a = t * math.pi / 4
+        for da, q in ((-0.36, 0.72), (-0.2, 1.0), (0.2, 1.0), (0.36, 0.72)):
+            pts.append((cx + r * q * math.cos(a + da), cy + r * q * math.sin(a + da)))
+    return "M" + "L".join(f"{x:.1f} {y:.1f}" for x, y in pts) + "z" + circ(cx, cy, hole)
+
+def rects(xs, ys, w, h):
+    return "".join(f"M{x:g} {y:g}h{w:g}v{h:g}h{-w:g}z" for y in ys for x in xs)
+
+SLASH = "M3 3l18 18"
+SLASH_CUT = outline([(3, 3), (21, 21)])
+SQUARE = "M4 4h16v16H4z"
+BIG_SQUARE = "M3 3h18v18H3z"
+APP = "M8 3.5h8A4.5 4.5 0 0 1 20.5 8v8a4.5 4.5 0 0 1-4.5 4.5H8A4.5 4.5 0 0 1 3.5 16V8A4.5 4.5 0 0 1 8 3.5z"
+OCTAGON = polygon(8, 9.6, 22.5)
+# Badges, at the lower right, and a circle open there.
+ADD, LESS = "M18 15v6M15 18h6", "M15 18h6"
+DONE, WRONG = "M14.5 18.5l2.5 2.5 4.5-5.5", "M15.5 15.5l5 5M20.5 15.5l-5 5"
+ALERT = "M18 14.5v3M18 21h.01"
+def cogwheel(cx, cy, r=2.2, teeth=4.6):
+    """A gear small enough for a badge: a ring, and a dot for each tooth."""
+    return circ(cx, cy, r) + "".join(f"M{x:.1f} {y:.1f}h.01" for x, y in arc(cx, cy, teeth, 0, 315, 7))
+COG = cogwheel(17.5, 17.5)
+OPEN_RING = "M20.9 11A9 9 0 1 0 11 20.9"
+LOCK_SMALL = "M9 11.5h6V16H9zM10.3 11.5V10a1.7 1.7 0 0 1 3.4 0v1.5"
+LOCK_CUT = "M8.5 11h7v5.5h-7z" + outline([(10, 11)] + arc(12, 9.4, 2, 180, 360, 8) + [(14, 11)], 1.4)
+PHONE = path_of("phone")
+CARD_BOX = "M12 2.5l8.5 4.6v9.8L12 21.5l-8.5-4.6V7.1zM3.5 7.1L12 11.7l8.5-4.6M12 11.7v9.8"
+HAND = ("M7 12.5V6.5a1.5 1.5 0 0 1 3 0V11 4.5a1.5 1.5 0 0 1 3 0V11 5.5a1.5 1.5 0 0 1 3 0V12 8.5a1.5 1.5 0 0 1 3 0V15"
+        "a6.5 6.5 0 0 1-12 3.5L3.8 14a1.6 1.6 0 0 1 2.6-1.8z")
+QUOTE = "M10.3 6.2C6 7.2 3.5 10 3.5 14.2a3.4 3.4 0 1 0 3.9-3.3c.2-1.3 1.2-2.4 3.4-3z"
+SIDE_PERSON = circ(4.6, 9.2, 1.9) + "M1.5 17.5c0-2 1-3.4 2.7-3.9"
+SIDE_FILLED = circ(4.6, 9, 2.6) + "M.7 18.5c0-3.2 1.7-5.3 4.2-5.3.7 0 1.3.2 1.8.5-1.4 1.2-2.3 2.8-2.5 4.8z"
+TRAY_LOW = "M3 13.5h5L9.2 16h5.6L16 13.5h5V20H3z"
+DOLLAR_CUT = outline(arc(12, 9.7, 2.4, -25, -270, 12) + arc(12, 14.5, 2.4, -90, 155, 12)[1:], 1.6) + "M11.2 5h1.6v1.5h-1.6zM11.2 17.7h1.6v1.5h-1.6z"
+WRENCH = "M20.8 6.7l-3 3-3.3-3.3 3-3a4.7 4.7 0 0 0-5.9 5.9L3.5 17.2l3.3 3.3 8.1-8.1a4.7 4.7 0 0 0 5.9-5.7z"
+
+SYMBOLS += [
+    ("arrow.down.left", "M18 6L6 18M15 18H6V9", S),
+    ("arrow.down.right", "M6 6l12 12M9 18h9V9", S),
+    ("arrow.up.left", "M18 18L6 6M15 6H6v9", S),
+    ("arrow.down.right.and.arrow.up.left", "M4 4l6.5 6.5M10.5 4.5v6h-6M20 20l-6.5-6.5M13.5 19.5v-6h6", S),
+    ("arrow.down.to.line", "M12 3v13M6.5 10.5L12 16l5.5-5.5M4 21h16", S),
+    ("arrow.up.to.line", "M12 21V8M6.5 13.5L12 8l5.5 5.5M4 3h16", S),
+    ("arrow.left.and.right", "M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4", S),
+    ("arrow.up.and.down", "M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4", S),
+    ("arrow.up.and.down.and.arrow.left.and.right",
+     "M12 2.5v19M2.5 12h19M9.5 5L12 2.5 14.5 5M9.5 19l2.5 2.5 2.5-2.5M5 9.5L2.5 12 5 14.5M19 9.5l2.5 2.5-2.5 2.5", S),
+    ("arrow.triangle.branch", circ(6, 5, 2) + circ(6, 19, 2) + "M6 7v10M6 15c0-4 11.5-2 11.5-9M14 8.5L17.5 5 21 8.5", S),
+    ("arrow.triangle.merge", "M5 21c0-6 7-5 7-11V4M19 21c0-6-7-5-7-11M8 8l4-4 4 4", S),
+    ("arrow.turn.down.right", "M5 4v7a4 4 0 0 0 4 4h11M15.5 10.5L20 15l-4.5 4.5", S),
+    ("arrow.uturn.left", path_of("arrow.uturn.backward"), S),
+    ("arrow.uturn.right", path_of("arrow.uturn.forward"), S),
+    ("gobackward", "M11.5 4.5A8 8 0 1 1 4 12.5M15 1.5l-3.5 3 3.5 3", S),
+    ("goforward", "M12.5 4.5A8 8 0 1 0 20 12.5M9 1.5l3.5 3-3.5 3", S),
+    ("gobackward.10", "M11.5 4.5A8 8 0 1 1 4 12.5M15 1.5l-3.5 3 3.5 3M8.5 11l1.3-1v6M14 10c-2 0-2 6 0 6s2-6 0-6z", S),
+    ("goforward.10", "M12.5 4.5A8 8 0 1 0 20 12.5M9 1.5l3.5 3-3.5 3M8.8 11l1.3-1v6M14.3 10c-2 0-2 6 0 6s2-6 0-6z", S),
+    ("backward", path_of("backward.fill"), S),
+    ("forward", path_of("forward.fill"), S),
+    ("bag.badge.plus", "M19.5 11L19.3 8H4.7L3.7 21H12M8.5 11V6.5a3.5 3.5 0 0 1 7 0V11" + ADD, S),
+    ("bag.fill", "M3.7 7.5h16.6L21.5 22h-19z" + outline([(8, 7.5)] + arc(12, 6, 4, 180, 360) + [(16, 7.5)]), F),
+    ("banknote", "M2.5 6h19v12h-19z" + circ(12, 12, 2.7) + "M6 12h.01M18 12h.01", S),
+    ("banknote.fill", "M1 5h22v14H1z" + circ(12, 12, 3.4) + circ(4.8, 12, 1.2) + circ(19.2, 12, 1.2), E),
+    ("basket", "M3 10h18l-2.5 10h-13zM7.5 10L11 4M16.5 10L13 4M9.5 14v2M14.5 14v2", S),
+    ("basket.fill", "M2 9.5h20L19 21.5H5z" + outline([(7, 9.5), (10.8, 3)]) + outline([(13.2, 3), (17, 9.5)]), F),
+    ("bell.and.waves.left.and.right", "M7.5 16v-4.5a4.5 4.5 0 0 1 9 0V16l1.5 2H6zM10.5 21h3M5 4.5A9 9 0 0 0 2.5 9.5M19 4.5a9 9 0 0 1 2.5 5", S),
+    ("bell.circle", C + "M8.5 14.5v-3a3.5 3.5 0 0 1 7 0v3l1 1h-9z", S),
+    ("bolt.circle", C + "M12.8 6.8L8.8 13h3l-.6 4.2 4-6.2h-3z", S),
+    ("bolt.slash", path_of("bolt") + SLASH, S),
+    ("bookmark.circle", C + "M9.3 7.8h5.4v8.4L12 14l-2.7 2.2z", S),
+    ("building", "M6 21V3h12v18M4 21h16M10 7h.01M14 7h.01M10 11h.01M14 11h.01M10.5 21v-5h3v5", S),
+    ("building.2.fill", "M3 2.5h11.5V22H3zM16 8.5h5.5V22H16z" + rects((5.7, 9.8), (6, 10, 14), 2, 2) + rects((17.8,), (12, 16), 1.9, 1.9), E),
+    ("building.columns", "M3 8.5L12 3l9 5.5zM5.5 9v8M10 9v8M14 9v8M18.5 9v8M3 20.5h18", S),
+    ("calendar.badge.plus", "M20 11V5H4v15h7M4 10h16M8 3v4M16 3v4" + ADD, S),
+    ("calendar.badge.clock", "M20 10V5H4v15h6M4 10h16M8 3v4M16 3v4" + circ(17.5, 17.5, 4.5) + "M17.5 15.3v2.4l1.5 1", S),
+    ("calendar.circle", C + "M8 8.5h8V16H8zM8 11.3h8", S),
+    ("cart.badge.plus", "M2.5 4h2L7 15h11.5l1-4M8.5 19.5h.01M17.5 19.5h.01M16.5 2.5v6M13.5 5.5h6", S),
+    ("cart.badge.minus", "M2.5 4h2L7 15h11.5l1-4M8.5 19.5h.01M17.5 19.5h.01M13.5 5.5h6", S),
+    ("chart.bar.xaxis", "M3 18h18M6.5 14v-3.5M12 14V4M17.5 14V7.5M6.5 21.5h.01M12 21.5h.01M17.5 21.5h.01", S),
+    ("chart.line.downtrend.xyaxis", "M4 3v17h17M7.5 6l4 5 3-3 5.5 7M16 15h4v-4", S),
+    ("chart.xyaxis.line", "M4 3v17h17M7.5 15.5l3.5-5 3.5 2.5L20 6", S),
+    ("chart.pie.fill", "M10.5 3.2A9 9 0 1 0 20.8 13.5H10.5zM13 2.5a8.5 8.5 0 0 1 8.5 8.5H13z", F),
+    ("chevron.compact.down", "M4 10l8 4 8-4", S),
+    ("chevron.left.2", "M11.5 5l-7 7 7 7M19.5 5l-7 7 7 7", S),
+    ("chevron.right.2", "M4.5 5l7 7-7 7M12.5 5l7 7-7 7", S),
+    ("chevron.left.circle", C + "M13.5 8l-4 4 4 4", S),
+    ("chevron.up.circle", C + "M8 13.5l4-4 4 4", S),
+    ("circle.dashed", "".join("M{0[0]:.1f} {0[1]:.1f}A9 9 0 0 1 {1[0]:.1f} {1[1]:.1f}".format(*arc(12, 12, 9, a - 12, a + 12, 1)) for a in range(0, 360, 45)), S),
+    ("clock.arrow.circlepath", "M4 12.5a8.2 8.2 0 1 1 2.6 5.6M1.5 9.5l2.6 3 3-2.5M12.2 7.5V12.5l3 1.8", S),
+    ("clock.badge.checkmark", OPEN_RING + "M12 7v5l2 1.2" + DONE, S),
+    ("clock.badge.exclamationmark", OPEN_RING + "M12 7v5l2 1.2" + ALERT, S),
+    ("command", "M9 9h6v6H9zM9 9H6.5A2.5 2.5 0 1 1 9 6.5zM15 9V6.5A2.5 2.5 0 1 1 17.5 9zM15 15h2.5a2.5 2.5 0 1 1-2.5 2.5zM9 15v2.5A2.5 2.5 0 1 1 6.5 15z", S),
+    ("control", "M5 14.5l7-7 7 7", S),
+    ("option", "M3 5h5.5l7.5 14h5M14 5h7", S),
+    ("shift", "M12 3L3 12.5h5V20h8v-7.5h5z", S),
+    ("escape", "M12 3.5A8.5 8.5 0 1 1 3.5 12M13 13L4 4M4 10V4h6", S),
+    ("crop", "M7 2v15h15M2 7h15v15", S),
+    ("cube", CARD_BOX, S),
+    ("cube.fill", "M12 1.5l8.6 4.9L12 11.2 3.4 6.4zM2.5 8l8.6 4.9v9.6L2.5 17.6zM21.5 8l-8.6 4.9v9.6l8.6-4.9z", F),
+    ("delete.left", "M8.5 5H21v14H8.5L2.5 12zM12 9.5l5 5M17 9.5l-5 5", S),
+    ("display", "M3 4h18v12H3zM12 16v4M8 20h8", S),
+    ("doc.plaintext", "M5 3h14v18H5zM9 8h6M9 12h6M9 16h3", S),
+    ("doc.richtext", "M5 3h14v18H5zM8.5 7h7M8.5 17.5h7M8.5 14l2.5-3.5 1.8 2 1-1L15.5 14z", S),
+    ("doc.text.fill", path_of("doc.fill") + rects((8,), (12, 16), 8, 1.7), E),
+    ("doc.text.magnifyingglass", "M18 9V8l-5-5H5v18h5M13 3v5h5M8.5 12.5h1.5" + circ(16, 16, 3.7) + "M18.7 18.7l3 3", S),
+    ("doc.zipper", "M6 3h8l5 5v13H6zM14 3v5h5M10 6.5h.01M10 10h.01M10 13.5h.01M10 17v.5", S),
+    ("doc.badge.gearshape", "M19 11V8l-5-5H5v18h6M14 3v5h5" + COG, S),
+    ("folder.badge.gearshape", "M21 11V8H11L9 6H3v13h8" + COG, S),
+    ("folder.badge.minus", "M21 12V8H11L9 6H3v13h9" + LESS, S),
+    ("externaldrive.badge.plus", "M21 11.5L18 5H6l-3 8v6h8M3 13h9" + ADD, S),
+    ("externaldrive.fill", "M5.5 4h13l3 7.5h-19zM2 13h20v7H2z" + circ(18, 16.5, 1.2), E),
+    ("dollarsign", "M16.5 8c-.4-1.9-2-3-4.5-3-2.7 0-4.5 1.3-4.5 3.3 0 4.7 9.3 2.3 9.3 7.2 0 2.2-2 3.5-4.8 3.5-2.7 0-4.6-1.2-5-3.2M12 2.5v19", S),
+    ("dollarsign.circle.fill", D + DOLLAR_CUT, E),
+    ("eurosign.circle", C + "M15.5 8.7a4.3 4.3 0 1 0 0 6.6M7 11h5.5M7 13.4h5", S),
+    ("ellipsis.bubble", path_of("bubble.left") + "M8 11h.01M12 11h.01M16 11h.01", S),
+    ("envelope.badge", "M14 6H3v12h18v-6M3 6l9 7 4-3" + circ(19.5, 6, 2.5), S),
+    ("envelope.badge.fill", "M2.5 5h11.4a5.6 5.6 0 0 0 7.6 6.2V19h-19z" + outline([(3.4, 7), (11, 12.8), (14.6, 10.1)], 1.5) + circ(19.3, 6, 3.7), E),
+    ("equal", "M5 9h14M5 15h14", S),
+    ("eraser", "M9 20l-6-6L13.5 3.5l7 7L11 20zM8 9l7 7M9 20h12", S),
+    ("exclamationmark", "M12 4v10.5M12 19.5h.01", S),
+    ("questionmark", "M8 8.5a4 4 0 1 1 6 3.4c-1.3.8-2 1.6-2 2.9v.5M12 19.5h.01", S),
+    ("exclamationmark.lock", "M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4M12 14v1.5M12 18.3h.01", S),
+    ("exclamationmark.octagon", OCTAGON + "M12 7.5v5.5M12 16.5h.01", S),
+    ("exclamationmark.shield", SHIELD + "M12 7.5v5.5M12 16.5h.01", S),
+    ("xmark.octagon", OCTAGON + "M9 9l6 6M15 9l-6 6", S),
+    ("xmark.octagon.fill", polygon(8, 10.8, 22.5) + CROSS, E),
+    ("xmark.square", SQUARE + "M9 9l6 6M15 9l-6 6", S),
+    ("xmark.square.fill", BIG_SQUARE + CROSS, E),
+    ("minus.square", SQUARE + "M8 12h8", S),
+    ("plus.app", APP + "M12 8v8M8 12h8", S),
+    ("questionmark.app", APP + "M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.5v.7M12 17h.01", S),
+    ("eyedropper", "M11.5 7.5l5 5M13 9l-8 8-1 3 3-1 8-8M14 10l4-4.8a2 2 0 0 1 2.8 2.8L16 12", S),
+    ("faceid", "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8.5 9v1M15.5 9v1M12.3 9v4h-1M9 15.8c1.8 1.4 4.2 1.4 6 0", S),
+    ("touchid", "M5.5 19.5C6.8 17.5 7.5 15 7.5 12a4.5 4.5 0 0 1 9 0c0 3-.3 5.5-1 8M12 12c0 3.8-.5 6.5-1.8 9.5M3.5 14.5V12a8.5 8.5 0 0 1 17 0v3", S),
+    ("film", "M3 4h18v16H3zM7.5 4v16M16.5 4v16M3 9.3h4.5M3 14.7h4.5M16.5 9.3H21M16.5 14.7H21M7.5 12h9", S),
+    ("function", "M14 4.5c-3-1.5-4.5.5-5 3.5L7.5 17c-.4 2.5-1.7 3.7-4 3M6 10h6.5M14.5 12l6 7M20.5 12l-6 7", S),
+    ("gear", circ(12, 12, 6) + rays() + circ(12, 12, 1.2), S),
+    ("gearshape.2", cog(8.5, 8.5, 6.8, 1.9) + cogwheel(18, 18, 1.8, 4.2), S),
+    ("hand.raised", HAND, S),
+    ("hand.raised.fill", HAND, F),
+    ("hand.thumbsdown", moved(path_of("hand.thumbsup"), flipy=True), S),
+    ("hand.thumbsdown.fill", moved(path_of("hand.thumbsup.fill"), flipy=True), F),
+    ("heart.circle", C + moved(HEART, 0.5, dy=0.4), S),
+    ("house.circle", C + "M7.5 11.7L12 7.6l4.5 4.1M9 11.5V16h6v-4.5", S),
+    ("location.circle", C + moved(path_of("location"), 0.48, -0.4, 0.4), S),
+    ("pencil.circle", C + moved(path_of("pencil"), 0.5), S),
+    ("magnifyingglass.circle", C + circ(11, 11, 3) + "M13.5 13.5l2.7 2.7", S),
+    ("star.circle", C + moved(STAR, 0.5), S),
+    ("star.circle.fill", D + moved(STAR, 0.66), E),
+    ("mic.circle.fill", D + "M10 8.3a2 2 0 0 1 4 0v3.5a2 2 0 0 1-4 0z" + outline(arc(12, 11.8, 3.8, 5, 175, 10), 1.4) + "M11.3 16.3h1.4v2.2h-1.4z", E),
+    ("highlighter", "M9.5 13.5L18 3.5l3.5 3L13 16.5zM9.5 13.5L7 19l6-2.5M3 21h7", S),
+    ("increase.indent", "M4 5h16M12 9.7h8M12 14.3h8M4 19h16M4 9.5L7 12l-3 2.5", S),
+    ("decrease.indent", "M4 5h16M12 9.7h8M12 14.3h8M4 19h16M7 9.5L4 12l3 2.5", S),
+    ("lightbulb.slash", path_of("lightbulb") + SLASH, S),
+    ("star.slash", STAR + SLASH, S),
+    ("location.slash", path_of("location") + SLASH, S),
+    ("lock.slash", path_of("lock") + SLASH, S),
+    ("pencil.slash", path_of("pencil") + SLASH, S),
+    ("wifi.slash", path_of("wifi") + SLASH, S),
+    ("video.slash", path_of("video") + SLASH, S),
+    ("video.slash.fill", path_of("video.fill") + SLASH_CUT, E),
+    ("mic.slash.fill", path_of("mic.fill") + SLASH_CUT, E),
+    ("wifi.exclamationmark", "M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 8.5-2.3M9 16a5 5 0 0 1 4-1.1M12 19.5h.01M18.5 12.5V17M18.5 20.5h.01", S),
+    ("link.badge.plus", moved(path_of("link"), 0.85, -2, -2) + ADD, S),
+    ("list.bullet.indent", "M9 5h11M13 12h7M9 19h11M4.5 5h.01M8.5 12h.01M4.5 19h.01", S),
+    ("list.bullet.rectangle", "M3 4h18v16H3zM11 9h6M11 15h6M7 9h.01M7 15h.01", S),
+    ("list.dash", "M10 6h10M10 12h10M10 18h10M4 6h2M4 12h2M4 18h2", S),
+    ("list.star", moved(STAR, 0.3, -7, -6) + "M11 6h9M11 12h9M11 18h9M5 12h.01M5 18h.01", S),
+    ("lock.open.fill", "M5 10.5h14V21H5z" + outline([(8, 10.5)] + arc(12, 7, 4, 180, 345)), F),
+    ("lock.rotation", "M20.5 12A8.5 8.5 0 1 1 18 6M20.5 2.5V6.5h-4" + LOCK_SMALL, S),
+    ("lock.shield", SHIELD + LOCK_SMALL, S),
+    ("lock.shield.fill", "M12 1.5l9 3.3v6.4c0 5.6-3.7 9.5-9 11.6-5.3-2.1-9-6-9-11.6V4.8z" + LOCK_CUT, E),
+    ("map.fill", "M2.5 5.5L8 3v15.5L2.5 21zM9.5 3l5 2.5V21l-5-2.5zM16 5.5L21.5 3v15.5L16 21z", F),
+    ("megaphone", "M4 9.5v5l3 .5 12 4V5L7 9zM8 15.5l1.5 4.5h3L11 16.5M22 11v2", S),
+    ("minus.magnifyingglass", path_of("magnifyingglass") + "M8 10.5h5", S),
+    ("plus.magnifyingglass", path_of("magnifyingglass") + "M8 10.5h5M10.5 8v5", S),
+    ("moon.stars", moved(path_of("moon"), 0.85, -2, 2) + "M17.5 3v4M15.5 5h4M20.5 10.5h.01", S),
+    ("moon.stars.fill", moved(path_of("moon.fill"), 0.85, -2, 2) + spark(17, 5, 3.6) + spark(21, 11, 2.2), F),
+    ("network", circ(12, 4.5, 2) + circ(4.5, 19, 2) + circ(19.5, 19, 2) + circ(12, 13, 2) + "M12 6.5V11M10.3 14.2L6 17.6M13.7 14.2L18 17.6", S),
+    ("newspaper", "M3 5h14v15H5a2 2 0 0 1-2-2zM17 9.5h4V18a2 2 0 0 1-4 0M6.5 9h7M6.5 12.5h7M6.5 16h4", S),
+    ("note.text", "M4 4h16v11l-5 5H4zM20 15h-5v5M8 8.5h8M8 12.5h4", S),
+    ("paintpalette", "M12 3a9 9 0 0 0 0 18c1.7 0 2.2-1.1 1.7-2.3-.7-1.7.2-2.7 1.9-2.7H18a3 3 0 0 0 3-3.4C20.5 7 16.7 3 12 3zM7.5 12.5h.01M9.2 8h.01M14 7.2h.01M17.5 10.5h.01", S),
+    ("person.3", circ(12, 8.5, 3) + "M6.5 19.5c0-3.3 2.5-5.5 5.5-5.5s5.5 2.2 5.5 5.5" + SIDE_PERSON + moved(SIDE_PERSON, flipx=True), S),
+    ("person.3.fill", circ(12, 8, 3.7) + "M5.6 20.5c0-4.2 2.8-7 6.4-7s6.4 2.8 6.4 7z" + SIDE_FILLED + moved(SIDE_FILLED, flipx=True), F),
+    ("person.badge.minus", circ(10, 8, 4) + "M2 21c0-4.4 3.6-7 8-7 1.2 0 2.4.2 3.4.6M15 17h6", S),
+    ("person.crop.circle.badge.plus", OPEN_RING + circ(12, 10, 3) + "M6.2 18.4c1.2-2 3-3.2 5.3-3.4" + ADD, S),
+    ("person.crop.square", SQUARE + circ(12, 10, 3) + "M6.5 19.5c.8-2.7 2.9-4 5.5-4s4.7 1.3 5.5 4", S),
+    ("person.fill.checkmark", circ(9, 7.5, 4.4) + "M1 21c0-4.7 3.4-7.8 8-7.8 1.6 0 3 .4 4.3 1.1L11 17l4 4z" + outline([(13.5, 17), (16.5, 20), (22.3, 13)]), F),
+    ("person.fill.xmark", circ(9, 7.5, 4.4) + "M1 21c0-4.7 3.4-7.8 8-7.8 1.6 0 3 .4 4.3 1.1L15 17.5 12.5 21z" + moved(CROSS, 0.95, 6.8, 5.5), F),
+    ("person.text.rectangle", "M2.5 5h19v14h-19z" + circ(8, 10, 1.9) + "M5 15.8c.3-1.6 1.4-2.4 3-2.4s2.7.8 3 2.4M14.5 10H18M14.5 14H18", S),
+    ("personalhotspot", circ(8.3, 12, 5) + circ(15.7, 12, 5), S),
+    ("phone.arrow.down.left", PHONE + "M20.5 3.5L15 9M19.5 9H15V4.5", S),
+    ("phone.arrow.up.right", PHONE + "M15 9l5.5-5.5M16 3.5h4.5V8", S),
+    ("phone.badge.plus", PHONE + "M18 3v6M15 6h6", S),
+    ("phone.down", "M2.5 14.5C2.5 11 7 8.5 12 8.5s9.5 2.5 9.5 6v2.5l-5-1-.8-3c-2.4-.7-5-.7-7.4 0l-.8 3-5 1z", S),
+    ("phone.down.fill", "M1.5 14.5C1.5 10.5 6.5 7.5 12 7.5s10.5 3 10.5 7v3.5l-7-1.4-.8-3c-1.8-.4-3.6-.4-5.4 0l-.8 3-7 1.4z", F),
+    ("pin", "M8.5 3h7M10 3v6.5L6 14.5h12L14 9.5V3M12 14.5V21.5", S),
+    ("pin.fill", "M7.5 2h9v2H15v5.2l4.5 6h-15l4.5-6V4H7.5zM11 15.2h2V22.5h-2z", F),
+    ("pin.slash", "M8.5 3h7M10 3v6.5L6 14.5h12L14 9.5V3M12 14.5V21.5" + SLASH, S),
+    ("printer.fill", "M7 2.5h10V7H7zM3 8h18v10h-3.5v-4h-11v4H3zM8 15.5h8v6H8z", F),
+    ("puzzlepiece", "M4 8h4.5C7 3.8 14 3.8 12.5 8H17v4c4.2-1.5 4.2 5.5 0 4v5H4v-5c3.2 1.2 3.2-5.2 0-4z", S),
+    ("puzzlepiece.fill", "M3 7h4.8C6.3 1.8 14.7 1.8 13.2 7H18v4.3c5.2-1.5 5.2 6.9 0 5.4V22H3v-5.3c3.7 1 3.7-6.4 0-5.4z", F),
+    ("quote.opening", QUOTE + moved(QUOTE, dx=10), F),
+    ("quote.closing", moved(QUOTE, flipx=True, flipy=True) + moved(QUOTE, dx=-10, flipx=True, flipy=True), F),
+    ("receipt", "M5 3l2.3 1.5L9.7 3 12 4.5 14.3 3l2.4 1.5L19 3v18l-2.3-1.5-2.4 1.5L12 19.5 9.7 21l-2.4-1.5L5 21zM9 9.5h6M9 14h6", S),
+    ("rectangle.expand.vertical", "M4 9.5h16v5H4zM9.5 4.5L12 2l2.5 2.5M9.5 19.5L12 22l2.5-2.5", S),
+    ("rectangle.grid.1x2", "M3 4h18v6.5H3zM3 13.5h18V20H3z", S),
+    ("rectangle.split.2x1", "M3 5h18v14H3zM12 5v14", S),
+    ("rectangle.split.3x1", "M3 5h18v14H3zM9 5v14M15 5v14", S),
+    ("rectangle.stack", "M3 10h18v10.5H3zM5 6.5h14M7.5 3h9", S),
+    ("square.stack.fill", "M3 9h18v12.5H3zM5 5.5h14v2H5zM7.5 2.5h9v1.7h-9z", F),
+    ("square.fill.on.square", "M8.5 8.5H22V22H8.5zM2 2h13.5v5h-2V4H4v9.5h3v2H2z", F),
+    ("square.split.2x2", "M4 4h16v16H4zM12 4v16M4 12h16", S),
+    ("square.dashed", "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M11.5 4h1M11.5 20h1M4 11.5v1M20 11.5v1", S),
+    ("repeat.1", path_of("repeat") + "M11 10.5l1.5-1V15", S),
+    ("return", "M20 5v6a3 3 0 0 1-3 3H4M8.5 9.5L4 14l4.5 4.5", S),
+    ("rotate.left", "M4 11h10v10H4zM9.5 2.5L7 5l2.5 2.5M7 5h7.5A5.5 5.5 0 0 1 20 10.5V13", S),
+    ("rotate.right", moved("M4 11h10v10H4zM9.5 2.5L7 5l2.5 2.5M7 5h7.5A5.5 5.5 0 0 1 20 10.5V13", flipx=True), S),
+    ("ruler", "M2 16L16 2l6 6L8 22zM6 12l2.5 2.5M9.5 8.5L12 11M13 5l2.5 2.5", S),
+    ("scanner", "M3 13h18v6H3zM3.5 12.5L19 5M7 16h.01M11 16h6", S),
+    ("shippingbox", CARD_BOX + "M7.7 4.8l8.5 4.6v3.5", S),
+    ("shippingbox.fill", "M12 1.5l3.2 1.8-8.6 4.9-3.2-1.8zM17 4.3l3.6 2.1-8.6 4.8-3.6-2zM2.5 8l8.6 4.9v9.6L2.5 17.6zM21.5 8l-8.6 4.9v9.6l8.6-4.9z", F),
+    ("sidebar.right", "M3 4h18v16H3zM15 4v16", S),
+    ("signature", "M3 16.5c3-1 7-8.5 6-11.5-.7-2-3 .5-3 5 0 5 2.5 7 4.5 3.5.8-1.5 1.5-2.5 2-1.5.5 1.5 1 2 2 .8.8-1 1.5-.8 2 .2.5.8 1.5 1 4.5.5M3 21h18", S),
+    ("slider.vertical.3", "M6 4v16M12 4v16M18 4v16M4 8h4M10 15h4M16 10h4", S),
+    ("sparkles", spark(10, 13, 8.5) + spark(18.5, 5, 4) + spark(19, 19.5, 3), F),
+    ("wand.and.stars", "M3.5 20.5L14.5 9.5M11.5 9.5l3 3M18.5 3v4M16.5 5h4M8 3.5v3M6.5 5h3M19 14v3M17.5 15.5h3", S),
+    ("speaker.wave.1", SPEAKER + "M16 9a4 4 0 0 1 0 6", S),
+    ("speaker.wave.3", "M1.5 9H5l4.5-4v14L5 15H1.5zM12.7 9.5a3.5 3.5 0 0 1 0 5M15.7 7a7 7 0 0 1 0 10M18.7 4.5a10.5 10.5 0 0 1 0 15", S),
+    ("storefront", "M4 12v9h16v-9M3 8.5L5 3.5h14l2 5a3 3 0 0 1-6 .5 3 3 0 0 1-6 0 3 3 0 0 1-6-.5zM9.5 21v-5h5v5", S),
+    ("sum", "M18 7.5V4H6l7 8-7 8h12v-3.5", S),
+    ("plusminus", "M12 3v11M6.5 8.5h11M6.5 20h11", S),
+    ("multiply", "M6 6l12 12M18 6L6 18", S),
+    ("switch.2", "M7 3.5h10a3.5 3.5 0 0 1 0 7H7a3.5 3.5 0 0 1 0-7zM7 13.5h10a3.5 3.5 0 0 1 0 7H7a3.5 3.5 0 0 1 0-7zM7.5 7h.01M16.5 17h.01", S),
+    ("tablecells", "M3 4h18v16H3zM3 9.3h18M3 14.7h18M9 4v16M15 4v16", S),
+    ("text.badge.plus", "M4 5h16M4 10h16M4 15h7M4 20h7" + ADD, S),
+    ("text.justify", "M4 5h16M4 9.7h16M4 14.3h16M4 19h16", S),
+    ("text.magnifyingglass", "M3 5h13M3 10h4M3 15h4M3 20h7" + circ(14.5, 13, 4.5) + "M18 16.5l3.5 3.5", S),
+    ("text.quote", "M4 4v16M8.5 6H20M8.5 12H20M8.5 18h7", S),
+    ("text.book.closed", "M19 3H7a2.5 2.5 0 0 0-2.5 2.5v13A2.5 2.5 0 0 0 7 21h12zM4.5 18.5A2.5 2.5 0 0 1 7 16h12M9 7.5h6", S),
+    ("textformat.size", "M2 18l3.5-9L9 18M3.2 15h4.6M11 18l5-13 5 13M12.7 13.7h6.6", S),
+    ("textformat.abc", "M2 16.5L5 7.5l3 9M3 13.7h4M10.7 7.5v9h2.2a2.5 2.5 0 0 0 0-5h-2.2M10.7 7.5h1.8a2 2 0 0 1 0 4M22 9a3.2 4.5 0 1 0 0 6", S),
+    ("tray.and.arrow.down", "M12 2.5v8M8.5 7.5l3.5 3.5 3.5-3.5" + TRAY_LOW, S),
+    ("tray.and.arrow.up", "M12 11V3M8.5 6.5L12 3l3.5 3.5" + TRAY_LOW, S),
+    ("tray.full", "M6 9.5h12M7.5 5.5h9" + TRAY_LOW, S),
+    ("tray.2", "M3 4.5h5L9 7h6l1-2.5h5V10H3zM3 14h5l1 2.5h6l1-2.5h5v5.5H3z", S),
+    ("truck.box", "M4.5 17H2V5h12v12H9.5M14 9h4l4 4v4h-2M15 17h-1" + circ(7, 17.5, 2.3) + circ(17.5, 17.5, 2.3), S),
+    ("truck.box.fill", "M1 4h13v12.5h-3.6a3.6 3.6 0 0 0-6.8 0H1zM15.5 8h3.3l4.2 4.5v4h-1.6a3.6 3.6 0 0 0-5.9-1.5z" + circ(7, 18, 2.4) + circ(18, 18, 2.4), F),
+    ("video.badge.plus", "M11 18H3V6h12v6M15 10.5l6-3.5v6" + ADD, S),
+    ("wallet.pass", "M5 3h14v18H5zM5 8h14M5 12.5h4a3 3 0 0 0 6 0h4", S),
+    ("waveform", "M4 10v4M8 6.5v11M12 3v18M16 7.5v9M20 10v4", S),
+    ("waveform.path.ecg", "M2 12.5h4.5l2.5-8 4.5 15 3-9 1.2 2H22", S),
+    ("wrench.and.screwdriver", WRENCH + "M3 3l3 1 4.5 4.5M15.5 15.5l5 5", S),
+    ("wrench.and.screwdriver.fill", WRENCH + "M2 3.5L3.5 2l4 1.5 4 4L9 10 4 5.5zM16 14l5.5 5.5-2 2L14 16z", F),
+]
+
+WAVES = "M8.5 15.5a5 5 0 0 1 0-7M15.5 8.5a5 5 0 0 1 0 7M5.5 18.5a9.2 9.2 0 0 1 0-13M18.5 5.5a9.2 9.2 0 0 1 0 13"
+LUNG = "M10 8.5C9.5 6 6.5 7 5 10.5S3 18 3.5 20c2.5.8 6 0 6.5-2z"
+MASK = "M3 5c3 1 6 1 9 0v6c0 4-2 6.5-4.5 7.5C5 17.5 3 15 3 11z"
+PAW = "M12 11.5c-3 0-5.5 3-5.5 5.7 0 3.6 3.5 2.3 5.5 2.3s5.5 1.3 5.5-2.3c0-2.7-2.5-5.7-5.5-5.7z"
+UMBRELLA_HOOK = outline([(12, 12.5), (12, 18.5)] + arc(9.8, 18.5, 2.2, 0, 180, 10)[1:])
+
+SYMBOLS += [
+    ("airplane.departure", "M3 20.5h18M3.5 12l2.5 2.5L20 10c1.7-.7 1-2.8-.8-2.4l-5 1.1L8.5 5l-2.3.7 3.8 4.7-3.5 1-1.5-1z", S),
+    ("airplayaudio", "M12 16.5l4.5 5h-9zM5.5 16.5a9 9 0 1 1 13 0M8.5 13.5a5 5 0 1 1 7 0", S),
+    ("ant", circ(12, 5.5, 2) + circ(12, 10.5, 1.8) + "M12 12.5a3 4 0 1 0 .01 0zM10.5 10L5 7M13.5 10L19 7M10.3 11.5L4 12.5M13.7 11.5L20 12.5M9.5 15L5 20M14.5 15l4.5 5M11 3.5L9.5 2M13 3.5L14.5 2", S),
+    ("antenna.radiowaves.left.and.right.slash", path_of("antenna.radiowaves.left.and.right") + SLASH, S),
+    ("archivebox.fill", "M2 3h20v5H2zM3.5 9.5h17V21h-17z" + rects((9,), (12,), 6, 2), E),
+    ("balloon", "M12 2.5a6 7 0 0 1 2 13.5h-4a6 7 0 0 1 2-13.5zM10.5 16l-1 2h5l-1-2M12 18c-2 1.5 2 2.5 0 4", S),
+    ("bandage", "M3.8 14.2L14.2 3.8a4.2 4.2 0 0 1 6 6L9.8 20.2a4.2 4.2 0 0 1-6-6zM7.5 10.5l6 6M10.5 7.5l6 6M12 12h.01", S),
+    ("battery.0", BATTERY, E),
+    ("battery.50", BATTERY + "M4.5 9.5h6v5h-6z", E),
+    ("battery.75", BATTERY + "M4.5 9.5h9v5h-9z", E),
+    ("battery.100.bolt", BATTERY + "M4.5 9.5h12v5h-12z" + "M12.3 8.2L7.6 12.6h2.9l-1.6 3.2 4.9-4.5h-2.9z", E),
+    ("bed.double.fill", "M3 4.5h18v7h-2V10a2 2 0 0 0-2-2h-3a2 2 0 0 0-2 1 2 2 0 0 0-2-1H7a2 2 0 0 0-2 2v1.5H3zM2 13h20v7h-2.5v-2h-15v2H2z", F),
+    ("bicycle", circ(5.5, 16, 3.8) + circ(18.5, 16, 3.8) + "M5.5 16L9 8.5h6L18.5 16M9 8.5l3.5 7.5L15 8.5M5.5 16h7M7.5 5.5h3M9 8.5v-3M15 8.5L14 5h2.5", S),
+    ("bird", "M21.5 7.5l-3.5-1.7A4.5 4.5 0 0 0 10.5 8.5L2.5 17.5c8 2.5 15.5 0 15.5-7.5V9zM15 8.5h.01M10.5 18.5v3M14 17.5v4", S),
+    ("birthday.cake", "M4 12h16v9H4zM4 16c2.7 2 5.3-2 8 0s5.3-2 8 0M8 12V8.5M12 12V8.5M16 12V8.5M8 4.5v.5M12 4.5v.5M16 4.5v.5", S),
+    ("bold.italic.underline", "M2.5 6v10h2.8a2.6 2.6 0 0 0 0-5.2H2.5M2.5 6H5a2.4 2.4 0 0 1 0 4.8M13.5 6l-2.5 10M17 6v5a2.5 2.5 0 0 0 5 0V6M17 19h5", S),
+    ("bolt.heart", HEART + "M12.5 8l-2.5 3.7h4L11.5 15.5", S),
+    ("bolt.horizontal", "M22 11.5L10 20v-6.5H2L14 4v7.5z", S),
+    ("books.vertical", "M3 4h4.5v16H3zM7.5 7H12v13H7.5zM14 5.5l4-1L21.5 19l-4 1z", S),
+    ("box.truck", "M4.5 17H2V4h13v13H9.5M15 9h4l3 4v4h-2.5M15 17h-.5" + circ(7, 17.5, 2.3) + circ(17.2, 17.5, 2.3), S),
+    ("brain", "M12 5.5a3 3 0 0 0-5.5.5A3.5 3.5 0 0 0 4 11a3.5 3.5 0 0 0 1 5.5A3.6 3.6 0 0 0 12 18.5zM12 5.5a3 3 0 0 1 5.5.5A3.5 3.5 0 0 1 20 11a3.5 3.5 0 0 1-1 5.5A3.6 3.6 0 0 1 12 18.5zM7.5 11c1.5 0 2 .7 2 2M16.5 11c-1.5 0-2 .7-2 2", S),
+    ("brain.head.profile", "M9.5 21.5V18.5H7A1.5 1.5 0 0 1 5.5 17V14l-2-.5 2-4A8 8 0 1 1 18 16.5v5M13 7a2.3 2.3 0 0 1 2.3 2.3 2.3 2.3 0 0 1-1 4.2H11a2.2 2.2 0 0 1-.8-4.2A2.7 2.7 0 0 1 13 7z", S),
+    ("bubble.right.fill", moved(path_of("bubble.left.fill"), flipx=True), F),
+    ("bubble.left.and.bubble.right.fill", "M1.5 3H16v9.5H8L4.5 16v-3.5h-3zM17.5 8.5h5V18H20.5v3.5L17 18H8.5v-3.5l.8-.5h8.2z", F),
+    ("bus", "M5 3.5h14v14H5zM5 11h14M8 17.5v3M16 17.5v3M8.5 14.3h.01M15.5 14.3h.01M2.5 7.5v3M21.5 7.5v3", S),
+    ("cable.connector", "M7.5 8h9v5l-2 2.5h-5l-2-2.5zM9.5 8V3h5v5M12 15.5V22", S),
+    ("camera.filters", circ(12, 8.3, 5) + circ(8.2, 15, 5) + circ(15.8, 15, 5), S),
+    ("capslock", "M12 2.5L3.5 11H8v4.5h8V11h4.5zM8 20.5h8", S),
+    ("car.fill", "M6 4.5h12l2 5.5a3 3 0 0 1 2 3v5h-1.5v2.5h-3V18h-11v2.5h-3V18H2v-5a3 3 0 0 1 2-3zM7.5 6.5L6.2 10h11.6l-1.3-3.5z" + circ(6, 14, 1.3) + circ(18, 14, 1.3), E),
+    ("character.cursor.ibeam", "M2.5 18l4.5-12 4.5 12M4 14h6M15.5 4h5M15.5 20h5M18 4v16", S),
+    ("chart.dots.scatter", "M4 3v17h17M8.5 15.5h.01M11 10h.01M15 13.5h.01M14 6.5h.01M19 9h.01", S),
+    ("checkmark.circle.badge.xmark", OPEN_RING + "M8 12l3 3 5-6" + WRONG, S),
+    ("circle.dotted", "".join(f"M{x:.1f} {y:.1f}h.01" for x, y in arc(12, 12, 9, 0, 330, 11)), S),
+    ("circle.grid.2x2", dots((7.2, 16.8), (7.2, 16.8), 3.2), S),
+    ("cloud.drizzle", HIGH_CLOUD + "M8 18v.5M12.5 18v.5M17 18v.5M10.2 21.5v.3M14.7 21.5v.3", S),
+    ("cloud.fog", HIGH_CLOUD + "M5 18.3h14M8 21.7h8", S),
+    ("cloud.heavyrain", HIGH_CLOUD + "M7.5 18l-2 4M11.5 18l-2 4M15.5 18l-2 4M19.5 18l-2 4", S),
+    ("cloud.snow", HIGH_CLOUD + "M7.5 18.5h.01M12 18.5h.01M16.5 18.5h.01M9.7 21.8h.01M14.3 21.8h.01", S),
+    ("creditcard.and.123", "M21.5 11V5h-19v12H9M2.5 9h19M12.5 16.5l1.2-.7V21.5M17 16.2h4l-2.3 2.3a1.5 1.5 0 1 1-1.5 2.5", S),
+    ("cross", "M9 3h6v6h6v6h-6v6H9v-6H3V9h6z", S),
+    ("cross.fill", "M8.5 2.5h7v6h6v7h-6v6h-7v-6h-6v-7h6z", F),
+    ("cross.case", "M3 7h18v13H3zM9 7V4h6v3M12 10.5v6M9 13.5h6", S),
+    ("deskclock", circ(12, 11, 8) + "M12 6.5V11.5l3 1.5M6.5 17.5L4.5 21.5M17.5 17.5l2 4", S),
+    ("dice", "M3 9h12v12H3zM8.5 5.5L11 3h10v10l-2.5 2.5M6.7 12.7h.01M11.3 17.3h.01M9 15h.01M17 7h.01", S),
+    ("die.face.5", SQUARE + "M8.3 8.3h.01M15.7 8.3h.01M12 12h.01M8.3 15.7h.01M15.7 15.7h.01", S),
+    ("display.2", "M13 14H2V4h15v3M8 14v5M5 19h5M13.5 10H22v7h-8.5zM17.7 17v3M15.5 20.5h4.5", S),
+    ("divide", "M4 12h16" + "M12 5.5v.5M12 18v.5", S),
+    ("dock.rectangle", "M3 5h18v14H3zM7 15.5h10", S),
+    ("menubar.rectangle", "M3 5h18v14H3zM3 9.5h18M13 7.2h5", S),
+    ("macwindow", "M3 4h18v16H3zM3 9h18M6.5 6.5h.01M10 6.5h.01", S),
+    ("door.left.hand.closed", "M6 21V3h12v18M3 21h18M9.5 12.5h.01", S),
+    ("door.left.hand.open", "M3 21h4M20.5 21H15M18.5 21V4H14M7 3.5L14 2v20l-7-1.5zM11 12.5h.01", S),
+    ("dot.radiowaves.left.and.right", "M12 12h.01" + WAVES, S),
+    ("dumbbell", "M7 6v12M17 6v12M3.5 9v6M20.5 9v6M7 12h10", S),
+    ("ferry", "M3 14.5h18L18 20.5H6zM6 14.5V9h12v5.5M9.5 9V4.5h5V9", S),
+    ("figure.walk", circ(13, 3.8, 1.8) + "M12.5 8.5L11.5 14.5l3 3 1 4.5M11.5 14.5L10.2 18.5 7.5 22M12.5 8.5L8.5 10.5 7.5 14M12.7 9.2L14.8 12l3 1", S),
+    ("figure.run", circ(15.5, 3.8, 1.8) + "M13.5 8.5L10 14l4 2.5-1 5.5M10 14l-2 3.5H3.5M13.5 8.5L8.5 8 6 11.5M13.7 9l2.5 3.5h3.8", S),
+    ("fish", "M2.5 12c3.5-5.5 10-6.5 14.5-1.5L21.5 7v10L17 13.5c-4.5 5-11 4-14.5-1.5zM7.5 11h.01", S),
+    ("flag.checkered", "M5 21.5V4h14v10H5M5 9h14M12 4v10", S),
+    ("fuelpump", "M5 21V4h9v17M3 21h13M5 10h9M14 12h1.5a1.5 1.5 0 0 1 1.5 1.5V17a1.8 1.8 0 0 0 3.6 0V8.5L17.5 5.5", S),
+    ("gamecontroller.fill", "M7.5 6h9a6 6 0 0 1 5.6 5.2l.9 5a2.7 2.7 0 0 1-4.7 2.1L15.8 15.5H8.2l-2.5 2.8A2.7 2.7 0 0 1 1 16.2l.9-5A6 6 0 0 1 7.5 6z" + plus_cut(8, 10.8, 2.4, 0.8) + circ(14.8, 12.3, 1.1) + circ(17.3, 9.5, 1.1), E),
+    ("gauge", C + "M12 13L15.5 8.5M7.5 13h.01M8.8 9h.01M16.5 13h.01M12 7h.01", S),
+    ("gauge.with.needle", "M5.5 19a9.3 9.3 0 1 1 13 0" + circ(12, 14, 2) + "M13.3 12.3L16 8.5", S),
+    ("speedometer", C + "M12 14.5V7.5M7.5 12h.01M16.5 12h.01M9 17.3h6", S),
+    ("greaterthan", "M6 5l12 7-12 7", S),
+    ("lessthan", "M18 5L6 12l12 7", S),
+    ("guitars", "M14.5 9.5L20 4M18.5 2.5l3 3M14.5 9.5c-1.5-1.5-3.5-1.5-4.5.2-.6 1-1.4 1.3-2.5 1.5-4 .8-5 5-2.3 7.6s6.8 1.7 7.6-2.3c.2-1.1.5-1.9 1.5-2.5 1.7-1 1.7-3 .2-4.5zM9 15h.01", S),
+    ("hammer.fill", "M10.6 2.8l3.6 3.6-7.8 7.8-3.6-3.6z" + outline([(10.5, 10.5), (20.3, 20.3)], 3.4), F),
+    ("hand.tap", "M9.5 21.5L5.5 15.5a1.6 1.6 0 0 1 2.5-2l1.5 1.5V7.5a1.5 1.5 0 0 1 3 0V12l4.5 1a2.5 2.5 0 0 1 2 2.8L18.2 21.5zM6.2 9a5 5 0 1 1 9.6 0", S),
+    ("hare", "M12.5 8.5C11.5 5.5 9.5 3 8 3S7.5 6.5 9.5 9C6 9.5 3.5 12.5 3.5 16v3.5H17c3 0 4.5-1.7 4.5-3.7 0-2.5-3-6.8-9-7.3zM16.5 13.5h.01M10 19.5c0-2.5-1.5-4-3.5-4", S),
+    ("heart.text.square", SQUARE + moved(HEART, 0.34, -3, -2.6) + "M14.5 9.5h2M7.5 16h9", S),
+    ("hourglass.bottomhalf.filled", "M5 2h14v4.5L13.8 12 19 17.5V22H5v-4.5L10.2 12 5 6.5zM7 4v1.7l5 5.3 5-5.3V4z", E),
+    ("humidity", "M9 4.5c2.5 3.3 4.5 5.6 4.5 8.5a4.5 4.5 0 0 1-9 0c0-2.9 2-5.2 4.5-8.5zM15 6.5h6M17.5 11h3.5M17 15.5h4", S),
+    ("internaldrive", "M3 6h18v12H3zM3 12.5h18M17.5 15.3h.01", S),
+    ("key.horizontal", circ(6.8, 12, 4) + "M10.8 12H22v3.5M17.5 12v3", S),
+    ("ladybug", "M12 7.5a6 7 0 1 0 .01 0zM12 7.5v14M8.5 8.5a3.5 3.5 0 0 1 7 0M9.3 12.5h.01M14.7 12.5h.01M9.5 17h.01M14.5 17h.01M6 11.5L3.5 9.5M18 11.5l2.5-2M6.5 18L4 20M17.5 18l2.5 2M10 5.2L8.5 3M14 5.2L15.5 3", S),
+    ("lamp.desk", "M4 21h10M9 21V13.5L14 7M12 3l8 6.5-4 1.5L10.5 6.5z", S),
+    ("largecircle.fill.circle", D + circ(12, 12, 8) + circ(12, 12, 5.6), E),
+    ("smallcircle.filled.circle", D + circ(12, 12, 8) + circ(12, 12, 3.2), E),
+    ("lasso", "M6 15.5C4 14.5 3 12.5 3 10.5 3 6.5 7 4 12 4s9 2.5 9 6.5S17 17 12 17c-1 0-2-.1-3-.3" + circ(7.2, 17, 2) + "M6 19c0 1.5-1 2.5-2.5 3", S),
+    ("location.north.fill", "M12 2l8 19.5-8-4.5-8 4.5z", F),
+    ("lungs", "M12 3v8M12 11l-2 1.5M12 11l2 1.5" + LUNG + moved(LUNG, flipx=True), S),
+    ("macbook", "M5 5h14v11H5zM2 19.5h20", S),
+    ("macbook.and.iphone", "M12.5 16H5V5h13v2.5M2 19.5h10.5M16 11h6v10h-6z", S),
+    ("magazine", "M7 3h12v18H7zM7 3L4 5.5v13L7 21M10.5 7.5h5M10.5 11.5h5", S),
+    ("medal", circ(12, 15.5, 5.5) + "M8 11.5L4.5 3h5L12 7.5 14.5 3h5L16 11.5M12 14.5v2", S),
+    ("rosette", circ(12, 9, 6.5) + circ(12, 9, 2) + "M8.5 15L7 22l5-2.5 5 2.5-1.5-7", S),
+    ("memorychip", "M3 7h18v9.5H3zM6.5 16.5V20M10.2 16.5V20M13.8 16.5V20M17.5 16.5V20M7 11.7h3M14 11.7h3", S),
+    ("music.note.list", "M3 6h10M3 11h10M3 16h5M18 4.5v12M18 4.5L22 7" + circ(15.5, 17, 2.5), S),
+    ("opticaldisc", C + circ(12, 12, 2) + "M7 12a5 5 0 0 1 5-5", S),
+    ("paintbrush.pointed", "M20.8 3.2L9.5 11.5l3 3zM9.5 11.5c-3 0-4 2-4 4 0 1.7-1 2.7-2.5 3.3 5 2.7 9.5.4 9.5-4.3", S),
+    ("paragraphsign", "M18.5 4H10a4.5 4.5 0 0 0 0 9h2M12 4v16.5M16 4v16.5", S),
+    ("party.popper", "M3 21l5-12.5 7.5 7.5zM13 8c0-2 1.5-2.5 1-5M16 11.5c2 0 2.5-1.5 5-1M17.5 6.5h.01M20.5 3.5h.01M19.5 15.5h.01M9.5 4.5h.01", S),
+    ("pawprint", PAW + circ(4.5, 11, 1.6) + circ(9, 6, 1.8) + circ(15, 6, 1.8) + circ(19.5, 11, 1.6), S),
+    ("pawprint.fill", PAW + circ(4.5, 11, 2.3) + circ(9, 5.8, 2.6) + circ(15, 5.8, 2.6) + circ(19.5, 11, 2.3), F),
+    ("pc", "M7 3h10v18H7zM10.5 7h3M10.5 10.5h3M12 17h.01", S),
+    ("pencil.tip", "M12 2.5l5.5 13L15.5 21h-7L6.5 15.5zM12 3v9M12 14h.01", S),
+    ("pills", "M3.6 9.4a4 4 0 0 1 5.7-5.7l5 5a4 4 0 0 1-5.7 5.7zM6.5 11.8l5.3-5.3" + circ(17, 17, 4.3) + "M14.3 19.7l5.4-5.4", S),
+    ("play.rectangle", "M2.5 5h19v14h-19zM10 9v6l5-3z", S),
+    ("play.rectangle.fill", "M1.5 4h21v16h-21zM9.5 8v8l7-4z", E),
+    ("playpause", "M3 5l9.5 7L3 19zM16.5 5v14M21 5v14", S),
+    ("playpause.fill", "M2.5 4.5l10.5 7.5-10.5 7.5zM15 5h2.5v14H15zM19.5 5H22v14h-2.5z", F),
+    ("powerplug", "M8 2.5V8M16 2.5V8M5 8h14v3a7 7 0 0 1-14 0zM12 18v4", S),
+    ("questionmark.folder", path_of("folder") + "M10.3 12a1.8 1.8 0 1 1 2.5 1.6c-.5.2-.8.4-.8.9M12 16.8h.01", S),
+    ("radio", "M3 9h18v11.5H3zM6 9l12-6" + circ(16, 14.7, 2.3) + "M6.5 12.7h4M6.5 16.7h4", S),
+    ("screwdriver", "M20.5 3.5l-3.5 1-6.5 6.5 2.5 2.5L19.5 7zM11.5 12.5L4 20", S),
+    ("sdcard", "M5.5 8.5L11 3h8v18H5.5zM11.5 7.5v2M15 7v2.5", S),
+    ("simcard", "M5 3h9l5 5v13H5zM8.5 11.5h7v6h-7zM12 11.5v6", S),
+    ("sofa", "M5 10.5V7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3.5M2.5 12.5a2 2 0 0 1 4 0V14.5h11V12.5a2 2 0 0 1 4 0V19h-19zM5.5 19v2M18.5 19v2", S),
+    ("sportscourt", "M2.5 5h19v14h-19zM12 5v14" + circ(12, 12, 2.6) + "M2.5 9.5h3v5h-3M21.5 9.5h-3v5h3", S),
+    ("staroflife", "M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9", S),
+    ("stethoscope", "M5.5 3h-2v6a4.5 4.5 0 0 0 9 0V3h-2M8 13.5V16a5 5 0 0 0 10 0v-2" + circ(18, 11.5, 2.3), S),
+    ("studentdesk", "M2.5 7h19v4h-19zM5 11v10M19 11v10M8.5 11v4.5h7V11", S),
+    ("sun.haze", "M7 13a5 5 0 1 1 10 0M12 2.5v1.5M4.5 5.5l1 1M19.5 5.5l-1 1M2 13h1.5M20.5 13H22M3 17h18M6 21h12", S),
+    ("sunrise", "M7 17a5 5 0 0 1 10 0M2 17h1.5M20.5 17H22M4.8 9.8l1 1M19.2 9.8l-1 1M3 21h18M12 8.5V2.5M9 5.3l3-2.8 3 2.8", S),
+    ("sunset", "M7 17a5 5 0 0 1 10 0M2 17h1.5M20.5 17H22M4.8 9.8l1 1M19.2 9.8l-1 1M3 21h18M12 2.5V8.5M9 5.7l3 2.8 3-2.8", S),
+    ("takeoutbag.and.cup.and.straw", "M2.5 10h10.5v11H2.5zM2.5 10l2-4.5h6.5l2 4.5M16 21h4l1.5-10h-6M18.5 11l1-7.5H22", S),
+    ("theatermasks", MASK + "M15.5 8.5c2 .4 4 .2 5.5-.3V14c0 4-2 6.5-4.5 7.5-1.5-.6-2.8-1.7-3.6-3.2M6 9.5h.01M9.3 9.5h.01M5.8 13c1.1 1 2.5 1 3.6 0M17.5 12.5h.01M15.5 17c.8-.8 1.8-.9 2.7-.3", S),
+    ("thermometer", "M9.5 5a2.5 2.5 0 0 1 5 0v8.5a4.5 4.5 0 1 1-5 0zM12 17.5h.01", S),
+    ("thermometer.medium", "M9.5 5a2.5 2.5 0 0 1 5 0v8.5a4.5 4.5 0 1 1-5 0zM12 9.5v8", S),
+    ("tornado", "M4 4h16M6 8h13M9 12h8M10.5 16h5M12 20h2", S),
+    ("tortoise", "M2.5 16.5a7.8 7.8 0 0 1 15.5 0zM17.7 14.5c0-2.5.8-4 2.3-4 2.7 0 2.5 5.5-2 6M5.5 16.5v3M15 16.5v3M7.5 13L10.2 10l2.7 3", S),
+    ("tram", "M6 5.5h12v11.5H6zM6 11.5h12M9 2.5h6M12 2.5v3M9 17l-2.5 4.5M15 17l2.5 4.5M9.3 14.3h.01M14.7 14.3h.01", S),
+    ("tree", "M12 2.5L6.5 10H9l-4.5 6.5h15L15 10h2.5zM12 16.5v5", S),
+    ("tv.fill", "M2 5h20v12.5H2zM7 19h10v2H7z", F),
+    ("umbrella", "M3 12.5a9 9 0 0 1 18 0zM12 12.5v6a2.2 2.2 0 0 1-4.4 0M12 3.5v-1", S),
+    ("umbrella.fill", "M2.5 12.5a9.5 9.5 0 0 1 19 0zM11 1.2h2v2h-2z" + UMBRELLA_HOOK, F),
+    ("washer", "M4 3h16v18H4z" + circ(12, 13.7, 4) + "M7.5 6.5h.01M11 6.5h.01", S),
+    ("wineglass", "M7 3h10l.5 5a5.5 5.5 0 0 1-11 0zM12 13.5V21M8.5 21h7", S),
+]
 # A symbol in its own colours (SwiftUI's `.symbolRenderingMode(.multicolor)`): its layers from the back, each a path, how
 # it is drawn, and its colour, 0 for the symbol's own (`.foregroundColor`). One not here has one colour in both.
 # In the hierarchical and palette modes the last layer is the primary one and one behind it the secondary, but for those
@@ -468,11 +915,15 @@ COLORS = {
     "phone.fill": [(HANDSET, F, GREEN)],
     "record.circle": [(C, S, 0), (circ(12, 12, 5), F, RED)],
 }
+# One with a badge that adds or takes away: the badge green or red, and leading.
+for name, d, how in SYMBOLS:
+    for badge, color in ((ADD, GREEN), (LESS, RED)):
+        if d.endswith(badge) and how == S and name not in COLORS:
+            COLORS[name] = [(d[:-len(badge)], S, 0), (badge, S, color)]
 FIRST_LEADS = {"cloud.rain.fill", "cloud.bolt.fill", "lightbulb.fill"}
 
 # Symbols of one colour with parts for the hierarchical and palette modes: the parts of the path that are not its
 # primary one, each cut out of the drawing above, with its level (1 secondary, 2 tertiary).
-SLASH = "M3 3l18 18"
 def slashed(name):
     """A slashed symbol: the slash leads."""
     d, how = DRAWN[name]
@@ -489,8 +940,7 @@ def parted(name, *behind):
     return out + [(d, how, 0)]
 
 DRAWN = {name: (d, how) for name, d, how in SYMBOLS}
-SQUARE = "M4 4h16v16H4z"
-PARTS = {name: slashed(name) for name in ("eye.slash", "bell.slash", "heart.slash", "mic.slash", "bookmark.slash")}
+PARTS = {name: slashed(name) for name, (d, _) in DRAWN.items() if d.endswith(SLASH)}
 # A mark in a circle: the mark leads.
 for name, (d, how) in DRAWN.items():
     for ring in (C, D):
@@ -539,6 +989,8 @@ PARTS.update({
 })
 assert not set(PARTS) & set(COLORS)
 
+listed = [n for n, _, _ in SYMBOLS]  # as they are here, for the guide
+SYMBOLS.sort(key=lambda s: s[0].encode())  # `pathSymbol` finds a name by halves
 names = [n for n, _, _ in SYMBOLS]
 assert len(names) == len(set(names))
 assert all(k in names for k in COLORS)
@@ -551,12 +1003,22 @@ LAYERS = [(names.index(name), d, how, color, level(name, k, len(layers)))
           for name, layers in COLORS.items() for k, (d, how, color) in enumerate(layers)]
 LAYERS += [(names.index(name), d, how, 0, lv) for name, layers in PARTS.items() for d, how, lv in layers]
 PATHS = [(d, how) for _, d, how in SYMBOLS] + [(d, how) for _, d, how, _, _ in LAYERS]
-assert len(PATHS) <= 1024
+assert len(PATHS) <= 4096  # SYMBOL_WEIGHT_STEP
 
 def tidy(d):
     """Numbers without zeros that say nothing: 2.500 is 2.5."""
     import re
     return re.sub(r"(\.\d*?)0+(?=\D|$)", lambda m: "" if m[1] == "." else m[1], d)
+
+def packed(name, items):
+    """Strings as `name`_TEXT, PACK of them in each, and where each begins in its own: two bytes a string, where one of
+    its own takes 16 and what the loader must know to move it."""
+    rows = [items[i:i + PACK] for i in range(0, len(items), PACK)]
+    starts = [sum(len(s) for s in row[:k]) for row in rows for k in range(len(row))]
+    assert max(starts) < 65536 and all(len("".join(row)) < 16000 for row in rows)  # MSVC's longest literal
+    return arr(name + "_TEXT", "StringView", ['"' + "".join(row) + '"' for row in rows]) + arr(name + "_STARTS", "u16", starts)
+
+PACK = 32
 
 def arr(name, typ, items):
     body = "".join(f"    {i},\n" for i in items)
@@ -572,7 +1034,7 @@ out = f"""// SPDX-License-Identifier: MIT
 const SYMBOL_PATH_BASE: u32 = 1024;
 /// A symbol drawn at another weight than regular is `SYMBOL_PATH_BASE + weight * SYMBOL_WEIGHT_STEP + k`
 /// (`symbolWeighted`), so that a GPU host keeps each weight's mask apart.
-const SYMBOL_WEIGHT_STEP: u32 = 1024;
+const SYMBOL_WEIGHT_STEP: u32 = 4096;
 /// Added to a symbol's id: drawn in layers, in their own colours, or each as strong as its level, or with a colour for
 /// each level. The layout draws it as an icon for each of its layers (`symbolLayer`), so no backend sees it.
 const SYMBOL_IN_COLORS: u32 = 1048576;
@@ -586,10 +1048,10 @@ const SYMBOL_COUNT: usize = {n};
 /// How many layers the symbols that have some have together. Their paths follow the symbols'.
 const SYMBOL_LAYERS: usize = {len(LAYERS)};
 
-/// Their SF Symbol names.
-{arr("SYMBOL_NAMES", "StringView", [f'"{s}"' for s in names])}
+/// Their SF Symbol names, in the order of their bytes.
+{packed("SYMBOL_NAMES", names)}
 /// Their paths, then the layers'.
-{arr("SYMBOL_PATHS", "StringView", [f'"{tidy(d)}"' for d, _ in PATHS])}
+{packed("SYMBOL_PATHS", [tidy(d) for d, _ in PATHS])}
 /// How each is drawn: 0 stroked, 1 filled, 2 filled by the even-odd rule.
 {arr("SYMBOL_KINDS", "u8", [how for _, how in PATHS])}
 /// The symbol each layer is of, a symbol's from the back.
@@ -598,18 +1060,45 @@ const SYMBOL_LAYERS: usize = {len(LAYERS)};
 {arr("LAYER_COLORS", "u32", [f"0x{c:08X}" for _, _, _, c, _ in LAYERS])}
 /// The level of each layer: 0 primary, 1 secondary, 2 tertiary.
 {arr("LAYER_LEVELS", "u8", [lv for _, _, _, _, lv in LAYERS])}
+/// Where string `k` of those packed {PACK} together ends in its own `length` bytes: at the next one's place.
+fn packedEnd(starts: Slice<u16>, k: usize, length: usize) -> usize =>
+    if (k + 1 == starts.length || (k + 1) % {PACK} == 0) length else starts[k + 1] as usize;
+
+fn symbolName(k: usize) -> StringView<static> {{
+    let row = SYMBOL_NAMES_TEXT[k / {PACK}];
+    return row[SYMBOL_NAMES_STARTS[k] as usize..packedEnd(SYMBOL_NAMES_STARTS[..], k, row.length)];
+}}
+
+fn symbolDrawing(k: usize) -> StringView<static> {{
+    let row = SYMBOL_PATHS_TEXT[k / {PACK}];
+    return row[SYMBOL_PATHS_STARTS[k] as usize..packedEnd(SYMBOL_PATHS_STARTS[..], k, row.length)];
+}}
+
 /// The id of the symbol called `name` drawn as a path, or 0.
 fn pathSymbol(name: StringView) -> u32 {{
-    for (k in 0..SYMBOL_COUNT) {{
-        if (SYMBOL_NAMES[k] == name) {{
+    var from: usize = 0;
+    var to: usize = SYMBOL_COUNT;
+    while (from < to) {{
+        let k = (from + to) / 2;
+        let one = symbolName(k);
+        if (one == name) {{
             return SYMBOL_PATH_BASE + truncate<u32>(k);
+        }}
+        var at: usize = 0;
+        while (at < one.length && at < name.length && one[at] == name[at]) {{
+            at += 1;
+        }}
+        if (at < name.length && (at == one.length || one[at] < name[at])) {{
+            from = k + 1;
+        }} else {{
+            to = k;
         }}
     }}
     return 0;
 }}
 
 /// The name of the `k`th symbol drawn as a path, or null past the last: for a picker of them, and tests.
-public fn symbolNameAt(k: usize) -> StringView? => if (k < SYMBOL_COUNT) Some(SYMBOL_NAMES[k]) else null;
+public fn symbolNameAt(k: usize) -> StringView? => if (k < SYMBOL_COUNT) Some(symbolName(k)) else null;
 
 /// The path of symbol `id` (`systemIcon`'s, drawn as a path) into `builder`, and how to draw it in `color` in a 24
 /// by 24 view box over the icon's square; null for the renderer's own icons, or when the path does not fit.
@@ -619,11 +1108,11 @@ public fn symbolPath(id: u32, builder: borrow mut PathBuilder, color: Color) -> 
     }}
     let k = ((id - SYMBOL_PATH_BASE) % SYMBOL_WEIGHT_STEP) as usize;
     let weight = ((id - SYMBOL_PATH_BASE) / SYMBOL_WEIGHT_STEP) as usize;
-    if (k >= SYMBOL_PATHS.length || weight >= SYMBOL_STROKES.length) {{
+    if (k >= SYMBOL_PATHS_STARTS.length || weight >= SYMBOL_STROKES.length) {{
         return null;
     }}
     builder.clear();
-    if (!builder.svg(SYMBOL_PATHS[k]) || builder.overflowed) {{
+    if (!builder.svg(symbolDrawing(k)) || builder.overflowed) {{
         return null;
     }}
     let look = match (SYMBOL_KINDS[k]) {{
@@ -632,6 +1121,19 @@ public fn symbolPath(id: u32, builder: borrow mut PathBuilder, color: Color) -> 
         _ => PathLook.fill(color).withEvenOdd(),
     }};
     return Some(look.viewBox(24.0, 24.0));
+}}
+
+/// The line to draw about a filled symbol in the path `symbolPath` gave for `id`, at a weight heavier than regular: as
+/// much wider as a stroked symbol's, half of it outside. `verbs` becomes the part of `path` it goes about: all of it, or
+/// the first shape of one with others cut out of it, whose cuts stay as wide as they are. Null for the others.
+fn symbolEdge(id: u32, look: PathLook, path: Slice<u8>, verbs: borrow mut usize) -> PathLook? {{
+    let weight = ((id - SYMBOL_PATH_BASE) / SYMBOL_WEIGHT_STEP) as usize;
+    let more = SYMBOL_STROKES[weight] - SYMBOL_STROKES[0];
+    if (look.width > 0.0 || more <= 0.0) {{
+        return null;
+    }}
+    verbs = if (look.evenOdd) firstShape(path) else path.length;
+    return Some(PathLook.stroke(look.color, more).viewBox(24.0, 24.0));
 }}
 
 /// Symbol `id` (`systemIcon`'s) drawn at weight `code` (`SymbolWeight.code`, 0 for regular): another id for a
@@ -738,7 +1240,7 @@ elif "--sheet" in sys.argv[1:]:
         f.write(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {across * w} {tall}" width="{across * w}" height="{tall}">'
                 f'<rect width="100%" height="100%" fill="#fff"/>{page}</svg>')
 elif "--names" in sys.argv[1:]:
-    print(", ".join(f"`{s}`" for s in names))
+    print(", ".join(f"`{s}`" for s in listed))
 else:
     with open(target, "w", encoding="utf-8", newline="\n") as f:
         f.write(out)

@@ -7,7 +7,7 @@ import ceeui;
 
 @builder fn manySymbols(ui: borrow mut Ui) {
     VStack {
-        for (k in 0..400) {
+        for (k in 0..900) {
             match (symbolNameAt(k)) {
                 Some(name) => { SystemImage(name).symbolSize(8.0); }
                 null => {}
@@ -45,10 +45,10 @@ fn everySymbolHasAPathThatReadsWhole() -> Result<void, TestFailure> {
 
 @test
 fn aHundredSymbolsTakeNoneOfTheFramesBytes() -> Result<void, TestFailure> {
-    var storage = [0u8; 2097152];
+    var storage = [0u8; 4194304];
     let memory = FixedBufferAllocator.over(mut storage);
-    var ui = Ui.create(memory, UiCapacity.of(512));
-    var platform = platformAt(400.0, 6000.0, -1.0, -1.0);
+    var ui = Ui.create(memory, UiCapacity.of(1024));
+    var platform = platformAt(400.0, 16000.0, -1.0, -1.0);
     ui.begin(mut platform);
     manySymbols(mut ui);
     finish(mut ui, mut platform)?;
@@ -275,4 +275,64 @@ fn aSymbolsPartsAreDrawnByTheirLevels() -> Result<void, TestFailure> {
         }
     }
     return Check.isTrue(seen == colours.length, "every layer");
+}
+
+/// How much ink symbol `name` at weight `code` puts on a 48 by 48 surface, in black of `alpha` on white; and `darkest`,
+/// the least any pixel has left.
+fn symbolInk(name: StringView, code: u32, alpha: u8, darkest: borrow mut u8) -> usize {
+    var storage = heap(4194304);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var c = RasterCapacity.of(48, 48);
+    c.imagePixels = 4;
+    c.fontBytes = 16;
+    var ras = Raster.create(memory, c);
+    let nothing = [0u8; 1];
+    let color = Color.rgba(0, 0, 0, alpha);
+    ras.begin(Color.rgba(255, 255, 255, 255));
+    // A weight's symbols are 4,096 ids after the one before's (SYMBOL_WEIGHT_STEP).
+    let icon = Icon { id: systemIcon(name) + code * 4096, color: color, stroke: 0.0 };
+    ras.draw(Command.IconDraw(Rect { x: 0.0, y: 0.0, w: 48.0, h: 48.0 }, icon), nothing[0..0]);
+    ras.finish();
+    var ink: usize = 0;
+    darkest = 255;
+    for (y in 0usize..48) {
+        for (x in 0usize..48) {
+            let v = ras.pixelAt(x, y).r;
+            ink += (255 - v) as usize;
+            darkest = v.min(darkest);
+        }
+    }
+    return ink;
+}
+
+@test
+fn aFilledSymbolIsHeavierAtAHeavierWeight() -> Result<void, TestFailure> {
+    var darkest: u8 = 0;
+    // Regular 0, light 3, bold 6, black 8 (SymbolWeight.code).
+    for (name in ["star.fill", "checkmark.circle.fill", "gearshape.fill"]) {
+        let regular = symbolInk(name, 0, 255, mut darkest);
+        Check.isTrue(symbolInk(name, 3, 255, mut darkest) == regular, "none is lighter than regular")?;
+        let bold = symbolInk(name, 6, 255, mut darkest);
+        let black = symbolInk(name, 8, 255, mut darkest);
+        Check.isTrue(bold > regular + regular / 40 && black > bold, name)?;
+    }
+    // Half transparent: its edge over its fill is no darker than the rest.
+    let _ = symbolInk("star.fill", 0, 128, mut darkest);
+    let plain = darkest;
+    let _ = symbolInk("star.fill", 8, 128, mut darkest);
+    return Check.isTrue(plain.max(darkest) - plain.min(darkest) <= 1, "one strength all over");
+}
+
+@test
+fn aSymbolIsFoundByItsWholeName() -> Result<void, TestFailure> {
+    var k: usize = 0;
+    while (symbolNameAt(k + 1) != null) {
+        let name = symbolNameAt(k) ?? "";
+        Check.isTrue(systemIcon(name) == systemIcon(symbolNameAt(0) ?? "") + truncate<u32>(k), name)?;
+        k += 1;
+    }
+    for (name in ["", "a", "zzz", "star.fil", "star.fill.", "Star"]) {
+        Check.isTrue(systemIcon(name) == 0, name)?;
+    }
+    return Check.isTrue(systemIcon("star") != 0 && systemIcon("star") != systemIcon("star.fill"), "and no other");
 }

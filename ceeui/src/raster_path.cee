@@ -23,6 +23,37 @@ fn drawPath(r: borrow mut Raster, area: Rect, look: PathLook, data: Slice<u8>) {
     r.popClip();
 }
 
+/// Draws `data` filled with `look`, and its first `verbs` bytes outlined with `edge`, of the same colour: as one shape,
+/// so that a transparent one is no darker where the two meet.
+fn drawEdged(r: borrow mut Raster, area: Rect, look: PathLook, edge: PathLook, data: Slice<u8>, verbs: usize) {
+    let alpha = round<f32>(look.color.a as u32) / 255.0;
+    var fill = look;
+    var line = edge;
+    if (alpha < 1.0) {
+        r.pushLayer(LayerKind.Opacity(alpha));
+        fill.color.a = 255;
+        line.color.a = 255;
+    }
+    drawPath(mut r, area, fill, data);
+    drawPath(mut r, area, line, data[0..verbs]);
+    if (alpha < 1.0) {
+        r.popLayer();
+    }
+}
+
+/// How many bytes of `data` its first shape takes: through its first close, or all of them.
+fn firstShape(data: Slice<u8>) -> usize {
+    var at: usize = 0;
+    while (at < data.length) {
+        let v = data[at];
+        at += 1 + (pathArity(v) ?? data.length) * 4;
+        if (v == PATH_CLOSE) {
+            return at.min(data.length);
+        }
+    }
+    return data.length;
+}
+
 /// The polygon `look` makes of `data` into the current path, through the current transform.
 fn buildPath(r: borrow mut Raster, data: Slice<u8>, look: PathLook) {
     if (look.width > 0.0) {
