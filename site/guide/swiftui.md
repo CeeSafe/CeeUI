@@ -71,7 +71,7 @@ The differences in this example are the ones you will meet most:
 - `mut app.volume` is the binding (`$volume`). A control edits the field in place.
 - Arguments SwiftUI names are modifiers: `VStack(alignment: .leading, spacing: 12)` is `VStack { … }.leading()
   .spacing(12.0)`.
-- Modifiers have no default arguments: `.padding()` is `.padding(16.0)`.
+- Most modifiers have no default arguments: `.padding()` is `.padding(16.0)`.
 - The sheet is a statement of its own, presented by name. The reason is under
   [Bindings that cannot be written](#bindings-that-cannot-be-written).
 - Each statement ends with `;` unless it ends with a block, and each number is a float literal: `12.0`, not `12`.
@@ -143,7 +143,7 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `Image(systemName: "wifi").foregroundStyle(.blue, .gray)` | `SystemImage("wifi").foregroundColors(BLUE_500, SLATE_400)`; a `Label` has it too |
 | `.strokeBorder(LinearGradient(…), lineWidth: 4)` | `.strokeGradient(from, to, dir, 4.0)`, on a shape or a `Path` |
 | `Path { p in p.move(to: …); p.addLine(to: …) }` | `PathOf(p.bytes())` after `p.moveTo(…)`, `p.lineTo(…)` on a `PathBuilder`; or `Path("M0 0 L10 10")`, SVG path data |
-| `Text("\(count) items")` | Text written with a `TextWriter` ([below](#text-with-values-in-it)) |
+| `Text("\(count) items")` | `$"{count} items"`, written with a `TextWriter` ([below](#text-with-values-in-it)) |
 | `TextField("Name", text: $name)` | `TextField("Name", mut app.name)`, `name` a `FieldText` |
 | `Slider(value: $v, in: 0...1)` | `Slider("Volume", mut app.v, 0.0, 1.0)` |
 | `Stepper("Copies", value: $n, in: 1...99)` | `Stepper("Copies", mut app.n, 1, 99)` |
@@ -196,10 +196,11 @@ SwiftUI does, and the rest are the box's. Where they differ:
 
 ## Written differently, because of CeeSafe
 
-### No named arguments, no default arguments, no overloading
+### No named arguments, no overloading
 
-A modifier says what SwiftUI's argument labels say (`.spacing(12.0)`, `.alignment(…)`, `.step(5)`), and every
-argument is given. Where SwiftUI has one name for two things, CeeUI has two names:
+A modifier says what SwiftUI's argument labels say (`.spacing(12.0)`, `.alignment(…)`, `.step(5)`), and arguments are
+given in their order. A parameter can have a default, but only a few do. Where SwiftUI has one name for two things,
+CeeUI has two names:
 
 - `.background(color)` is a fill, and `.backgroundView { … }` draws views behind.
 - `.overlay { … }` is centred, and `.overlay(alignment) { … }` places what it draws: the alignment is a parameter
@@ -208,7 +209,8 @@ argument is given. Where SwiftUI has one name for two things, CeeUI has two name
 
 ### Text with values in it
 
-There is no string interpolation. Write the text into a buffer with a `TextWriter`, and show what it wrote:
+SwiftUI's `Text("\(count) items")` is `$"{count} items"`, written into a buffer: an interpolated string allocates nothing,
+so it has no text until something takes it, and a `Text` takes text that is there. A `TextWriter` writes it:
 
 ```ceesafe
 import ceeui;
@@ -216,11 +218,14 @@ import ceeui;
 @builder public fn itemsView(ui: borrow mut Ui, count: u64) {
     var bytes = [0u8; 32];
     var w = TextWriter.create(mut bytes[..]);
-    w.decimal(count);
-    w.text(" items");
+    w.format($"{count} items");
     Text(StringView.fromUtf8(w.written()) ?? "");
 }
 ```
+
+A hole names a value or its fields, `{app.count}`, with a format after a colon if it needs one, `{price:.2}`; a value to
+work out goes into a `let` first. Give the buffer room to spare: its last byte is a closing zero, what does not fit is
+left out, and a text cut inside a character is no UTF-8, so the line above would show nothing.
 
 ### Bindings that cannot be written
 
