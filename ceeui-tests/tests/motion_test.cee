@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: MIT
+// `ui.motion()` (transition_views.cee): a `motion.withAnimation { … }` in each kind of action a view runs, and in the
+// app's own code among the views. Uses ui_test.cee's FakePlatform, platformAt and finish, and
+// with_animation_test.cee's fillAsWideAs.
+
+import ceeui;
+
+/// What the actions below change, and how the two boxes drawn from it moved since `watch` was last cleared.
+struct MotionState {
+    open: bool;
+    /// Which of the views is drawn, and what `.onChange` watches.
+    shows: bool;
+    version: u64;
+    /// The app changes `open` itself, among its views.
+    now: bool;
+    alert: bool;
+    /// The action chooses not to ease; or its block changes nothing.
+    plain: bool;
+    nothing: bool;
+    firstWas: f32;
+    lastWas: f32;
+    largestStep: f32;
+    between: i32;
+}
+
+fn motionState() -> MotionState => MotionState {
+    open: false,
+    shows: false,
+    version: 0,
+    now: false,
+    alert: false,
+    plain: false,
+    nothing: false,
+    firstWas: 40.0,
+    lastWas: 40.0,
+    largestStep: 0.0,
+    between: 0,
+};
+
+const MOTION_SPEC_MS: f32 = 200.0;
+
+/// Two boxes, one drawn before the actions and one after them, 40 points tall or 200; and the actions.
+@builder fn motionView(app: borrow mut MotionState, ui: borrow mut Ui) {
+    let motion = ui.motion();
+    let spec = TransitionSpec.all().durationMs(MOTION_SPEC_MS);
+    let before = app.open;
+    let version = app.version;
+    HStack {
+        VStack { Rectangle().fill(if (before) GREEN_500 else RED_500); }.frame(100.0, if (before) 200.0 else 40.0);
+        VStack {
+            Button("Press") {
+                if (app.plain) {
+                    app.open = !app.open;
+                } else {
+                    motion.withAnimation(spec) {
+                        if (!app.nothing) {
+                            app.open = !app.open;
+                        }
+                    }
+                }
+            }
+                .id("press");
+            Button("Usual") { motion.withAnimation { app.open = !app.open; } }.id("usual");
+            Text("Tap").id("tap").onTapGesture { motion.withAnimation(spec) { app.open = !app.open; } };
+            if (app.shows) {
+                Text("Here").id("appearing").onAppear { motion.withAnimation(spec) { app.open = !app.open; } };
+            }
+            Text("Changes").id("changing").onChange(version) {
+                motion.withAnimation(spec) { app.open = !app.open; }
+            };
+            Text("Notes").id("notes").contextMenu {
+                Button("Copy") { motion.withAnimation(spec) { app.open = !app.open; } }.id("copy");
+            };
+            List {
+                Text("Ada").id("row").onDelete { motion.withAnimation(spec) { app.open = !app.open; } };
+            }
+                .frame(300.0, 60.0);
+        }
+            .leading();
+        if (app.now) {
+            motion.withAnimation(spec) { app.open = !app.open; }
+            app.now = false;
+        }
+        let after = app.open;
+        VStack { Rectangle().fill(if (after) GREEN_500 else RED_500); }.frame(90.0, if (after) 200.0 else 40.0);
+    }
+        .alignment(Alignment.Top);
+    if (app.alert) {
+        ui.present("sure");
+        app.alert = false;
+    }
+    Alert("sure", "Sure?", "It opens.") {
+        Button("Yes") { motion.withAnimation(spec) { app.open = !app.open; } }.id("yes");
+    }
+}
+
+/// A frame, its press edges spent after it, with how far each box went in it.
+fn motionFrame(app: borrow mut MotionState, ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    motionView(mut app, mut ui);
+    finish(mut ui, mut platform)?;
+    platform.pointerState.pressed = false;
+    platform.pointerState.released = false;
+    platform.pointerState.secondaryPressed = false;
+    let first = fillAsWideAs(ui, 100.0) ?? { return Check.fail("the box before the actions"); };
+    let last = fillAsWideAs(ui, 90.0) ?? { return Check.fail("the box after them"); };
+    app.largestStep = app.largestStep.max((first.area.h - app.firstWas).abs()).max((last.area.h - app.lastWas).abs());
+    app.firstWas = first.area.h;
+    app.lastWas = last.area.h;
+    if (first.area.h > 45.0 && first.area.h < 195.0 && last.area.h > 45.0 && last.area.h < 195.0) {
+        app.between += 1;
+        for (color in [first.color, last.color]) {
+            Check.isFalse(color.same(Color.hex(RED_500)) || color.same(Color.hex(GREEN_500)), "between its colours")?;
+        }
+    }
+    return Ok();
+}
+
+/// Frames until the Ui wants no more.
+fn motionSettle(app: borrow mut MotionState, ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<void, TestFailure> {
+    for (_ in 0..100) {
+        motionFrame(mut app, mut ui, mut platform)?;
+        if (!ui.needsFrame()) {
+            return Ok();
+        }
+    }
+    return Check.fail("it comes to rest");
+}
+
+/// A press at (x, y) and its release, after a frame with the pointer there.
+fn motionPress(
+    app: borrow mut MotionState,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    x: f32,
+    y: f32,
+) -> Result<void, TestFailure> {
+    platform.pointerState.position = Vec2 { x: x, y: y };
+    motionFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    motionFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    return motionFrame(mut app, mut ui, mut platform);
+}
+
+/// A click on element `name`.
+fn motionClick(
+    app: borrow mut MotionState,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    name: StringView,
+) -> Result<void, TestFailure> {
+    let b = ui.boxOf(name) ?? { return Check.fail("what is clicked"); };
+    return motionPress(mut app, mut ui, mut platform, b.x + b.w / 2.0, b.y + b.h / 2.0);
+}
+
+/// Lets what an action began come to rest: `open` is now `open`, and both boxes went there step by step.
+fn motionEased(
+    app: borrow mut MotionState,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    open: bool,
+) -> Result<void, TestFailure> {
+    motionSettle(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.open == open, "the block ran, once")?;
+    let end: f32 = if (open) 200.0 else 40.0;
+    Check.isTrue((app.firstWas - end).abs() < 0.01 && (app.lastWas - end).abs() < 0.01, "both at their new size")?;
+    Check.isTrue(app.between >= 4, "both seen between their sizes")?;
+    Check.isTrue(app.largestStep < 60.0, "neither jumped")?;
+    app.between = 0;
+    app.largestStep = 0.0;
+    return Ok();
+}
+
+@test
+fn aBlockWithAnimationEasesInEveryKindOfAction() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(800.0, 600.0, -1.0, -1.0);
+    platform.dt = 0.02;
+    var app = motionState();
+    motionSettle(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.between == 0 && app.largestStep == 0.0, "nothing eases by itself")?;
+
+    motionClick(mut app, mut ui, mut platform, "press")?;
+    motionEased(mut app, mut ui, mut platform, true)?;
+    motionClick(mut app, mut ui, mut platform, "usual")?;
+    motionEased(mut app, mut ui, mut platform, false)?;
+    motionClick(mut app, mut ui, mut platform, "tap")?;
+    motionEased(mut app, mut ui, mut platform, true)?;
+    app.shows = true;
+    motionEased(mut app, mut ui, mut platform, false)?;
+    app.version += 1;
+    motionEased(mut app, mut ui, mut platform, true)?;
+    app.now = true;
+    motionEased(mut app, mut ui, mut platform, false)?;
+
+    // A context menu's button.
+    let notes = ui.boxOf("notes") ?? { return Check.fail("the notes"); };
+    platform.pointerState.position = Vec2 { x: notes.x + 4.0, y: notes.y + 4.0 };
+    platform.pointerState.secondaryPressed = true;
+    motionSettle(mut app, mut ui, mut platform)?;
+    motionClick(mut app, mut ui, mut platform, "copy")?;
+    motionEased(mut app, mut ui, mut platform, true)?;
+
+    // An alert's.
+    app.alert = true;
+    motionSettle(mut app, mut ui, mut platform)?;
+    motionClick(mut app, mut ui, mut platform, "yes")?;
+    motionEased(mut app, mut ui, mut platform, false)?;
+
+    // A row's Delete, after a swipe.
+    let row = ui.boxOf("row") ?? { return Check.fail("the row"); };
+    platform.pointerState.position = Vec2 { x: row.x + row.w - 20.0, y: row.y + 8.0 };
+    motionFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    motionFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.position.x -= 50.0;
+    motionFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.position.x -= 50.0;
+    motionFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    motionSettle(mut app, mut ui, mut platform)?;
+    let buttons = ui.boxOfHash(hashId("row") ^ 0x726F77 ^ 0x73776970) ?? { return Check.fail("the row's Delete"); };
+    motionPress(mut app, mut ui, mut platform, buttons.x + buttons.w / 2.0, buttons.y + buttons.h / 2.0)?;
+    return motionEased(mut app, mut ui, mut platform, true);
+}
+
+@test
+fn anActionChoosesWhetherItEases() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(800.0, 600.0, -1.0, -1.0);
+    platform.dt = 0.02;
+    var app = motionState();
+    motionSettle(mut app, mut ui, mut platform)?;
+    app.plain = true;
+    motionClick(mut app, mut ui, mut platform, "press")?;
+    motionSettle(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.open && app.between == 0, "at once, past the block")?;
+    app.plain = false;
+    app.largestStep = 0.0;
+    motionClick(mut app, mut ui, mut platform, "press")?;
+    return motionEased(mut app, mut ui, mut platform, false);
+}
+
+@test
+fn aBlockThatChangesNothingLeavesTheWindowIdle() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(800.0, 600.0, -1.0, -1.0);
+    platform.dt = 0.02;
+    var app = motionState();
+    motionSettle(mut app, mut ui, mut platform)?;
+    app.nothing = true;
+    motionClick(mut app, mut ui, mut platform, "press")?;
+    for (_ in 0..3) {
+        motionFrame(mut app, mut ui, mut platform)?;
+    }
+    Check.isFalse(ui.needsFrame(), "three frames later")?;
+    // One that ran between frames is waited for with a frame, which takes it.
+    ui.motion().withAnimation { app.open = true; }
+    Check.isTrue(ui.needsFrame(), "the change is to be drawn")?;
+    return motionEased(mut app, mut ui, mut platform, true);
+}
+
+/// The colour the first text is drawn in.
+fn firstTextColor(ui: borrow Ui) -> Color? {
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Text(_, look) => { return Some(look.color); }
+            _ => {}
+        }
+    }
+    return null;
+}
+
+@test
+fn aTextAloneAfterTheBlockEasesInTheSameFrame() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.02;
+    for (step in 0..5) {
+        ui.begin(mut platform);
+        ui.open(Style.column());
+        if (step == 4) {
+            ui.motion().withAnimation() {}
+        }
+        // A label opens no element: only the frame's end is left to see the block.
+        ui.label("Saved", TextStyle.inherit().color(if (step == 4) GREEN_500 else RED_500));
+        ui.close();
+        finish(mut ui, mut platform)?;
+    }
+    let color = firstTextColor(ui) ?? { return Check.fail("the text"); };
+    return Check.isFalse(color.same(Color.hex(GREEN_500)), "on its way from red");
+}

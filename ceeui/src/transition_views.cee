@@ -417,10 +417,25 @@ impl<region r> Ui<r> {
     /// `spec` as they are drawn: SwiftUI's `withAnimation { … }`. Views the changes move slide to their new places, and
     /// ones they size anew grow or shrink to it; colours, opacity, offsets and scales are eased. A view is known by its
     /// `.id`, or by its place while its parent has as many children as before. A Button's action cannot reach the Ui:
-    /// `Button("Expand") { … }.withAnimation(spec)` does this for what it changes.
+    /// `ui.motion()` gives it a `withAnimation { … }` of its own, and `Button("Expand") { … }.withAnimation(spec)` does
+    /// this for all it changes.
     public fn withAnimation(borrow mut this, spec: TransitionSpec) {
         this.animateLayout(0, spec, true);
         this.requestFrame(); // what was drawn before this in the frame shows the change in the next
+    }
+
+    /// `withAnimation` for the actions of the views, which cannot reach the Ui (Motion).
+    public fn motion(borrow this) -> Motion<r> => Motion { wanted: this.motionWanted };
+
+    /// The animation of a `motion.withAnimation { … }` that ran since this was last asked, whoever ran it: asked for
+    /// as each element opens, so that those drawn after the action ease in the same frame, and as the frame ends.
+    fn takeMotion(borrow mut this) {
+        if (this.motionWanted.get() != null) {
+            match (this.motionWanted.replace(null)) {
+                Some(spec) => { this.withAnimation(spec); }
+                null => {}
+            }
+        }
     }
 
     /// A press in a view with `.withAnimation(spec)`: what its action changes is eased.
@@ -967,5 +982,21 @@ impl<region r> LayoutTree<r> {
             }
         }
         return null;
+    }
+}
+
+/// SwiftUI's `withAnimation { … }` for a view's action, which cannot reach the Ui. Take it before the views:
+///     let motion = ui.motion();
+///     Button("More") { motion.withAnimation { app.open = !app.open; } };
+/// A view is drawn anew each frame, so what is eased is all that changes in the frame the block runs in: a change made
+/// beside the block is eased with it, and of two blocks the last one's animation counts.
+public struct Motion<region r> {
+    /// In the Ui's memory: the animation of a block that ran, until the Ui takes it (Ui.takeMotion).
+    wanted: borrow(r) Cell<TransitionSpec?>;
+
+    /// Runs `change`; what it changes is eased over `spec`, 0.35 s without one (Ui.withAnimation says how).
+    public fn withAnimation(this, spec: TransitionSpec? = null, change: borrow mut fn()) {
+        this.wanted.set(Some(spec ?? TransitionSpec.standard()));
+        change();
     }
 }
