@@ -117,6 +117,7 @@ ui.labelBytes(w.written(), TextStyle.of());
 | `w.byte('%')` | One byte |
 | `w.decimal(n)` | A `u64` in decimal |
 | `w.signed(n)` | An `i64` in decimal, with its sign |
+| `w.format($"{n} unread")` | An interpolated string: each `{name}` or `{name.field}` as its value, `{price:.2}` with two decimals |
 | `Format.fixed(mut w, value, decimals)` | An `f32` with that many digits after the point (0 to 6) |
 | `Format.padded(mut w, value, width, fill)` | An `i64` padded on the left to at least `width` characters |
 
