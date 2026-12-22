@@ -166,7 +166,8 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `@FocusState` | `ui.hasFocusNamed("name")`, `ui.setFocus(hashId("name"))` |
 | `GeometryReader` | `ui.containerSize("name")`: the size a named element had last frame |
 | `.animation(.easeInOut, value: x)` | `.animation(TransitionSpec.all(), x)`: when `x` changes, the views in it slide, grow and shrink to their new boxes; the view's own colour, opacity, offset and scale changes are eased |
-| `Button("More") { withAnimation { open.toggle() } }` | `Button("More") { app.open = !app.open; }.withAnimation()`; `.withAnimation(TransitionSpec.spring())` |
+| `Button("More") { withAnimation { open.toggle() } }` | `Button("More") { motion.withAnimation { app.open = !app.open; } }`, after `let motion = ui.motion();`; or `Button("More") { app.open = !app.open; }.withAnimation()` |
+| `withAnimation(.spring()) { … }` | `motion.withAnimation(TransitionSpec.spring()) { … }` |
 | `withAnimation { … }` in the app's own code | `ui.withAnimation(TransitionSpec.standard())` in the frame that makes the change |
 | `.animation(.spring())` | `.animation(TransitionSpec.spring())`, `Ease.Spring` |
 | `.transition(.opacity)`, `.scale`, `.move(edge: .top)` | `.transition(ViewTransition.opacity())`, `ViewTransition.scale(0.0)`, `ViewTransition.moved(Edge.Top, distance)` |
@@ -258,8 +259,7 @@ three hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#la
 ## Not there yet
 
 - A lazy stack's or grid's rows it skipped over, never drawn, are each taken to be `size` tall.
-- `withAnimation { … }` as a block: an action cannot reach the Ui, so `.withAnimation(spec)` is on the button. A text
-  that wraps anew is in its new lines at once, and a text of several looks changes them at once.
+- A text that wraps anew is in its new lines at once, and a text of several looks changes them at once.
 - Gradients of more than eight colours.
 - SF Symbols beyond CeeUI's almost three hundred. A filled symbol keeps its shape at every weight.
 

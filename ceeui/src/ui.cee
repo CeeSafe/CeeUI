@@ -96,6 +96,8 @@ public struct Ui<region r> {
     animations: Transitions<r>;
     /// Views with a transition, and those leaving (transition_views.cee).
     leaving: Leaving<r>;
+    /// The animation a `motion.withAnimation { … }` asked for, until it is taken (Motion).
+    motionWanted: borrow(r) Cell<TransitionSpec?>;
     scrolls: FixedList<r, ScrollState>;
     pressedIds: FixedList<r, u32>;
     clickedIds: FixedList<r, u32>;
@@ -240,6 +242,7 @@ public struct Ui<region r> {
         let tree = LayoutTree.create(memory, capacity.layout)?;
         let animations = Transitions.create(memory, capacity.animations)?;
         let leaving = Leaving.create(memory, capacity.layout)?;
+        let motionWanted: borrow(r) Cell<TransitionSpec?> = memory.alloc(Cell<TransitionSpec?>.create(null))?;
         let empty = ScrollState {
             id: 0,
             position: Vec2.zero(),
@@ -282,6 +285,7 @@ public struct Ui<region r> {
             tree: tree,
             animations: animations,
             leaving: leaving,
+            motionWanted: motionWanted,
             scrolls: FixedList<ScrollState>.over(scrolls),
             pressedIds: FixedList<u32>.over(pressed),
             clickedIds: FixedList<u32>.over(clicked),
@@ -541,6 +545,7 @@ public struct Ui<region r> {
                 this.tree.failed = true; // endFrame says it
             }
         }
+        this.takeMotion();
         // While `withAnimation`'s change is drawn, a view with no animation of its own eases its looks too.
         var eases = style.transitionSpec;
         if (eases == null) {
@@ -1236,6 +1241,7 @@ impl<region r> Ui<r> {
             }
             this.leavingId = 0;
         }
+        this.takeMotion();
         this.endTextFocus();
         this.drawInspector();
         let result = this.tree.endLayout(metrics);

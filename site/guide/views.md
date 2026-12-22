@@ -366,9 +366,9 @@ public struct Todo {
 }
 ```
 
-`.withAnimation()` on a button is SwiftUI's `withAnimation { … }` in its action: everything the action changes is eased,
-wherever it is drawn, with no value to watch. Views slide, grow and shrink, and colours, opacity, offsets, scales and
-the size of texts are eased too:
+`ui.motion()` gives a view's action SwiftUI's `withAnimation { … }`: what the block changes is eased, wherever it is
+drawn, with no value to watch. Views slide, grow and shrink, and colours, opacity, offsets, scales and the size of texts
+are eased too:
 
 ```ceesafe
 import ceeui;
@@ -379,8 +379,9 @@ public struct Card {
 
 @builder public fn cardView(ui: borrow mut Ui, app: borrow mut Card) {
     let open = app.open; // read before the button whose action changes it
+    let motion = ui.motion(); // an action cannot reach the Ui, but can hold this
     VStack {
-        Button(if (open) "Less" else "More") { app.open = !app.open; }.withAnimation();
+        Button(if (open) "Less" else "More") { motion.withAnimation { app.open = !app.open; } };
         RoundedRectangle(12.0)
             .frame(240.0, if (open) 200.0 else 60.0)
             .background(if (open) Color.green else Color.blue)
@@ -390,9 +391,14 @@ public struct Card {
 }
 ```
 
-It takes a spec, `.withAnimation(TransitionSpec.spring())`, and is 0.35 s without one. On a stack it is for every press in
-it. For a change the app's own code makes, such as an answer that arrived, call `ui.withAnimation(spec)` in the frame
-that makes it.
+It takes a spec, `motion.withAnimation(TransitionSpec.spring()) { … }`, and is 0.35 s without one. The block can be in any
+action: a button's, also in a menu, an alert or a swiped row, and `.onTapGesture`'s, `.onAppear`'s, `.onChange`'s and
+`.onDelete`'s. The action chooses: put an `if` around the block, and the change is only eased when it runs. A view is
+drawn anew each frame, so a change made beside the block in the same frame is eased with it.
+
+`.withAnimation(spec)` on a button eases all its action changes, without a block; on a stack it is for every press in it.
+For a change the app's own code makes, such as an answer that arrived, call `ui.withAnimation(spec)` in the frame that
+makes it.
 
 A view is known from one frame to the next by its `.id`, or by its place while its parent has as many children as
 before. So where views come and go, as a list's rows do, give the others an `.id` for them to slide. A text whose words
