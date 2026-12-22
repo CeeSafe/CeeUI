@@ -2,6 +2,7 @@
 // Texts and symbols easing to another colour, and texts to another size, as SwiftUI's do in a `withAnimation`, under
 // an `.animation(spec, value)` whose value changed, or in a view with `.animation(spec)`. A text is laid out at its new
 // size at once, as a sliding view is in its new place (transition_views.cee), and drawn on its way there from the old.
+// One whose words wrap anew goes there in pieces (text_pieces.cee).
 
 /// The colour a text or a symbol is drawn in, and a text's size and lines.
 struct Ink {
@@ -18,7 +19,9 @@ struct Ink {
 /// What eases of `node`: a text's in one look, or a symbol's in one colour; none for the rest.
 fn inkOf(node: Node) -> Ink {
     if (node.isText) {
-        return if (node.stylesCount > 0) Ink.none()
+        var several = Ink.none();
+        several.lines = node.linesCount;
+        return if (node.stylesCount > 0) several
             else Ink { color: node.text.color, size: node.text.fontSize, lines: node.linesCount };
     }
     let icon = node.decl.icon;
@@ -43,6 +46,11 @@ struct InkEase {
     elapsed: f32;
     seconds: f32;
     ease: Ease;
+    /// How far it was when it was last drawn, 0 to 1 (past it for a spring).
+    eased: f32;
+    /// The pieces of a text whose lines break anew, as they were at `start`, and its words then (wordsOf).
+    pieces: PieceSpan;
+    words: u32;
 }
 
 /// The most texts and symbols easing at once; one past them is in its new look at once.
@@ -54,16 +62,19 @@ struct InkOwner {
     spec: TransitionSpec;
 }
 
-struct InkEases {
+struct InkEases<region r> {
     eases: [InkEase; 64];
     count: usize;
     /// This frame's elements with an animation of their own.
     owners: [InkOwner; 64];
     ownerCount: usize;
+    /// The pieces the texts whose lines break anew are drawn in, one text's after another's (text_pieces.cee).
+    pieces: SliceMut<r, InkPiece>;
+    pieceCount: usize;
 
-    fn none() -> InkEases {
+    fn create(memory: borrow(r) FixedBufferAllocator, most: usize) -> Result<InkEases<r>, AllocError> {
         let nothing = InkShown { color: toF(Color.hex(TRANSPARENT)), size: 0.0, w: 0.0, h: 0.0 };
-        return InkEases {
+        return Ok(InkEases {
             eases: [InkEase {
                 id: 0,
                 start: nothing,
@@ -71,11 +82,26 @@ struct InkEases {
                 elapsed: 0.0,
                 seconds: 0.0,
                 ease: Ease.InOut,
+                eased: 0.0,
+                pieces: PieceSpan { from: 0, count: 0 },
+                words: 0,
             }; 64],
             count: 0,
             owners: [InkOwner { node: 0, spec: TransitionSpec.all() }; 64],
             ownerCount: 0,
-        };
+            pieces: memory.allocArray(most, InkPiece { at: 0, x: 0.0, y: 0.0 })?,
+            pieceCount: 0,
+        });
+    }
+
+    /// The one easing with `id`, if any.
+    fn easing(borrow this, id: u32) -> usize? {
+        for (k in 0..this.count) {
+            if (this.eases[k].id == id) {
+                return Some(k);
+            }
+        }
+        return null;
     }
 
     /// The element at `node` eases its looks over `spec`.
@@ -86,19 +112,11 @@ struct InkEases {
         }
     }
 
-    /// `node`, which is `seen` now, begins to ease over `spec` if its look is not the one it had; from how it is
-    /// drawn, if it is on its way already.
-    fn change(borrow mut this, node: Node, seen: Remembered, spec: TransitionSpec) {
+    /// `node`, which is `seen` now, begins to ease over `spec`; from how it is drawn, if it is on its way already.
+    /// `pieces`, the last ones kept, are the ones it goes in, none if its lines are the ones it had.
+    fn change(borrow mut this, node: Node, seen: Remembered, spec: TransitionSpec, pieces: PieceSpan) {
         let was = seen.wasInk;
         let now = seen.ink;
-        if (!was.any() || !now.any()) {
-            return;
-        }
-        let recolored = spec.colors && !colorNear(toF(was.color), toF(now.color));
-        let resized = spec.transform && (was.size - now.size).abs() > 0.01;
-        if (!recolored && !resized) {
-            return;
-        }
         // The same lines go from their old places; words wrapped anew are in their new lines, at the old size.
         let h = if (was.lines == now.lines || now.size <= 0.0) seen.was.h else node.area.h * was.size / now.size;
         var start = InkShown { color: toF(was.color), size: was.size, w: seen.was.w, h: h };
@@ -107,15 +125,16 @@ struct InkEases {
             start.color = toF(now.color);
             start.color.a = 0.0;
         }
-        var at = this.count;
-        for (k in 0..this.count) {
-            if (this.eases[k].id == seen.id) {
-                at = k;
-                start = this.eases[k].shown;
-            }
-        }
+        let on = this.easing(seen.id);
+        let at = on ?? this.count;
         if (at == MOST_INK_EASES) {
+            this.dropPieces(pieces);
             return;
+        }
+        var old = PieceSpan { from: 0, count: 0 };
+        if (on != null) {
+            start = this.eases[at].shown;
+            old = this.eases[at].pieces;
         }
         if (!spec.colors) {
             start.color = toF(now.color);
@@ -130,11 +149,16 @@ struct InkEases {
             elapsed: 0.0 - spec.delay,
             seconds: if (spec.duration > 0.0) spec.duration else 0.15,
             ease: spec.ease,
+            eased: 0.0,
+            pieces: pieces,
+            words: seen.words,
         };
         this.count = this.count.max(at + 1);
+        this.dropPieces(old);
     }
 
     fn drop(borrow mut this, k: usize) {
+        this.losePieces(k);
         for (j in k + 1..this.count) {
             this.eases[j - 1] = this.eases[j];
         }
@@ -157,7 +181,7 @@ impl<region r> Ui<r> {
     /// After the layout, before the views sliding are moved: the texts and symbols in elements with an animation of
     /// their own begin to ease if they changed; those easing are drawn as far as they have come, and ask for the next
     /// frame until they are there.
-    fn inksAfterLayout(borrow mut this) {
+    fn inksAfterLayout<M: TextMetrics>(borrow mut this, metrics: borrow M) {
         for (o in 0..this.leaving.inks.ownerCount) {
             let owner = this.leaving.inks.owners[o];
             let around = this.tree.nodes.items[owner.node];
@@ -167,7 +191,7 @@ impl<region r> Ui<r> {
             }
             for (k in 0..around.childCount) {
                 let index = childOf(this.tree, owner.node, k);
-                this.inkChanged(index, owner.spec);
+                this.inkChanged(index, owner.spec, false, metrics);
                 this.slideResized(index, owner.spec);
             }
         }
@@ -181,18 +205,51 @@ impl<region r> Ui<r> {
                 this.leaving.inks.drop(k);
                 continue;
             }
-            this.leaving.inks.eases[k].shown = this.drawInk(this.tree.nodes.items[found!], s);
+            this.drawInk(k, found!, metrics);
             this.requestFrame();
             k += 1;
         }
     }
 
-    /// The text or symbol at `index`, the one of the frame before, begins to ease over `spec` if its look changed.
-    fn inkChanged(borrow mut this, index: usize, spec: TransitionSpec) {
+    /// The text or symbol at `index`, the one of the frame before, begins to ease over `spec` if its look changed, and a
+    /// text also if its lines did: with `wraps` when its box is another, else only at another size.
+    fn inkChanged<M: TextMetrics>(
+        borrow mut this,
+        index: usize,
+        spec: TransitionSpec,
+        wraps: bool,
+        metrics: borrow M,
+    ) {
         let node = this.tree.nodes.items[index];
         let seen = this.tree.seenNow(keyOf(node)) ?? { return; };
-        if (node.placed && seen.hadWas) {
-            this.leaving.inks.change(node, seen, spec);
+        if (!node.placed || !seen.hadWas) {
+            return;
+        }
+        let was = seen.wasInk;
+        let now = seen.ink;
+        let known = was.any() && now.any();
+        let recolored = known && spec.colors && !colorNear(toF(was.color), toF(now.color));
+        let resized = known && spec.transform && (was.size - now.size).abs() > 0.01;
+        let wider = wraps && (seen.was.w - node.area.w).abs() > 0.01;
+        let on: InkEase? = match (this.leaving.inks.easing(seen.id)) {
+            Some(k) => Some(this.leaving.inks.eases[k]),
+            null => null,
+        };
+        let inPieces = match (on) {
+            Some(s) => s.pieces.count > 0,
+            null => false,
+        };
+        var pieces = PieceSpan { from: 0, count: 0 };
+        if (spec.transform && seen.words != 0 && seen.words == seen.wasWords &&
+            (wider || resized || (recolored && inPieces)) && this.canCut(node)) {
+            pieces = this.keepPieces(index, seen, on, metrics);
+            if (!inPieces && !this.linesDiffer(node, pieces, !resized)) {
+                this.leaving.inks.dropPieces(pieces);
+                pieces.count = 0;
+            }
+        }
+        if (recolored || resized || pieces.count > 0) {
+            this.leaving.inks.change(node, seen, spec, pieces);
         }
     }
 
@@ -214,8 +271,10 @@ impl<region r> Ui<r> {
         let _ = this.slideOne(node, seen.was, alone, spec);
     }
 
-    /// `node`'s commands, drawn as far as `s` has come; how that is.
-    fn drawInk(borrow mut this, node: Node, s: InkEase) -> InkShown {
+    /// The commands of the element at `index`, drawn as far as the ease at `k` has come.
+    fn drawInk<M: TextMetrics>(borrow mut this, k: usize, index: usize, metrics: borrow M) {
+        let node = this.tree.nodes.items[index];
+        let s = this.leaving.inks.eases[k];
         let now = inkOf(node);
         let e = applyEase(s.ease, s.elapsed.max(0.0) / s.seconds);
         let shown = InkShown {
@@ -224,6 +283,22 @@ impl<region r> Ui<r> {
             w: Math.lerp(s.start.w, node.area.w, e),
             h: Math.lerp(s.start.h, node.area.h, e),
         };
+        this.leaving.inks.eases[k].shown = shown;
+        this.leaving.inks.eases[k].eased = e;
+        if (s.pieces.count > 0) {
+            // Other words, or no room: in its new lines at once.
+            let same = match (this.tree.seenNow(s.id)) {
+                Some(seen) => seen.words == s.words && this.canCut(node),
+                null => false,
+            };
+            if (same && this.drawPieces(node, s, shown, e, metrics)) {
+                return;
+            }
+            this.leaving.inks.losePieces(k);
+        }
+        if (node.stylesCount > 0) {
+            return; // a text of several looks has each at once
+        }
         let resized = now.size > 0.0 && (s.start.size - now.size).abs() > 0.01;
         let scale = if (resized) (shown.size / now.size).max(0.01) else 1.0;
         for (i in node.commandsFrom..node.commandsTo) {
@@ -250,6 +325,5 @@ impl<region r> Ui<r> {
                 _ => {}
             }
         }
-        return shown;
     }
 }

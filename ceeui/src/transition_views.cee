@@ -196,7 +196,7 @@ struct Leaving<region r> {
     /// Views sliding to their places (`.animation(spec, value)`, a view leaving beside them).
     slides: Slides;
     /// Texts and symbols easing to another look (ink.cee).
-    inks: InkEases;
+    inks: InkEases<r>;
 
     fn create(memory: borrow(r) FixedBufferAllocator, layout: LayoutCapacity) -> Result<Leaving<r>, AllocError> {
         let commands = (layout.commands / 4).min(LEAVING_COMMANDS);
@@ -214,7 +214,7 @@ struct Leaving<region r> {
             goingCommands: memory.allocArray(commands, Command.ClipEnd)?,
             goingBytes: memory.allocArray(bytes, 0u8)?,
             slides: Slides.none(),
-            inks: InkEases.none(),
+            inks: InkEases.create(memory, layout.lines.min(MOST_INK_PIECES))?,
         });
     }
 
@@ -471,7 +471,7 @@ impl<region r> Ui<r> {
     /// Starts the slides of the element at `index` and of what it holds: of each whose box is not the one it had, and
     /// not only moved with the view around it. An element is the one of the frame before by its .id, or by its place
     /// if its parent has as many children as then: a child come or gone moves the places of those after it.
-    fn slideChanged(borrow mut this, index: usize, around: SlideInside) {
+    fn slideChanged<M: TextMetrics>(borrow mut this, index: usize, around: SlideInside, metrics: borrow M) {
         let node = this.tree.nodes.items[index];
         var inside = around;
         var owns = false;
@@ -496,7 +496,7 @@ impl<region r> Ui<r> {
                     Some(spec) => {
                         if (same) {
                             inside = this.slideOne(node, s.was, inside, spec);
-                            this.inkChanged(index, spec);
+                            this.inkChanged(index, spec, true, metrics);
                         }
                     }
                     null => {}
@@ -508,7 +508,7 @@ impl<region r> Ui<r> {
             return;
         }
         for (k in 0..node.childCount) {
-            this.slideChanged(childOf(this.tree, index, k), inside);
+            this.slideChanged(childOf(this.tree, index, k), inside, metrics);
         }
     }
 
@@ -578,7 +578,7 @@ impl<region r> Ui<r> {
 
     /// After the layout: views the layout moved or sized anew slide, if its changes slide now; those sliding are drawn
     /// as far as they have gone, and ask for the next frame until they are in their places.
-    fn slidesAfterLayout(borrow mut this) {
+    fn slidesAfterLayout<M: TextMetrics>(borrow mut this, metrics: borrow M) {
         if (this.leaving.slides.scopeCount > 0) {
             let every = this.slideScopeOf(0);
             for (k in 0..this.tree.roots.length()) {
@@ -587,7 +587,7 @@ impl<region r> Ui<r> {
                     byPlace: k == 0,
                     follow: Vec2.zero(),
                     carried: Vec2.zero(),
-                });
+                }, metrics);
             }
             var kept: usize = 0;
             for (k in 0..this.leaving.slides.scopeCount) {
@@ -600,7 +600,7 @@ impl<region r> Ui<r> {
             }
             this.leaving.slides.scopeCount = kept;
         }
-        this.inksAfterLayout();
+        this.inksAfterLayout(metrics);
         if (this.leaving.slides.count == 0) {
             return;
         }

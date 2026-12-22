@@ -183,7 +183,7 @@ fn aTextTurnsBackFromWhereItIs() -> Result<void, TestFailure> {
 }
 
 @test
-fn wordsWrappedAnewKeepTheirLinesApart() -> Result<void, TestFailure> {
+fn wordsWrappedAnewComeApartIntoTheirNewLinesInPieces() -> Result<void, TestFailure> {
     var storage = [0u8; 1048576];
     let memory = FixedBufferAllocator.over(mut storage);
     var ui = Ui.create(memory, UiCapacity.of(64));
@@ -196,11 +196,20 @@ fn wordsWrappedAnewKeepTheirLinesApart() -> Result<void, TestFailure> {
     }
     let before = inksFrame(app, words, false, mut ui, mut platform)?;
     app.big = true;
+    var apart = before.last.y - before.area.y;
     for (step in 0..12) {
         let now = inksFrame(app, words, step == 0, mut ui, mut platform)?;
-        Check.isTrue(now.lines > before.lines, "in its new lines")?;
-        let apart = (now.last.y - now.area.y) / round<f32>(truncate<u32>(now.lines - 1));
-        Check.isTrue(apart >= now.area.h - 0.1, "no line over another")?;
+        Check.isTrue(now.lines > before.lines, "in as many pieces as it has lines, or more")?;
+        Check.isTrue(now.run.fontSize >= before.run.fontSize, "growing")?;
+        let far = now.last.y - now.area.y;
+        Check.isTrue(far >= apart - 0.1, "the last goes down from the first")?;
+        if (step == 0) {
+            Check.isTrue(far < apart + 40.0, "from where it was")?;
+        }
+        apart = far;
     }
+    let after = inksFrame(app, words, false, mut ui, mut platform)?;
+    let each = (after.last.y - after.area.y) / round<f32>(truncate<u32>(after.lines - 1));
+    Check.isTrue(each >= after.area.h - 0.1, "no line over another in the end")?;
     return Check.isFalse(ui.needsFrame(), "settled");
 }

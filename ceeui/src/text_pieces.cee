@@ -1,0 +1,435 @@
+// SPDX-License-Identifier: MIT
+// A text whose words wrap anew in a `withAnimation`, or under an `.animation(spec, value)` whose value changed, as
+// SwiftUI draws it: it is laid out in its new lines at once, cut wherever its old lines or its new ones break, and each
+// piece goes in a straight line from its old place to its new one. The old lines are not kept from frame to frame: when
+// a text's box changes, its words are wrapped again in the box they had (placeAsWas). Part of a text's easing (ink.cee).
+//
+// A text with right-to-left words, or one cut short by a line clamp, is in its new lines at once.
+
+/// Where a piece of a text was when its ease began: the words from byte `at` of the text up to the next piece's, their
+/// top left corner from the text's box.
+struct InkPiece {
+    at: u32;
+    x: f32;
+    y: f32;
+}
+
+/// The most pieces of texts under way at once, of all texts together; a text past them is in its new lines at once.
+const MOST_INK_PIECES: usize = 512;
+
+/// Some of the pieces (InkEases.pieces).
+struct PieceSpan {
+    from: usize;
+    count: usize;
+}
+
+fn mixWords(h: u32, v: u32) -> u32 => (h ^ v).wrappingMul(0x01000193);
+
+/// A number for a text's words and how they are set, but for their colour and size, which ease: the same number, the
+/// same words. 0 for what is not a text.
+fn wordsOf(l: borrow LayoutTree, node: Node) -> u32 {
+    if (!node.isText) {
+        return 0;
+    }
+    var h: u32 = 0x811C9DC5;
+    for (b in l.bytes.items[node.textStart..node.textStart + node.textLength]) {
+        h = mixWords(h, b as u32);
+    }
+    h = mixWords(h, node.text.fontId);
+    let align: u32 = match (node.text.align) {
+        TextAlign.Start => 0,
+        TextAlign.Left => 1,
+        TextAlign.Center => 2,
+        TextAlign.Right => 3,
+    };
+    h = mixWords(h, align);
+    for (k in node.stylesStart..node.stylesStart + node.stylesCount) {
+        let run = l.styles.items[k];
+        h = mixWords(h, truncate<u32>(run.start - node.textStart));
+        h = mixWords(h, truncate<u32>(run.length));
+        h = mixWords(h, run.config.fontId);
+        h = mixWords(h, truncate<u32>(run.config.fontSize.max(0.0) * 64.0));
+    }
+    return if (h == 0) 1 else h;
+}
+
+/// Whether a letter of `utf8` is written right to left.
+fn hasRightToLeft(utf8: Slice<u8>) -> bool {
+    var at: usize = 0;
+    while (at < utf8.length) {
+        if (utf8[at] < 0x80) {
+            at += 1;
+            continue;
+        }
+        let c = decodeUtf8(utf8, at);
+        let class = bidiClass(c[0]);
+        if (class == BIDI_R || class == BIDI_AL) {
+            return true;
+        }
+        at += (c[1] as usize).max(1);
+    }
+    return false;
+}
+
+/// The text at `index`, as it was laid out the frame before, its box's corner at 0, 0: its commands, put after the
+/// frame's, for the caller to read and take away. Null when it cannot be told, or was cut short by a clamp.
+fn placeAsWas<M: TextMetrics>(
+    l: borrow mut LayoutTree,
+    index: usize,
+    seen: Remembered,
+    metrics: borrow M,
+) -> CommandSpan? {
+    let node = l.nodes.items[index];
+    let lines = l.lines.count;
+    let words = l.words.count;
+    let bytes = l.bytes.count;
+    let links = l.linkCount;
+    let culls = l.cullingEnabled;
+    let from = l.commands.count;
+    var ok = true;
+    var was = node;
+    was.dims.w = seen.was.w;
+    if (node.stylesCount == 0 && (seen.wasInk.size - node.text.fontSize).abs() > 0.01) {
+        // At the size it had: its words are measured again, and its lines are as high as they were.
+        let scale = seen.wasInk.size / node.text.fontSize;
+        let lineHeight = seen.was.h / usizeF(seen.wasInk.lines.max(1));
+        was.text.fontSize = seen.wasInk.size;
+        was.text.letterSpacing = node.text.letterSpacing * scale;
+        was.text.lineHeight = lineHeight;
+        was.preferred.h = if (node.text.lineHeight > 0.0) node.preferred.h * scale else lineHeight;
+        was.preferred.w = if (seen.wasInk.lines <= 1) 0.0 else seen.was.w + 1.0;
+        was.wordsStart = words;
+        let space = [32u8];
+        let spaceWidth = metrics.measure(space[..], was.text).w;
+        for (k in 0..node.wordsCount) {
+            var word = l.words.items[node.wordsStart + k];
+            let spaced = word.length > 0 && l.bytes.items[word.start + word.length - 1] == ' ';
+            let letters = if (spaced) word.length - 1 else word.length;
+            word.width = if (spaced) spaceWidth else 0.0;
+            if (letters > 0) {
+                word.width += metrics.measure(l.bytes.items[word.start..word.start + letters], was.text).w;
+            }
+            ok = ok && l.words.push(word);
+        }
+    }
+    l.nodes.items[index] = was;
+    l.cullingEnabled = false;
+    let area = Rect { x: 0.0, y: 0.0, w: seen.was.w, h: seen.was.h };
+    ok = ok && wrapText(mut l, index, metrics) && l.nodes.items[index].linesCount == seen.wasInk.lines &&
+        placeText(mut l, index, area, metrics);
+    let to = l.commands.count;
+    l.nodes.items[index] = node;
+    l.lines.count = lines;
+    l.words.count = words;
+    l.bytes.count = bytes;
+    l.linkCount = links;
+    l.cullingEnabled = culls;
+    for (i in from..to) {
+        ok = ok && inText(node, l.commands.items[i]);
+    }
+    if (!ok) {
+        l.commands.count = from;
+        return null;
+    }
+    return Some(CommandSpan { from: from, to: to });
+}
+
+/// Whether what `command` draws of a text is `node`'s own words, not a line a clamp cut short, which is a copy.
+fn inText(node: Node, command: Command) -> bool => match (command) {
+    Command.Text(_, run) =>
+        run.start >= node.textStart && run.start + run.length <= node.textStart + node.textLength,
+    _ => true,
+};
+
+/// `node`'s look with the font, size and spacing of `run`, `scale` of its size.
+fn configOfRun(node: Node, run: TextRun, scale: f32) -> TextConfig {
+    var config = node.text;
+    config.fontId = run.fontId;
+    config.fontSize = run.fontSize * scale;
+    config.letterSpacing = run.letterSpacing * scale;
+    config.lineHeight = run.lineHeight * scale;
+    return config;
+}
+
+/// Makes room for `n` commands after command `at`, whose element and those around it hold them; false if they do not
+/// fit. What is in the room is for the caller to write.
+fn openRoom(l: borrow mut LayoutTree, at: usize, n: usize) -> bool {
+    if (n == 0) {
+        return true;
+    }
+    if (l.commands.count + n > l.commands.items.length) {
+        return false;
+    }
+    var k = l.commands.count;
+    while (k > at + 1) {
+        k -= 1;
+        l.commands.items[k + n] = l.commands.items[k];
+    }
+    l.commands.count += n;
+    for (i in 0..l.nodes.length()) {
+        let node = l.nodes.items[i];
+        if (node.commandsFrom > at) {
+            l.nodes.items[i].commandsFrom = node.commandsFrom + n;
+            l.nodes.items[i].commandsTo = node.commandsTo + n;
+        } else if (node.commandsTo > at) {
+            l.nodes.items[i].commandsTo = node.commandsTo + n;
+        }
+    }
+    return true;
+}
+
+impl<region r> InkEases<r> {
+    /// Takes `span` out of the pieces.
+    fn dropPieces(borrow mut this, span: PieceSpan) {
+        if (span.count == 0) {
+            return;
+        }
+        for (k in span.from + span.count..this.pieceCount) {
+            this.pieces[k - span.count] = this.pieces[k];
+        }
+        this.pieceCount -= span.count;
+        for (k in 0..this.count) {
+            if (this.eases[k].pieces.from > span.from) {
+                this.eases[k].pieces.from -= span.count;
+            }
+        }
+    }
+
+    /// The text easing at `k` is in its lines from now on, and no longer in pieces.
+    fn losePieces(borrow mut this, k: usize) {
+        let span = this.eases[k].pieces;
+        this.eases[k].pieces.count = 0;
+        this.dropPieces(span);
+    }
+
+    fn keepPiece(borrow mut this, piece: InkPiece) -> bool {
+        if (this.pieceCount >= this.pieces.length) {
+            return false;
+        }
+        this.pieces[this.pieceCount] = piece;
+        this.pieceCount += 1;
+        return true;
+    }
+
+    /// Of `span`, the piece byte `at` of the text is in; the first one for a byte before it.
+    fn pieceAt(borrow this, span: PieceSpan, at: usize) -> usize {
+        var k = span.from;
+        while (k + 1 < span.from + span.count && (this.pieces[k + 1].at as usize) <= at) {
+            k += 1;
+        }
+        return k;
+    }
+
+    /// Where the piece after `k` begins, at most `end`.
+    fn pieceEnd(borrow this, span: PieceSpan, k: usize, end: usize) -> usize =>
+        if (k + 1 < span.from + span.count) end.min(this.pieces[k + 1].at as usize) else end;
+}
+
+impl<region r> Ui<r> {
+    /// Bytes [`from`, `to`) of `node`'s text, all in piece `k` of the text easing as `s` and drawn by `run` in `area`
+    /// (from the text's box), `e` of the way from where they were: their top left corner.
+    fn pieceNow<M: TextMetrics>(
+        borrow this,
+        node: Node,
+        area: Rect,
+        run: TextRun,
+        s: InkEase,
+        k: usize,
+        from: usize,
+        to: usize,
+        e: f32,
+        metrics: borrow M,
+    ) -> Vec2 {
+        let piece = this.leaving.inks.pieces[k];
+        let text = this.tree.bytes.items[node.textStart..node.textStart + node.textLength];
+        let start = run.start - node.textStart;
+        let began = (piece.at as usize).min(from);
+        let scale = if (s.start.size > 0.0 && run.fontSize > 0.0) s.start.size / run.fontSize else 1.0;
+        let was = piece.x + metrics.caretX(text[began..to], configOfRun(node, run, scale), from - began);
+        let now = area.x + metrics.caretX(text[start..to], configOfRun(node, run, 1.0), from - start);
+        return Vec2 { x: Math.lerp(was, now, e), y: Math.lerp(piece.y, area.y, e) };
+    }
+
+    /// Keeps where each line of the text at `index` was drawn the frame before, or each piece of one easing already as
+    /// `on` says, at the end of the pieces; none if that cannot be told or there is no room.
+    fn keepPieces<M: TextMetrics>(
+        borrow mut this,
+        index: usize,
+        seen: Remembered,
+        on: InkEase?,
+        metrics: borrow M,
+    ) -> PieceSpan {
+        let first = this.leaving.inks.pieceCount;
+        let node = this.tree.nodes.items[index];
+        let lines = placeAsWas(mut this.tree, index, seen, metrics) ?? { return PieceSpan { from: first, count: 0 }; };
+        let box = Rect { x: 0.0, y: 0.0, w: seen.was.w, h: seen.was.h };
+        var fits = true;
+        for (i in lines.from..lines.to) {
+            match (this.tree.commands.items[i]) {
+                Command.Text(area, run) => { fits = fits && this.keepLine(node, area, run, box, on, metrics); }
+                _ => {}
+            }
+        }
+        this.tree.commands.count = lines.from;
+        if (!fits) {
+            this.leaving.inks.pieceCount = first;
+        }
+        return PieceSpan { from: first, count: this.leaving.inks.pieceCount - first };
+    }
+
+    /// The pieces of a line of a text whose box was `box`: one, or as many as it is drawn in while it eases.
+    fn keepLine<M: TextMetrics>(
+        borrow mut this,
+        node: Node,
+        area: Rect,
+        run: TextRun,
+        box: Rect,
+        on: InkEase?,
+        metrics: borrow M,
+    ) -> bool {
+        let start = run.start - node.textStart;
+        let end = start + run.length;
+        let s = on ?? {
+            return this.leaving.inks.keepPiece(InkPiece { at: truncate<u32>(start), x: area.x, y: area.y });
+        };
+        if (s.pieces.count == 0) {
+            let sized = s.shown.size > 0.0 && (s.shown.size - run.fontSize).abs() > 0.01;
+            let at = if (sized) inkLine(area, box, s.shown, s.shown.size / run.fontSize) else area;
+            return this.leaving.inks.keepPiece(InkPiece { at: truncate<u32>(start), x: at.x, y: at.y });
+        }
+        let scale = if (s.shown.size > 0.0 && run.fontSize > 0.0) s.shown.size / run.fontSize else 1.0;
+        var from = start;
+        var k = this.leaving.inks.pieceAt(s.pieces, start);
+        var last = InkPiece { at: 0, x: 0.0, y: 0.0 };
+        while (from < end) {
+            let to = this.leaving.inks.pieceEnd(s.pieces, k, end);
+            let at = this.pieceNow(node, area, run, s, k, from, to, s.eased, metrics);
+            // One that follows the piece before it on its line goes on with it.
+            var follows = false;
+            if (from > start) {
+                let text = this.tree.bytes.items[node.textStart + (last.at as usize)..node.textStart + to];
+                let x = last.x + metrics.caretX(text, configOfRun(node, run, scale), from - (last.at as usize));
+                follows = (x - at.x).abs() < 0.25 && (last.y - at.y).abs() < 0.25;
+            }
+            if (!follows) {
+                last = InkPiece { at: truncate<u32>(from), x: at.x, y: at.y };
+                if (!this.leaving.inks.keepPiece(last)) {
+                    return false;
+                }
+            }
+            from = to;
+            k += 1;
+        }
+        return true;
+    }
+
+    /// Whether `node`'s lines are not the ones `span` holds: they break elsewhere, or, if `placed`, are elsewhere in its
+    /// box.
+    fn linesDiffer(borrow this, node: Node, span: PieceSpan, placed: bool) -> bool {
+        var k: usize = 0;
+        for (i in node.commandsFrom..node.commandsTo) {
+            match (this.tree.commands.items[i]) {
+                Command.Text(area, run) => {
+                    if (k >= span.count) {
+                        return true;
+                    }
+                    let piece = this.leaving.inks.pieces[span.from + k];
+                    let off = (area.x - node.area.x - piece.x).abs().max((area.y - node.area.y - piece.y).abs());
+                    if ((piece.at as usize) != run.start - node.textStart || (placed && off > 0.5)) {
+                        return true;
+                    }
+                    k += 1;
+                }
+                _ => {}
+            }
+        }
+        return k < span.count;
+    }
+
+    /// Whether the text `node` is drawn in lines that can be cut in pieces.
+    fn canCut(borrow this, node: Node) -> bool {
+        if (!node.isText || node.commandsFrom >= node.commandsTo) {
+            return false;
+        }
+        for (i in node.commandsFrom..node.commandsTo) {
+            if (!inText(node, this.tree.commands.items[i])) {
+                return false;
+            }
+        }
+        return !hasRightToLeft(this.tree.bytes.items[node.textStart..node.textStart + node.textLength]);
+    }
+
+    /// `node`'s lines, cut in the pieces `s` has it in, each `e` of the way from its old place and in the colour and at
+    /// the size of `shown`; false, with nothing changed, if the commands have no room for them.
+    fn drawPieces<M: TextMetrics>(
+        borrow mut this,
+        node: Node,
+        s: InkEase,
+        shown: InkShown,
+        e: f32,
+        metrics: borrow M,
+    ) -> bool {
+        var more: usize = 0;
+        for (i in node.commandsFrom..node.commandsTo) {
+            match (this.tree.commands.items[i]) {
+                Command.Text(_, run) => {
+                    let start = run.start - node.textStart;
+                    let first = this.leaving.inks.pieceAt(s.pieces, start);
+                    more += this.leaving.inks.pieceAt(s.pieces, (start + run.length).max(start + 1) - 1) - first;
+                }
+                _ => {}
+            }
+        }
+        if (!openRoom(mut this.tree, node.commandsTo - 1, more)) {
+            return false;
+        }
+        // From the last: each line's pieces go into the room behind it.
+        var into = node.commandsTo + more;
+        var i = node.commandsTo;
+        while (i > node.commandsFrom) {
+            i -= 1;
+            let command = this.tree.commands.items[i];
+            match (command) {
+                Command.Text(area, run) => {
+                    let line = Rect { x: area.x - node.area.x, y: area.y - node.area.y, w: area.w, h: area.h };
+                    let sized = shown.size > 0.0 && run.fontSize > 0.0;
+                    let scale = if (sized) (shown.size / run.fontSize).max(0.01) else 1.0;
+                    let start = run.start - node.textStart;
+                    var to = start + run.length;
+                    var k = this.leaving.inks.pieceAt(s.pieces, to.max(start + 1) - 1);
+                    loop {
+                        let from = if (k == s.pieces.from) start
+                            else start.max(this.leaving.inks.pieces[k].at as usize);
+                        let at = this.pieceNow(node, line, run, s, k, from, to, e, metrics);
+                        var r = run;
+                        r.start = node.textStart + from;
+                        r.length = to - from;
+                        r.fontSize = run.fontSize * scale;
+                        r.letterSpacing = run.letterSpacing * scale;
+                        r.lineHeight = run.lineHeight * scale;
+                        if (node.stylesCount == 0) {
+                            r.color = toColor(shown.color);
+                        }
+                        let w = metrics.measure(
+                            this.tree.bytes.items[r.start..r.start + r.length],
+                            configOfRun(node, r, 1.0),
+                        ).w;
+                        let drawn = Rect { x: node.area.x + at.x, y: node.area.y + at.y, w: w, h: area.h * scale };
+                        into -= 1;
+                        this.tree.commands.items[into] = Command.Text(drawn, r);
+                        if (from <= start) {
+                            break;
+                        }
+                        to = from;
+                        k -= 1;
+                    }
+                }
+                _ => {
+                    into -= 1;
+                    this.tree.commands.items[into] = command;
+                }
+            }
+        }
+        return true;
+    }
+}
