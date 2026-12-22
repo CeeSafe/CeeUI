@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Image decoding with no dependencies: BMP (1/4/8-bit palette, 16/24/32-bit, bit fields, top-down or bottom-up), PNG
 // (every color type and bit depth, palettes with tRNS, Adam7 interlacing, a full zlib inflate) and JPEG (baseline and
-// progressive, any chroma sampling, restart intervals, EXIF orientation; image_jpeg.cee), and emjc, the pictures of an
-// iPhone's emoji font (image_emjc.cee). The C build loaded images
+// progressive, any chroma sampling, restart intervals, EXIF orientation; image_jpeg.cee), GIF (its first frame;
+// image_gif.cee), and emjc, the pictures of an iPhone's emoji font (image_emjc.cee). The C build loaded images
 // through ThorVG's loaders; this replaces them.
 //
 // Nothing allocates: `imageInfo` reports the size and the scratch a PNG needs for its inflated rows (a JPEG for its
-// coefficients and samples), and
+// coefficients and samples, a GIF for its code tables), and
 // `decodeImage` writes 0xAABBGGRR pixels (straight alpha, the Raster's image format) into the caller's slice.
 // `loadImage` does both into a Raster image slot.
 
@@ -17,16 +17,18 @@ public enum ImageKind {
     Jpeg,
     /// A picture of an iPhone's emoji font.
     Emjc,
+    /// A GIF, of which the first frame is decoded.
+    Gif,
 }
 
 /// Why an image did not decode.
 public enum ImageError {
-    /// Not a BMP, a PNG, a JPEG or an emjc.
+    /// Not a BMP, a PNG, a JPEG, a GIF or an emjc.
     NotAnImage,
     /// The file ends early, or a chunk or row runs past its end.
     Truncated,
     /// A valid file using something not supported (BMP RLE, a PNG compression method other than deflate, JPEG with
-    /// arithmetic coding, 12-bit samples, CMYK, or the lossless and hierarchical modes).
+    /// arithmetic coding, 12-bit samples, CMYK, or the lossless and hierarchical modes, a GIF with no color table).
     Unsupported,
     /// Malformed data: bad Huffman codes, distances before the start, a bad filter type, a bad palette index.
     Corrupt,
@@ -34,7 +36,7 @@ public enum ImageError {
     TooSmall,
 }
 
-/// An image's size (a JPEG's as it is shown, turned as its EXIF orientation says), and how many scratch bytes
+/// An image's size (a JPEG's as it is shown, turned as its EXIF orientation says; a GIF's whole canvas), and how many scratch bytes
 /// `decodeImage` needs for it (0 for a BMP).
 public struct ImageInfo {
     public kind: ImageKind;
@@ -68,6 +70,10 @@ public fn imageInfo(bytes: Slice<u8>) -> Result<ImageInfo, ImageError> {
     if (bytes.length >= 4 && bytes[0] == 'e' && bytes[1] == 'm' && bytes[2] == 'j' && bytes[3] == '1') {
         return emjcInfo(bytes);
     }
+    if (bytes.length >= 6 && bytes[0] == 'G' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == '8' &&
+        (bytes[4] == '7' || bytes[4] == '9') && bytes[5] == 'a') {
+        return gifInfo(bytes);
+    }
     return Err(ImageError.NotAnImage);
 }
 
@@ -82,6 +88,7 @@ public fn decodeImage(bytes: Slice<u8>, pixels: SliceMut<u32>, scratch: SliceMut
         ImageKind.Png => { decodePng(bytes, info, mut pixels, mut scratch)?; }
         ImageKind.Jpeg => { decodeJpeg(bytes, info, mut pixels, mut scratch)?; }
         ImageKind.Emjc => { decodeEmjc(bytes, mut pixels, mut scratch)?; }
+        ImageKind.Gif => { decodeGif(bytes, mut pixels, mut scratch)?; }
     }
     return Ok(info);
 }
@@ -113,6 +120,7 @@ public fn decodeImageScaled(
         ImageKind.Png => { decodePng(bytes, info, mut pixels, mut scratch)?; }
         ImageKind.Jpeg => { decodeJpegScaled(bytes, info, if (scale == 8) 8 else 1, mut pixels, mut scratch)?; }
         ImageKind.Emjc => { decodeEmjc(bytes, mut pixels, mut scratch)?; }
+        ImageKind.Gif => { decodeGif(bytes, mut pixels, mut scratch)?; }
     }
     return Ok(info);
 }
@@ -135,6 +143,7 @@ public fn loadImage(
                 ImageKind.Png => { decodePng(bytes, info, mut pixels, mut scratch)?; }
                 ImageKind.Jpeg => { decodeJpeg(bytes, info, mut pixels, mut scratch)?; }
                 ImageKind.Emjc => { decodeEmjc(bytes, mut pixels, mut scratch)?; }
+                ImageKind.Gif => { decodeGif(bytes, mut pixels, mut scratch)?; }
             }
         }
         null => { return Err(ImageError.TooSmall); }

@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: MIT
+// ---- GIF (image.cee's fifth format) ------------------------------------------------------------------------------------------------------------
+// GIF87a and GIF89a, the first frame: LZW, the global and local color tables, the transparent index of the graphic
+// control extension, interlaced rows. The image is the GIF's whole canvas; what the frame leaves uncovered is
+// transparent, and a frame that reaches past the canvas makes it bigger, as browsers and Pillow do.
+
+/// Where the first frame is and how it is stored.
+struct GifFrame {
+    /// The canvas.
+    w: usize;
+    h: usize;
+    left: usize;
+    top: usize;
+    frameW: usize;
+    frameH: usize;
+    interlaced: bool;
+    paletteAt: usize;
+    paletteCount: usize;
+    /// The index that is not drawn; 256 for none.
+    transparent: usize;
+    /// The byte with the LZW minimum code size; the data's blocks follow it.
+    dataAt: usize;
+}
+
+/// The most codes an LZW table holds (12 bits).
+const GIF_CODES: usize = 4096;
+
+/// Four tables of a byte for each code: a prefix's low and high byte, the last byte, and the string being written.
+const GIF_SCRATCH: usize = 16384;
+
+/// The first byte after the run of data blocks at `at`.
+fn gifSkipBlocks(b: Slice<u8>, start: usize) -> Result<usize, ImageError> {
+    var at = start;
+    while (at < b.length) {
+        let length = b[at] as usize;
+        at += 1 + length;
+        if (length == 0) {
+            return Ok(at);
+        }
+    }
+    return Err(ImageError.Truncated);
+}
+
+fn gifFrame(b: Slice<u8>) -> Result<GifFrame, ImageError> {
+    if (b.length < 13) {
+        return Err(ImageError.Truncated);
+    }
+    var frame = GifFrame {
+        w: le16(b, 6) as usize,
+        h: le16(b, 8) as usize,
+        left: 0,
+        top: 0,
+        frameW: 0,
+        frameH: 0,
+        interlaced: false,
+        paletteAt: 13,
+        paletteCount: 0,
+        transparent: 256,
+        dataAt: 0,
+    };
+    var at: usize = 13;
+    if ((b[10] & 0x80) != 0) {
+        frame.paletteCount = 2usize << (b[10] & 7) as usize;
+        at += 3 * frame.paletteCount;
+    }
+    loop {
+        if (at >= b.length) {
+            return Err(ImageError.Truncated);
+        }
+        let kind = b[at];
+        at += 1;
+        if (kind == 0x2C) {
+            break;
+        }
+        if (kind == 0) {
+            continue; // some writers leave an empty block between two others
+        }
+        if (kind != 0x21) {
+            return Err(ImageError.Corrupt); // the trailer too: a GIF with no image
+        }
+        if (at + 6 > b.length) {
+            return Err(ImageError.Truncated);
+        }
+        if (b[at] == 0xF9 && b[at + 1] >= 4) {
+            frame.transparent = if ((b[at + 2] & 1) != 0) b[at + 5] as usize else 256;
+        } else if (b[at] == 0x01) {
+            frame.transparent = 256; // a plain text block: the control extension before it was its own
+        }
+        at = gifSkipBlocks(b, at + 1)?;
+    }
+    if (at + 9 > b.length) {
+        return Err(ImageError.Truncated);
+    }
+    frame.left = le16(b, at) as usize;
+    frame.top = le16(b, at + 2) as usize;
+    frame.frameW = le16(b, at + 4) as usize;
+    frame.frameH = le16(b, at + 6) as usize;
+    let flags = b[at + 8];
+    at += 9;
+    frame.interlaced = (flags & 0x40) != 0;
+    if ((flags & 0x80) != 0) {
+        frame.paletteAt = at;
+        frame.paletteCount = 2usize << (flags & 7) as usize;
+        at += 3 * frame.paletteCount;
+    }
+    if (at >= b.length) {
+        return Err(ImageError.Truncated);
+    }
+    frame.dataAt = at;
+    if (frame.paletteCount == 0) {
+        return Err(ImageError.Unsupported); // the colors are left to the reader
+    }
+    frame.w = frame.w.max(frame.left + frame.frameW);
+    frame.h = frame.h.max(frame.top + frame.frameH);
+    if (frame.frameW == 0 || frame.frameH == 0 || frame.w > 65535 || frame.h > 65535) {
+        return Err(ImageError.Corrupt);
+    }
+    return Ok(frame);
+}
+
+fn gifInfo(b: Slice<u8>) -> Result<ImageInfo, ImageError> {
+    let frame = gifFrame(b)?;
+    return Ok(ImageInfo { kind: ImageKind.Gif, w: frame.w, h: frame.h, scratchBytes: GIF_SCRATCH });
+}
+
+/// Reads codes from a run of data blocks, least significant bit first.
+struct GifBits {
+    at: usize;
+    /// The bytes left in the block being read.
+    left: usize;
+    hold: u32;
+    count: u32;
+}
+
+/// The next `size` bits (at most 12); null when the blocks, or the file, end before them.
+fn gifCode(b: Slice<u8>, s: borrow mut GifBits, size: u32) -> usize? {
+    while (s.count < size) {
+        if (s.left == 0) {
+            if (s.at >= b.length || b[s.at] == 0) {
+                return null;
+            }
+            s.left = b[s.at] as usize;
+            s.at += 1;
+        }
+        if (s.at >= b.length) {
+            return null;
+        }
+        s.hold |= (b[s.at] as u32) << s.count;
+        s.at += 1;
+        s.left -= 1;
+        s.count += 8;
+    }
+    let code = s.hold & ((1u32 << size) - 1);
+    s.hold >>= size;
+    s.count -= size;
+    return code as usize;
+}
+
+/// An interlaced frame's four passes: the first row of each, and the rows from one to the next.
+const GIF_PASS_START: [usize; 4] = [0, 4, 2, 1];
+const GIF_PASS_STEP: [usize; 4] = [8, 8, 4, 2];
+
+fn decodeGif(b: Slice<u8>, pixels: SliceMut<u32>, scratch: SliceMut<u8>) -> Result<void, ImageError> {
+    let frame = gifFrame(b)?;
+    let minimum = b[frame.dataAt] as u32;
+    if (minimum == 0 || minimum > 8) {
+        return Err(ImageError.Corrupt);
+    }
+    for (i in 0..frame.w * frame.h) {
+        pixels[i] = 0;
+    }
+    // Where each table starts in the scratch.
+    let high = GIF_CODES;
+    let last = 2 * GIF_CODES;
+    let string = 3 * GIF_CODES;
+    let clear = 1usize << minimum as usize;
+    var bits = GifBits { at: frame.dataAt + 1, left: 0, hold: 0, count: 0 };
+    var size = minimum + 1;
+    var next = clear + 2;
+    var previous = GIF_CODES; // GIF_CODES: none yet, at the start and after a clear code
+    var first: u8 = 0;
+    var left = frame.frameW * frame.frameH;
+    var x: usize = 0;
+    var y: usize = 0;
+    var pass: usize = 0;
+    while (left > 0) {
+        let code = match (gifCode(b, mut bits, size)) {
+            Some(c) => c,
+            null => { return Err(ImageError.Truncated); }
+        };
+        if (code == clear) {
+            size = minimum + 1;
+            next = clear + 2;
+            previous = GIF_CODES;
+            continue;
+        }
+        if (code == clear + 1) {
+            return Err(ImageError.Truncated); // the end code, with pixels still to come
+        }
+        if (code > next || (previous == GIF_CODES && code > clear)) {
+            return Err(ImageError.Corrupt);
+        }
+        // The code's string, last byte first. A code not in the table yet is the previous string and its first byte.
+        var length: usize = 0;
+        var at = code;
+        if (code == next) {
+            scratch[string] = first;
+            length = 1;
+            at = previous;
+        }
+        while (at > clear) {
+            scratch[string + length] = scratch[last + at];
+            length += 1;
+            at = (scratch[at] as usize) | ((scratch[high + at] as usize) << 8);
+        }
+        first = truncate<u8>(at);
+        scratch[string + length] = first;
+        length += 1;
+        if (previous != GIF_CODES && next < GIF_CODES) {
+            scratch[next] = truncate<u8>(previous);
+            scratch[high + next] = truncate<u8>(previous >> 8);
+            scratch[last + next] = first;
+            next += 1;
+        }
+        // Not only after a new entry: with a minimum of 1 the first code after a clear already fills the width.
+        if (next == 1usize << size as usize && size < 12) {
+            size += 1;
+        }
+        previous = code;
+        while (length > 0 && left > 0) {
+            length -= 1;
+            left -= 1;
+            let index = scratch[string + length] as usize;
+            if (index >= frame.paletteCount) {
+                return Err(ImageError.Corrupt);
+            }
+            let color = frame.paletteAt + 3 * index;
+            let alpha: u32 = if (index == frame.transparent) 0 else 255;
+            pixels[(frame.top + y) * frame.w + frame.left + x] =
+                packRgba(b[color] as u32, b[color + 1] as u32, b[color + 2] as u32, alpha);
+            x += 1;
+            if (x < frame.frameW) {
+                continue;
+            }
+            x = 0;
+            y += if (frame.interlaced) GIF_PASS_STEP[pass] else 1;
+            while (frame.interlaced && y >= frame.frameH && pass < 3) {
+                pass += 1;
+                y = GIF_PASS_START[pass];
+            }
+        }
+    }
+    return Ok();
+}

@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: MIT
+// The GIF decoder against the fixtures from fixtures/make_gifs.py, whose expected pixels are the ones that were
+// written and which Pillow decodes the same. Damaged files must fail, or decode, without a panic.
+
+import ceeui;
+
+fn gifFixture(name: StringView, suffix: StringView) -> Vector<u8> {
+    var buffer = [0u8; 256];
+    var w = TextWriter.create(mut buffer[..]);
+    w.text("fixtures/images/gif/");
+    w.text(name);
+    w.text(suffix);
+    return readFile(StringView.fromUtf8(w.written())!);
+}
+
+@test
+fn decodesEveryGifFixtureAsItWasWritten() -> Result<void, TestFailure> {
+    let cases = gifFixture("cases", ".txt");
+    Check.isTrue(cases.length > 0, "the fixtures exist (run fixtures/make_gifs.py fixtures/images/gif)")?;
+    let text = StringView.fromUtf8(cases.view())!;
+    var checked: u64 = 0;
+    for (line in text.split("\n")) {
+        var parts = line.split(" ");
+        let name = parts.next() ?? "";
+        let w = decimal(parts.next() ?? "");
+        let h = decimal(parts.next() ?? "");
+        if (name.length == 0) {
+            continue;
+        }
+        let file = gifFixture(name, ".gif");
+        let expected = gifFixture(name, ".rgba");
+        let info = match (imageInfo(file.view())) {
+            Ok(i) => i,
+            Err(_) => { return Check.fail(name); }
+        };
+        Check.isTrue(info.kind is ImageKind.Gif, name)?;
+        Check.isTrue(info.w as u64 == w && info.h as u64 == h, name)?;
+        Check.equalU64(4 * w * h, expected.length as u64)?;
+        // Not zero before: what the frame leaves uncovered must be written too.
+        var pixels = zeros32(info.w * info.h);
+        for (i in 0..pixels.length) {
+            pixels.viewMut()[i] = 0xDEADBEEF;
+        }
+        var scratch = heap(info.scratchBytes);
+        if (decodeImage(file.view(), mut pixels.viewMut(), mut scratch.viewMut()) is Err(_)) {
+            return Check.fail(name);
+        }
+        let e = expected.view();
+        let p = pixels.view();
+        for (i in 0..p.length) {
+            let want = (e[4 * i] as u32) | ((e[4 * i + 1] as u32) << 8) | ((e[4 * i + 2] as u32) << 16)
+                | ((e[4 * i + 3] as u32) << 24);
+            Check.isTrue(p[i] == want, name)?;
+        }
+        checked += 1;
+    }
+    return Check.equalU64(29, checked);
+}
+
+@test
+fn aDamagedGifIsAnErrorNotACrash() -> Result<void, TestFailure> {
+    let names: [StringView; 7] = [
+        "colors4",
+        "one_bit_codes",
+        "one_byte_blocks",
+        "interlaced21",
+        "second_frame",
+        "small_frame",
+        "local_table",
+    ];
+    for (name in names) {
+        let original = gifFixture(name, ".gif");
+        let all = original.view();
+        // Cut anywhere before the last pixel's code, it fails. The end code and the trailer may be missing.
+        var opened = false;
+        for (cut in 0..all.length) {
+            let ok = tryDecode(all[0..cut]);
+            Check.isTrue(!opened || ok, "once enough of the file is there, more of it does no harm")?;
+            Check.isTrue(!ok || cut > 40, "a cut-off file is an error")?;
+            opened = ok;
+        }
+        var damaged = heap(all.length);
+        damaged.viewMut().copyFrom(all);
+        let masks: [u8; 5] = [0xFF, 0x01, 0x80, 0x07, 0x40];
+        for (k in 0..all.length) {
+            for (mask in masks) {
+                damaged.viewMut()[k] = all[k] ^ mask;
+                let _ = tryDecode(damaged.view());
+            }
+            damaged.viewMut()[k] = all[k];
+        }
+    }
+    return Ok();
+}
+
+@test
+fn aGifThatIsNotWholeSaysWhy() -> Result<void, TestFailure> {
+    var pixels = zeros32(13 * 11);
+    var scratch = heap(16384);
+    let file = gifFixture("colors4", ".gif");
+    var few = [0u32; 10];
+    Check.isTrue(errorIs(decodeImage(file.view(), mut few[..], mut scratch.viewMut()), ImageError.TooSmall),
+        "a short pixel buffer is TooSmall")?;
+    Check.isTrue(errorIs(decodeImage(file.view(), mut pixels.viewMut(), mut scratch.viewMut()[0..100]),
+        ImageError.TooSmall), "a short scratch is TooSmall")?;
+    Check.isTrue(errorIs(imageInfo("GIF89a".bytes()), ImageError.Truncated), "a header alone is Truncated")?;
+    Check.isTrue(errorIs(imageInfo("GIF90a and more".bytes()), ImageError.NotAnImage), "there are two versions")?;
+    // A canvas of 1 by 1, no color table, and no image before the trailer.
+    let empty: [u8; 14] = ['G', 'I', 'F', '8', '9', 'a', 1, 0, 1, 0, 0, 0, 0, 0x3B];
+    Check.isTrue(errorIs(imageInfo(empty[..]), ImageError.Corrupt), "no image is Corrupt")?;
+    let plain: [u8; 26] = [
+        'G', 'I', 'F', '8', '9', 'a', 1, 0, 1, 0, 0, 0, 0, 0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 0, 0x3B,
+    ];
+    return Check.isTrue(errorIs(imageInfo(plain[..]), ImageError.Unsupported), "no color table is Unsupported");
+}
