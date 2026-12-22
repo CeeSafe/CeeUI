@@ -1,0 +1,406 @@
+// SPDX-License-Identifier: MIT
+// Texts whose words wrap anew in a `withAnimation` (text_pieces.cee): cut where the old or the new lines break, each
+// piece in a straight line from its old place to its new one. Uses ui_test.cee's FakePlatform and platformAt, and
+// controls_test.cee's FixedAdvance (a letter is 0.6 of the size wide).
+
+import ceeui;
+
+/// What the text says, by Lines.words.
+const WORDINGS: [StringView; 4] = [
+    "one two three four five six seven eight nine ten",
+    "nine ten and more",
+    "nothing of the kind",
+    "one \u{5E9}\u{5DC}\u{5D5}\u{5DD} two \u{5E9}\u{5DC}\u{5D5}\u{5DD} three",
+];
+const COUNTED: [StringView; 10] = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+
+struct Lines {
+    words: usize;
+    width: f32;
+    size: f32;
+    align: TextAlign;
+    limit: usize;
+    blue: bool;
+    /// The word "six" is in a look of its own, half as large again.
+    rich: bool;
+    /// Boxes drawn after it.
+    boxes: usize;
+}
+
+fn lines(width: f32) -> Lines =>
+    Lines { words: 0, width: width, size: 20.0, align: TextAlign.Left, limit: 0, blue: false, rich: false, boxes: 0 };
+
+/// A frame of the text in a box as wide as `app` says, its changes eased over 200 ms with `eased`.
+fn linesFrame(
+    app: borrow Lines,
+    eased: bool,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    if (eased) {
+        ui.withAnimation(TransitionSpec.all().durationMs(200.0).easing(Ease.Linear));
+    }
+    ui.open(Style.column().id("page").w(Size.fixed(600.0)).h(Size.fixed(400.0)));
+    ui.open(Style.column().id("column").w(Size.fixed(app.width)));
+    let look = TextStyle.inherit().size(app.size).align(app.align).clamp(app.limit)
+        .color(if (app.blue) BLUE_500 else RED_500);
+    if (app.rich) {
+        let six = [
+            RichRun { length: 24, look: look },
+            RichRun { length: 3, look: look.size(app.size * 1.5).color(BLUE_500) },
+        ];
+        ui.richLabel(WORDINGS[app.words].bytes(), look, six[..]);
+    } else {
+        ui.label(WORDINGS[app.words], look);
+    }
+    ui.close();
+    for (_ in 0..app.boxes) {
+        ui.open(Style.column().w(Size.fixed(10.0)).h(Size.fixed(10.0)).bg(GREEN_500));
+        ui.close();
+    }
+    ui.close();
+    let metrics = FixedAdvance { unused: 0 };
+    return Check.isTrue(ui.endFrame(mut platform, metrics).isOk(), "frame fits");
+}
+
+/// Where the word `word` of the text is drawn: the middle of its first letter's left edge; null unless it is drawn once.
+fn placeOfWord(ui: borrow Ui, word: StringView) -> Vec2? {
+    var place: Vec2? = null;
+    let letters = word.bytes();
+    for (i in 0..ui.commandCount()) {
+        let command = ui.commandAt(i);
+        match (command) {
+            Command.Text(area, run) => {
+                let text = ui.textOf(command);
+                for (at in 0..text.length) {
+                    let ends = at + letters.length;
+                    let whole = ends <= text.length && (at == 0 || text[at - 1] == ' ') &&
+                        (ends == text.length || text[ends] == ' ') && text[at..ends] == letters;
+                    if (whole) {
+                        if (place != null) {
+                            return null;
+                        }
+                        place = Some(Vec2 {
+                            x: area.x + 0.6 * run.fontSize * round<f32>(truncate<u32>(at)),
+                            y: area.y + area.h / 2.0,
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    return place;
+}
+
+fn placesOfWords(ui: borrow Ui) -> Result<[Vec2; 10], TestFailure> {
+    var places = [Vec2.zero(); 10];
+    for (k in 0..10) {
+        let at = placeOfWord(ui, COUNTED[k]);
+        Check.isTrue(at != null, "each word drawn once")?;
+        places[k] = at!;
+    }
+    return Ok(places);
+}
+
+fn textCommands(ui: borrow Ui) -> usize {
+    var n: usize = 0;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Text(_, _) => { n += 1; }
+            _ => {}
+        }
+    }
+    return n;
+}
+
+fn nearPlace(a: Vec2, b: Vec2, by: f32) -> bool => (a.x - b.x).abs() <= by && (a.y - b.y).abs() <= by;
+
+/// Each word is `e` of the way from its place in `was` to its place in `now`.
+fn onTheWay(ui: borrow Ui, was: [Vec2; 10], now: [Vec2; 10], e: f32) -> Result<void, TestFailure> {
+    let places = placesOfWords(ui)?;
+    for (k in 0..10) {
+        let due = Vec2 { x: Math.lerp(was[k].x, now[k].x, e), y: Math.lerp(was[k].y, now[k].y, e) };
+        Check.isTrue(nearPlace(places[k], due, 0.1), COUNTED[k])?;
+    }
+    return Ok();
+}
+
+/// Lays the text out as `from` and then, eased, as `to`: the pieces it is drawn in half way.
+fn goesInPieces(from: Lines, to: Lines, pieces: usize) -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(600.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.02;
+    for (_ in 0..3) {
+        linesFrame(to, false, mut ui, mut platform)?;
+    }
+    let now = placesOfWords(ui)?;
+    for (_ in 0..3) {
+        linesFrame(from, false, mut ui, mut platform)?;
+    }
+    let was = placesOfWords(ui)?;
+    for (step in 1..10) {
+        linesFrame(to, step == 1, mut ui, mut platform)?;
+        onTheWay(ui, was, now, 0.1 * round<f32>(step))?;
+        Check.isTrue(textCommands(ui) == pieces, "cut where the old lines or the new ones break")?;
+        Check.isTrue(ui.needsFrame(), "it goes on")?;
+    }
+    for (_ in 0..3) {
+        linesFrame(to, false, mut ui, mut platform)?;
+    }
+    onTheWay(ui, was, now, 1.0)?;
+    return Check.isFalse(ui.needsFrame(), "settled");
+}
+
+@test
+fn aTextWidensInPieces() -> Result<void, TestFailure> => goesInPieces(lines(170.0), lines(590.0), 4);
+
+@test
+fn aTextNarrowsInPieces() -> Result<void, TestFailure> => goesInPieces(lines(590.0), lines(170.0), 4);
+
+@test
+fn aTextIsCutAtItsOldAndItsNewBreaksInPieces() -> Result<void, TestFailure> {
+    // 170 wide it breaks before four, seven and nine; 230 wide before five and eight.
+    goesInPieces(lines(170.0), lines(230.0), 6)?;
+    return goesInPieces(lines(230.0), lines(170.0), 6);
+}
+
+@test
+fn aCentredOrTrailingTextGoesInPieces() -> Result<void, TestFailure> {
+    for (align in [TextAlign.Center, TextAlign.Right]) {
+        var from = lines(170.0);
+        var to = lines(230.0);
+        from.align = align;
+        to.align = align;
+        goesInPieces(from, to, 6)?;
+    }
+    return Ok();
+}
+
+@test
+fn aTextOfAnotherSizeGoesInPieces() -> Result<void, TestFailure> {
+    // At 30 it breaks after two, three, five and so on in the room it had one line in at 10.
+    var from = lines(300.0);
+    var to = lines(300.0);
+    from.size = 10.0;
+    to.size = 30.0;
+    goesInPieces(from, to, 4)?;
+    return goesInPieces(to, from, 4);
+}
+
+@test
+fn piecesTurnBackFromWhereTheyAreInPieces() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(600.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.02;
+    let narrow = lines(170.0);
+    let wide = lines(590.0);
+    var middle = lines(230.0);
+    middle.size = 30.0;
+    for (_ in 0..3) {
+        linesFrame(narrow, false, mut ui, mut platform)?;
+    }
+    let first = placesOfWords(ui)?;
+    for (step in 0..5) {
+        linesFrame(wide, step == 0, mut ui, mut platform)?;
+    }
+    // To other lines and another size half way, and back again on the way there.
+    var before = placesOfWords(ui)?;
+    var last = 0.0f32;
+    for (to in [middle, narrow]) {
+        for (step in 0..4) {
+            linesFrame(to, step == 0, mut ui, mut platform)?;
+            let places = placesOfWords(ui)?;
+            for (k in 0..10) {
+                last = (places[k].x - before[k].x).abs().max((places[k].y - before[k].y).abs());
+                Check.isTrue(last < 60.0, "no word jumps")?;
+            }
+            before = places;
+        }
+    }
+    for (_ in 0..12) {
+        linesFrame(narrow, false, mut ui, mut platform)?;
+    }
+    onTheWay(ui, first, first, 0.0)?;
+    Check.isTrue(textCommands(ui) == 4, "in its lines")?;
+    return Check.isFalse(ui.needsFrame(), "settled");
+}
+
+@test
+fn aTextRecolouredOnItsWayStaysInPieces() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(600.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.02;
+    for (_ in 0..3) {
+        linesFrame(lines(170.0), false, mut ui, mut platform)?;
+    }
+    for (step in 0..5) {
+        linesFrame(lines(590.0), step == 0, mut ui, mut platform)?;
+    }
+    let half = placesOfWords(ui)?;
+    var blue = lines(590.0);
+    blue.blue = true;
+    linesFrame(blue, true, mut ui, mut platform)?;
+    let next = placesOfWords(ui)?;
+    for (k in 0..10) {
+        Check.isTrue(nearPlace(half[k], next[k], 30.0), "from where it was")?;
+    }
+    Check.isTrue(textCommands(ui) == 4, "still in pieces")?;
+    let color = firstTextColor(ui) ?? { return Check.fail("the text"); };
+    return Check.isFalse(color.same(Color.hex(RED_500)) || color.same(Color.hex(BLUE_500)), "between its colours");
+}
+
+/// From `from` to `to`, eased, the text is drawn at once as it is laid out in `to`, in `count` lines.
+fn atOnce(from: Lines, to: Lines, count: usize) -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(600.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.02;
+    for (_ in 0..3) {
+        linesFrame(from, false, mut ui, mut platform)?;
+    }
+    linesFrame(to, true, mut ui, mut platform)?;
+    Check.isTrue(textCommands(ui) == count, "in its new lines")?;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Text(area, _) => { Check.isTrue(area.x == 0.0 || to.align != TextAlign.Left, "at their place")?; }
+            _ => {}
+        }
+    }
+    for (_ in 0..12) {
+        linesFrame(to, false, mut ui, mut platform)?;
+    }
+    return Check.isFalse(ui.needsFrame(), "settled");
+}
+
+@test
+fn otherWordsAreNotDrawnInPieces() -> Result<void, TestFailure> {
+    var other = lines(590.0);
+    other.words = 1;
+    atOnce(lines(170.0), other, 1)?;
+    // A line cut short, before or after, and words from right to left.
+    var clamped = lines(170.0);
+    clamped.limit = 2;
+    var whole = lines(590.0);
+    whole.limit = 2;
+    atOnce(clamped, whole, 1)?;
+    atOnce(whole, clamped, 2)?;
+    var hebrew = lines(100.0);
+    hebrew.words = 3;
+    var wider = hebrew;
+    wider.width = 590.0;
+    return atOnce(hebrew, wider, 1);
+}
+
+@test
+fn wordsChangedOnTheWayAreNotLeftInPieces() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(600.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.02;
+    for (_ in 0..3) {
+        linesFrame(lines(170.0), false, mut ui, mut platform)?;
+    }
+    for (step in 0..4) {
+        linesFrame(lines(590.0), step == 0, mut ui, mut platform)?;
+    }
+    Check.isTrue(textCommands(ui) == 4, "on its way")?;
+    var other = lines(590.0);
+    other.words = 2;
+    linesFrame(other, false, mut ui, mut platform)?;
+    return Check.isTrue(textCommands(ui) == 1, "in its line");
+}
+
+@test
+fn aTextOfSeveralLooksGoesInPieces() -> Result<void, TestFailure> {
+    // The word in its own look is a piece of its own, and its letters stay as they are.
+    var from = lines(230.0);
+    var to = lines(598.0);
+    from.rich = true;
+    to.rich = true;
+    goesInPieces(from, to, 5)?;
+    return goesInPieces(to, from, 5);
+}
+
+@test
+fn aTextWithNoRoomForItsPiecesIsNotInPieces() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var capacity = UiCapacity.of(64);
+    capacity.layout.commands = 7;
+    var ui = Ui.create(memory, capacity);
+    var platform = platformAt(600.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.02;
+    for (_ in 0..3) {
+        linesFrame(lines(170.0), false, mut ui, mut platform)?;
+    }
+    for (step in 0..3) {
+        linesFrame(lines(590.0), step == 0, mut ui, mut platform)?;
+    }
+    Check.isTrue(textCommands(ui) == 4, "in pieces")?;
+    var crowded = lines(590.0);
+    crowded.boxes = 4;
+    linesFrame(crowded, false, mut ui, mut platform)?;
+    let _ = placesOfWords(ui)?;
+    return Check.isTrue(textCommands(ui) == 1, "in its line, with the boxes");
+}
+
+@test
+fn aRealFontsTextIsRedrawnWhereItGoesInPieces() -> Result<void, TestFailure> {
+    let font = readFile(arialPath());
+    if (font.length == 0) {
+        return Ok();
+    }
+    var storage = heap(67108864);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var room = RasterCapacity.of(600, 200);
+    room.imagePixels = 4;
+    room.fontBytes = 1048576;
+    var ras = Raster.create(memory, room);
+    Check.isTrue(ras.loadFont(0, font.view()), "loads")?;
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var damage = Damage.create(memory, 64);
+    var whole = Vector<u32>.create();
+    var platform = platformAt(600.0, 200.0, -1.0, -1.0);
+    platform.dt = 0.02;
+    let clear = Color.hex(0xFFFFFFFF);
+    Check.isTrue(ras.resize(600, 200), "fits")?;
+    var parts = 0;
+    for (step in 0..18) {
+        ui.begin(mut platform);
+        if (step == 3) {
+            ui.withAnimation(TransitionSpec.all().durationMs(200.0));
+        }
+        ui.open(Style.column().id("page").w(Size.fixed(600.0)).h(Size.fixed(200.0)));
+        ui.open(Style.column().id("column").w(Size.fixed(if (step < 3) 170.0 else 500.0)));
+        ui.label(WORDINGS[0], TextStyle.inherit().size(if (step < 3) 20.0 else 24.0).color(0x000000FF));
+        ui.close();
+        ui.close();
+        Check.isTrue(ui.endFrame(mut platform, ras).isOk(), "frame fits")?;
+        // What changed of it, drawn over the frame before; and then all of it anew.
+        let boxes = damage.plan(ui, ras, clear, 600, 200, 1.0);
+        if (boxes > 0 && !damage.isWhole()) {
+            parts += 1;
+        }
+        damage.draw(mut ras, ui, clear);
+        whole.clear();
+        for (p in ras.pixels()) {
+            whole.push(p);
+        }
+        damage.invalidate();
+        let _ = damage.plan(ui, ras, clear, 600, 200, 1.0);
+        damage.draw(mut ras, ui, clear);
+        Check.isTrue(samePixels(whole.view(), ras.pixels()), "the changed part is all that changed")?;
+    }
+    Check.isTrue(parts >= 9, "drawn in part")?;
+    return Check.isFalse(ui.needsFrame(), "settled");
+}

@@ -259,7 +259,8 @@ three hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#la
 ## Not there yet
 
 - A lazy stack's or grid's rows it skipped over, never drawn, are each taken to be `size` tall.
-- A text that wraps anew is in its new lines at once, and a text of several looks changes them at once.
+- A text with right-to-left words that wraps anew is in its new lines at once, and a text of several looks changes its
+  colours and sizes at once.
 - Gradients of more than eight colours.
 - SF Symbols beyond CeeUI's almost three hundred. A filled symbol keeps its shape at every weight.
 
