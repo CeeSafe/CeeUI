@@ -820,10 +820,10 @@ A struct of your own named `List`, `Form` or `Section` hides the view of that na
 
 A `LazyVStack` draws only the rows in the window, so a list of thousands costs what a screenful does. A block takes
 no parameter, so the block asks the stack which rows to draw. Its rows may be of any height, one view to each: the
-stack measures the rows it draws, margins and all. A row it has not drawn yet below those it draws is taken to be as
-tall as those it measured; one above them, skipped over, `size` points, so that where it is does not move as it
-learns. That is how it knows where each row is and keeps the room of those it does not draw. The nearer `size` is to
-its rows, the less the stack moves them as it learns their sizes:
+stack measures the rows it draws, margins and all, and keeps their sizes, thousands of them. A row it has not drawn yet
+below those it draws is taken to be as tall as those it measured; one above them, skipped over, `size` points, so that
+where it is does not move as it learns. SwiftUI's lazy stacks guess in the same way, and their scroll bar moves as they
+learn. The nearer `size` is to its rows, the less the stack moves them:
 
 ```ceesafe
 import ceeui;
@@ -843,13 +843,37 @@ public struct Mail {
 }
 ```
 
+An app that knows how tall its rows are can say so with `.rowSize`, which SwiftUI does not have. Every row is then in
+its exact place before it is drawn, so the scroll bar is right and a scroll to a row far away lands on it. The stack
+asks for every row in each frame (100,000 of them take about a quarter of a millisecond), so look the size up:
+
+```ceesafe
+import ceeui;
+
+public struct Chat {
+    public messages: Vector<String>;
+    public heights: Vector<f32>;
+}
+
+@builder public fn chatView(ui: borrow mut Ui, app: borrow Chat) {
+    ScrollView {
+        LazyVStack(app.messages.length, 44.0) {
+            for (k in ui.lazyFirst()..ui.lazyEnd()) {
+                Text(app.messages[k].view()).frame(300.0, app.heights[k]);
+            }
+        }
+            .rowSize((k) => app.heights[k]);
+    }
+}
+```
+
 `LazyHStack(count, size) { … }` does the same along a row. `LazyVGrid(count, columns, size) { … }` puts the items its
 block draws in its columns, row by row, and draws only the rows in view. Each row is as tall as its tallest item, and
-`size` is a guess for the rows not drawn yet, as a stack's is. A shorter item is in the middle of its row; after
-`GridColumns.flexible(4).top()` it is at the top, and after `.bottom()` at the bottom. Its columns are SwiftUI's `GridItem`s:
-`GridColumns.flexible(4)` is four equal columns sharing its width, `GridColumns.fixed(3, 100.0)` three columns 100 points
-wide, and `GridColumns.adaptive(80.0)` as many columns at least 80 points wide as fit, sharing the width, so a
-narrower window has fewer:
+`size` is a guess for the rows not drawn yet, as a stack's is; `.rowSize` tells the height of a row of items. A
+shorter item is in the middle of its row; after `GridColumns.flexible(4).top()` it is at the top, and after
+`.bottom()` at the bottom. Its columns are SwiftUI's `GridItem`s: `GridColumns.flexible(4)` is four equal columns
+sharing its width, `GridColumns.fixed(3, 100.0)` three columns 100 points wide, and `GridColumns.adaptive(80.0)` as
+many columns at least 80 points wide as fit, sharing the width, so a narrower window has fewer:
 
 ```ceesafe
 import ceeui;
