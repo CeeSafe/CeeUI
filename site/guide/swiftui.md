@@ -102,7 +102,7 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `@State var x` | A field of the app's state struct |
 | `@Binding var x: T` | A parameter `x: borrow mut T`; at the call, `mut app.x` |
 | `ForEach(items) { item in … }` | `for (item in items) { … }` |
-| `LazyVStack { ForEach(items) { … } }` | `LazyVStack(count, estimatedRowHeight) { for (k in ui.lazyFirst()..ui.lazyEnd()) { … } }`: rows of any height |
+| `LazyVStack { ForEach(items) { … } }` | `LazyVStack(count, estimatedRowHeight) { for (k in ui.lazyFirst()..ui.lazyEnd()) { … } }`: rows of any height, guessed until they are drawn, as SwiftUI's; `.rowSize((k) => heights[k])` tells them |
 | `LazyHStack { … }` | `LazyHStack(count, estimatedItemWidth) { … }`, as `LazyVStack` |
 | `LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4)) { … }` | `LazyVGrid(count, GridColumns.flexible(4), estimatedRowHeight) { … }`, as `LazyVStack`: rows as tall as their items |
 | `GridItem(.flexible(), alignment: .top)` | `GridColumns.flexible(4).top()`, for every column |
@@ -258,7 +258,6 @@ three hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#la
 
 ## Not there yet
 
-- A lazy stack's or grid's rows it skipped over, never drawn, are each taken to be `size` tall.
 - A text with right-to-left words that wraps anew is in its new lines at once, and a text of several looks changes its
   colours and sizes at once.
 - Gradients of more than eight colours.

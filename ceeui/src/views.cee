@@ -425,6 +425,15 @@ public struct Stack<region r, region u> {
         s.presents.multiSelect = true;
         return s;
     }
+    /// On a LazyVStack, a LazyHStack or a LazyVGrid, how long each of its rows is along it, for an app that knows:
+    /// `.rowSize((k) => app.heights[k])`. Every row is then in its exact place, and the scroll bar right, before any is
+    /// drawn; without it, those not drawn yet are guessed, as SwiftUI does. It is asked for every row in each frame: look
+    /// the size up, do not work it out. A grid's `k` is a row of items, not an item.
+    public fn rowSize(this, size: borrow mut(r) fn(usize) -> f32) -> Stack<r, u> {
+        var s = this;
+        s.presents.rowSize = Some(size);
+        return s;
+    }
     /// In a List, a handle at its end that a drag moves it by. Let go, it sets `moved` to where it went from and to,
     /// among the List's rows with `.onMove`: move the item after the List, as its block still reads them.
     public fn onMove(this, moved: borrow mut(r) (RowMove?)) -> Stack<r, u> {
@@ -668,7 +677,7 @@ public struct Stack<region r, region u> {
             drawSection(mut ui, h, view.body, presents.sectionHeader, presents.sectionFooter);
         } else {
             match (presents.lazy) {
-                Some(lazy) => { drawLazy(mut ui, h, view.body, lazy, view.look.props.gap ?? 0.0); }
+                Some(lazy) => { drawLazy(mut ui, h, view.body, lazy, view.look.props.gap ?? 0.0, presents.rowSize); }
                 null => { drawBody(mut ui, view.body); }
             }
         }

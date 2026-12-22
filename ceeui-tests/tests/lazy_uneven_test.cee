@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: MIT
+// Lazy stacks of thousands of rows of any height (lazy_views.cee): rows drawn once keep their size, and with
+// `.rowSize` none needs to be drawn. Uses ui_test.cee's FakePlatform, platformAt and finish.
+
+import ceeui;
+
+/// Row `k`'s height: 12 to 52 points, and some of 200.
+fn unevenTall(k: usize) -> f32 => if (k % 37 == 0) 200.0 else 12.0 + round<f32>(truncate<u32>(k * 7 % 11)) * 4.0;
+
+/// Where row `k` begins, from the first, the rows 2 points apart.
+fn unevenTop(k: usize) -> f32 {
+    var at: f64 = 0.0;
+    for (j in 0..k) {
+        at += (unevenTall(j) as f64) + 2.0;
+    }
+    return round<f32>(at);
+}
+
+struct Uneven {
+    rows: usize;
+    /// How far it is scrolled.
+    top: f32;
+    /// Its rows' sizes are told, not learned.
+    told: bool;
+    first: usize;
+    end: usize;
+}
+
+@builder fn unevenRowsView(app: borrow mut Uneven, ui: borrow mut Ui) {
+    var first: usize = 0;
+    var end: usize = 0;
+    let shift = 0.0 - app.top;
+    VStack {
+        LazyVStack(app.rows, 20.0) {
+            first = ui.lazyFirst();
+            end = ui.lazyEnd();
+            for (k in ui.lazyFirst()..ui.lazyEnd()) {
+                Rectangle().fill(BLUE_500).frame(100.0, unevenTall(k)).idHash(hashId("uneven") ^ truncate<u32>(k));
+            }
+        }
+            .spacing(2.0)
+            .id("stack")
+            .offset(0.0, shift);
+    }
+        .leading();
+    app.first = first;
+    app.end = end;
+}
+
+/// Frames of it scrolled to `top` until it settles; where its first drawn row begins in it.
+fn unevenAt(
+    app: borrow mut Uneven,
+    top: f32,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<f32, TestFailure> {
+    app.top = top;
+    for (_ in 0..12) {
+        ui.begin(mut platform);
+        unevenRowsView(mut app, mut ui);
+        finish(mut ui, mut platform)?;
+        if (!ui.needsFrame()) {
+            break;
+        }
+    }
+    Check.isFalse(ui.needsFrame(), "settled")?;
+    let firstBox = ui.boxOfHash(hashId("uneven") ^ truncate<u32>(app.first));
+    let lastBox = ui.boxOfHash(hashId("uneven") ^ truncate<u32>(app.end - 1));
+    Check.isTrue(firstBox != null && lastBox != null, "drawn")?;
+    let row = firstBox!;
+    let last = lastBox!;
+    Check.isTrue(app.first == 0 || row.y <= 0.0, "from the window's top")?;
+    Check.isTrue(app.end == app.rows || last.y + last.h >= 300.0, "to its bottom")?;
+    Check.isTrue(app.end - app.first < 40, "and no more than about those")?;
+    return Ok(row.y + top);
+}
+
+@test
+fn rowsOnceDrawnKeepTheirPlacesInAnUnevenStack() -> Result<void, TestFailure> {
+    var storage = heap(16777216);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var app = Uneven { rows: 2000, top: 0.0, told: false, first: 0, end: 0 };
+    // Down through all of them: each row is where those above it, all drawn, put it.
+    let far = unevenTop(2000) - 302.0;
+    var top: f32 = 0.0;
+    while (top < far) {
+        let at = unevenAt(mut app, top, mut ui, mut platform)?;
+        Check.isTrue((at - unevenTop(app.first)).abs() < 0.5, "in its place on the way down")?;
+        top += 250.0;
+    }
+    let _ = unevenAt(mut app, far, mut ui, mut platform)?;
+    Check.isTrue(app.end == 2000, "at the end")?;
+    let stack = ui.boxOf("stack") ?? { return Check.fail("the stack"); };
+    Check.isTrue((stack.h - unevenTop(2000) + 2.0).abs() < 1.0, "as tall as its rows")?;
+    // And back in leaps, to rows drawn long ago.
+    for (k in [1500usize, 300, 1100, 700, 40, 1999, 0]) {
+        let at = unevenAt(mut app, unevenTop(k).min(far), mut ui, mut platform)?;
+        Check.isTrue((at - unevenTop(app.first)).abs() < 0.5, "in its place after a leap")?;
+        Check.isTrue(app.first <= k && k < app.end, "the row asked for")?;
+    }
+    return Ok();
+}
+
+@builder fn toldRowsView(app: borrow mut Uneven, heights: Slice<f32>, ui: borrow mut Ui) {
+    var first: usize = 0;
+    var end: usize = 0;
+    let shift = 0.0 - app.top;
+    VStack {
+        LazyVStack(app.rows, 20.0) {
+            first = ui.lazyFirst();
+            end = ui.lazyEnd();
+            for (k in ui.lazyFirst()..ui.lazyEnd()) {
+                Rectangle().fill(BLUE_500).frame(100.0, heights[k]).idHash(hashId("uneven") ^ truncate<u32>(k));
+            }
+        }
+            .rowSize((k) => heights[k])
+            .spacing(2.0)
+            .id("stack")
+            .offset(0.0, shift);
+    }
+        .leading();
+    app.first = first;
+    app.end = end;
+}
+
+fn toldFrame(
+    app: borrow mut Uneven,
+    heights: Slice<f32>,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    toldRowsView(mut app, heights, mut ui);
+    return finish(mut ui, mut platform);
+}
+
+@test
+fn rowsOfToldSizesAreInTheirPlacesInAnUnevenStack() -> Result<void, TestFailure> {
+    var storage = heap(16777216);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var heights = Vector<f32>.create();
+    for (k in 0..10000) {
+        heights.push(unevenTall(k));
+    }
+    var app = Uneven { rows: 10000, top: 0.0, told: true, first: 0, end: 0 };
+    toldFrame(mut app, heights.view(), mut ui, mut platform)?;
+    let whole = ui.boxOf("stack") ?? { return Check.fail("the stack"); };
+    Check.isTrue((whole.h - unevenTop(10000) + 2.0).abs() < 1.0, "as tall as its rows, none but the first drawn")?;
+    let far = unevenTop(10000) - 302.0;
+    // Leaps to rows never drawn: each is where it says, at once.
+    for (k in [9000usize, 1, 5000, 2, 9999, 0, 9998]) {
+        app.top = unevenTop(k).min(far);
+        toldFrame(mut app, heights.view(), mut ui, mut platform)?;
+        toldFrame(mut app, heights.view(), mut ui, mut platform)?;
+        Check.isFalse(ui.needsFrame(), "settled at once")?;
+        Check.isTrue(app.first <= k && k < app.end && app.end - app.first < 40, "the row leapt to, and those in view")?;
+        for (row in [app.first, k, app.end - 1]) {
+            let b = ui.boxOfHash(hashId("uneven") ^ truncate<u32>(row)) ?? { return Check.fail("a row"); };
+            Check.isTrue((b.y + app.top - unevenTop(row)).abs() < 0.6, "in its place")?;
+        }
+        let last = ui.boxOfHash(hashId("uneven") ^ truncate<u32>(app.end - 1)) ?? { return Check.fail("the last"); };
+        Check.isTrue(app.end == 10000 || last.y + last.h >= 300.0, "the window filled")?;
+        let now = ui.boxOf("stack") ?? { return Check.fail("the stack"); };
+        Check.isTrue((now.h - whole.h).abs() < 1.0, "as tall as before")?;
+    }
+    // Fewer rows, one and none.
+    app.top = 0.0;
+    for (rows in [3usize, 1, 0]) {
+        app.rows = rows;
+        toldFrame(mut app, heights.view(), mut ui, mut platform)?;
+        toldFrame(mut app, heights.view(), mut ui, mut platform)?;
+        Check.isTrue(app.first == 0 && app.end == rows && !ui.needsFrame(), "all there are")?;
+    }
+    return Ok();
+}
+
+@test
+fn aShorterUnevenStackForgetsTheRowsItLost() -> Result<void, TestFailure> {
+    var storage = heap(16777216);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var app = Uneven { rows: 200, top: 0.0, told: false, first: 0, end: 0 };
+    for (k in 0..20) {
+        let _ = unevenAt(mut app, 250.0 * round<f32>(k), mut ui, mut platform)?;
+    }
+    app.rows = 100;
+    let _ = unevenAt(mut app, 0.0, mut ui, mut platform)?;
+    let fewer = ui.boxOf("stack") ?? { return Check.fail("the stack"); };
+    Check.isTrue((fewer.h - unevenTop(100) + 2.0).abs() < 1.0, "as tall as those left")?;
+    // More again: those past the hundredth are new, and guessed, by the mean of those it knows.
+    app.rows = 200;
+    let _ = unevenAt(mut app, 0.0, mut ui, mut platform)?;
+    let more = ui.boxOf("stack") ?? { return Check.fail("the stack"); };
+    let mean = (unevenTop(100) - 200.0) / 100.0;
+    return Check.isTrue((more.h - (unevenTop(100) + 100.0 * (mean + 2.0) - 2.0)).abs() < 2.0, "by their mean");
+}
+
+@builder fn toldGridView(app: borrow mut Uneven, ui: borrow mut Ui) {
+    var first: usize = 0;
+    var end: usize = 0;
+    let shift = 0.0 - app.top;
+    VStack {
+        LazyVGrid(app.rows, GridColumns.flexible(3), 20.0) {
+            first = ui.lazyFirst();
+            end = ui.lazyEnd();
+            for (k in ui.lazyFirst()..ui.lazyEnd()) {
+                Rectangle().fill(BLUE_500).frame(20.0, unevenTall(k / 3)).idHash(hashId("uneven") ^ truncate<u32>(k));
+            }
+        }
+            .rowSize(unevenTall)
+            .spacing(2.0)
+            .id("stack")
+            .offset(0.0, shift);
+    }
+        .frame(300.0, 300.0);
+    app.first = first;
+    app.end = end;
+}
+
+@test
+fn aGridIsToldItsRowsSizesNotItsItemsInAnUnevenStack() -> Result<void, TestFailure> {
+    var storage = heap(16777216);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(512));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var app = Uneven { rows: 3000, top: 0.0, told: true, first: 0, end: 0 };
+    for (_ in 0..3) {
+        ui.begin(mut platform);
+        toldGridView(mut app, mut ui);
+        finish(mut ui, mut platform)?;
+    }
+    let grid = ui.boxOf("stack") ?? { return Check.fail("the grid"); };
+    Check.isTrue((grid.h - unevenTop(1000) + 2.0).abs() < 1.0, "a thousand rows of three")?;
+    app.top = unevenTop(700) + grid.y;
+    for (_ in 0..3) {
+        ui.begin(mut platform);
+        toldGridView(mut app, mut ui);
+        finish(mut ui, mut platform)?;
+    }
+    Check.isTrue(app.first <= 2100 && 2102 < app.end && app.first % 3 == 0, "the seven hundredth row's items")?;
+    let now = ui.boxOf("stack") ?? { return Check.fail("the grid"); };
+    let item = ui.boxOfHash(hashId("uneven") ^ 2100) ?? { return Check.fail("its first"); };
+    return Check.isTrue((item.y - now.y - unevenTop(700)).abs() < 0.6, "in their place");
+}
