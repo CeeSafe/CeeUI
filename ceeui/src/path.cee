@@ -410,22 +410,77 @@ impl<region r> PathBuilder<r> {
     }
 }
 
-/// An element's outline in a gradient (LayoutTree.outlineInGradient): the layout makes a path of it once it knows the
-/// element's size.
+/// A gradient a path is painted with, over the box of the element that draws it: as `Gradient`, its stops written out,
+/// but with room for PATH_MAX_STOPS of them. It is not part of an element, as `Gradient` is: its bytes go after the
+/// path's in the frame's buffer.
+public struct PathGradient {
+    public kind: GradientKind;
+    public spread: GradientSpread;
+    /// CSS degrees, as Gradient's.
+    public angle: f32;
+    public stopCount: usize;
+    public stops: [GradientStop; 32];
+
+    /// `g`, settled.
+    public fn of(g: Gradient) -> PathGradient {
+        let s = g.settled();
+        var p = PathGradient {
+            kind: s.kind,
+            spread: s.spread,
+            angle: s.angle,
+            stopCount: s.stopCount,
+            stops: [s.stops[0]; 32],
+        };
+        for (k in 0..s.stopCount) {
+            p.stops[k] = s.stops[k];
+        }
+        return p;
+    }
+
+    /// Through `stops` along `dir`, each at or after the one before, as in CSS: SwiftUI's `Gradient(stops:)`. Past
+    /// PATH_MAX_STOPS, the last of them and the first ones; null for none.
+    public fn through(stops: Slice<GradientStop>, dir: GradientDir) -> PathGradient? {
+        if (stops.length == 0) {
+            return null;
+        }
+        var p = PathGradient.of(ShapeGradient.of(0, 0, dir).resolved());
+        p.stopCount = stops.length.min(PATH_MAX_STOPS);
+        var last: f32 = 0.0;
+        for (k in 0..p.stopCount) {
+            let stop = stops[if (k + 1 == PATH_MAX_STOPS) stops.length - 1 else k];
+            last = stop.position.max(last).min(1.0);
+            p.stops[k] = GradientStop { color: stop.color, position: last };
+        }
+        return Some(p);
+    }
+}
+
+/// The most stops a path's gradient has.
+public const PATH_MAX_STOPS: usize = 32;
+
+/// An element's outline in a gradient, or its whole box filled with one of more stops than an element's own has
+/// (LayoutTree.outlineInGradient, LayoutTree.fillInGradient): the layout makes a path of it once it knows the element's
+/// size.
 struct GradientOutline {
     /// How thick it is, inside the element's edge; 0 for none.
     width: f32;
+    /// The box filled, and not outlined.
+    filled: bool;
     /// About the ellipse in the element's box, not about the box with its rounded corners.
     ellipse: bool;
-    /// Where its gradient's bytes (pathGradientBytes) are in the frame's buffer.
+    /// Where its gradient's bytes (pathGradientBytes) are in the frame's buffer, and how many.
     paint: u32;
+    paintLength: u32;
 
-    fn none() -> GradientOutline => GradientOutline { width: 0.0, ellipse: false, paint: 0 };
+    fn none() -> GradientOutline =>
+        GradientOutline { width: 0.0, filled: false, ellipse: false, paint: 0, paintLength: 0 };
 }
 
-/// The bytes a gradient takes after a path's: a byte that is no verb, its kind, its spread, how many stops, its
-/// angle, then each stop's colour and position.
-const PATH_GRADIENT_BYTES: usize = 72;
+/// The bytes a gradient takes after a path's: each stop's colour and position, eight bytes, and then, as what comes
+/// before is of any length, PATH_GRADIENT_TAIL bytes that say how many: a byte that is no verb, its kind, its spread,
+/// how many stops, and its angle.
+const PATH_GRADIENT_TAIL: usize = 8;
+const PATH_STOP_BYTES: usize = 8;
 const PATH_GRADIENT_MARK: u8 = 0x47;
 
 fn writeNumber(out: SliceMut<u8>, at: usize, value: f32) {
@@ -436,63 +491,74 @@ fn writeNumber(out: SliceMut<u8>, at: usize, value: f32) {
 }
 
 /// `g` as the bytes that go after a path's in a Command.Path whose look has `gradient` (LayoutTree.pathInGradient
-/// puts them there).
-public fn pathGradientBytes(g: Gradient) -> [u8; 72] {
-    var out = [0u8; 72];
-    let s = g.settled();
-    out[0] = PATH_GRADIENT_MARK;
-    out[1] = match (s.kind) {
-        GradientKind.Linear => 0,
-        GradientKind.Radial => 1,
-    };
-    out[2] = match (s.spread) {
-        GradientSpread.Pad => 0,
-        GradientSpread.Reflect => 1,
-        GradientSpread.Repeat => 2,
-    };
-    out[3] = truncate<u8>(s.stopCount);
-    writeNumber(mut out[..], 4, s.angle);
-    for (k in 0..s.stopCount) {
-        let at = 8 + k * 8;
-        let c = s.stops[k].color;
+/// puts them there), in the first of `out`; how many. 264 hold any gradient's; 0 when `out` is too short.
+public fn pathGradientBytes(g: PathGradient, out: SliceMut<u8>) -> usize {
+    let count = g.stopCount.min(PATH_MAX_STOPS);
+    let tail = count * PATH_STOP_BYTES;
+    if (out.length < tail + PATH_GRADIENT_TAIL) {
+        return 0;
+    }
+    for (k in 0..count) {
+        let at = k * PATH_STOP_BYTES;
+        let c = g.stops[k].color;
         out[at] = c.r;
         out[at + 1] = c.g;
         out[at + 2] = c.b;
         out[at + 3] = c.a;
-        writeNumber(mut out[..], at + 4, s.stops[k].position);
+        writeNumber(mut out, at + 4, g.stops[k].position);
     }
-    return out;
+    out[tail] = PATH_GRADIENT_MARK;
+    out[tail + 1] = match (g.kind) {
+        GradientKind.Linear => 0,
+        GradientKind.Radial => 1,
+    };
+    out[tail + 2] = match (g.spread) {
+        GradientSpread.Pad => 0,
+        GradientSpread.Reflect => 1,
+        GradientSpread.Repeat => 2,
+    };
+    out[tail + 3] = truncate<u8>(count);
+    writeNumber(mut out, tail + 4, g.angle);
+    return tail + PATH_GRADIENT_TAIL;
+}
+
+/// How many bytes of a Command.Path's `data` are its gradient's: 0 for one in a plain colour.
+fn pathPaintLength(data: Slice<u8>, look: PathLook) -> usize {
+    if (!look.gradient || data.length < PATH_GRADIENT_TAIL) {
+        return 0;
+    }
+    let tail = data.length - PATH_GRADIENT_TAIL;
+    let stops = (data[tail + 3] as usize) * PATH_STOP_BYTES;
+    return if (data[tail] != PATH_GRADIENT_MARK || stops == 0 || stops > tail) 0 else stops + PATH_GRADIENT_TAIL;
 }
 
 /// The path's own bytes of a Command.Path's `data`, without the gradient after them.
 public fn pathVerbs<region r>(data: Slice<r, u8>, look: PathLook) -> Slice<r, u8> =>
-    if (look.gradient && data.length >= PATH_GRADIENT_BYTES) data[0..data.length - PATH_GRADIENT_BYTES] else data;
+    data[0..data.length - pathPaintLength(data, look)];
 
-/// The gradient a Command.Path with `look` and `data` is painted with, its stops written out (`Gradient.settled`);
-/// null for one in a plain colour.
-public fn pathGradient(data: Slice<u8>, look: PathLook) -> Gradient? {
-    if (!look.gradient || data.length < PATH_GRADIENT_BYTES) {
+/// The gradient a Command.Path with `look` and `data` is painted with; null for one in a plain colour.
+public fn pathGradient(data: Slice<u8>, look: PathLook) -> PathGradient? {
+    let length = pathPaintLength(data, look);
+    if (length == 0) {
         return null;
     }
-    let b = data[data.length - PATH_GRADIENT_BYTES..data.length];
-    if (b[0] != PATH_GRADIENT_MARK) {
-        return null;
-    }
-    var g = Gradient.none();
-    g.kind = if (b[1] == 1) GradientKind.Radial else GradientKind.Linear;
-    g.spread = if (b[2] == 1) GradientSpread.Reflect else if (b[2] == 2) GradientSpread.Repeat else GradientSpread.Pad;
-    g.stopCount = (b[3] as usize).min(GRADIENT_MAX_STOPS);
-    g.useAngle = true;
-    g.angle = pathNumber(b, 4);
+    let b = data[data.length - length..data.length];
+    let tail = length - PATH_GRADIENT_TAIL;
+    var g = PathGradient {
+        kind: if (b[tail + 1] == 1) GradientKind.Radial else GradientKind.Linear,
+        spread: if (b[tail + 2] == 1) GradientSpread.Reflect
+            else if (b[tail + 2] == 2) GradientSpread.Repeat else GradientSpread.Pad,
+        angle: pathNumber(b, tail + 4),
+        stopCount: (b[tail + 3] as usize).min(PATH_MAX_STOPS),
+        stops: [GradientStop { color: Color.rgba(0, 0, 0, 0), position: 0.0 }; 32],
+    };
     for (k in 0..g.stopCount) {
-        let at = 8 + k * 8;
+        let at = k * PATH_STOP_BYTES;
         g.stops[k] = GradientStop {
             color: Color { r: b[at], g: b[at + 1], b: b[at + 2], a: b[at + 3] },
             position: pathNumber(b, at + 4),
         };
     }
-    g.from = g.stops[0].color;
-    g.to = g.stops[g.stopCount.max(1) - 1].color;
     return Some(g);
 }
 

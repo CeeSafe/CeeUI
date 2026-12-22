@@ -1048,17 +1048,17 @@ impl<region r> GpuBackend<r> {
         this.emit(v);
     }
 
-    /// Puts `g`'s stops with the frame's path edges, two float4s each (its colour, then its position): where they
+    /// Puts `stops` with the frame's path edges, two float4s each (its colour, then its position): where they
     /// begin, plus 1, for the instance's extra.w.
-    fn stopsAt(borrow mut this, g: Gradient) -> f32 {
+    fn stopsAt(borrow mut this, stops: Slice<GradientStop>) -> f32 {
         let first = this.segments.length / 4;
-        for (i in 0..g.stopCount) {
-            let c = g.stops[i].color;
+        for (stop in stops) {
+            let c = stop.color;
             this.segments.push(round<f32>(c.r as u32) / 255.0);
             this.segments.push(round<f32>(c.g as u32) / 255.0);
             this.segments.push(round<f32>(c.b as u32) / 255.0);
             this.segments.push(round<f32>(c.a as u32) / 255.0);
-            this.segments.push(g.stops[i].position);
+            this.segments.push(stop.position);
             for (_ in 0..3) {
                 this.segments.push(0.0);
             }
@@ -1069,7 +1069,7 @@ impl<region r> GpuBackend<r> {
     /// raster_backend.cee's gradientPaint for a path's tiles: the gradient's line or circle over `area`, in points
     /// (c1), and the way to the points from the frame's pixels (c2: a b c d; c3: e f, then the line's length squared,
     /// 0 for a circle).
-    fn paintPath(borrow mut this, v: borrow mut [f32; 52], area: Rect, g: Gradient, stops: f32, back: Affine2) {
+    fn paintPath(borrow mut this, v: borrow mut [f32; 52], area: Rect, g: PathGradient, stops: f32, back: Affine2) {
         let cx = area.x + area.w * 0.5;
         let cy = area.y + area.h * 0.5;
         match (g.kind) {
@@ -1145,7 +1145,7 @@ impl<region r> GpuBackend<r> {
                 v[STOPS + i] = settled.stops[i].position;
             }
         } else {
-            v[EXTRA + 3] = this.stopsAt(settled); // more than the instance holds
+            v[EXTRA + 3] = this.stopsAt(settled.stops[0..settled.stopCount]); // more than the instance holds
         }
         v[EXTRA] = round<f32>(settled.stopCount);
         v[EXTRA + 1] = spreadNumber(g.spread);
@@ -1406,7 +1406,7 @@ impl<region r> GpuBackend<r> {
         this.clipStart(area, Corners.all(0.0));
         let gradient = pathGradient(data, look);
         let stops: f32 = match (gradient) {
-            Some(g) => this.stopsAt(g),
+            Some(g) => this.stopsAt(g.stops[0..g.stopCount]),
             null => 0.0,
         };
         let back = device.inverse() ?? Affine2.identity();
