@@ -266,7 +266,7 @@ a view: for SwiftUI's `Color.blue` as a view, write `Rectangle().fill(Color.blue
 
 The Ui does not know how large an image is, so `Image(handle)` always fills the room it is given, as a resizable
 SwiftUI image does. Size it with `.frame`, and keep its shape with `.aspectRatio`. `SystemImage` draws more
-than six hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views.md#layers-shapes-and-images) is in Views.
+than eight hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views.md#layers-shapes-and-images) is in Views.
 
 ## Not there yet
 
@@ -274,8 +274,8 @@ than six hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views
   a longer one.
 - A text with right-to-left words that wraps anew is in its new lines at once, and a text of several looks changes its
   colours and sizes at once.
-- SF Symbols beyond CeeUI's more than six hundred: Apple has thousands. A filled symbol is as at regular at the lighter
-  weights.
+- SF Symbols beyond CeeUI's more than eight hundred: Apple has thousands. `Image(handle)` or `Ui.path` draws one of your
+  own.
 - A `DatePicker` in wheels (`.wheel`), and a 12-hour clock.
 
 The views stand on calls you can use directly: `ui.open(style)`, `ui.label(…)`, `Controls.button(…)`. Views and calls
