@@ -230,8 +230,9 @@ left out, and a text cut inside a character is no UTF-8, so the line above would
 ### Bindings that cannot be written
 
 SwiftUI hands a sheet its flag: `.sheet(isPresented: $app.showing) { Button("Save") { app.save() } }`. In CeeSafe a
-block whose buttons act on `app` borrows all of `app`, so the statement cannot also lend `app.showing` to the sheet.
-For the same reason, a `VStack { … }` and a sheet block beside it cannot both act on `app`.
+block borrows what it uses until its view is built, and `app.save()` uses all of `app`, so the statement cannot also lend
+`app.showing` to the sheet. For the same reason, a view's own block and a block in one of its modifiers cannot both
+change the same field.
 
 So CeeUI keeps these states itself, by name, as SwiftUI does for a `TabView` or a `NavigationStack` given no binding:
 
@@ -264,6 +265,7 @@ than six hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views
 
 ## Not there yet
 
+- `DatePicker` and `ColorPicker`. `TextEditor` has no view: use the [editors](./editing) you call.
 - A text with right-to-left words that wraps anew is in its new lines at once, and a text of several looks changes its
   colours and sizes at once.
 - SF Symbols beyond CeeUI's more than six hundred: Apple has thousands. A filled symbol is as at regular at the lighter

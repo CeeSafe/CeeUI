@@ -101,6 +101,7 @@ browser page, and one that draws a small dashboard in a terminal.
 - [Bindings](./bindings): CeeUI from C.
 - [Tools](./tools): packing, hot reload and the layout inspector.
 - [Testing](./testing): the test suite.
+- [CeeUI for AI agents](./for-agents): the rules, and the mistakes models make.
 
 ## The packages
 

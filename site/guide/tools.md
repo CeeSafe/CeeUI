@@ -169,6 +169,18 @@ ui.label("Point at me", TextStyle.of());
 ui.close();
 ```
 
+## A picture of an app
+
+`tools/window_png.py` runs an app without a screen and writes the last frame it drew as a PNG. It needs Python 3 and
+nothing else, and the app needs no change. `--step` gives it input:
+
+```sh
+python3 tools/window_png.py --size 390x620 --step click:200,120 --step type:Milk out/tasks tasks.png
+```
+
+[CeeUI for AI agents](./for-agents#look-at-the-window) says how an agent uses it. The app runs for real while its
+picture is taken: what it writes or sends, it writes or sends then too.
+
 ## The headless host
 
 `ceeui-hosts/headless` runs the demo with a scripted platform and the software renderer, and writes frames to
