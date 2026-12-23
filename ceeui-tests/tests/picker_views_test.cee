@@ -127,6 +127,61 @@ fn aDatePickerChoosesADayAndATime() -> Result<void, TestFailure> {
     return Check.isTrue(ui.hasFocusNamed("due"), "and its button has the focus");
 }
 
+@test
+fn enterOpensACalendarAndClosesIt() -> Result<void, TestFailure> {
+    var storage = [0u8; 2097152];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(512));
+    var app = aReminder();
+    var platform = platformAt(500.0, 700.0, -1.0, -1.0);
+    reminderFrames(mut app, mut ui, mut platform, false)?;
+    ui.setFocus(hashId("due"));
+    keyPicker(mut app, mut ui, mut platform, Key.Enter)?;
+    Check.isTrue(ui.boxOf("due~day1").isSome(), "Enter on the button opens the calendar")?;
+    Check.isTrue(ui.hasFocusNamed("due~days"), "which has the focus")?;
+    keyPicker(mut app, mut ui, mut platform, Key.Enter)?;
+    Check.isTrue(ui.boxOf("due~day1").isNull(), "and Enter closes it")?;
+    return Check.isTrue(ui.hasFocusNamed("due"), "with the focus on the button again");
+}
+
+@builder fn twoMonths(from: borrow mut DateTime, to: borrow mut DateTime, ui: borrow mut Ui) {
+    HStack {
+        DatePicker("From", mut from).displayedComponents(DateParts.Date).datePickerStyle(
+            DatePickerStyle.Graphical,
+        ).id("from");
+        DatePicker("To", mut to).displayedComponents(DateParts.Date).datePickerStyle(
+            DatePickerStyle.Graphical,
+        ).id("to");
+    }
+}
+
+@test
+fn twoCalendarsAreEachAtTheirOwnMonth() -> Result<void, TestFailure> {
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(1024));
+    var from = DateTime.of(calendarDate(2026, 3, 1), TimeOfDay.midnight());
+    var to = DateTime.of(calendarDate(2026, 8, 1), TimeOfDay.midnight());
+    var platform = platformAt(700.0, 500.0, -1.0, -1.0);
+    // The first calendar a month on, then the second one twice.
+    for (step in ["", "from~step2", "to~step2", "to~step2"]) {
+        match (ui.boxOf(step)) {
+            Some(b) => { platform.pointerState.position = Vec2 { x: b.x + b.w / 2.0, y: b.y + b.h / 2.0 }; }
+            null => {}
+        }
+        for (phase in 0..3) {
+            platform.pointerState.pressed = phase == 0;
+            platform.pointerState.down = phase == 0;
+            platform.pointerState.released = phase == 1;
+            ui.begin(mut platform);
+            twoMonths(mut from, mut to, mut ui);
+            finish(mut ui, mut platform)?;
+        }
+    }
+    Check.isTrue(textDrawn(ui, "October 2026"), "the second is where it was browsed to")?;
+    return Check.isTrue(textDrawn(ui, "April 2026"), "and the first too");
+}
+
 @builder fn birthdayView(born: borrow mut DateTime, ui: borrow mut Ui) {
     DatePicker("Born", mut born).displayedComponents(DateParts.Date).datePickerStyle(
         DatePickerStyle.Graphical,
@@ -178,6 +233,20 @@ fn aColorPickerChangesTheColour() -> Result<void, TestFailure> {
     Check.isTrue(c.b >= 127 && c.b <= 129 && c.r >= 63 && c.r <= 65 && c.a == 128, "the square's middle")?;
     pressPicker(mut app, mut ui, mut platform, "tint~opacity")?;
     Check.isTrue((app.tint & 255) == 128, "the bar's middle is half opaque")?;
+    // A press on the mark itself moves nothing, at the bar's end too.
+    pressPicker(mut app, mut ui, mut platform, "tint~color0")?;
+    for (whole in [0xFF3B30FFu32, 0xFF3B3040]) {
+        app.tint = whole;
+        reminderFrames(mut app, mut ui, mut platform, false)?;
+        let thumb = ui.boxOfHash(ControlId.hashed(hashId("tint~opacity")).part("mark", -1)) ?? {
+            return Check.fail("the opacity's mark");
+        };
+        platform.pointerState.position = Vec2 { x: thumb.x + 9.0, y: thumb.y + 9.0 };
+        reminderFrames(mut app, mut ui, mut platform, true)?;
+        Check.isTrue(app.tint == whole, "a press on the mark leaves the colour")?;
+    }
+    app.tint = 0x40404080;
+    pressPicker(mut app, mut ui, mut platform, "tint~shades")?;
     pressPicker(mut app, mut ui, mut platform, "tint~hue")?;
     let cyan = Color.hex(app.tint);
     Check.isTrue(cyan.g == cyan.b && cyan.r < cyan.g, "the hues' middle is cyan")?;
@@ -205,7 +274,13 @@ fn aColorPickerChangesTheColour() -> Result<void, TestFailure> {
     pressPicker(mut app, mut ui, mut platform, "back")?;
     Check.isTrue(ui.boxOf("back~hue").isSome() && ui.boxOf("back~opacity").isNull(), "no bar for the opacity")?;
     pressPicker(mut app, mut ui, mut platform, "back~shades")?;
-    return Check.isTrue((app.back & 255) == 255 && app.back != 0x1E293BFF, "its colours are opaque");
+    Check.isTrue((app.back & 255) == 255 && app.back != 0x1E293BFF, "its colours are opaque")?;
+    // A colour that comes in half clear is left so until one is chosen, if it is the same one.
+    app.back = 0x00000080;
+    reminderFrames(mut app, mut ui, mut platform, false)?;
+    Check.isTrue(app.back == 0x00000080, "looked at, it is as it was")?;
+    pressPicker(mut app, mut ui, mut platform, "back~color12")?;
+    return Check.isTrue(app.back == 0x000000FF, "and black chosen is opaque black");
 }
 
 @test

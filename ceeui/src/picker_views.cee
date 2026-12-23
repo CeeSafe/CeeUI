@@ -11,9 +11,9 @@
 
 /// What the open picker's panel shows.
 struct PickerPanel {
-    /// The month a calendar shows, as its first day; for the calendar with the id `calendar`, 0 for none.
-    month: Date?;
-    calendar: u32;
+    /// The months of the calendars browsed away from their dates, the last browsed first. A calendar that finds no
+    /// place here any more is at its date's month again.
+    browsed: [BrowsedMonth; 8];
     /// The colour a colour panel has, as hue, saturation and brightness, each 0 to 1. A grey has no hue and black no
     /// saturation, so they are kept here while the panel is worked.
     hue: f32;
@@ -21,12 +21,52 @@ struct PickerPanel {
     brightness: f32;
 
     fn none() -> PickerPanel => PickerPanel {
-        month: null,
-        calendar: 0,
+        browsed: [BrowsedMonth { calendar: 0, month: null }; 8],
         hue: 0.0,
         saturation: 0.0,
         brightness: 0.0,
     };
+
+    /// The month the calendar `id` was browsed to, as its first day, or null when it shows its date's.
+    fn monthOf(borrow this, id: u32) -> Date? {
+        for (k in 0..8) {
+            if (this.browsed[k].calendar == id) {
+                return this.browsed[k].month;
+            }
+        }
+        return null;
+    }
+
+    /// The calendar `id` shows `month` from now on; its date's, if null.
+    fn browse(borrow mut this, id: u32, month: Date?) {
+        var at: usize = 7;
+        for (k in 0..8) {
+            if (this.browsed[k].calendar == id) {
+                at = k;
+                break;
+            }
+        }
+        if (month.isNull()) {
+            if (this.browsed[at].calendar == id) {
+                for (k in at..7) {
+                    this.browsed[k] = this.browsed[k + 1];
+                }
+                this.browsed[7] = BrowsedMonth { calendar: 0, month: null };
+            }
+            return;
+        }
+        while (at > 0) {
+            this.browsed[at] = this.browsed[at - 1];
+            at -= 1;
+        }
+        this.browsed[0] = BrowsedMonth { calendar: id, month: month };
+    }
+}
+
+/// A calendar, by its id (0 for none), and the first day of the month it shows.
+struct BrowsedMonth {
+    calendar: u32;
+    month: Date?;
 }
 
 /// What a `DatePicker` lets the user choose (SwiftUI's `displayedComponents`).
@@ -164,6 +204,7 @@ public struct DatePickerView<region r> {
                 this.parts,
                 this.weekStart,
                 names,
+                false,
             );
             ui.close();
             return;
@@ -185,7 +226,7 @@ public struct DatePickerView<region r> {
         ui.labelBytes(w.written(), TextStyle.of().color(ui.tone(SLATE_100)));
         ui.close();
         if (opened) {
-            ui.pickerPanel.calendar = 0; // at the value's month
+            ui.pickerPanel.browse(id.hash, null); // at the value's month
             if (this.parts != DateParts.HourAndMinute) {
                 ui.setFocus(id.part("days", -1));
             }
@@ -201,6 +242,7 @@ public struct DatePickerView<region r> {
                 this.parts,
                 this.weekStart,
                 names,
+                opened,
             );
             panelEnd(mut ui, id);
         }
@@ -362,7 +404,8 @@ fn stepButton(ui: borrow mut Ui, h: u32, symbol: StringView, name: StringView, e
 
 const DAY_CELL: f32 = 34.0;
 
-/// A calendar of a month and a row for the time, as `parts` says, that change `value`.
+/// A calendar of a month and a row for the time, as `parts` says, that change `value`. `opened` in the frame its panel
+/// opens in, whose Enter was the button's.
 fn calendarPanel(
     ui: borrow mut Ui,
     id: ControlId,
@@ -373,9 +416,10 @@ fn calendarPanel(
     parts: DateParts,
     weekStart: Weekday,
     names: borrow CalendarNames,
+    opened: bool,
 ) {
     if (parts != DateParts.HourAndMinute) {
-        calendarDays(mut ui, id, title, mut value.date, limits, marked, weekStart, names);
+        calendarDays(mut ui, id, title, mut value.date, limits, marked, weekStart, names, opened);
     }
     if (parts != DateParts.Date) {
         ui.open(Style.row().w(Size.grow()).items(Items.Center).justify(Justify.Between).gap(space(3.0)));
@@ -464,6 +508,7 @@ fn calendarDays(
     marked: Date?,
     weekStart: Weekday,
     names: borrow CalendarNames,
+    opened: bool,
 ) {
     let grid = id.part("days", -1);
     ui.registerFocusable(grid);
@@ -476,17 +521,14 @@ fn calendarDays(
         if (days != 0 || months != 0) {
             let moved = date.checkedPlusMonths(months) ?? date;
             date = limits.nearest(moved.checkedPlusDays(days) ?? date);
-            ui.pickerPanel.calendar = 0; // its month is shown
+            ui.pickerPanel.browse(id.hash, null); // its month is shown
         }
-        if (ui.keyPressed(Key.Enter) && ui.openPicker == id.hash) {
+        if (!opened && ui.keyPressed(Key.Enter) && ui.openPicker == id.hash) {
             ui.openPicker = 0;
             ui.setFocus(id.hash);
         }
     }
-    var month = date.firstOfMonth();
-    if (ui.pickerPanel.calendar == id.hash) {
-        month = ui.pickerPanel.month ?? month;
-    }
+    var month = ui.pickerPanel.monthOf(id.hash) ?? date.firstOfMonth();
     let shown = month;
     ui.open(Style.row().w(Size.grow()).items(Items.Center));
     var bytes = [0u8; 64];
@@ -524,9 +566,8 @@ fn calendarDays(
         }
     }
     ui.close();
-    if (month != shown || ui.pickerPanel.calendar == id.hash) {
-        ui.pickerPanel.calendar = id.hash;
-        ui.pickerPanel.month = Some(month);
+    if (month != shown) {
+        ui.pickerPanel.browse(id.hash, Some(month));
     }
     // The days, in weeks from `weekStart`: always six, so that the panel keeps its height.
     ui.open(Style.column().idHash(grid).rounded(Radius.Md).isFocused(focused));
@@ -740,8 +781,9 @@ fn takeColor(panel: borrow mut PickerPanel, color: u32) {
     panel.hue = (if (sixth < 0.0) sixth + 6.0 else sixth) / 6.0;
 }
 
-/// The pointer's place in the bar or square `h` while it is dragged, each way 0 to 1, or null.
-fn dragIn(ui: borrow mut Ui, h: u32) -> Vec2? {
+/// The pointer's place in the bar or square `h` while it is dragged, each way 0 to 1, or null. A bar's mark goes from
+/// `inset` within one end to `inset` within the other, and so does the place.
+fn dragIn(ui: borrow mut Ui, h: u32, inset: f32) -> Vec2? {
     let p = ui.pointer();
     if (p.pressed && ui.overHash(h)) {
         ui.capture(h);
@@ -752,11 +794,11 @@ fn dragIn(ui: borrow mut Ui, h: u32) -> Vec2? {
         ui.capture(0);
     }
     let box = ui.boxOfHash(h) ?? { return null; };
-    if (!held || !p.down || box.w <= 0.0 || box.h <= 0.0) {
+    if (!held || !p.down || box.w <= inset * 2.0 || box.h <= 0.0) {
         return null;
     }
     return Vec2 {
-        x: Math.clamp((p.position.x - box.x) / box.w, 0.0, 1.0),
+        x: Math.clamp((p.position.x - box.x - inset) / (box.w - inset * 2.0), 0.0, 1.0),
         y: Math.clamp((p.position.y - box.y) / box.h, 0.0, 1.0),
     };
 }
@@ -779,7 +821,7 @@ fn colorBar(ui: borrow mut Ui, h: u32, name: StringView, share: f32, mark: u32, 
     ui.registerFocusable(h);
     let focused = ui.hasFocus(h);
     var to: f32? = null;
-    match (dragIn(mut ui, h)) {
+    match (dragIn(mut ui, h, 9.0)) {
         Some(at) => { to = Some(at.x); }
         null => {}
     }
@@ -855,11 +897,12 @@ fn colorPanel(ui: borrow mut Ui, id: ControlId, value: borrow mut u32, opacity: 
     takeColor(mut ui.pickerPanel, value);
     var panel = ui.pickerPanel;
     var alpha = if (opacity) value & 255 else 255;
+    var asked = false; // whether the user chose something, if only the colour it was
     // The shades: more saturated to the right, brighter to the top.
     let shades = id.part("shades", -1);
     ui.registerFocusable(shades);
     let focused = ui.hasFocus(shades);
-    match (dragIn(mut ui, shades)) {
+    match (dragIn(mut ui, shades, 0.0)) {
         Some(at) => {
             panel.saturation = at.x;
             panel.brightness = 1.0 - at.y;
@@ -917,7 +960,10 @@ fn colorPanel(ui: borrow mut Ui, id: ControlId, value: borrow mut u32, opacity: 
         let under = Style.box().gradient(GradientDir.ToBottomRight, WHITE, SLATE_500);
         let share = round<f32>(alpha) / 255.0;
         match (colorBar(mut ui, id.part("opacity", -1), "Opacity", share, solid, under, Some(solid))) {
-            Some(to) => { alpha = truncate<u32>(to * 255.0 + 0.5); }
+            Some(to) => {
+                alpha = truncate<u32>(to * 255.0 + 0.5);
+                asked = true;
+            }
             null => {}
         }
     }
@@ -942,6 +988,7 @@ fn colorPanel(ui: borrow mut Ui, id: ControlId, value: borrow mut u32, opacity: 
             ui.accessFlag(node, ACCESS_FOCUSED, here);
             if (ui.pressedOn(h) || ui.activatedByKey(h)) {
                 next = (PANEL_COLORS[k] & 0xFFFFFF00) | alpha;
+                asked = true;
             }
             ui.close();
         }
@@ -954,7 +1001,7 @@ fn colorPanel(ui: borrow mut Ui, id: ControlId, value: borrow mut u32, opacity: 
     ui.pickerPanel.hue = panel.hue;
     ui.pickerPanel.saturation = panel.saturation;
     ui.pickerPanel.brightness = panel.brightness;
-    if (next >> 8 != value >> 8 || (opacity && next != value)) {
+    if ((touched || asked) && next != value) {
         value = next;
         ui.requestFrame(); // the parts drawn before the change
     }
