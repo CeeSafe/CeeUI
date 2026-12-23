@@ -33,7 +33,7 @@ A style begins as one of these:
 | `Style.column()` | Top to bottom | Fits its content |
 | `Style.box()` | Top to bottom (the same as `column()`) | Fits its content |
 | `Style.separator()` | Left to right | Grows on both axes |
-| `Style.of()` | Left to right (the same as `row()`) | For a variant's style: see [Styles](./styles#variants) |
+| `Style.of()` | Left to right (the same as `row()`) | For a variant's style: see [Styles](./styles.md#variants) |
 
 ```ceesafe frame
 ui.open(Style.row().gap(space(2.0)));
@@ -45,7 +45,7 @@ ui.close();
 ```
 
 `flexRow()` and `flexCol()` change the direction of a style that already began. They are for responsive styles:
-a column on a phone that is a row on a tablet ([Styles](./styles#responsive-styles)).
+a column on a phone that is a row on a tablet ([Styles](./styles.md#responsive-styles)).
 
 `reverse()` lays the children out in the opposite order.
 
@@ -139,7 +139,7 @@ ui.close();
 ui.close();
 ```
 
-On a phone, `safe(ui.safeArea())` adds the screen's insets to an element's padding ([Phones](./phones)).
+On a phone, `safe(ui.safeArea())` adds the screen's insets to an element's padding ([Phones](./phones.md)).
 
 ## Alignment
 
@@ -324,7 +324,7 @@ if (Controls.button(mut ui, "toTop", "Back to top")) {
 ```
 
 A list of thousands of rows should be a virtual list, which declares only the rows on screen
-([Lists, grids and charts](./lists-grids-charts)).
+([Lists, grids and charts](./lists-grids-charts.md)).
 
 ## Clipping
 
@@ -354,4 +354,4 @@ match (ui.boxOf("log")) {
 ```
 
 `ui.containerWidth(name)` and `ui.containerHeight(name)` are the element's size alone, 0 before its first layout.
-`ui.screenSize()` is the window's size. [A frame](./frame#what-is-kept-between-frames) says what else is kept.
+`ui.screenSize()` is the window's size. [A frame](./frame.md#what-is-kept-between-frames) says what else is kept.

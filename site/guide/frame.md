@@ -50,7 +50,7 @@ scripted input for tests.
 `TextMetrics` measures text for layout, and a `Backend` draws commands. `Raster`, the software renderer, is both,
 so a host passes the same `raster` to `endFrame` and to `renderInto`.
 
-The app's part is step 2. [Getting started](./getting-started) shows a frame function, and the rest of this guide
+The app's part is step 2. [Getting started](./getting-started.md) shows a frame function, and the rest of this guide
 is about what goes in one.
 
 ## The pointer is a frame behind
@@ -129,8 +129,8 @@ The app's state is the app's. CeeUI keeps only what a frame cannot rebuild, each
 | The last frame's layout | Hit-testing the pointer; `ui.boxOf(name)`, `ui.containerWidth(name)` |
 | The focused element | Keyboard input, Tab and Shift-Tab |
 | The captured element | A drag that began on a control and goes on outside it |
-| Scroll positions and momentum | Scroll containers ([Layout](./layout#scrolling)) |
-| Transitions' shown values | Easing a colour, an opacity or a transform ([Styles](./styles#transitions)) |
+| Scroll positions and momentum | Scroll containers ([Layout](./layout.md#scrolling)) |
+| Transitions' shown values | Easing a colour, an opacity or a transform ([Styles](./styles.md#transitions)) |
 | Pressed elements and the press count | Clicks, double and triple clicks |
 | Dark mode | `ui.isDarkMode()`, `ui.theme` |
 
@@ -204,7 +204,7 @@ public fn bannerFrame(ui: borrow mut Ui, banner: borrow Banner) {
 
 `ui.time()` is the platform's clock in seconds, and `ui.frameTime()` the seconds since the frame before.
 
-State held in a `Model` asks for the frame itself when it changes; [An app](./app) covers it.
+State held in a `Model` asks for the frame itself when it changes; [An app](./app.md) covers it.
 
 ## Capacity
 
@@ -249,7 +249,7 @@ keeps the last frame it drew, or stops:
 ```
 
 Long lists do not need a large capacity: a virtual list declares only the rows on screen
-([Lists, grids and charts](./lists-grids-charts)).
+([Lists, grids and charts](./lists-grids-charts.md)).
 
 ## Memory
 
@@ -277,7 +277,7 @@ public fn run() -> i32 {
 
 `Ui.create` fails with an `AllocError` when the bytes are too few for the capacity. After it, a frame allocates
 nothing: `begin`, `open`, `close`, the controls and `endFrame` work in the memory the `Ui` already has. A frame's
-own text goes into arrays on the stack, as the count in [Getting started](./getting-started#the-frame) does.
+own text goes into arrays on the stack, as the count in [Getting started](./getting-started.md#the-frame) does.
 
 The software renderer is made the same way, from an allocator of its own (`Raster.create`).
-[A desktop host](./desktop) goes through a whole host, where `Pane` holds a window's `Ui` and its memory.
+[A desktop host](./desktop.md) goes through a whole host, where `Pane` holds a window's `Ui` and its memory.

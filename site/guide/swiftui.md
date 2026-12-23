@@ -1,6 +1,6 @@
 # Coming from SwiftUI
 
-CeeUI's [views](./views) read as SwiftUI does: `VStack { … }`, `Text("Hi").bold()`, `Button("Save") { … }`,
+CeeUI's [views](./views.md) read as SwiftUI does: `VStack { … }`, `Text("Hi").bold()`, `Button("Save") { … }`,
 `.padding`, `.sheet`, `NavigationStack`. This page is for someone who knows SwiftUI. It covers what is the same, what
 is written differently, and why.
 
@@ -82,14 +82,14 @@ SwiftUI keeps a tree of views and works out what changed. CeeUI keeps no tree: t
 something changed, and the function draws the whole window again from the app's state. In practice:
 
 - **State is a plain struct** you own. Nothing has to be `@Observable`, `@Published` or wrapped: the next frame reads
-  the struct again. See [State, actions and menus](./app#state-is-a-struct).
+  the struct again. See [State, actions and menus](./app.md#state-is-a-struct).
 - **A binding is `borrow mut`.** A view of your own takes `value: borrow mut T` where SwiftUI takes `@Binding`.
 - **The environment is `ui`.** What SwiftUI reads from `@Environment`, CeeUI's views ask the `Ui` for, and so can your
   code: `ui.isDarkMode()`, `ui.screenSize()`, `ui.navigationTop()`.
 - **`if`, `match` and `for` are the language's.** There is no `ForEach`, no `Group` and no `@ViewBuilder` type: a
   `for` over the rows draws a view for each.
 - **Identity is by place**, as SwiftUI's structural identity is. Give `.id("name")` to a view whose place changes
-  while it has the focus or is scrolled, or that code asks for by name. See [Ids](./views#ids).
+  while it has the focus or is scrolled, or that code asks for by name. See [Ids](./views.md#ids).
 
 What CeeUI does keep between frames is small and kept by id: the focus, scroll positions, transitions under way, a
 text field's caret, and which sheets are up, which tab is open and each navigation's path.
@@ -98,7 +98,7 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 
 | SwiftUI | CeeUI |
 |---|---|
-| `struct V: View { var body … }` | `@builder fn v(ui: borrow mut Ui, …) { … }`, or a struct with a `draw` method for modifiers of its own ([Views of your own](./views#views-of-your-own)) |
+| `struct V: View { var body … }` | `@builder fn v(ui: borrow mut Ui, …) { … }`, or a struct with a `draw` method for modifiers of its own ([Views of your own](./views.md#views-of-your-own)) |
 | `@State var x` | A field of the app's state struct |
 | `@Binding var x: T` | A parameter `x: borrow mut T`; at the call, `mut app.x` |
 | `ForEach(items) { item in … }` | `for (item in items) { … }` |
@@ -177,7 +177,7 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `.onAppear { … }` | The same |
 | `.onChange(of: value) { … }` | `.onChange(value) { … }`, `value` a `u64` (a text by its `hashBytes(…) as u64`) |
 | `.onDisappear { … }` | `if (ui.disappeared("name")) { … }`, for the view with `.id("name")` |
-| `.task { … }` | `.onAppear { … }` starting [background work](./app#background-work), stopped when `ui.disappeared` |
+| `.task { … }` | `.onAppear { … }` starting [background work](./app.md#background-work), stopped when `ui.disappeared` |
 | `.accessibilityLabel("…")`, `.accessibilityHidden(true)` | `.accessibilityLabel("…")`, `.accessibilityHidden()` |
 
 ## Modifiers
@@ -191,7 +191,7 @@ SwiftUI does, and the rest are the box's. Where they differ:
 - **Space outside the background** (SwiftUI's padding after a background) is a margin: `.styled((s) => s.mt(10.0))`.
 - **What a view has of its own comes first**: `Text("x").bold().padding(4.0)`. After the box is made, `bold()`,
   `font` and `foregroundColor` are the box's, which the text inside takes.
-- **`.styled((s) => …)` reaches everything else** a [Style](./styles) has: margins, gradients, rings, hover and focus
+- **`.styled((s) => …)` reaches everything else** a [Style](./styles.md) has: margins, gradients, rings, hover and focus
   looks, responsive sizes.
 
 ## Written differently, because of CeeSafe
@@ -249,7 +249,7 @@ The controls take bindings as SwiftUI's do (`Toggle("Online", mut app.online)`),
 
 A press's block and the view's own block are alive at once, so one cannot change what the other reads (N0241). Note
 the press in a variable and act after the view, as
-[When the row and its press use the same state](./views#when-the-row-and-its-press-use-the-same-state) shows.
+[When the row and its press use the same state](./views.md#when-the-row-and-its-press-use-the-same-state) shows.
 
 ### Colours are numbers
 
@@ -261,11 +261,11 @@ a view: for SwiftUI's `Color.blue` as a view, write `Rectangle().fill(Color.blue
 
 The Ui does not know how large an image is, so `Image(handle)` always fills the room it is given, as a resizable
 SwiftUI image does. Size it with `.frame`, and keep its shape with `.aspectRatio`. `SystemImage` draws more
-than six hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views#layers-shapes-and-images) is in Views.
+than six hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views.md#layers-shapes-and-images) is in Views.
 
 ## Not there yet
 
-- `DatePicker` and `ColorPicker`. `TextEditor` has no view: use the [editors](./editing) you call.
+- `DatePicker` and `ColorPicker`. `TextEditor` has no view: use the [editors](./editing.md) you call.
 - A text with right-to-left words that wraps anew is in its new lines at once, and a text of several looks changes its
   colours and sizes at once.
 - SF Symbols beyond CeeUI's more than six hundred: Apple has thousands. A filled symbol is as at regular at the lighter
@@ -273,4 +273,4 @@ than six hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views
 
 The views stand on calls you can use directly: `ui.open(style)`, `ui.label(…)`, `Controls.button(…)`. Views and calls
 mix freely, so a part that has no view yet can be written in calls. See
-[What a view stands for](./views#what-a-view-stands-for).
+[What a view stands for](./views.md#what-a-view-stands-for).

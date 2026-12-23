@@ -4,7 +4,7 @@ This page covers what a frame can ask about the user's input: the pointer over a
 characters, the focus, key bindings, scrolling, drag and drop, and touch gestures.
 
 There are no event handlers. A frame asks the `Ui` what happened, and acts on the answer in the same place it
-declares the element. The answers are as of this frame's `begin`. See [A frame](./frame) for when frames run.
+declares the element. The answers are as of this frame's `begin`. See [A frame](./frame.md) for when frames run.
 
 ## Names and ids
 
@@ -57,7 +57,7 @@ public fn likesFrame(ui: borrow mut Ui, app: borrow mut Likes) {
 ```
 
 `Style.hover` and `Style.active` change an element's look while it is hovered or pressed, and `Style.cursor` sets
-the cursor shape over it (`Cursor.Default`, `Pointer` or `Text`). [Styles](./styles) has the variants.
+the cursor shape over it (`Cursor.Default`, `Pointer` or `Text`). [Styles](./styles.md) has the variants.
 
 A screen reader's activation of an element counts as a click and as a press on it.
 
@@ -113,7 +113,7 @@ public fn knobFrame(ui: borrow mut Ui, app: borrow mut Knob) {
 }
 ```
 
-The built-in slider, scroll bars and text selection capture in this way. See [Controls](./controls).
+The built-in slider, scroll bars and text selection capture in this way. See [Controls](./controls.md).
 
 ## Keys
 
@@ -166,7 +166,7 @@ if (ui.focused() == 0 && (ui.typed('t') || ui.typed('T'))) {
 ```
 
 The test `ui.focused() == 0` keeps a key from acting while a text field has the focus. The text controls read the
-characters themselves; see [Editing](./editing).
+characters themselves; see [Editing](./editing.md).
 
 ## Focus
 
@@ -241,7 +241,7 @@ public fn paletteFrame(ui: borrow mut Ui, app: borrow mut Palette) {
 ```
 
 `secondary` is Command on macOS and Control elsewhere. A menu item that names the same action triggers it too.
-[State, actions and menus](./app) covers the keystroke syntax, key contexts, `ui.dispatch`, `Ui.bindingFor` and
+[State, actions and menus](./app.md) covers the keystroke syntax, key contexts, `ui.dispatch`, `Ui.bindingFor` and
 menus.
 
 ## Scrolling
@@ -294,7 +294,7 @@ let scrolledDown = -ui.scrollOffset("log").y;
 ```
 
 Lists and grids scroll and show only their visible rows by themselves; see
-[Lists, grids and charts](./lists-grids-charts).
+[Lists, grids and charts](./lists-grids-charts.md).
 
 ## Drag and drop
 
@@ -407,7 +407,7 @@ public fn inboxFrame(ui: borrow mut Ui, app: borrow mut Inbox) {
 }
 ```
 
-A host must pass file drags on for this to work. [A desktop host](./desktop#file-drops) shows how the paths are
+A host must pass file drags on for this to work. [A desktop host](./desktop.md#file-drops) shows how the paths are
 read.
 
 ## Touch and gestures
@@ -498,4 +498,4 @@ too.
 The frames that a fling needs are asked for by the `Ui`: `ui.needsFrame()` stays true while content is moving.
 
 A host must pass the fingers on (`Platform.nextTouch`). The desktop host does on iOS and Android; see
-[Phones](./phones).
+[Phones](./phones.md).

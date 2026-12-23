@@ -27,7 +27,7 @@ public fn helloFrame(ui: borrow mut Ui, app: borrow mut Hello) {
 }
 ```
 
-The same window can be written in [views](./views), as SwiftUI is. Each view draws what those calls draw:
+The same window can be written in [views](./views.md), as SwiftUI is. Each view draws what those calls draw:
 
 ```ceesafe
 import ceeui;
@@ -61,7 +61,7 @@ The parts under that function are CeeUI's own:
 | Text shaping | OpenType GSUB and GPOS, Arabic joining, Indic scripts, bidirectional lines, colour emoji, line breaking |
 | Controls | Buttons, text fields, lists, a data grid, charts, menus and more |
 
-Nothing is installed but the CeeSafe compiler, `ceesafec`. [Getting started](./getting-started) takes you from
+Nothing is installed but the CeeSafe compiler, `ceesafec`. [Getting started](./getting-started.md) takes you from
 there to a window of your own.
 
 ## What it runs on
@@ -80,28 +80,28 @@ One app runs on each of these:
 There are three more hosts for the demo: a headless one that writes frames to files, one that streams frames to a
 browser page, and one that draws a small dashboard in a terminal.
 
-[A desktop host](./desktop), [Phones](./phones) and [The web](./web) describe each kind of host.
-[Status](./status) says what has been run where, and what is missing.
+[A desktop host](./desktop.md), [Phones](./phones.md) and [The web](./web.md) describe each kind of host.
+[Status](./status.md) says what has been run where, and what is missing.
 
 ## What is in it
 
-- [A frame](./frame): how a frame runs, when it runs, and what is kept between frames.
-- [Views](./views): a window written as SwiftUI is, with stacks, text, buttons and modifiers.
-- [Layout](./layout): rows, columns, sizes, alignment, wrapping, floating elements and scrolling.
-- [Styles](./styles): the style builder, colours, variants, responsive styles, themes and transitions.
-- [Text](./text): labels, fonts, rich text and text shaping.
-- [Controls](./controls): buttons, checkboxes, sliders, radio buttons, tabs, tooltips and menus.
-- [Lists, grids and charts](./lists-grids-charts): the virtual list, the data grid and charts.
-- [Editing](./editing): text fields and text editing.
-- [Input](./input): the pointer, the keys, touch gestures, and drag and drop.
-- [Drawing](./drawing): vector paths.
-- [An app](./app): an app's state, and background work.
-- [A desktop host](./desktop), [Phones](./phones) and [The web](./web): the hosts.
-- [Accessibility](./accessibility): what a screen reader is told.
-- [Bindings](./bindings): CeeUI from C.
-- [Tools](./tools): packing, hot reload and the layout inspector.
-- [Testing](./testing): the test suite.
-- [CeeUI for AI agents](./for-agents): the rules, and the mistakes models make.
+- [A frame](./frame.md): how a frame runs, when it runs, and what is kept between frames.
+- [Views](./views.md): a window written as SwiftUI is, with stacks, text, buttons and modifiers.
+- [Layout](./layout.md): rows, columns, sizes, alignment, wrapping, floating elements and scrolling.
+- [Styles](./styles.md): the style builder, colours, variants, responsive styles, themes and transitions.
+- [Text](./text.md): labels, fonts, rich text and text shaping.
+- [Controls](./controls.md): buttons, checkboxes, sliders, radio buttons, tabs, tooltips and menus.
+- [Lists, grids and charts](./lists-grids-charts.md): the virtual list, the data grid and charts.
+- [Editing](./editing.md): text fields and text editing.
+- [Input](./input.md): the pointer, the keys, touch gestures, and drag and drop.
+- [Drawing](./drawing.md): vector paths.
+- [An app](./app.md): an app's state, and background work.
+- [A desktop host](./desktop.md), [Phones](./phones.md) and [The web](./web.md): the hosts.
+- [Accessibility](./accessibility.md): what a screen reader is told.
+- [Bindings](./bindings.md): CeeUI from C.
+- [Tools](./tools.md): packing, hot reload and the layout inspector.
+- [Testing](./testing.md): the test suite.
+- [CeeUI for AI agents](./for-agents.md): the rules, and the mistakes models make.
 
 ## The packages
 
@@ -128,7 +128,7 @@ The repository is a set of CeeSafe packages. An app depends on `ceeui`, and on t
 | `ceeui-tests/` | The test suite (`ceesafec test`) |
 
 `ceeui` itself is not hosted: it reads no files and opens no windows. A host gives it input through a
-`Platform` and takes its drawing through a `Backend`. [A frame](./frame) shows both.
+`Platform` and takes its drawing through a `Backend`. [A frame](./frame.md) shows both.
 
 ## Credits
 
