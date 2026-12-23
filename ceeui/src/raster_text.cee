@@ -344,7 +344,8 @@ impl<region r> Raster<r> {
             return [truncate<u32>(primary), g];
         }
         // Of the fallbacks that have it, the one nearest the run's font in weight (a bold run's Arabic from a bold
-        // face), the earliest in the chain among equals.
+        // face), the earliest in the chain among equals. A colour font's space, digits and signs are for its emoji
+        // sequences: a plain font goes before it for those.
         let want = this.fonts.get(primary).info.weight;
         var best: [u32; 2]? = null;
         var bestDistance: u32 = 0;
@@ -354,7 +355,8 @@ impl<region r> Raster<r> {
                     let fg = this.glyphIn(k, cp);
                     if (fg != 0) {
                         let w = this.fonts.get(k).info.weight;
-                        let distance = if (w > want) w - want else want - w;
+                        let away = if (w > want) w - want else want - w;
+                        let distance = if (cp < 0x80 && this.isColorSlot(k)) away + 0x10000 else away;
                         if (best == null || distance < bestDistance) {
                             best = Some([truncate<u32>(k), fg]);
                             bestDistance = distance;

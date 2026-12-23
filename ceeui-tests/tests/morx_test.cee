@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: MIT
+// Substitution through a font's morx table, against fixtures/fonts/morx.ttf (fixtures/make_morx.py): it replaces
+// E by A and F by B (a lookup of format 8), and I by C (format 10); its other glyphs are below or above those.
+
+import ceeui;
+
+/// A raster with these fixture fonts, as fonts 0, 1 and so on, those after the first as fallbacks.
+fn rasterWith<region r>(memory: borrow(r) FixedBufferAllocator, names: Slice<StringView>) -> Raster<r>? {
+    var ras = Raster.create(memory, RasterCapacity.of(100, 100));
+    for (i in 0..names.length) {
+        let font = readFile(names[i]);
+        if (font.length == 0 || !ras.loadFont(truncate<u32>(i), font.view())) {
+            return null;
+        }
+        if (i > 0 && !ras.addFallback(truncate<u32>(i))) {
+            return null;
+        }
+    }
+    return ras;
+}
+
+@test
+fn morxLookupsLeaveGlyphsBelowTheirFirst() -> Result<void, TestFailure> {
+    var storage = heap(33554432);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    let ras = rasterWith(memory, ["fixtures/fonts/morx.ttf"][..]) ?? {
+        return Check.fail("the fixture font loads (run fixtures/make_morx.py fixtures/fonts)");
+    };
+    var out = [ShapedGlyph { font: 0, glyph: 0, x: 0.0, y: 0.0, cluster: 0, advance: 0.0 }; 8];
+    let run = ras.shapeRun(" AEFGIL".bytes(), 0, 100.0, 0.0, mut out[..])!;
+    Check.equalU64(7, run.count as u64)?;
+    let want = [3u32, 4, 4, 5, 10, 6, 15];
+    for (k in 0..want.length) {
+        Check.equalU64(want[k] as u64, out[k].glyph as u64)?;
+    }
+    return Ok();
+}
+
+@test
+fn aMissingSpaceIsNotTakenFromAColourFont() -> Result<void, TestFailure> {
+    var storage = heap(33554432);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    // colr.ttf has no space; morx.ttf, in colour, comes before plain.ttf.
+    let ras = rasterWith(
+        memory,
+        ["fixtures/fonts/colr.ttf", "fixtures/fonts/morx.ttf", "fixtures/fonts/plain.ttf"][..],
+    ) ?? {
+        return Check.fail("the fixture fonts load (run fixtures/make_morx.py fixtures/fonts)");
+    };
+    var out = [ShapedGlyph { font: 0, glyph: 0, x: 0.0, y: 0.0, cluster: 0, advance: 0.0 }; 8];
+    let run = ras.shapeRun(" ".bytes(), 0, 100.0, 0.0, mut out[..])!;
+    Check.equalU64(1, run.count as u64)?;
+    Check.equalU64(2, out[0].font as u64)?;
+    return Check.equalU64(3, out[0].glyph as u64);
+}
