@@ -480,3 +480,27 @@ fn boxesOnWholePixelsAreAsFilledByCoverage() -> Result<void, TestFailure> {
     }
     return Ok();
 }
+
+/// A path out along two sides of a box and back the same way encloses nothing, though its corners are the box's.
+@test
+fn pathsGoneBackOverFillNothing() -> Result<void, TestFailure> {
+    var storage = heap(33554432);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = Raster.create(memory, capacity());
+    Check.isTrue(ras.resize(400, 300), "the frame fits")?;
+    var bytes = [0u8; 128];
+    var p = PathBuilder.over(mut bytes[..]);
+    p.moveTo(10.0, 10.0);
+    p.lineTo(30.0, 10.0);
+    p.lineTo(30.0, 30.0);
+    p.lineTo(30.0, 10.0);
+    p.close();
+    ras.begin(rgba(240, 240, 240, 255));
+    let ground = ras.pixels()[0];
+    ras.draw(Command.Path(box(0.0, 0.0, 400.0, 300.0), PathLook.fill(rgba(0, 0, 0, 255))), p.bytes());
+    ras.finish();
+    for (got in ras.pixels()) {
+        Check.equalU64(ground as u64, got as u64)?;
+    }
+    return Ok();
+}
