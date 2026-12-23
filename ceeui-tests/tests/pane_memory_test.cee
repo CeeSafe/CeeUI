@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT
+// The memory a host sets aside for a pane is enough for it. The demo gave its inspector 8 MB on a phone, which the pane
+// outgrew, and quit at once there from 0.2.0 to 0.4.0.
+
+import ceeui;
+import ceeui_desktop;
+
+fn fits(bytes: usize, elements: usize, commands: usize, pixels: usize) -> bool {
+    var storage = zeros(bytes);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    return match (Pane.create(memory, 1, elements, commands, pixels, WindowSize { width: 400, height: 800 })) {
+        Ok(_) => true,
+        Err(_) => false,
+    };
+}
+
+@test
+fn aPaneFitsInItsBytes() -> Result<void, TestFailure> {
+    // The desktop host's two panes on a phone, whose frames are kept for a square of the screen's longer side.
+    for (side in [1334usize, 1800usize, 2400usize, 2880usize]) {
+        let full = side * side;
+        Check.isTrue(fits(Pane.bytes(4096, 16384, full), 4096, 16384, full), "the app's pane")?;
+        Check.isTrue(fits(Pane.bytes(512, 2048, full / 2), 512, 2048, full / 2), "the inspector's pane")?;
+    }
+    // Small and large ones, with few commands to an element and with many.
+    for (elements in [1usize, 64usize, 256usize, 1024usize, 16384usize]) {
+        Check.isTrue(fits(Pane.bytes(elements, elements, 1), elements, elements, 1), "few commands")?;
+        Check.isTrue(fits(Pane.bytes(elements, elements * 8, 1), elements, elements * 8, 1), "many commands")?;
+    }
+    return Ok();
+}
+
+@test
+fn aDesktopPaneFitsInPaneBytes() -> Result<void, TestFailure> {
+    Check.isTrue(fits(PANE_BYTES, 4096, 16384, MAX_PIXELS_WIDTH * MAX_PIXELS_HEIGHT), "a desktop's pane")?;
+    return Ok();
+}
