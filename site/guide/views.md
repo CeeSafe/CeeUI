@@ -404,9 +404,17 @@ makes it.
 A view is known from one frame to the next by its `.id`, or by its place while its parent has as many children as
 before. So where views come and go, as a list's rows do, give the others an `.id` for them to slide. A text whose words
 wrap anew goes to its new lines in pieces, as SwiftUI's does: it is cut where the old lines or the new ones break, and
-each piece slides to its new place. One with right-to-left words, or cut short by a line limit, is in its new lines at
-once. A text of several looks changes their colours and sizes at once, and so does a symbol in several colours. At most
-64 views slide at once, and 64 texts and symbols change; one past them is there at once.
+each piece slides to its new place. A line with right-to-left words is also cut where its direction changes. In a text of
+several looks each eases to its own new colour and size, as long as the words and the number of looks stay the same.
+
+These are in their new state at once:
+
+- A text cut short by a line limit, before the change or after it.
+- A line of more than 256 characters or 16 changes of direction that has right-to-left words, and one with several signs
+  by themselves between right-to-left words and numbers.
+- A symbol in several colours.
+- What is past the most that move at a time: 64 views, 64 texts and symbols, 512 pieces of text, and 256 looks in texts
+  of several.
 
 ## Ids
 
