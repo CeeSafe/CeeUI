@@ -398,6 +398,28 @@ fn accumulateLine(acc: SliceMut<f32>, stride: usize, rows: usize, maxX: f32, ax:
     }
 }
 
+/// Whether the current path is one box with these edges, all on whole pixels.
+fn wholeBox(r: borrow Raster, minX: f32, minY: f32, maxX: f32, maxY: f32) -> bool {
+    if (r.contourCount != 1 || r.pointCount < 4 || r.pointCount > 5 || minX.floor() != minX ||
+        minY.floor() != minY || maxX.floor() != maxX || maxY.floor() != maxY) {
+        return false;
+    }
+    // Each side is along an edge: from a corner to the next, one of the two coordinates stays.
+    for (i in 0..r.pointCount) {
+        let p = r.points[i];
+        let q = r.points[(i + 1) % r.pointCount];
+        if ((p.x != minX && p.x != maxX) || (p.y != minY && p.y != maxY) || (p.x != q.x && p.y != q.y)) {
+            return false;
+        }
+    }
+    // Both pairs of opposite corners differ, or the path goes back over itself and encloses nothing.
+    let a = r.points[0];
+    let b = r.points[1];
+    let c = r.points[2];
+    let d = r.points[3];
+    return a.x != c.x && a.y != c.y && b.x != d.x && b.y != d.y;
+}
+
 /// Fills the current path with `paint` into the current layer, or into a clip mask.
 fn fillPath(r: borrow mut Raster, paint: Paint, target: FillTarget) {
     if (r.pointCount < 3) {
@@ -436,6 +458,18 @@ fn fillPath(r: borrow mut Raster, paint: Paint, target: FillTarget) {
     }
     let bw = idx(bx1 - bx0);
     let bh = idx(by1 - by0);
+    // An opaque box on whole pixels covers each of its pixels fully: stored a row at a time.
+    if (target is FillTarget.Layer && paint.kind is PaintKind.Solid && paint.color.a >= 0.999 && !clip.hasMask &&
+        !paint.evenOdd && wholeBox(r, minX, minY, maxX, maxY)) {
+        let c = paint.color;
+        let packed = pack(c.r, c.g, c.b, c.a);
+        let wide = idx(layer.x1 - layer.x0);
+        for (y in 0..bh) {
+            let at = layer.offset + (idx(by0 - layer.y0) + y) * wide + idx(bx0 - layer.x0);
+            r.pool[at..at + bw].fill(packed);
+        }
+        return;
+    }
     let stride = bw + 2;
     if (stride * bh > r.acc.length) {
         r.overflowed = true;

@@ -414,3 +414,93 @@ fn textMatchesTheThorvgTextChecks() -> Result<void, TestFailure> {
     expect("letterSpacing adds n * spacing", m3.w, 3.0 * m.w + 9.0)?;
     return Ok();
 }
+
+/// `b` in `color` as a Fill, or as the same outline with a corner more, which is always filled by its coverage.
+fn boxEitherWay(ras: borrow mut Raster, b: Rect, color: Color, byCoverage: bool) {
+    let nothing = [0u8; 1];
+    if (!byCoverage) {
+        ras.draw(Command.Fill(b, color, Corners.all(0.0)), nothing[0..0]);
+        return;
+    }
+    var bytes = [0u8; 128];
+    var p = PathBuilder.over(mut bytes[..]);
+    p.moveTo(b.x + 100.0, b.y + 100.0);
+    p.lineTo(b.x + 100.0 + b.w / 2.0, b.y + 100.0);
+    p.lineTo(b.x + 100.0 + b.w, b.y + 100.0);
+    p.lineTo(b.x + 100.0 + b.w, b.y + 100.0 + b.h);
+    p.lineTo(b.x + 100.0 + b.w / 2.0, b.y + 100.0 + b.h);
+    p.lineTo(b.x + 100.0, b.y + 100.0 + b.h);
+    p.close();
+    ras.draw(Command.Path(box(-100.0, -100.0, 700.0, 600.0), PathLook.fill(color)), p.bytes());
+}
+
+/// Opaque boxes on whole pixels are stored a row at a time (fillPath); boxes past the edges, off whole pixels, see
+/// through, under clips, and in a layer beside them.
+fn drawBoxes(ras: borrow mut Raster, byCoverage: bool) {
+    let nothing = [0u8; 1];
+    let empty = nothing[0..0];
+    ras.begin(rgba(240, 240, 240, 255));
+    boxEitherWay(mut ras, box(10.0, 10.0, 50.0, 30.0), rgba(220, 30, 30, 255), byCoverage);
+    boxEitherWay(mut ras, box(-20.0, -10.0, 25.0, 15.0), rgba(30, 60, 220, 255), byCoverage);
+    boxEitherWay(mut ras, box(180.0, 130.0, 60.0, 60.0), rgba(0, 170, 0, 255), byCoverage);
+    boxEitherWay(mut ras, box(70.25, 10.0, 20.0, 20.0), rgba(0, 0, 0, 255), byCoverage);
+    boxEitherWay(mut ras, box(100.0, 10.5, 20.0, 20.25), rgba(0, 0, 0, 255), byCoverage);
+    boxEitherWay(mut ras, box(20.0, 20.0, 60.0, 30.0), rgba(0, 0, 255, 128), byCoverage);
+    ras.draw(Command.ClipStart(box(20.0, 60.0, 30.0, 30.0), Corners.all(0.0), true, true), empty);
+    boxEitherWay(mut ras, box(10.0, 50.0, 30.0, 100.0), rgba(200, 0, 200, 255), byCoverage);
+    ras.draw(Command.ClipEnd, empty);
+    ras.draw(Command.ClipStart(box(70.0, 60.0, 40.0, 40.0), Corners.all(12.0), true, true), empty);
+    boxEitherWay(mut ras, box(60.0, 50.0, 60.0, 60.0), rgba(255, 140, 0, 255), byCoverage);
+    ras.draw(Command.ClipEnd, empty);
+    ras.draw(Command.OpacityStart(box(0.0, 0.0, 0.0, 0.0), 0.5), empty);
+    boxEitherWay(mut ras, box(130.0, 60.0, 40.0, 40.0), rgba(0, 0, 0, 255), byCoverage);
+    ras.draw(Command.OpacityEnd(0.5), empty);
+    ras.finish();
+}
+
+@test
+fn boxesOnWholePixelsAreAsFilledByCoverage() -> Result<void, TestFailure> {
+    var storage = heap(33554432);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = Raster.create(memory, capacity());
+    for (ratio in [1.0f32, 1.5f32, 2.0f32]) {
+        ras.setPixelRatio(ratio);
+        Check.isTrue(ras.resize(400, 300), "the frame fits")?;
+        drawBoxes(mut ras, true);
+        var want = Vector<u32>.create();
+        for (p in ras.pixels()) {
+            want.push(p)!;
+        }
+        drawBoxes(mut ras, false);
+        let got = ras.pixels();
+        Check.equalU64(want.length as u64, got.length as u64)?;
+        for (i in 0..got.length) {
+            Check.equalU64(want[i] as u64, got[i] as u64)?;
+        }
+    }
+    return Ok();
+}
+
+/// A path out along two sides of a box and back the same way encloses nothing, though its corners are the box's.
+@test
+fn pathsGoneBackOverFillNothing() -> Result<void, TestFailure> {
+    var storage = heap(33554432);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = Raster.create(memory, capacity());
+    Check.isTrue(ras.resize(400, 300), "the frame fits")?;
+    var bytes = [0u8; 128];
+    var p = PathBuilder.over(mut bytes[..]);
+    p.moveTo(10.0, 10.0);
+    p.lineTo(30.0, 10.0);
+    p.lineTo(30.0, 30.0);
+    p.lineTo(30.0, 10.0);
+    p.close();
+    ras.begin(rgba(240, 240, 240, 255));
+    let ground = ras.pixels()[0];
+    ras.draw(Command.Path(box(0.0, 0.0, 400.0, 300.0), PathLook.fill(rgba(0, 0, 0, 255))), p.bytes());
+    ras.finish();
+    for (got in ras.pixels()) {
+        Check.equalU64(ground as u64, got as u64)?;
+    }
+    return Ok();
+}
