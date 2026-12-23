@@ -1,0 +1,341 @@
+// SPDX-License-Identifier: MIT
+// DatePicker and ColorPicker (picker_views.cee): their panels open from their buttons and close, the calendar's days,
+// steps and arrows choose within the range, the clock goes round, and the colour panel's square, bars and system
+// colours change the colour, and nothing else does. Uses ui_test.cee's FakePlatform and controls_test.cee's centerOf.
+
+import ceeui;
+
+struct Reminder {
+    due: DateTime;
+    tint: u32;
+    back: u32;
+}
+
+fn calendarDate(y: i32, m: u32, d: u32) -> Date => Date.of(y, m, d)!;
+
+fn aReminder() -> Reminder => Reminder {
+    due: DateTime.of(calendarDate(2026, 12, 25), TimeOfDay.of(23, 59, 30)!),
+    tint: 0x3B82F680,
+    back: 0x1E293BFF,
+};
+
+@builder fn reminderView(app: borrow mut Reminder, ui: borrow mut Ui) {
+    VStack {
+        DatePicker("Due", mut app.due).range(calendarDate(2026, 12, 5), calendarDate(2027, 1, 20)).id("due");
+        ColorPicker("Tint", mut app.tint).id("tint");
+        ColorPicker("Back", mut app.back).supportsOpacity(false).id("back");
+    }
+        .maxWidth();
+}
+
+/// Frames of the task: a press at the pointer when `clicks`, down, up and one after.
+fn reminderFrames(
+    app: borrow mut Reminder,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    clicks: bool,
+) -> Result<void, TestFailure> {
+    for (phase in 0..3) {
+        platform.pointerState.pressed = clicks && phase == 0;
+        platform.pointerState.down = clicks && phase == 0;
+        platform.pointerState.released = clicks && phase == 1;
+        ui.begin(mut platform);
+        reminderView(mut app, mut ui);
+        finish(mut ui, mut platform)?;
+        platform.pressed = 0;
+        platform.typedCount = 0;
+        platform.typedRead = 0;
+    }
+    return Ok();
+}
+
+fn pressPicker(
+    app: borrow mut Reminder,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    name: StringView,
+) -> Result<void, TestFailure> {
+    let box = ui.boxOf(name) ?? { return Check.fail(name); };
+    platform.pointerState.position = Vec2 { x: box.x + box.w / 2.0, y: box.y + box.h / 2.0 };
+    return reminderFrames(mut app, mut ui, mut platform, true);
+}
+
+fn keyPicker(
+    app: borrow mut Reminder,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    k: Key,
+) -> Result<void, TestFailure> {
+    press(mut platform, k);
+    return reminderFrames(mut app, mut ui, mut platform, false);
+}
+
+@test
+fn aDatePickerChoosesADayAndATime() -> Result<void, TestFailure> {
+    var storage = [0u8; 2097152];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(512));
+    var app = aReminder();
+    var platform = platformAt(500.0, 700.0, -1.0, -1.0);
+    reminderFrames(mut app, mut ui, mut platform, false)?;
+    Check.isTrue(textDrawn(ui, "25 December 2026, 23:59"), "the button says the date and the time")?;
+    Check.isTrue(ui.boxOf("due~day1").isNull(), "the calendar is closed")?;
+
+    pressPicker(mut app, mut ui, mut platform, "due")?;
+    Check.isTrue(textDrawn(ui, "December 2026"), "the calendar is open at the date's month")?;
+    // The 1st of December 2026 is a Tuesday: the second column of the first week.
+    let first = ui.boxOf("due~day1") ?? { return Check.fail("the days"); };
+    let seventh = ui.boxOf("due~day7") ?? { return Check.fail("the second week"); };
+    near32("where it lies", first.x - seventh.x, 34.0, 0.01)?;
+    near32("where it lies", seventh.y - first.y, 34.0, 0.01)?;
+
+    pressPicker(mut app, mut ui, mut platform, "due~day9")?;
+    Check.isTrue(app.due.date == calendarDate(2026, 12, 9), "a press chooses the day")?;
+    Check.isTrue(app.due.time == TimeOfDay.of(23, 59, 30)!, "and leaves the time")?;
+    pressPicker(mut app, mut ui, mut platform, "due~day4")?;
+    Check.isTrue(app.due.date == calendarDate(2026, 12, 9), "a day before the range is not chosen")?;
+
+    // The arrows, from the day pressed.
+    keyPicker(mut app, mut ui, mut platform, Key.Right)?;
+    Check.isTrue(app.due.date == calendarDate(2026, 12, 10), "Right is a day on")?;
+    keyPicker(mut app, mut ui, mut platform, Key.Up)?;
+    Check.isTrue(app.due.date == calendarDate(2026, 12, 5), "Up is a week back, as far as the range goes")?;
+    keyPicker(mut app, mut ui, mut platform, Key.PageDown)?;
+    Check.isTrue(app.due.date == calendarDate(2027, 1, 5), "Page Down is a month on")?;
+    Check.isTrue(textDrawn(ui, "January 2027"), "whose days are shown")?;
+
+    // The head's buttons turn the pages and leave the date.
+    pressPicker(mut app, mut ui, mut platform, "due~step1")?;
+    Check.isTrue(textDrawn(ui, "December 2026"), "a month back")?;
+    pressPicker(mut app, mut ui, mut platform, "due~step1")?;
+    Check.isTrue(textDrawn(ui, "December 2026"), "and no further than the range")?;
+    Check.isTrue(app.due.date == calendarDate(2027, 1, 5), "the date is as it was")?;
+
+    // The clock goes round, and takes digits.
+    let hour = ControlId.hashed(ControlId.named("due").part("hour", -1));
+    let up = ui.boxOfHash(hour.part("up", -1)) ?? { return Check.fail("the hour's +"); };
+    platform.pointerState.position = Vec2 { x: up.x + 12.0, y: up.y + 12.0 };
+    reminderFrames(mut app, mut ui, mut platform, true)?;
+    Check.equalU64(0, app.due.time.hour() as u64)?;
+    Check.equalU64(59, app.due.time.minute() as u64)?;
+    typeChars(mut platform, "17");
+    reminderFrames(mut app, mut ui, mut platform, false)?;
+    Check.equalU64(17, app.due.time.hour() as u64)?;
+
+    keyPicker(mut app, mut ui, mut platform, Key.Escape)?;
+    Check.isTrue(ui.boxOf("due~day1").isNull(), "Escape closes the calendar")?;
+    return Check.isTrue(ui.hasFocusNamed("due"), "and its button has the focus");
+}
+
+@test
+fn enterOpensACalendarAndClosesIt() -> Result<void, TestFailure> {
+    var storage = [0u8; 2097152];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(512));
+    var app = aReminder();
+    var platform = platformAt(500.0, 700.0, -1.0, -1.0);
+    reminderFrames(mut app, mut ui, mut platform, false)?;
+    ui.setFocus(hashId("due"));
+    keyPicker(mut app, mut ui, mut platform, Key.Enter)?;
+    Check.isTrue(ui.boxOf("due~day1").isSome(), "Enter on the button opens the calendar")?;
+    Check.isTrue(ui.hasFocusNamed("due~days"), "which has the focus")?;
+    keyPicker(mut app, mut ui, mut platform, Key.Enter)?;
+    Check.isTrue(ui.boxOf("due~day1").isNull(), "and Enter closes it")?;
+    return Check.isTrue(ui.hasFocusNamed("due"), "with the focus on the button again");
+}
+
+@builder fn twoMonths(from: borrow mut DateTime, to: borrow mut DateTime, ui: borrow mut Ui) {
+    HStack {
+        DatePicker("From", mut from).displayedComponents(DateParts.Date).datePickerStyle(
+            DatePickerStyle.Graphical,
+        ).id("from");
+        DatePicker("To", mut to).displayedComponents(DateParts.Date).datePickerStyle(
+            DatePickerStyle.Graphical,
+        ).id("to");
+    }
+}
+
+@test
+fn twoCalendarsAreEachAtTheirOwnMonth() -> Result<void, TestFailure> {
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(1024));
+    var from = DateTime.of(calendarDate(2026, 3, 1), TimeOfDay.midnight());
+    var to = DateTime.of(calendarDate(2026, 8, 1), TimeOfDay.midnight());
+    var platform = platformAt(700.0, 500.0, -1.0, -1.0);
+    // The first calendar a month on, then the second one twice.
+    for (step in ["", "from~step2", "to~step2", "to~step2"]) {
+        match (ui.boxOf(step)) {
+            Some(b) => { platform.pointerState.position = Vec2 { x: b.x + b.w / 2.0, y: b.y + b.h / 2.0 }; }
+            null => {}
+        }
+        for (phase in 0..3) {
+            platform.pointerState.pressed = phase == 0;
+            platform.pointerState.down = phase == 0;
+            platform.pointerState.released = phase == 1;
+            ui.begin(mut platform);
+            twoMonths(mut from, mut to, mut ui);
+            finish(mut ui, mut platform)?;
+        }
+    }
+    Check.isTrue(textDrawn(ui, "October 2026"), "the second is where it was browsed to")?;
+    return Check.isTrue(textDrawn(ui, "April 2026"), "and the first too");
+}
+
+@builder fn birthdayView(born: borrow mut DateTime, ui: borrow mut Ui) {
+    DatePicker("Born", mut born).displayedComponents(DateParts.Date).datePickerStyle(
+        DatePickerStyle.Graphical,
+    ).firstWeekday(Weekday.Sunday).id("born").padding(10.0);
+}
+
+@test
+fn aGraphicalDatePickerIsItsCalendar() -> Result<void, TestFailure> {
+    var storage = [0u8; 2097152];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(512));
+    var born = DateTime.of(calendarDate(2024, 2, 29), TimeOfDay.midnight());
+    var platform = platformAt(500.0, 500.0, -1.0, -1.0);
+    for (_ in 0..2) {
+        ui.begin(mut platform);
+        birthdayView(mut born, mut ui);
+        finish(mut ui, mut platform)?;
+    }
+    Check.isTrue(textDrawn(ui, "February 2024"), "the month is there without a press")?;
+    Check.isTrue(!textDrawn(ui, "Time"), "only the date")?;
+    Check.isTrue(ui.boxOf("born~day29").isSome() && ui.boxOf("born~day30").isNull(), "a leap year's February")?;
+    // The 4th of February 2024 is a Sunday, the first of a week that begins with it.
+    let sunday = ui.boxOf("born~day4") ?? { return Check.fail("the 4th"); };
+    let thursday = ui.boxOf("born~day1") ?? { return Check.fail("the 1st"); };
+    return near32("where it lies", thursday.x - sunday.x, 4.0 * 34.0, 0.01);
+}
+
+@test
+fn aColorPickerChangesTheColour() -> Result<void, TestFailure> {
+    var storage = [0u8; 2097152];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(512));
+    var app = aReminder();
+    var platform = platformAt(500.0, 700.0, -1.0, -1.0);
+    reminderFrames(mut app, mut ui, mut platform, false)?;
+    pressPicker(mut app, mut ui, mut platform, "tint")?;
+    Check.isTrue(textDrawn(ui, "#3B82F6 50%"), "the panel says the colour")?;
+    Check.isTrue(app.tint == 0x3B82F680, "which opening it leaves as it was, to the last bit")?;
+
+    // Its mark lies in the square, where the colour is.
+    let square = ui.boxOf("tint~shades") ?? { return Check.fail("the shades"); };
+    let mark = ui.boxOfHash(ControlId.hashed(hashId("tint~shades")).part("mark", -1)) ?? { return Check.fail("the mark"); };
+    near32("where it lies", mark.x + 9.0, square.x + 240.0 * (246.0 - 59.0) / 246.0, 0.1)?;
+    near32("where it lies", mark.y + 9.0, square.y + 150.0 * (255.0 - 246.0) / 255.0, 0.1)?;
+
+    // The middle of the square is half as bright and half as saturated, of the same hue.
+    pressPicker(mut app, mut ui, mut platform, "tint~shades")?;
+    let c = Color.hex(app.tint);
+    Check.isTrue(c.b >= 127 && c.b <= 129 && c.r >= 63 && c.r <= 65 && c.a == 128, "the square's middle")?;
+    pressPicker(mut app, mut ui, mut platform, "tint~opacity")?;
+    Check.isTrue((app.tint & 255) == 128, "the bar's middle is half opaque")?;
+    // A press on the mark itself moves nothing, at the bar's end too.
+    pressPicker(mut app, mut ui, mut platform, "tint~color0")?;
+    for (whole in [0xFF3B30FFu32, 0xFF3B3040]) {
+        app.tint = whole;
+        reminderFrames(mut app, mut ui, mut platform, false)?;
+        let thumb = ui.boxOfHash(ControlId.hashed(hashId("tint~opacity")).part("mark", -1)) ?? {
+            return Check.fail("the opacity's mark");
+        };
+        platform.pointerState.position = Vec2 { x: thumb.x + 9.0, y: thumb.y + 9.0 };
+        reminderFrames(mut app, mut ui, mut platform, true)?;
+        Check.isTrue(app.tint == whole, "a press on the mark leaves the colour")?;
+    }
+    app.tint = 0x40404080;
+    pressPicker(mut app, mut ui, mut platform, "tint~shades")?;
+    pressPicker(mut app, mut ui, mut platform, "tint~hue")?;
+    let cyan = Color.hex(app.tint);
+    Check.isTrue(cyan.g == cyan.b && cyan.r < cyan.g, "the hues' middle is cyan")?;
+
+    // Red from the system's colours keeps the opacity; to black and back up the hue is kept.
+    pressPicker(mut app, mut ui, mut platform, "tint~color0")?;
+    Check.isTrue(app.tint == 0xFF3B3080, "a system colour, as opaque as before")?;
+    ui.setFocus(hashId("tint~shades"));
+    for (_ in 0..100) {
+        press(mut platform, Key.Down);
+        ui.begin(mut platform);
+        reminderView(mut app, mut ui);
+        finish(mut ui, mut platform)?;
+    }
+    platform.pressed = 0;
+    Check.isTrue(app.tint == 0x00000080, "Down, to black")?;
+    keyPicker(mut app, mut ui, mut platform, Key.Up)?;
+    let dark = Color.hex(app.tint);
+    Check.isTrue(dark.r > dark.b && dark.r > 0, "and up again it is red")?;
+
+    // A press outside closes it, and the other picker has no opacity.
+    platform.pointerState.position = Vec2 { x: 5.0, y: 690.0 };
+    reminderFrames(mut app, mut ui, mut platform, true)?;
+    Check.isTrue(ui.boxOf("tint~hue").isNull(), "a press outside closes it")?;
+    pressPicker(mut app, mut ui, mut platform, "back")?;
+    Check.isTrue(ui.boxOf("back~hue").isSome() && ui.boxOf("back~opacity").isNull(), "no bar for the opacity")?;
+    pressPicker(mut app, mut ui, mut platform, "back~shades")?;
+    Check.isTrue((app.back & 255) == 255 && app.back != 0x1E293BFF, "its colours are opaque")?;
+    // A colour that comes in half clear is left so until one is chosen, if it is the same one.
+    app.back = 0x00000080;
+    reminderFrames(mut app, mut ui, mut platform, false)?;
+    Check.isTrue(app.back == 0x00000080, "looked at, it is as it was")?;
+    pressPicker(mut app, mut ui, mut platform, "back~color12")?;
+    return Check.isTrue(app.back == 0x000000FF, "and black chosen is opaque black");
+}
+
+@test
+fn everyColourIsItsOwnHueAndBack() -> Result<void, TestFailure> {
+    // Opening a panel on any colour and leaving it changes nothing, whatever rounding does to it.
+    var storage = [0u8; 2097152];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(512));
+    var app = aReminder();
+    var platform = platformAt(500.0, 700.0, -1.0, -1.0);
+    reminderFrames(mut app, mut ui, mut platform, false)?;
+    pressPicker(mut app, mut ui, mut platform, "tint")?;
+    platform.pointerState.position = Vec2 { x: -1.0, y: -1.0 };
+    var c: u32 = 0x01020304;
+    for (_ in 0..300) {
+        c = c.wrappingMul(1664525).wrappingAdd(1013904223);
+        app.tint = c;
+        ui.begin(mut platform);
+        reminderView(mut app, mut ui);
+        finish(mut ui, mut platform)?;
+        Check.isTrue(app.tint == c, "the colour is as it was")?;
+    }
+    return Ok();
+}
+
+@test
+fn whatIsPartOfARaisedElementIsPlacedInIt() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    ui.open(Style.box().id("raised").fixed().left(100.0).top(50.0).z(300).size(Size.fixed(80.0)).bg(SLATE_800));
+    ui.open(Style.box().id("inside").absolute().left(10.0).top(20.0).size(Size.fixed(5.0)).bg(WHITE));
+    ui.close();
+    ui.close();
+    finish(mut ui, mut platform)?;
+    let inside = ui.boxOf("inside") ?? { return Check.fail("the element"); };
+    near32("where it lies", inside.x, 110.0, 0.01)?;
+    near32("where it lies", inside.y, 70.0, 0.01)?;
+    // And it is drawn over what it is in.
+    var under: usize = 0;
+    var over: usize = 0;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Fill(area, _, _) => {
+                if (area.w == 80.0) {
+                    under = i;
+                }
+                if (area.w == 5.0) {
+                    over = i;
+                }
+            }
+            _ => {}
+        }
+    }
+    return Check.isTrue(over > under, "it is drawn after it");
+}
