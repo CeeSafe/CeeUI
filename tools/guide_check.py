@@ -131,18 +131,24 @@ def check(ceesafec, work, page, start, kind, code, state):
     # A path dependency still wants its lock: made here, as `ceesafec fetch` writes it.
     fetched = subprocess.run([ceesafec, "fetch"], cwd=package, capture_output=True, text=True)
     if fetched.returncode != 0:
-        return (page, start, kind, fetched.stdout + fetched.stderr)
+        said = fetched.stdout + fetched.stderr
+        return (page, start, kind, said or f"ceesafec fetch ended with exit code {fetched.returncode}")
     done = subprocess.run([ceesafec, "check"], cwd=package, capture_output=True, text=True)
     output = done.stdout + done.stderr
     if wanted:
         # The first thing the compiler says is what a reader sees: it is what the page must name.
         said = re.search(r"(error|warning)\[(N\d{4})\]", output)
         level, answer = said.groups() if said else ("", "nothing")
-        if answer == wanted[1] and {"fails": "error", "warns": "warning"}.get(wanted[0], level) == level:
+        # An error ends the check with 1, and anything else with 0: a compiler that crashed has answered nothing.
+        ended = done.returncode == (1 if level == "error" else 0)
+        if ended and answer == wanted[1] and {"fails": "error", "warns": "warning"}.get(wanted[0], level) == level:
             return (page, start, kind, "")
-        return (page, start, kind, f"the compiler gives {(level + ' ' + answer).strip()} for\n{code}{output}")
+        return (page, start, kind, f"the compiler gives {(level + ' ' + answer).strip()} (exit code {done.returncode}) for\n"
+                f"{code}{output}")
     if done.returncode == 0 and "error" not in output:
         return (page, start, kind, "")
+    if not output.strip():
+        return (page, start, kind, f"the compiler ended with exit code {done.returncode} and said nothing")
     # The compiler's line numbers are the example file's: say the page's.
     def to_page(match):
         return f"{os.path.relpath(page, ROOT)}:{int(match.group(1)) - head_lines + start - 1}:"
