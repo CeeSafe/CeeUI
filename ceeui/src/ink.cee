@@ -162,7 +162,7 @@ struct InkEases<region r> {
         let at = on ?? this.count;
         if (at == MOST_INK_EASES) {
             this.dropPieces(pieces);
-            this.dropRuns(runs);
+            this.dropRuns(runs); // not another's: it is not easing yet
             return;
         }
         var old = PieceSpan { from: 0, count: 0 };
@@ -192,7 +192,9 @@ struct InkEases<region r> {
         };
         this.count = this.count.max(at + 1);
         this.dropPieces(old);
-        this.dropRuns(oldRuns);
+        if (runs.count == 0 || oldRuns.from != runs.from) {
+            this.dropRuns(oldRuns);
+        }
     }
 
     /// Takes `span` out of the looks.
@@ -317,6 +319,15 @@ impl<region r> Ui<r> {
         }
         if (recolored || resized || pieces.count > 0) {
             let runs = if (several) this.keepRuns(node, seen, on, spec) else PieceSpan { from: 0, count: 0 };
+            if (several && runs.count == 0 && (resized || on != null)) {
+                // No room for the looks it goes from: in its new ones at once, and so in its new places.
+                this.leaving.inks.dropPieces(pieces);
+                match (this.leaving.inks.easing(seen.id)) {
+                    Some(k) => { this.leaving.inks.drop(k); }
+                    null => {}
+                }
+                return;
+            }
             this.leaving.inks.change(node, seen, spec, pieces, runs);
         }
     }
@@ -337,10 +348,11 @@ impl<region r> Ui<r> {
         return changed;
     }
 
-    /// Keeps the looks `node` had the frame before, or those it was drawn in if it is easing as `on` says; none if there
-    /// is no room.
+    /// Keeps the looks `node` had the frame before, or those it was drawn in if it is easing as `on` says, which take the
+    /// place of the ones it was going from; none if there is no room.
     fn keepRuns(borrow mut this, node: Node, seen: Remembered, on: InkEase?, spec: TransitionSpec) -> PieceSpan {
-        let first = this.leaving.inks.runCount;
+        let again = match (on) { Some(s) => s.runs.count == node.stylesCount, null => false };
+        let first = if (again) on!.runs.from else this.leaving.inks.runCount;
         if (first + node.stylesCount > this.leaving.inks.runs.length) {
             return PieceSpan { from: first, count: 0 };
         }
@@ -366,7 +378,9 @@ impl<region r> Ui<r> {
             }
             this.leaving.inks.runs[first + k] = from;
         }
-        this.leaving.inks.runCount = first + node.stylesCount;
+        if (!again) {
+            this.leaving.inks.runCount = first + node.stylesCount;
+        }
         return PieceSpan { from: first, count: node.stylesCount };
     }
 

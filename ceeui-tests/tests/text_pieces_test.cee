@@ -646,6 +646,120 @@ fn aTextWithNoRoomForItsPiecesIsNotInPieces() -> Result<void, TestFailure> {
     return Check.isTrue(textCommands(ui) == 1, "in its line, with the boxes");
 }
 
+/// "one two three" with a look for its first word only: the rest is in the label's own, `size` large and in `color`.
+/// The place, size and colour of the rest.
+fn restFrame(
+    size: f32,
+    color: u32,
+    eased: bool,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<TextLook, TestFailure> {
+    ui.begin(mut platform);
+    if (eased) {
+        ui.withAnimation(TransitionSpec.all().durationMs(200.0).easing(Ease.Linear));
+    }
+    ui.open(Style.column().id("page").w(Size.fixed(600.0)).h(Size.fixed(400.0)));
+    let first = [RichRun { length: 4, look: TextStyle.inherit().size(20.0).color(0x000000FF) }];
+    ui.richLabel("one two three".bytes(), TextStyle.inherit().size(size).color(color), first[..]);
+    ui.close();
+    let metrics = FixedAdvance { unused: 0 };
+    Check.isTrue(ui.endFrame(mut platform, metrics).isOk(), "frame fits")?;
+    var rest: TextLook? = null;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Text(area, run) => { rest = Some(TextLook { x: area.x, size: run.fontSize, color: run.color }); }
+            _ => {}
+        }
+    }
+    Check.isTrue(rest != null, "the text")?;
+    return Ok(rest!);
+}
+
+@test
+fn theRestOfATextOfSeveralLooksEasesToo() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(600.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.02;
+    for (_ in 0..3) {
+        let _ = restFrame(20.0, 0x000000FF, false, mut ui, mut platform)?;
+    }
+    var rest = restFrame(40.0, 0xFF0000FF, true, mut ui, mut platform)?;
+    for (_ in 2..6) {
+        rest = restFrame(40.0, 0xFF0000FF, false, mut ui, mut platform)?;
+    }
+    near32("its size half way", 30.0, rest.size, 0.05)?;
+    Check.isTrue(rest.color.r > 0 && rest.color.r < 255, "between its colours")?;
+    for (_ in 0..8) {
+        rest = restFrame(40.0, 0xFF0000FF, false, mut ui, mut platform)?;
+    }
+    near32("its size", 40.0, rest.size, 0.01)?;
+    return Check.isFalse(ui.needsFrame(), "settled");
+}
+
+/// Five texts of 60 looks each, a letter in each: more than can be under way at once.
+fn manyLooksFrame(
+    size: f32,
+    eased: bool,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    if (eased) {
+        ui.withAnimation(TransitionSpec.all().durationMs(200.0).easing(Ease.Linear));
+    }
+    ui.open(Style.column().id("page").w(Size.fixed(900.0)).h(Size.fixed(400.0)));
+    let runs = [RichRun { length: 1, look: TextStyle.inherit().size(size).color(RED_500) }; 60];
+    for (_ in 0..5) {
+        ui.richLabel(
+            "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefgh".bytes(),
+            TextStyle.inherit().size(size),
+            runs[..],
+        );
+    }
+    ui.close();
+    let metrics = FixedAdvance { unused: 0 };
+    Check.isTrue(ui.endFrame(mut platform, metrics).isOk(), "frame fits")?;
+    // Each letter stands where the one before it ends, however large they are drawn.
+    var next: f32 = 0.0;
+    var n: usize = 0;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Text(area, run) => {
+                if (n % 60 != 0) {
+                    near32("beside the letter before it", next, area.x, 0.1)?;
+                }
+                next = area.x + 0.6 * run.fontSize;
+                n += 1;
+            }
+            _ => {}
+        }
+    }
+    return Check.isTrue(n == 300, "each letter drawn once");
+}
+
+@test
+fn looksPastTheMostAtATimeAreInTheirPlaceAtOnce() -> Result<void, TestFailure> {
+    var storage = heap(16777216);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(1024));
+    var platform = platformAt(900.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.02;
+    for (_ in 0..3) {
+        manyLooksFrame(10.0, false, mut ui, mut platform)?;
+    }
+    for (step in 0..4) {
+        manyLooksFrame(20.0, step == 0, mut ui, mut platform)?;
+    }
+    // Turned back, which needs no more room than it has.
+    for (step in 0..14) {
+        manyLooksFrame(10.0, step == 0, mut ui, mut platform)?;
+    }
+    return Check.isFalse(ui.needsFrame(), "settled");
+}
+
 /// The picture of `words`, black on white, in the box and size `now` says, drawn into `ras` by a frame of `ui`.
 fn realFrame(
     words: StringView,
