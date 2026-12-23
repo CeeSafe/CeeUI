@@ -1364,3 +1364,22 @@ fn anAbsoluteElementIsCutOffWithItsParentAndARaisedOneIsNot() -> Result<void, Te
     }
     return expect("scrolled out, nothing", shownBox(ui, Color.hex(RED_500)).h, 0.0);
 }
+
+/// A field that is drawn for the first time with the focus on it wants text in that very frame: nothing else might
+/// come to draw another, and a phone's keyboard would stay down (Marivil's code field, after its phone number).
+@test
+fn aFieldFocusedAsItAppearsWantsTextAtOnce() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var buf = [0u8; 64];
+    var len: usize = 0;
+    var edit = TextEdit.at(0);
+    ui.setFocus(hashId("field"));
+    fieldFrame(mut ui, mut platform, mut buf[..], mut len, mut edit, 0)?;
+    Check.isTrue(ui.wantsTextInput(), "the first frame")?;
+    Check.isTrue(ui.frameDelay() != null, "another frame follows, for its caret")?;
+    fieldFrame(mut ui, mut platform, mut buf[..], mut len, mut edit, 0)?;
+    return Check.isTrue(ui.wantsTextInput() && ui.textInputArea().h > 0.0, "the second, with the caret's place");
+}
