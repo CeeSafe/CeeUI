@@ -530,10 +530,18 @@ public struct LayoutTree<region r> {
             if (!decl.floating.clipToParent) {
                 clip = null;
             }
+            // Part of a raised element (a popup, a sheet), it is no lower than that: it is drawn over it, and placed
+            // after it, from where it is.
+            if (decl.floating.attachTo is AttachTo.Parent) {
+                let under = this.raisedZ();
+                if (decl.floating.zIndex < under) {
+                    this.nodes.items[index].decl.floating.zIndex = under;
+                }
+            }
             this.nodes.items[index].clipIndex = clip;
             if (!this.roots.push(TreeRoot {
                 index: index, parentIndex: parentIndex, clipIndex: clip,
-                zIndex: decl.floating.zIndex,
+                zIndex: this.nodes.items[index].decl.floating.zIndex,
             })) {
                 this.failed = true;
                 return;
@@ -1015,6 +1023,19 @@ public struct LayoutTree<region r> {
                         return truncate<u32>(r);
                     }
                 }
+            }
+        }
+        return 0;
+    }
+
+    /// The z-index of the innermost floating element open around the one opened last; 0 in the page.
+    fn raisedZ(borrow this) -> i32 {
+        var k = this.openStack.length() - 1;
+        while (k > 0) {
+            k -= 1;
+            let floating = this.nodes.items[this.openStack.items[k]].decl.floating;
+            if (floating.isFloating()) {
+                return floating.zIndex;
             }
         }
         return 0;

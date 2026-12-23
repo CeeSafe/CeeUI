@@ -148,6 +148,10 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `Slider(value: $v, in: 0...1)` | `Slider("Volume", mut app.v, 0.0, 1.0)` |
 | `Stepper("Copies", value: $n, in: 1...99)` | `Stepper("Copies", mut app.n, 1, 99)` |
 | `Picker("Size", selection: $s) { ForEach … }` | `Picker("Size", mut app.s, SIZES[..])` |
+| `DatePicker("Due", selection: $due)` | `DatePicker("Due", mut app.due)`, `due` a `DateTime` |
+| `DatePicker("Due", selection: $due, in: now..., displayedComponents: .date)` | `DatePicker("Due", mut app.due).range(Some(today), null).displayedComponents(DateParts.Date)` |
+| `.datePickerStyle(.graphical)` | `.datePickerStyle(DatePickerStyle.Graphical)` |
+| `ColorPicker("Tint", selection: $tint, supportsOpacity: false)` | `ColorPicker("Tint", mut app.tint).supportsOpacity(false)`, `tint` a `u32` |
 | `Image(systemName: "plus")` | `SystemImage("plus")` |
 | `.fontWeight(.bold)`, `.imageScale(.large)` on a symbol | `.fontWeight(SymbolWeight.Bold)`, `.imageScale(ImageScale.Large)` |
 | `Image("photo").resizable()` | `Image(handle)` |
@@ -265,11 +269,12 @@ than six hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views
 
 ## Not there yet
 
-- `DatePicker` and `ColorPicker`. `TextEditor` has no view: use the [editors](./editing.md) you call.
+- `TextEditor` has no view: use the [editors](./editing.md) you call.
 - A text with right-to-left words that wraps anew is in its new lines at once, and a text of several looks changes its
   colours and sizes at once.
 - SF Symbols beyond CeeUI's more than six hundred: Apple has thousands. A filled symbol is as at regular at the lighter
   weights.
+- A `DatePicker` in wheels (`.wheel`), and a 12-hour clock.
 
 The views stand on calls you can use directly: `ui.open(style)`, `ui.label(…)`, `Controls.button(…)`. Views and calls
 mix freely, so a part that has no view yet can be written in calls. See

@@ -92,7 +92,8 @@ empty, look for a missing `@builder`.
 `VStack` and `HStack` centre their children across their axis and put 8 points between them, as SwiftUI's do.
 `ScrollView` starts its children at the top left with no space between them.
 
-The controls are views too: `TextField`, `SecureField`, `Slider`, `Stepper`, `Picker` and `ProgressView`. See
+The controls are views too: `TextField`, `SecureField`, `Slider`, `Stepper`, `Picker`, `DatePicker`,
+`ColorPicker` and `ProgressView`. See
 [Controls](#controls). Shapes, images and layers are in [Layers, shapes and images](#layers-shapes-and-images), and sheets, menus, tabs and
 navigation in [Sheets, menus, tabs and navigation](#sheets-menus-tabs-and-navigation).
 
@@ -536,6 +537,8 @@ public struct Order {
 | `Slider(title, mut value, min, max)` | A track as wide as its parent, filled to `value`; a press or a drag sets it |
 | `Stepper(title, mut value, min, max)` | Its title, and a value with - and +; `.step(n)` steps by `n` |
 | `Picker(title, mut selection, items)` | One of `items`, its index in `selection`: a button that opens a list of them |
+| [`DatePicker(title, mut value)`](#dates-and-colours) | A date and a time, a `DateTime`: a button that opens a calendar |
+| [`ColorPicker(title, mut value)`](#dates-and-colours) | A colour, `0xRRGGBBAA`: a button that opens a panel of colours |
 | `Toggle(…).toggleStyle(ToggleStyle.Checkbox)` | A checkbox instead of a switch |
 | `ProgressView()` | A turning ring; `.value(f)` makes it a bar filled to `f`, 0 to 1 |
 
@@ -544,6 +547,42 @@ public struct Order {
 - A picker's list stays open until a choice or a press outside closes it. CeeUI keeps that, so the app keeps no flag.
 - A slider's and a stepper's `title` is what a screen reader calls them. A slider does not draw its title.
 - `ProgressView().label("Upload")` is what a reader hears instead of "Loading".
+
+### Dates and colours
+
+```ceesafe
+import ceeui;
+
+public struct Event {
+    public due: DateTime;
+    public tint: u32;
+}
+
+@builder public fn eventView(ui: borrow mut Ui, app: borrow mut Event, today: Date) {
+    Form {
+        DatePicker("Due", mut app.due).today(today).range(Some(today), null);
+        DatePicker("Day", mut app.due).displayedComponents(DateParts.Date);
+        ColorPicker("Tint", mut app.tint);
+    }
+}
+```
+
+`DateTime`, `Date` and `TimeOfDay` are CeeSafe's own types: a day of the calendar and a time on the clock, with no time
+zone. The value is changed as the user chooses, and the panel stays open until Escape or a press outside.
+
+| Modifier of a `DatePicker` | What it does |
+|---|---|
+| `displayedComponents(parts)` | `DateParts.Date`, `DateParts.HourAndMinute`, or `DateParts.All`, the default |
+| `range(first, last)` | The days that can be chosen; `null` for no end on that side |
+| `datePickerStyle(DatePickerStyle.Graphical)` | The calendar itself, in place of the button that opens it |
+| `today(date)` | Marks today's date. The views do not read the clock, so the app gives it |
+| `firstWeekday(day)` | The day a week begins with: `Weekday.Monday`, the default, or another |
+| `calendarNames(names)` | The months and weekdays in another language than English, a `CalendarNames` |
+
+- In the calendar the arrows move the date by a day or a week, and Page Up and Page Down by a month. Enter closes it.
+- The time is on a 24-hour clock. Up, Down and typed digits set the hour or the minute that has the focus.
+- `ColorPicker(…).supportsOpacity(false)` leaves out the opacity, and what is chosen is opaque.
+- A colour that is only looked at stays as it was, to the last bit.
 
 A `FieldText` holds up to `FIELD_TEXT_CAPACITY` (256) bytes: `FieldText.of("Ada")`, `FieldText.empty()`,
 `text.view()`, `text.set("…")`, `text.clear()`.

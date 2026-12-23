@@ -1,0 +1,961 @@
+// SPDX-License-Identifier: MIT
+// SwiftUI's DatePicker and ColorPicker (control_views.cee has the plain Picker):
+//
+//     DatePicker("Due", mut app.due);                  // app.due: DateTime
+//     DatePicker("Birthday", mut app.born).displayedComponents(DateParts.Date).range(first, last);
+//     ColorPicker("Tint", mut app.tint);               // app.tint: 0xRRGGBBAA
+//
+// Each is a title and, at the row's other end, a button that opens a panel, which Escape or a press outside closes.
+// One panel is open at a time, and the Ui keeps which (`openPicker`) and what it shows (PickerPanel), so the app keeps
+// no flag.
+
+/// What the open picker's panel shows.
+struct PickerPanel {
+    /// The month a calendar shows, as its first day; for the calendar with the id `calendar`, 0 for none.
+    month: Date?;
+    calendar: u32;
+    /// The colour a colour panel has, as hue, saturation and brightness, each 0 to 1. A grey has no hue and black no
+    /// saturation, so they are kept here while the panel is worked.
+    hue: f32;
+    saturation: f32;
+    brightness: f32;
+
+    fn none() -> PickerPanel => PickerPanel {
+        month: null,
+        calendar: 0,
+        hue: 0.0,
+        saturation: 0.0,
+        brightness: 0.0,
+    };
+}
+
+/// What a `DatePicker` lets the user choose (SwiftUI's `displayedComponents`).
+public enum DateParts {
+    All,
+    Date,
+    /// Hours and minutes, on a 24-hour clock.
+    HourAndMinute,
+}
+
+/// How a `DatePicker` shows itself, as SwiftUI's `.datePickerStyle`.
+public enum DatePickerStyle {
+    /// Its title, and a button with the date that opens the calendar.
+    Compact,
+    /// The calendar itself, without the title.
+    Graphical,
+}
+
+/// The names a `DatePicker` writes, in another language than English: `CalendarNames { months: …, weekdays: … }`.
+public struct CalendarNames<region r> {
+    /// January first.
+    public months: [StringView<r>; 12];
+    /// Monday first.
+    public weekdays: [StringView<r>; 7];
+    /// The heads of the calendar's columns, a letter or two each, Monday first.
+    public heads: [StringView<r>; 7];
+    /// What the time's row is called.
+    public time: StringView<r>;
+
+    public fn english() -> CalendarNames<static> => CalendarNames {
+        months: [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December",
+        ],
+        weekdays: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+        heads: ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"],
+        time: "Time",
+    };
+}
+
+/// `DatePicker("Due", mut app.due)`: a date and a time, a `DateTime`. The button says them, and opens a calendar of the
+/// month: a press on a day chooses it, and so do the arrows, a day or a week at a step, Page Up and Page Down a month.
+public struct DatePickerView<region r> {
+    title: StringView<r>;
+    value: borrow mut(r) DateTime;
+    first: Date?;
+    last: Date?;
+    marked: Date?;
+    parts: DateParts;
+    look: DatePickerStyle;
+    weekStart: Weekday;
+    names: (borrow(r) CalendarNames<r>)?;
+    name: StringView<r>?;
+
+    /// Only the date, or only the time.
+    public fn displayedComponents(this, parts: DateParts) -> DatePickerView<r> {
+        var s = this;
+        s.parts = parts;
+        return s;
+    }
+
+    /// The days that can be chosen, `first` and `last` among them (SwiftUI's `in:`); null for no end on that side.
+    public fn range(this, first: Date?, last: Date?) -> DatePickerView<r> {
+        var s = this;
+        s.first = first;
+        s.last = last;
+        return s;
+    }
+
+    public fn datePickerStyle(this, style: DatePickerStyle) -> DatePickerView<r> {
+        var s = this;
+        s.look = style;
+        return s;
+    }
+
+    /// Shows `date` as today is shown: the views do not read the clock.
+    public fn today(this, date: Date) -> DatePickerView<r> {
+        var s = this;
+        s.marked = Some(date);
+        return s;
+    }
+
+    /// The day a week begins with: Monday unless this says.
+    public fn firstWeekday(this, day: Weekday) -> DatePickerView<r> {
+        var s = this;
+        s.weekStart = day;
+        return s;
+    }
+
+    /// The names it writes, in another language than English.
+    public fn calendarNames(this, names: borrow(r) CalendarNames<r>) -> DatePickerView<r> {
+        var s = this;
+        s.names = Some(names);
+        return s;
+    }
+
+    /// Names the picker itself ("due": its calendar's days are "due~day1", "due~day2", …); give it before the
+    /// modifiers.
+    public fn id(this, name: StringView<r>) -> DatePickerView<r> {
+        var s = this;
+        s.name = Some(name);
+        return s;
+    }
+
+    public fn draw<region u>(this, ui: borrow mut Ui<u>) {
+        let id = match (this.name) { Some(n) => ControlId.named(n), null => ControlId.hashed(ui.tree.idFor(0)) };
+        let english = CalendarNames.english();
+        match (this.names) {
+            Some(names) => { this.drawWith(mut ui, id, names); }
+            null => { this.drawWith(mut ui, id, english); }
+        }
+    }
+
+    fn drawWith(this, ui: borrow mut Ui, id: ControlId, names: borrow CalendarNames) {
+        let limits = DayLimits { first: this.first, last: this.last };
+        if (this.look == DatePickerStyle.Graphical) {
+            ui.open(Style.column().idHash(id.hash).gap(space(2.0)));
+            calendarPanel(
+                mut ui,
+                id,
+                this.title,
+                mut this.value,
+                limits,
+                this.marked,
+                this.parts,
+                this.weekStart,
+                names,
+            );
+            ui.close();
+            return;
+        }
+        var bytes = [0u8; 128];
+        var w = TextWriter.create(mut bytes[..]);
+        if (this.parts != DateParts.HourAndMinute) {
+            writeDay(mut w, this.value.date, names, false);
+        }
+        if (this.parts == DateParts.All) {
+            w.text(", ");
+        }
+        if (this.parts != DateParts.Date) {
+            writeTime(mut w, this.value.time);
+        }
+        ui.open(Style.row().w(Size.grow()).items(Items.Center).justify(Justify.Between).gap(defaultSpacing()));
+        ui.label(this.title, TextStyle.inherit());
+        let opened = panelButton(mut ui, id, this.title, w.written());
+        ui.labelBytes(w.written(), TextStyle.of().color(ui.tone(SLATE_100)));
+        ui.close();
+        if (opened) {
+            ui.pickerPanel.calendar = 0; // at the value's month
+            if (this.parts != DateParts.HourAndMinute) {
+                ui.setFocus(id.part("days", -1));
+            }
+        }
+        if (panelBegin(mut ui, id)) {
+            calendarPanel(
+                mut ui,
+                id,
+                this.title,
+                mut this.value,
+                limits,
+                this.marked,
+                this.parts,
+                this.weekStart,
+                names,
+            );
+            panelEnd(mut ui, id);
+        }
+        ui.close();
+    }
+}
+
+impl<region r> Modified<r> for DatePickerView<r> {
+    fn boxed<region u>(this) -> Stack<r, u> =>
+        boxAround(this.look == DatePickerStyle.Compact, OneView.DatePicker(this));
+}
+impl<region r> Labelled<r> for DatePickerView<r> {}
+
+/// A picker of a date and a time: `DatePicker("Due", mut app.due)`.
+public fn DatePicker<region r>(title: StringView<r>, value: borrow mut(r) DateTime) -> DatePickerView<r> =>
+    DatePickerView {
+        title: title,
+        value: value,
+        first: null,
+        last: null,
+        marked: null,
+        parts: DateParts.All,
+        look: DatePickerStyle.Compact,
+        weekStart: Weekday.Monday,
+        names: null,
+        name: null,
+    };
+
+/// The days that can be chosen.
+struct DayLimits {
+    first: Date?;
+    last: Date?;
+
+    fn has(this, day: Date) -> bool {
+        let early = match (this.first) { Some(f) => day.compare(f) < 0, null => false };
+        let late = match (this.last) { Some(l) => day.compare(l) > 0, null => false };
+        return !early && !late;
+    }
+
+    /// Whether a day of `month`, its first day given, can be chosen.
+    fn hasMonth(this, month: Date) -> bool {
+        let early = match (this.first) { Some(f) => month.lastOfMonth().compare(f) < 0, null => false };
+        let late = match (this.last) { Some(l) => month.compare(l) > 0, null => false };
+        return !early && !late;
+    }
+
+    /// `day`, or the nearest that can be chosen.
+    fn nearest(this, day: Date) -> Date {
+        match (this.first) {
+            Some(f) => {
+                if (day.compare(f) < 0) {
+                    return f;
+                }
+            }
+            null => {}
+        }
+        return match (this.last) { Some(l) => if (day.compare(l) > 0) l else day, null => day };
+    }
+}
+
+/// "23 December 2026", or with its weekday before it, "Wednesday, 23 December 2026".
+fn writeDay(w: borrow mut TextWriter, day: Date, names: borrow CalendarNames, weekday: bool) {
+    if (weekday) {
+        w.text(names.weekdays[(day.weekday().isoNumber() - 1) as usize]);
+        w.text(", ");
+    }
+    w.decimal(day.day() as u64);
+    w.byte(' ');
+    w.text(names.months[(day.month() - 1) as usize]);
+    w.byte(' ');
+    w.signed(day.year() as i64);
+}
+
+/// "09:40".
+fn writeTime(w: borrow mut TextWriter, time: TimeOfDay) {
+    writeTwo(mut w, time.hour());
+    w.byte(':');
+    writeTwo(mut w, time.minute());
+}
+
+fn writeTwo(w: borrow mut TextWriter, n: u32) {
+    if (n < 10) {
+        w.byte('0');
+    }
+    w.decimal(n as u64);
+}
+
+/// Opens the button of a picker's panel, for the caller to draw in and close; whether the panel opens now. `name` and
+/// `value` are what a screen reader says of it.
+fn panelButton(ui: borrow mut Ui, id: ControlId, name: StringView, value: Slice<u8>) -> bool {
+    let h = id.hash;
+    ui.registerFocusable(h);
+    let focused = ui.hasFocus(h);
+    ui.open(
+        Style.row().idHash(h).px(space(3.0)).py(space(2.0)).items(Items.Center).bg(ui.tone(SLATE_800))
+            .rounded(Radius.Md).cursor(Cursor.Pointer).border(1.0, ui.tone(SLATE_600))
+            .hover(Style.of().bg(ui.tone(SLATE_700))).isFocused(focused)
+            .focus(Style.of().ring(2.0, ui.palette().ring, 2.0)),
+    );
+    let pressed = ui.pressedOn(h) || ui.activatedByKey(h);
+    if (pressed) {
+        ui.openPicker = if (ui.openPicker == h) 0 else h;
+    }
+    let open = ui.openPicker == h;
+    let node = ui.access(h, AccessRole.Dropdown, name.bytes());
+    ui.accessValue(node, value);
+    ui.accessFlag(node, ACCESS_EXPANDED, open);
+    ui.accessFlag(node, ACCESS_FOCUSED, focused);
+    return pressed && open;
+}
+
+/// The panel of the picker `id`, under its button, if it is open: then the caller draws in it and calls `panelEnd`.
+fn panelBegin(ui: borrow mut Ui, id: ControlId) -> bool {
+    var open = ui.openPicker == id.hash;
+    let button = ui.boxOfHash(id.hash);
+    let x = match (button) { Some(b) => b.x, null => 0.0 };
+    let y = match (button) { Some(b) => b.y + b.h + space(1.0), null => 0.0 };
+    if (!Controls.popupHash(mut ui, id.part("panel", -1), mut open, x, y)) {
+        return false;
+    }
+    ui.open(Style.column().p(space(2.0)).gap(space(2.0)));
+    return true;
+}
+
+fn panelEnd(ui: borrow mut Ui, id: ControlId) {
+    ui.close();
+    ui.close();
+    let escaped = !ui.presenting.escapeTaken && ui.keyPressed(Key.Escape);
+    if (escaped) {
+        ui.presenting.escapeTaken = true; // the panel's, not a sheet's under it
+        ui.setFocus(id.hash);
+    }
+    if (ui.openPicker == id.hash && (escaped || ui.pressedOutside(id.part("panel", -1), id.hash))) {
+        ui.openPicker = 0;
+    }
+}
+
+/// An icon in the middle of a button.
+fn smallIcon(ui: borrow mut Ui, icon: u32, color: u32) {
+    ui.open(Style.box().size(Size.fixed(14.0)).icon(icon, color, 0.0));
+    ui.close();
+}
+
+/// A button of a calendar's head: an icon, dimmed unless `enabled`. Whether it was pressed.
+fn stepButton(ui: borrow mut Ui, h: u32, symbol: StringView, name: StringView, enabled: bool) -> bool {
+    ui.registerFocusable(h);
+    let focused = ui.hasFocus(h);
+    let look = Style.box().idHash(h).size(Size.fixed(28.0)).rounded(Radius.Sm).center().isFocused(focused)
+        .focus(Style.of().ring(2.0, ui.palette().ring, 0.0));
+    ui.open(if (enabled) look.cursor(Cursor.Pointer).hover(Style.of().bg(ui.tone(SLATE_700))) else look);
+    smallIcon(mut ui, systemIcon(symbol), ui.tone(if (enabled) SLATE_200 else SLATE_600));
+    let node = ui.access(h, AccessRole.Button, name.bytes());
+    ui.accessFlag(node, ACCESS_DISABLED, !enabled);
+    ui.accessFlag(node, ACCESS_FOCUSED, focused);
+    let pressed = enabled && (ui.pressedOn(h) || ui.activatedByKey(h));
+    ui.close();
+    return pressed;
+}
+
+const DAY_CELL: f32 = 34.0;
+
+/// A calendar of a month and a row for the time, as `parts` says, that change `value`.
+fn calendarPanel(
+    ui: borrow mut Ui,
+    id: ControlId,
+    title: StringView,
+    value: borrow mut DateTime,
+    limits: DayLimits,
+    marked: Date?,
+    parts: DateParts,
+    weekStart: Weekday,
+    names: borrow CalendarNames,
+) {
+    if (parts != DateParts.HourAndMinute) {
+        calendarDays(mut ui, id, title, mut value.date, limits, marked, weekStart, names);
+    }
+    if (parts != DateParts.Date) {
+        ui.open(Style.row().w(Size.grow()).items(Items.Center).justify(Justify.Between).gap(space(3.0)));
+        ui.label(names.time, TextStyle.of().color(ui.tone(SLATE_300)));
+        ui.open(Style.row().items(Items.Center).gap(space(1.0)));
+        var hour = truncate<i32>(value.time.hour());
+        var minute = truncate<i32>(value.time.minute());
+        let hourChanged = clockPart(mut ui, id.part("hour", -1), names.time, mut hour, 24);
+        ui.label(":", TextStyle.of().color(ui.tone(SLATE_300)));
+        let minuteChanged = clockPart(mut ui, id.part("minute", -1), names.time, mut minute, 60);
+        if (hourChanged || minuteChanged) {
+            value.time = TimeOfDay.of(truncate<u32>(hour), truncate<u32>(minute), value.time.second()) ?? value.time;
+        }
+        ui.close();
+        ui.close();
+    }
+}
+
+/// Hours or minutes, of `count`: two digits between an up and a down arrow, going round. Up, Down and digits typed set
+/// it while it has the focus. Whether it changed.
+fn clockPart(ui: borrow mut Ui, h: u32, name: StringView, value: borrow mut i32, count: i32) -> bool {
+    let before: i32 = value;
+    ui.registerFocusable(h);
+    let focused = ui.hasFocus(h);
+    let down = ControlId.hashed(h).part("down", -1);
+    let up = ControlId.hashed(h).part("up", -1);
+    ui.open(
+        Style.row().idHash(h).items(Items.Center).rounded(Radius.Md).border(1.0, ui.tone(SLATE_600)).isFocused(focused)
+            .focus(Style.of().border(2.0, ui.palette().ring)),
+    );
+    if (ui.pressedOn(h)) {
+        ui.setFocus(h);
+    }
+    var by = ui.accessStep(h);
+    if (focused) {
+        by += (if (ui.keyHit(Key.Up)) 1 else 0) - (if (ui.keyHit(Key.Down)) 1 else 0);
+        loop {
+            let c = ui.nextChar();
+            if (c == 0) {
+                break;
+            }
+            if (c >= 48 && c <= 57) {
+                // The digits typed so far: 0, 9 is 9, and 1, 4 is 14.
+                let typed = (value * 10 + truncate<i32>(c - 48)) % 100;
+                value = if (typed < count) typed else truncate<i32>(c - 48);
+            }
+        }
+    }
+    let node = ui.access(h, AccessRole.Slider, name.bytes());
+    ui.accessFlag(node, ACCESS_FOCUSED, focused);
+    ui.open(Style.box().idHash(down).size(Size.fixed(24.0)).center().cursor(Cursor.Pointer));
+    smallIcon(mut ui, ICON_MINUS, ui.tone(SLATE_200));
+    if (ui.pressedOn(down)) {
+        by -= 1;
+    }
+    ui.close();
+    var digits = [0u8; 8];
+    var w = TextWriter.create(mut digits[..]);
+    if (by != 0) {
+        value = ((value + by) % count + count) % count;
+    }
+    writeTwo(mut w, truncate<u32>(value));
+    ui.open(Style.box().minW(24.0).center());
+    ui.labelBytes(w.written(), TextStyle.of().color(ui.tone(SLATE_100)));
+    ui.close();
+    ui.open(Style.box().idHash(up).size(Size.fixed(24.0)).center().cursor(Cursor.Pointer));
+    smallIcon(mut ui, ICON_PLUS, ui.tone(SLATE_200));
+    if (ui.pressedOn(up)) {
+        value = (value + 1) % count; // drawn the next frame
+        ui.requestFrame();
+    }
+    ui.close();
+    ui.accessRange(node, 0.0, round<f32>((count - 1) as f64), round<f32>(value as f64));
+    ui.accessValue(node, w.written());
+    ui.close();
+    return value != before;
+}
+
+/// The month's head, its weekdays and its days.
+fn calendarDays(
+    ui: borrow mut Ui,
+    id: ControlId,
+    title: StringView,
+    date: borrow mut Date,
+    limits: DayLimits,
+    marked: Date?,
+    weekStart: Weekday,
+    names: borrow CalendarNames,
+) {
+    let grid = id.part("days", -1);
+    ui.registerFocusable(grid);
+    let focused = ui.hasFocus(grid);
+    // The arrows move the date itself.
+    if (focused) {
+        let days: i64 = (if (ui.keyHit(Key.Right)) 1 else 0) - (if (ui.keyHit(Key.Left)) 1 else 0) +
+            (if (ui.keyHit(Key.Down)) 7 else 0) - (if (ui.keyHit(Key.Up)) 7 else 0);
+        let months: i64 = (if (ui.keyHit(Key.PageDown)) 1 else 0) - (if (ui.keyHit(Key.PageUp)) 1 else 0);
+        if (days != 0 || months != 0) {
+            let moved = date.checkedPlusMonths(months) ?? date;
+            date = limits.nearest(moved.checkedPlusDays(days) ?? date);
+            ui.pickerPanel.calendar = 0; // its month is shown
+        }
+        if (ui.keyPressed(Key.Enter) && ui.openPicker == id.hash) {
+            ui.openPicker = 0;
+            ui.setFocus(id.hash);
+        }
+    }
+    var month = date.firstOfMonth();
+    if (ui.pickerPanel.calendar == id.hash) {
+        month = ui.pickerPanel.month ?? month;
+    }
+    let shown = month;
+    ui.open(Style.row().w(Size.grow()).items(Items.Center));
+    var bytes = [0u8; 64];
+    var w = TextWriter.create(mut bytes[..]);
+    w.text(names.months[(shown.month() - 1) as usize]);
+    w.byte(' ');
+    w.signed(shown.year() as i64);
+    ui.labelBytes(w.written(), TextStyle.of().bold().color(ui.tone(SLATE_100)));
+    ui.open(Style.box().w(Size.grow()));
+    ui.close();
+    let steps: [i64; 4] = [-12, -1, 1, 12];
+    for (k in 0..4) {
+        let symbol = match (k) {
+            0 => "chevron.left.2",
+            1 => "chevron.left",
+            2 => "chevron.right",
+            _ => "chevron.right.2",
+        };
+        let to = shown.checkedPlusMonths(steps[k]);
+        // Its name is the month it goes to.
+        var nameBytes = [0u8; 64];
+        var named = TextWriter.create(mut nameBytes[..]);
+        match (to) {
+            Some(m) => {
+                named.text(names.months[(m.month() - 1) as usize]);
+                named.byte(' ');
+                named.signed(m.year() as i64);
+            }
+            null => {}
+        }
+        let can = match (to) { Some(m) => limits.hasMonth(m), null => false };
+        let said = StringView.fromUtf8(named.written()) ?? "";
+        if (stepButton(mut ui, id.part("step", truncate<i64>(k)), symbol, said, can)) {
+            month = to ?? month;
+        }
+    }
+    ui.close();
+    if (month != shown || ui.pickerPanel.calendar == id.hash) {
+        ui.pickerPanel.calendar = id.hash;
+        ui.pickerPanel.month = Some(month);
+    }
+    // The days, in weeks from `weekStart`: always six, so that the panel keeps its height.
+    ui.open(Style.column().idHash(grid).rounded(Radius.Md).isFocused(focused));
+    let days = ui.access(grid, AccessRole.Group, title.bytes());
+    ui.accessFlag(days, ACCESS_FOCUSED, focused);
+    let start = weekStart.isoNumber() - 1;
+    ui.open(Style.row());
+    for (k in 0..7) {
+        ui.open(Style.box().w(Size.fixed(DAY_CELL)).h(Size.fixed(22.0)).center());
+        let head = names.heads[(start as usize + k) % 7];
+        ui.label(head, TextStyle.of().size(12.0).color(ui.tone(SLATE_400)));
+        ui.close();
+    }
+    ui.close();
+    let before = (month.weekday().isoNumber() - 1 + 7 - start) % 7;
+    let length = Date.daysInMonth(month.year(), month.month());
+    var day = 1 - truncate<i64>(before);
+    for (_ in 0..6) {
+        ui.open(Style.row());
+        for (_ in 0..7) {
+            if (day < 1 || day > length as i64) {
+                ui.open(Style.box().size(Size.fixed(DAY_CELL)));
+                ui.close();
+            } else {
+                let here = month.plusDays(day - 1);
+                if (calendarDay(
+                    mut ui,
+                    id.part("day", day),
+                    here,
+                    here == date,
+                    marked == Some(here),
+                    focused,
+                    limits.has(here),
+                    names,
+                )) {
+                    date = here;
+                    ui.setFocus(grid);
+                }
+            }
+            day += 1;
+        }
+        ui.close();
+    }
+    ui.close();
+}
+
+/// A day of a calendar; whether it was pressed.
+fn calendarDay(
+    ui: borrow mut Ui,
+    h: u32,
+    day: Date,
+    chosen: bool,
+    today: bool,
+    focused: bool,
+    enabled: bool,
+    names: borrow CalendarNames,
+) -> bool {
+    var look = Style.box().idHash(h).size(Size.fixed(DAY_CELL)).rounded(Radius.Full).center();
+    if (chosen) {
+        look = look.bg(ui.palette().accent);
+        if (focused) {
+            look = look.ring(2.0, ui.palette().ring, 0.0);
+        }
+    } else if (enabled) {
+        look = look.cursor(Cursor.Pointer).hover(Style.of().bg(ui.tone(SLATE_700)));
+    }
+    ui.open(look);
+    var said = [0u8; 96];
+    var name = TextWriter.create(mut said[..]);
+    writeDay(mut name, day, names, true);
+    let node = ui.access(h, AccessRole.Button, name.written());
+    ui.accessFlag(node, ACCESS_SELECTED, chosen);
+    ui.accessFlag(node, ACCESS_DISABLED, !enabled);
+    ui.accessFlag(node, ACCESS_FOCUSED, focused && chosen);
+    var digits = [0u8; 8];
+    var w = TextWriter.create(mut digits[..]);
+    w.decimal(day.day() as u64);
+    let color = if (chosen) WHITE else if (!enabled) ui.tone(SLATE_600) else if (today) ui.palette().accent
+        else ui.tone(SLATE_200);
+    let style = TextStyle.of().color(color);
+    ui.labelBytes(w.written(), if (chosen || today) style.bold() else style);
+    let pressed = enabled && ui.pressedOn(h);
+    ui.close();
+    return pressed;
+}
+
+/// `ColorPicker("Tint", mut app.tint)`: a colour, `0xRRGGBBAA`. The button shows it, and opens a panel: a square of the
+/// hue's shades, a bar of the hues, one of the opacity, and Apple's system colours to choose from.
+public struct ColorPickerView<region r> {
+    title: StringView<r>;
+    value: borrow mut(r) u32;
+    opacity: bool;
+    name: StringView<r>?;
+
+    /// Whether the opacity can be chosen: it can unless this says not. The colours chosen are opaque without it.
+    public fn supportsOpacity(this, on: bool) -> ColorPickerView<r> {
+        var s = this;
+        s.opacity = on;
+        return s;
+    }
+
+    /// Names the picker itself ("tint": its parts are "tint~shades", "tint~hue", "tint~opacity" and "tint~color0", …);
+    /// give it before the modifiers.
+    public fn id(this, name: StringView<r>) -> ColorPickerView<r> {
+        var s = this;
+        s.name = Some(name);
+        return s;
+    }
+
+    public fn draw<region u>(this, ui: borrow mut Ui<u>) {
+        let id = match (this.name) { Some(n) => ControlId.named(n), null => ControlId.hashed(ui.tree.idFor(0)) };
+        var bytes = [0u8; 16];
+        var w = TextWriter.create(mut bytes[..]);
+        writeColor(mut w, this.value, this.opacity);
+        ui.open(Style.row().w(Size.grow()).items(Items.Center).justify(Justify.Between).gap(defaultSpacing()));
+        ui.label(this.title, TextStyle.inherit());
+        let _ = panelButton(mut ui, id, this.title, w.written());
+        colorWell(mut ui, 36.0, 20.0, this.value);
+        ui.close();
+        if (panelBegin(mut ui, id)) {
+            colorPanel(mut ui, id, mut this.value, this.opacity);
+            panelEnd(mut ui, id);
+        }
+        ui.close();
+    }
+}
+
+impl<region r> Modified<r> for ColorPickerView<r> {
+    fn boxed<region u>(this) -> Stack<r, u> => boxAround(true, OneView.ColorPicker(this));
+}
+impl<region r> Labelled<r> for ColorPickerView<r> {}
+
+/// A picker of a colour: `ColorPicker("Tint", mut app.tint)`.
+public fn ColorPicker<region r>(title: StringView<r>, value: borrow mut(r) u32) -> ColorPickerView<r> =>
+    ColorPickerView { title: title, value: value, opacity: true, name: null };
+
+/// "#3B82F6", and the opacity after it when it is not whole and `opacity` says so: "#3B82F6 50%".
+fn writeColor(w: borrow mut TextWriter, color: u32, opacity: bool) {
+    w.byte('#');
+    for (k in 0..6) {
+        let digit = truncate<u8>((color >> (28 - 4 * truncate<u32>(k))) & 15);
+        w.byte(if (digit < 10) '0' + digit else 'A' + (digit - 10));
+    }
+    if (opacity && (color & 255) != 255) {
+        w.byte(' ');
+        w.decimal((((color & 255) * 100 + 127) / 255) as u64);
+        w.byte('%');
+    }
+}
+
+/// A patch of `color`: whole at its left half, and over black and white at its right, where its opacity shows.
+fn colorWell(ui: borrow mut Ui, width: f32, height: f32, color: u32) {
+    ui.open(
+        Style.row().w(Size.fixed(width)).h(Size.fixed(height)).rounded(Radius.Sm).clip()
+            .gradient(GradientDir.ToBottomRight, WHITE, BLACK).border(1.0, ui.tone(SLATE_500)),
+    );
+    ui.open(Style.box().w(Size.grow()).h(Size.grow()).bg(color | 255));
+    ui.close();
+    ui.open(Style.box().w(Size.grow()).h(Size.grow()).bg(color));
+    ui.close();
+    ui.close();
+}
+
+const SHADES_WIDTH: f32 = 240.0;
+const SHADES_HEIGHT: f32 = 150.0;
+
+/// The colour of a hue, a saturation and a brightness, each 0 to 1, opaque.
+fn colorOfHsb(h: f32, s: f32, b: f32) -> u32 {
+    let turn = Math.clamp(h, 0.0, 1.0) * 6.0;
+    let sector = truncate<u32>(turn).min(5);
+    let f = turn - round<f32>(sector);
+    let p = b * (1.0 - s);
+    let q = b * (1.0 - s * f);
+    let t = b * (1.0 - s * (1.0 - f));
+    let c: [f32; 3] = match (sector) {
+        0 => [b, t, p],
+        1 => [q, b, p],
+        2 => [p, b, t],
+        3 => [p, q, b],
+        4 => [t, p, b],
+        _ => [b, p, q],
+    };
+    var out: u32 = 255;
+    for (k in 0..3) {
+        out |= truncate<u32>(Math.clamp(c[k], 0.0, 1.0) * 255.0 + 0.5) << (24 - 8 * truncate<u32>(k));
+    }
+    return out;
+}
+
+/// The panel's hue, saturation and brightness are those of `color`, unless they make it already: a grey keeps the hue
+/// the panel had, and black the saturation too.
+fn takeColor(panel: borrow mut PickerPanel, color: u32) {
+    if (colorOfHsb(panel.hue, panel.saturation, panel.brightness) == (color | 255)) {
+        return;
+    }
+    let c = Color.hex(color);
+    let r = round<f32>(c.r) / 255.0;
+    let g = round<f32>(c.g) / 255.0;
+    let b = round<f32>(c.b) / 255.0;
+    let most = r.max(g).max(b);
+    let spread = most - r.min(g).min(b);
+    panel.brightness = most;
+    if (most <= 0.0) {
+        return;
+    }
+    panel.saturation = spread / most;
+    if (spread <= 0.0) {
+        return;
+    }
+    let sixth = if (most == r) (g - b) / spread else if (most == g) 2.0 + (b - r) / spread else 4.0 + (r - g) / spread;
+    panel.hue = (if (sixth < 0.0) sixth + 6.0 else sixth) / 6.0;
+}
+
+/// The pointer's place in the bar or square `h` while it is dragged, each way 0 to 1, or null.
+fn dragIn(ui: borrow mut Ui, h: u32) -> Vec2? {
+    let p = ui.pointer();
+    if (p.pressed && ui.overHash(h)) {
+        ui.capture(h);
+        ui.setFocus(h);
+    }
+    let held = ui.captured() == h;
+    if (p.released && held) {
+        ui.capture(0);
+    }
+    let box = ui.boxOfHash(h) ?? { return null; };
+    if (!held || !p.down || box.w <= 0.0 || box.h <= 0.0) {
+        return null;
+    }
+    return Vec2 {
+        x: Math.clamp((p.position.x - box.x) / box.w, 0.0, 1.0),
+        y: Math.clamp((p.position.y - box.y) / box.h, 0.0, 1.0),
+    };
+}
+
+/// How far the arrows ask to go, right and up counted forward.
+fn arrowSteps(ui: borrow Ui, forward: Key, back: Key) -> f32 =>
+    (if (ui.keyHit(forward)) 1.0 else 0.0) - (if (ui.keyHit(back)) 1.0 else 0.0);
+
+/// A round mark at (`x`, `y`) of the box it is in, filled with `color`.
+fn openMark(ui: borrow mut Ui, h: u32, x: f32, y: f32, color: u32) {
+    ui.open(
+        Style.box().idHash(h).absolute().passthrough().left(x - 9.0).top(y - 9.0).size(Size.fixed(18.0)).bg(color)
+            .rounded(Radius.Full).border(3.0, WHITE).shadow(ShadowSize.Md),
+    );
+}
+
+/// A bar of the panel, its mark at `share` of its length; what it is dragged or stepped to, or null. The caller has
+/// opened its box, `look`'s.
+fn colorBar(ui: borrow mut Ui, h: u32, name: StringView, share: f32, mark: u32, look: Style, over: u32?) -> f32? {
+    ui.registerFocusable(h);
+    let focused = ui.hasFocus(h);
+    var to: f32? = null;
+    match (dragIn(mut ui, h)) {
+        Some(at) => { to = Some(at.x); }
+        null => {}
+    }
+    var steps = round<f32>(ui.accessStep(h) as f64) * 5.0;
+    if (focused) {
+        steps += arrowSteps(ui, Key.Right, Key.Left);
+    }
+    if (steps != 0.0) {
+        to = Some(Math.clamp(share + steps / 100.0, 0.0, 1.0));
+    }
+    ui.open(
+        look.idHash(h).w(
+            Size.fixed(SHADES_WIDTH),
+        ).h(Size.fixed(18.0)).rounded(Radius.Full).cursor(Cursor.Pointer)
+            .isFocused(focused).focus(Style.of().ring(2.0, ui.palette().ring, 2.0)),
+    );
+    let node = ui.access(h, AccessRole.Slider, name.bytes());
+    ui.accessRange(node, 0.0, 100.0, share * 100.0);
+    ui.accessFlag(node, ACCESS_FOCUSED, focused);
+    match (over) {
+        Some(color) => {
+            ui.open(Style.box().w(Size.grow()).h(Size.grow()).rounded(Radius.Full).gradient(
+                GradientDir.ToRight,
+                color & 0xFFFFFF00,
+                color | 255,
+            ));
+            ui.close();
+        }
+        null => {}
+    }
+    openMark(mut ui, ControlId.hashed(h).part("mark", -1), 9.0 + share * (SHADES_WIDTH - 18.0), 9.0, mark);
+    ui.close();
+    ui.close();
+    return to;
+}
+
+const PANEL_COLORS: [u32; 14] = [
+    0xFF3B30FF,
+    0xFF9500FF,
+    0xFFCC00FF,
+    0x34C759FF,
+    0x00C7BEFF,
+    0x32ADE6FF,
+    0x007AFFFF,
+    0x5856D6FF,
+    0xAF52DEFF,
+    0xFF2D55FF,
+    0xA2845EFF,
+    0x8E8E93FF,
+    0x000000FF,
+    0xFFFFFFFF,
+];
+const PANEL_COLOR_NAMES: [StringView; 14] = [
+    "Red",
+    "Orange",
+    "Yellow",
+    "Green",
+    "Mint",
+    "Cyan",
+    "Blue",
+    "Indigo",
+    "Purple",
+    "Pink",
+    "Brown",
+    "Gray",
+    "Black",
+    "White",
+];
+
+/// What a colour picker's panel holds.
+fn colorPanel(ui: borrow mut Ui, id: ControlId, value: borrow mut u32, opacity: bool) {
+    var touched = false;
+    takeColor(mut ui.pickerPanel, value);
+    var panel = ui.pickerPanel;
+    var alpha = if (opacity) value & 255 else 255;
+    // The shades: more saturated to the right, brighter to the top.
+    let shades = id.part("shades", -1);
+    ui.registerFocusable(shades);
+    let focused = ui.hasFocus(shades);
+    match (dragIn(mut ui, shades)) {
+        Some(at) => {
+            panel.saturation = at.x;
+            panel.brightness = 1.0 - at.y;
+            touched = true;
+        }
+        null => {}
+    }
+    let mark = ControlId.hashed(shades).part("mark", -1);
+    var across = round<f32>(ui.accessStep(mark) as f64) * 5.0;
+    var up = round<f32>(ui.accessStep(shades) as f64) * 5.0;
+    if (focused) {
+        across += arrowSteps(ui, Key.Right, Key.Left);
+        up += arrowSteps(ui, Key.Up, Key.Down);
+    }
+    if (across != 0.0 || up != 0.0) {
+        panel.saturation = Math.clamp(panel.saturation + across / 100.0, 0.0, 1.0);
+        panel.brightness = Math.clamp(panel.brightness + up / 100.0, 0.0, 1.0);
+        touched = true;
+    }
+    ui.open(
+        Style.box().idHash(shades).w(
+            Size.fixed(SHADES_WIDTH),
+        ).h(Size.fixed(SHADES_HEIGHT)).rounded(Radius.Md)
+            .cursor(Cursor.Pointer).gradient(GradientDir.ToRight, WHITE, colorOfHsb(panel.hue, 1.0, 1.0))
+            .isFocused(focused).focus(Style.of().ring(2.0, ui.palette().ring, 2.0)),
+    );
+    let bright = ui.access(shades, AccessRole.Slider, "Brightness".bytes());
+    ui.accessRange(bright, 0.0, 100.0, panel.brightness * 100.0);
+    ui.accessFlag(bright, ACCESS_FOCUSED, focused);
+    ui.open(Style.box().w(Size.grow()).h(Size.grow()).rounded(Radius.Md).gradient(GradientDir.ToBottom, 0, BLACK));
+    ui.close();
+    openMark(
+        mut ui,
+        mark,
+        panel.saturation * SHADES_WIDTH,
+        (1.0 - panel.brightness) * SHADES_HEIGHT,
+        colorOfHsb(panel.hue, panel.saturation, panel.brightness),
+    );
+    let vivid = ui.access(mark, AccessRole.Slider, "Saturation".bytes());
+    ui.accessRange(vivid, 0.0, 100.0, panel.saturation * 100.0);
+    ui.close();
+    ui.close();
+    let hues = Style.box().gradient(GradientDir.ToRight, 0xFF0000FF, 0xFF0000FF).via(0xFFFF00FF).via(0x00FF00FF)
+        .via(0x00FFFFFF).via(0x0000FFFF).via(0xFF00FFFF);
+    match (colorBar(mut ui, id.part("hue", -1), "Hue", panel.hue, colorOfHsb(panel.hue, 1.0, 1.0), hues, null)) {
+        // The end of the bar is red again, as its start is: just short of it, so that the mark stays there.
+        Some(to) => {
+            panel.hue = to.min(0.9999);
+            touched = true;
+        }
+        null => {}
+    }
+    let solid = colorOfHsb(panel.hue, panel.saturation, panel.brightness);
+    if (opacity) {
+        let under = Style.box().gradient(GradientDir.ToBottomRight, WHITE, SLATE_500);
+        let share = round<f32>(alpha) / 255.0;
+        match (colorBar(mut ui, id.part("opacity", -1), "Opacity", share, solid, under, Some(solid))) {
+            Some(to) => { alpha = truncate<u32>(to * 255.0 + 0.5); }
+            null => {}
+        }
+    }
+    // Only what the user changed is written: a colour goes to a hue and back within a rounding, not always to itself.
+    let base = if (touched) solid else value;
+    var next = (base & 0xFFFFFF00) | alpha;
+    // The system's colours, two rows of seven, and what the colour is written as.
+    for (row in [0usize, 7]) {
+        ui.open(Style.row().w(Size.grow()).justify(Justify.Between));
+        for (k in row..row + 7) {
+            let h = id.part("color", truncate<i64>(k));
+            ui.registerFocusable(h);
+            let here = ui.hasFocus(h);
+            let chosen = (next | 255) == PANEL_COLORS[k];
+            ui.open(
+                Style.box().idHash(h).size(Size.fixed(24.0)).rounded(Radius.Full).bg(PANEL_COLORS[k])
+                    .border(if (chosen) 3.0 else 1.0, if (chosen) ui.palette().ring else ui.tone(SLATE_600))
+                    .cursor(Cursor.Pointer).isFocused(here).focus(Style.of().ring(2.0, ui.palette().ring, 2.0)),
+            );
+            let node = ui.access(h, AccessRole.Button, PANEL_COLOR_NAMES[k].bytes());
+            ui.accessFlag(node, ACCESS_SELECTED, chosen);
+            ui.accessFlag(node, ACCESS_FOCUSED, here);
+            if (ui.pressedOn(h) || ui.activatedByKey(h)) {
+                next = (PANEL_COLORS[k] & 0xFFFFFF00) | alpha;
+            }
+            ui.close();
+        }
+        ui.close();
+    }
+    var bytes = [0u8; 16];
+    var w = TextWriter.create(mut bytes[..]);
+    writeColor(mut w, next, opacity);
+    ui.labelBytes(w.written(), TextStyle.of().size(13.0).color(ui.tone(SLATE_300)));
+    ui.pickerPanel.hue = panel.hue;
+    ui.pickerPanel.saturation = panel.saturation;
+    ui.pickerPanel.brightness = panel.brightness;
+    if (next >> 8 != value >> 8 || (opacity && next != value)) {
+        value = next;
+        ui.requestFrame(); // the parts drawn before the change
+    }
+}
