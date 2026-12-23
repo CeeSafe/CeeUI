@@ -12,6 +12,7 @@ const guide = [
       { text: "What CeeUI is", link: "/guide/introduction" },
       { text: "Getting started", link: "/guide/getting-started" },
       { text: "A frame", link: "/guide/frame" },
+      { text: "For AI agents", link: "/guide/for-agents" },
     ],
   },
   {

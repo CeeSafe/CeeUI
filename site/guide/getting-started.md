@@ -170,4 +170,5 @@ something to do. An idle window uses no CPU. [A frame](./frame) says what each s
 - [Views](./views): a window written as SwiftUI is.
 - [Layout](./layout) and [Styles](./styles): rows, columns, sizes and the Tailwind-style builder.
 - [Controls](./controls): what there is to put in a window.
+- [CeeUI for AI agents](./for-agents): if a coding agent writes the app with you.
 - [Packing](./tools#packing): the same app as a macOS, iOS or Android app, or a web page.

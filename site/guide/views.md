@@ -1241,9 +1241,10 @@ and set the path from code, `NavigationPath.create()` being the root.
 
 ### Why there are no bindings here
 
-SwiftUI writes `.sheet(isPresented: $app.showing)` and `TabView(selection: $app.tab)`. In CeeSafe a block whose
-buttons act on `app` borrows all of `app`. So one statement cannot also lend `app.showing` to the sheet, and a
-`VStack { … }` cannot have a sheet block beside it that acts on `app` too. CeeUI keeps these states itself, by name,
+SwiftUI writes `.sheet(isPresented: $app.showing)` and `TabView(selection: $app.tab)`. In CeeSafe a block
+borrows what it uses until its view is built, and a method such as `app.save()` uses all of `app`. So one statement cannot
+also lend `app.showing` to the sheet, and a sheet's block in a modifier could not change what the view's own block uses.
+CeeUI keeps these states itself, by name,
 as SwiftUI does for a TabView or a NavigationStack given no binding. `.contextMenu` is a modifier, and the same rule
 holds there: on a stack whose own block reads `app`, give the menu's buttons what they need through locals made
 before the statement.
