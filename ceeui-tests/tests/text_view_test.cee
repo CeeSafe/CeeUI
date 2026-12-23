@@ -700,3 +700,22 @@ fn aPlainEditorDrawsNoBackground() -> Result<void, TestFailure> {
     Check.isTrue(fills[0] >= 1, "the editor: its background")?;
     return Check.isTrue(fills[1] == 0, "the plain editor: nothing of its own");
 }
+
+/// An editor drawn for the first time with the focus on it wants text at once, as a field does.
+@test
+fn anEditorFocusedAsItAppearsWantsTextAtOnce() -> Result<void, TestFailure> {
+    var storage = heap(2097152);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(300.0, 200.0, -1.0, -1.0);
+    let metrics = MixedAdvance { unused: 0 };
+    var doc = editorOf("ab");
+    ui.setFocus(hashId("ed"));
+    ui.begin(mut platform);
+    ui.open(Style.column().w(Size.fixed(300.0)).h(Size.fixed(200.0)));
+    var d = TextDocument.over(mut doc.buf[..], doc.len, mut doc.starts[..], mut doc.rows[..], mut doc.history[..]);
+    let _ = Controls.textEditor(mut ui, metrics, "ed", mut d, TextStyle.of().size(14.0).leading(20.0), false);
+    ui.close();
+    finish(mut ui, mut platform)?;
+    return Check.isTrue(ui.wantsTextInput(), "the first frame");
+}
