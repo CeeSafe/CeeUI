@@ -249,7 +249,7 @@ node by its label:
     Check.isTrue(nodeNamed(ui, "I agree")?.has(ACCESS_CHECKED), "and says so in the same frame")?;
 ```
 
-[Accessibility](./accessibility) says what each part of a node means.
+[Accessibility](./accessibility.md) says what each part of a node means.
 
 ## Check assertions
 
@@ -292,5 +292,5 @@ Two more ways to test, both in the repository:
 
 - `ceeui-demo`'s `ScriptPlatform` reads input from a script of clicks, moves, keys and typed text, a frame at a
   time. `ceeui-tests/tests/demo_test.cee` drives the demo with it.
-- [The headless host](./tools#the-headless-host) writes a frame of the demo to a file, with the same scripted
+- [The headless host](./tools.md#the-headless-host) writes a frame of the demo to a file, with the same scripted
   input.

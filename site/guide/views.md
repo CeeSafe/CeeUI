@@ -3,7 +3,7 @@
 This page covers writing a window in views, as SwiftUI is written: stacks, text, buttons, modifiers, presses, and
 views of your own. Views need ceesafec 0.95.115 or later.
 
-If you know SwiftUI, [Coming from SwiftUI](./swiftui) maps its names to CeeUI's and says where they differ.
+If you know SwiftUI, [Coming from SwiftUI](./swiftui.md) maps its names to CeeUI's and says where they differ.
 
 ## A window in views
 
@@ -143,8 +143,8 @@ The first four are for stacks only:
 | `onTapGesture { … }`, `focusable()` | Presses: see [A row that is pressed](#a-row-that-is-pressed) |
 | `transition(t)`, `animation(spec)` | Ease the view in and out as it comes and goes, or ease its changes: see [Coming and going](#coming-and-going) |
 | `onAppear { … }`, `onChange(value) { … }` | Run a block when the view comes, or when a value changes: see [Appearing and changing](#appearing-and-changing) |
-| `accessibilityLabel(name)`, `accessibilityRole(role)`, `accessibilitySelected(on)`, `accessibilityHidden()` | What a screen reader is told: see [Accessibility](./accessibility#views) |
-| `styled((s) => …)` | Anything else [Style](./styles) has |
+| `accessibilityLabel(name)`, `accessibilityRole(role)`, `accessibilitySelected(on)`, `accessibilityHidden()` | What a screen reader is told: see [Accessibility](./accessibility.md#views) |
+| `styled((s) => …)` | Anything else [Style](./styles.md) has |
 
 `styled` reaches what has no modifier here:
 
@@ -192,7 +192,7 @@ For space outside an edge, SwiftUI's padding after a background, use a margin: `
 | `bold()`, `monospaced()` | The face |
 | `foregroundColor(color)` | The colour |
 | `multilineTextAlignment(TextAlign)` | Where its lines sit in its width |
-| `font(look)` | A whole look: a [`TextStyle`](./text#the-look-of-a-label) |
+| `font(look)` | A whole look: a [`TextStyle`](./text.md#the-look-of-a-label) |
 
 A `Text` takes what it does not set from the stacks around it, so a look is given once:
 
@@ -302,7 +302,7 @@ public struct Search {
 }
 ```
 
-Work that takes time, as SwiftUI's `.task` starts, belongs in [background work](./app#background-work): start it in
+Work that takes time, as SwiftUI's `.task` starts, belongs in [background work](./app.md#background-work): start it in
 `.onAppear`, and stop it when `ui.disappeared` says the view went.
 
 ### Coming and going
@@ -336,7 +336,7 @@ the rest and where it was. The views around it slide into its room over the same
 
 `.animation(spec)` eases every change of a view's colour, opacity, offset and scale, and of the colour and size of a
 `Text` or the colour of a `SystemImage` it is on, with a
-[TransitionSpec](./styles#transitions): `.animation(TransitionSpec.all().durationMs(300.0))`, or
+[TransitionSpec](./styles.md#transitions): `.animation(TransitionSpec.all().durationMs(300.0))`, or
 `TransitionSpec.spring()` for a spring that goes a little past and comes back. `.animation(spec, value)` is SwiftUI's
 `.animation(_:value:)`: the frame `value` changes, the views in it that the layout moves or sizes anew go from the box
 they had to their new one: they slide, and grow or shrink. Read the value before the views whose actions change it, since an
@@ -548,7 +548,7 @@ public struct Order {
 A `FieldText` holds up to `FIELD_TEXT_CAPACITY` (256) bytes: `FieldText.of("Ada")`, `FieldText.empty()`,
 `text.view()`, `text.set("…")`, `text.clear()`.
 
-A `TextField` is the text field of [Editing](./editing#the-text-field), with nothing to pass but the text: the
+A `TextField` is the text field of [Editing](./editing.md#the-text-field), with nothing to pass but the text: the
 pointer places the caret and a drag selects, a double click takes a word, the arrows move the caret (Shift selects,
 Option or Control by words), and typing, Paste, Cut, Copy, Select All and an input method work. CeeUI keeps the
 focused field's caret and selection, as SwiftUI does, and measures its text when the frame ends, where the host
@@ -646,7 +646,7 @@ It takes `.fill` and `.stroke` as a shape does; a stroke's width is in its units
 Path("M2 2 L22 12 L2 22 Z").viewBox(24.0, 24.0).fill(Color.green).frame(24.0, 24.0);
 ```
 
-`PathOf(bytes)` draws a path built with `PathBuilder`'s calls (see [Drawing](./drawing)), as SwiftUI's
+`PathOf(bytes)` draws a path built with `PathBuilder`'s calls (see [Drawing](./drawing.md)), as SwiftUI's
 `Path { p in p.move(to: …); p.addLine(to: …) }`, and takes the same modifiers:
 
 ```ceesafe
@@ -663,7 +663,7 @@ import ceeui;
 }
 ```
 
-`Image(handle)` draws image `handle` of the Raster (see [Drawing](./drawing#images)). The Ui does not know how large an
+`Image(handle)` draws image `handle` of the Raster (see [Drawing](./drawing.md#images)). The Ui does not know how large an
 image is, so a CeeUI image always fills the room it is given, as a SwiftUI image with `.resizable()` does: `.frame`
 sizes it and `.aspectRatio(w / h)` keeps its shape. `.resizable()` is there and changes nothing. A screen reader passes
 over an image unless `.accessibilityLabel` names it.
@@ -835,7 +835,7 @@ These have parts, and the others are in the first colour:
 `Color.indigo`, `Color.purple`, `Color.pink`, `Color.brown`, `Color.gray`, `Color.black`, `Color.white` and
 `Color.clear` are Apple's system colours, as `u32` values, so every modifier that takes a colour takes them:
 `.foregroundColor(Color.red)`. They are the light screen's colours; the palette constants (`BLUE_500`, `SLATE_800`) and
-`ui.tone` are for a look that follows the theme ([Styles](./styles#colours)).
+`ui.tone` are for a look that follows the theme ([Styles](./styles.md#colours)).
 
 ## Lists and forms
 
@@ -1145,7 +1145,7 @@ variable, as here, and change the rows after the List.
 In a List with `.listStyle(ListStyle.Plain)`, a Section's header stays at the top of the List while the section's
 rows scroll under it, until the section's end pushes it up, as in SwiftUI's plain lists.
 
-For a list of thousands of rows, use the [list control](./lists-grids-charts), which draws only the rows on screen.
+For a list of thousands of rows, use the [list control](./lists-grids-charts.md), which draws only the rows on screen.
 
 ## Sheets, menus, tabs and navigation
 
@@ -1271,9 +1271,9 @@ are still there.
 
 ## Next
 
-- [Coming from SwiftUI](./swiftui): SwiftUI's names, and what is written differently.
-- [Layout](./layout) and [Styles](./styles): what `styled` can reach.
-- [Text](./text): looks, and which scripts are shaped.
-- [Accessibility](./accessibility#views): what a screen reader hears of a view.
+- [Coming from SwiftUI](./swiftui.md): SwiftUI's names, and what is written differently.
+- [Layout](./layout.md) and [Styles](./styles.md): what `styled` can reach.
+- [Text](./text.md): looks, and which scripts are shaped.
+- [Accessibility](./accessibility.md#views): what a screen reader hears of a view.
 - CeeSafe's guide, [trailing blocks and builder blocks](https://ceesafe.github.io/CeeSafe/guide/closures#builder-blocks):
   the language under this page.

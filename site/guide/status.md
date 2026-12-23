@@ -23,11 +23,11 @@ Notes on the table:
 - **Linux.** The desktop host runs on Wayland and on X11, with a title bar CeeUI draws. It has run on Ubuntu
   under X11.
 - **iOS and Android.** The desktop host, built for each, runs the demo on an iPhone and on an Android phone. The iOS
-  Simulator's Metal cannot run the GPU host; an iPhone can. [Phones](./phones) has the rest.
-- **The web.** It is 64-bit WebAssembly, which Chrome and Firefox run and Safari does not yet. [The web](./web) has
+  Simulator's Metal cannot run the GPU host; an iPhone can. [Phones](./phones.md) has the rest.
+- **The web.** It is 64-bit WebAssembly, which Chrome and Firefox run and Safari does not yet. [The web](./web.md) has
   the rest.
 - **Packing.** `ceeui-pack` needs a Mac for the Apple targets and a Unix for all of them. See
-  [Packing](./tools#packing).
+  [Packing](./tools.md#packing).
 
 ## The other hosts
 
@@ -62,7 +62,7 @@ bar, tabs and the data grid are containers. With CeeSafe 0.94.3 the demo is read
 and on an iPhone, NVDA on Windows, Orca on Linux and TalkBack on an Android phone. On the web a page keeps the
 app's elements for the browser's reader.
 
-[Accessibility](./accessibility) has what each reader gets.
+[Accessibility](./accessibility.md) has what each reader gets.
 
 ## Not there yet
 

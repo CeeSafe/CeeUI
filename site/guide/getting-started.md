@@ -80,7 +80,7 @@ public fn counterFrame(ui: borrow mut Ui, app: borrow mut Counter) {
 
 ### The same frame in views
 
-A frame can also be written as SwiftUI is, with [views](./views): a block for each container, modifiers after it, and a
+A frame can also be written as SwiftUI is, with [views](./views.md): a block for each container, modifiers after it, and a
 block for what a press does.
 
 ```ceesafe
@@ -130,7 +130,7 @@ button. Add a button beside the theme's that removes the finished tasks:
     }
 ```
 
-Build and run again, or let CeeUI do it each time you save: [hot reload](./tools#hot-reload) rebuilds the app when
+Build and run again, or let CeeUI do it each time you save: [hot reload](./tools.md#hot-reload) rebuilds the app when
 a source changes and restarts it where it was.
 
 ## The window
@@ -161,14 +161,14 @@ a source changes and restarts it where it was.
 ```
 
 Each turn takes the window's events, runs the frame, lays it out, draws what changed, and then sleeps until there is
-something to do. An idle window uses no CPU. [A frame](./frame) says what each step is, and
-[A desktop host](./desktop) goes through the whole file.
+something to do. An idle window uses no CPU. [A frame](./frame.md) says what each step is, and
+[A desktop host](./desktop.md) goes through the whole file.
 
 ## Next
 
-- [A frame](./frame): how a frame runs, and when.
-- [Views](./views): a window written as SwiftUI is.
-- [Layout](./layout) and [Styles](./styles): rows, columns, sizes and the Tailwind-style builder.
-- [Controls](./controls): what there is to put in a window.
-- [CeeUI for AI agents](./for-agents): if a coding agent writes the app with you.
-- [Packing](./tools#packing): the same app as a macOS, iOS or Android app, or a web page.
+- [A frame](./frame.md): how a frame runs, and when.
+- [Views](./views.md): a window written as SwiftUI is.
+- [Layout](./layout.md) and [Styles](./styles.md): rows, columns, sizes and the Tailwind-style builder.
+- [Controls](./controls.md): what there is to put in a window.
+- [CeeUI for AI agents](./for-agents.md): if a coding agent writes the app with you.
+- [Packing](./tools.md#packing): the same app as a macOS, iOS or Android app, or a web page.

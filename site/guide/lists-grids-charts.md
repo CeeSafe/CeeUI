@@ -372,4 +372,4 @@ ui.close();
 ui.close();
 ```
 
-A chart is drawn as vector paths; [Drawing](./drawing) describes paths.
+A chart is drawn as vector paths; [Drawing](./drawing.md) describes paths.

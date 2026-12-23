@@ -4,7 +4,7 @@ This page covers what an element can draw besides a background and text: vector 
 shadows, filters, opacity, blend modes and transforms. It ends with how frames reach the screen: the pixel ratio,
 incremental rendering, and the GPU backends.
 
-Everything here is an option of `Style`, or one call on the `Ui`. [Styles](./styles) covers colors, borders, corners
+Everything here is an option of `Style`, or one call on the `Ui`. [Styles](./styles.md) covers colors, borders, corners
 and the state variants.
 
 ## Vector paths
@@ -393,7 +393,7 @@ public fn spinnerFrame(ui: borrow mut Ui, app: borrow mut Spinner) {
 }
 ```
 
-A transform inside a `hover` or `active` variant, with a `transition`, eases by itself. See [Styles](./styles).
+A transform inside a `hover` or `active` variant, with a `transition`, eases by itself. See [Styles](./styles.md).
 
 ```ceesafe frame
 ui.open(Style.box().id("lift").p(space(3.0)).bg(SLATE_800).rounded(Radius.Md)
@@ -421,7 +421,7 @@ public fn sizeFrame(raster: borrow mut Raster, w: f32, h: f32, ratio: f32) -> bo
 ```
 
 `resize` is false when the frame is larger than the capacity the raster was created with. `ceeui-desktop`'s
-`Pane` does both for you on every frame; see [A desktop host](./desktop).
+`Pane` does both for you on every frame; see [A desktop host](./desktop.md).
 
 ## Incremental rendering
 
@@ -459,4 +459,4 @@ The `Raster` is a software renderer. `ceeui-hosts/gpu` draws the same render com
 
 A GPU frame also redraws only what `Damage` finds changed; `CEEUI_WHOLE=1` redraws it whole. The frame function
 is the same for both renderers, so an app does not choose one in its frame. The GPU host is a demo host, with a
-side-by-side check against `Raster`. [Status](./status) says what has run where.
+side-by-side check against `Raster`. [Status](./status.md) says what has run where.

@@ -24,6 +24,10 @@ A table under the line `<!-- guide_check: mistakes -->` is a list of mistakes. E
 is an `app` example that must give the code named in its second, as an error or a warning, and the first piece of code in
 its last cell must compile without either.
 
+The links between the repository's Markdown files are checked too, as GitHub follows them: `./testing.md#frames` names a
+file that is there and a heading in it. VitePress takes the same links, but would also take `./testing`, which GitHub
+does not.
+
 Each example is a package of its own, a library that depends on ../ceeui by path, checked with `ceesafec check`.
 A failure prints the page, the line the example begins at, and the compiler's errors with the page's own line numbers.
 
@@ -157,6 +161,55 @@ def check(ceesafec, work, page, start, kind, code, state):
     return (page, start, kind, re.sub(r"src/example\.cee:(\d+):", to_page, "\n".join(errors)))
 
 
+def prose(path):
+    """A page's lines, with those inside fenced blocks empty."""
+    lines = []
+    fenced = False
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            fence = line.lstrip().startswith("```")
+            lines.append("" if fenced or fence else line)
+            fenced = fenced != fence
+    return lines
+
+
+def anchors(path):
+    """The anchors GitHub gives a page's headings."""
+    found = set()
+    for line in prose(path):
+        heading = re.match(r"#{1,6}\s+(.*?)\s*$", line)
+        if heading:
+            text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading.group(1)).lower()
+            slug = re.sub(r"[^\w\- ]", "", text).replace(" ", "-")
+            number = 0
+            while (slug if number == 0 else f"{slug}-{number}") in found:
+                number += 1
+            found.add(slug if number == 0 else f"{slug}-{number}")
+    return found
+
+
+def dead_links():
+    """The links of the repository's Markdown files that GitHub cannot follow, one line for each."""
+    listed = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "*.md"], cwd=ROOT, capture_output=True,
+                            text=True, check=True)
+    dead = []
+    for page in listed.stdout.splitlines():
+        path = os.path.join(ROOT, page)
+        if not os.path.exists(path):
+            continue
+        for number, line in enumerate(prose(path), 1):
+            for link in re.findall(r"\]\(([^)\s]+)\)", re.sub(r"`[^`]*`", "", line)):
+                if re.match(r"[a-z]+:", link):
+                    continue
+                name, _, anchor = link.partition("#")
+                target = os.path.normpath(os.path.join(os.path.dirname(path), name)) if name else path
+                if not os.path.exists(target):
+                    dead.append(f"{page}:{number}: {link}: there is no such file")
+                elif anchor and target.endswith(".md") and anchor not in anchors(target):
+                    dead.append(f"{page}:{number}: {link}: there is no such heading")
+    return dead
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--ceesafec", default="ceesafec")
@@ -166,7 +219,10 @@ def main():
     pages = args.pages or [os.path.join(ROOT, "README.md")] + sorted(glob.glob(os.path.join(GUIDE, "*.md"))) + [AGENTS]
     todo = [(os.path.abspath(page), *example) for page in pages for example in examples(page)]
     work = tempfile.mkdtemp(prefix="ceeui-guide-")
-    failed = 0
+    dead = [] if args.pages else dead_links()
+    for link in dead:
+        print(f"DEAD LINK {link}")
+    failed = len(dead)
     skipped = 0
     try:
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:

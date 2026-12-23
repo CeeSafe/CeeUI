@@ -239,7 +239,7 @@ These compile, and the window is wrong. Look for them in the picture.
   in a `@builder` function.
 - **A colour without its alpha is nearly clear.** A colour is `0xRRGGBBAA`: `0x1E293BFF`, not `0x1E293B`.
 - **A symbol CeeUI does not have shows nothing.** `systemIcon("passport") == 0` says that there is none. The
-  [list](./views#layers-shapes-and-images) has over six hundred.
+  [list](./views.md#layers-shapes-and-images) has over six hundred.
 - **Text longer than its buffer is cut.** Count the longest text, in bytes.
 - **Rows with the same id share their state.** For an id made in a loop, use `.idHash(hash)` with a hash of the row's
   own key.
@@ -248,7 +248,7 @@ These compile, and the window is wrong. Look for them in the picture.
 
 `ceesafec doc` and the MCP server's `ceesafe_api` know CeeSafe's library, not CeeUI's. For CeeUI:
 
-- [Coming from SwiftUI](./swiftui) has a table from SwiftUI's names to CeeUI's. Look there first.
+- [Coming from SwiftUI](./swiftui.md) has a table from SwiftUI's names to CeeUI's. Look there first.
 - The source says what a function takes. It is where `ceesafe.toml` points: the `path` of the dependency or, for a
   `git` one, a directory under `~/.ceesafe/git/checkouts`. The guide is in the same place, in `site/guide`.
 
@@ -279,7 +279,7 @@ The app runs for real while its picture is taken. If it writes files or calls a 
 
 ## Test the logic
 
-Keep what the app does in methods of the state, and test those without a window. [Testing an app](./testing) has a
+Keep what the app does in methods of the state, and test those without a window. [Testing an app](./testing.md) has a
 complete test that also presses a button by its id.
 
 ## Before you finish
@@ -287,5 +287,5 @@ complete test that also presses a button by its id.
 - [ ] `ceesafec check` gives no errors and no warnings.
 - [ ] `ceesafec fmt --check` lists no file.
 - [ ] You looked at a picture of every window you changed, at a phone's width too if the app runs on phones.
-- [ ] Every control that shows only a symbol has an [accessibility label](./accessibility#views).
+- [ ] Every control that shows only a symbol has an [accessibility label](./accessibility.md#views).
 - [ ] The names you used are in CeeUI's source, not only in SwiftUI.

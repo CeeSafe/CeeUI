@@ -1,11 +1,11 @@
 # Text
 
 This page covers showing text: labels and their look, writing numbers into text, rich labels, fonts and fallbacks,
-wrapping and truncation, and which scripts CeeUI shapes. Editing text is on [Editing text](./editing).
+wrapping and truncation, and which scripts CeeUI shapes. Editing text is on [Editing text](./editing.md).
 
 ## Labels
 
-`ui.label` shows a string. Its second argument, a `TextStyle`, is the label's look. In [views](./views) the same label
+`ui.label` shows a string. Its second argument, a `TextStyle`, is the label's look. In [views](./views.md) the same label
 is `Text("Saved")`, with the look in its modifiers.
 
 ```ceesafe frame
@@ -275,7 +275,7 @@ regular, a bold and a monospaced face among the system's fonts and loads them:
     }
 ```
 
-[A desktop host](./desktop) and [The web](./web) say how each host gets its fonts.
+[A desktop host](./desktop.md) and [The web](./web.md) say how each host gets its fonts.
 
 ### Fallback fonts
 

@@ -45,3 +45,8 @@ must compile ([CeeUI for AI agents](guide/for-agents.md) has one).
 
 A page says only what the source says: when the library changes, a page's example stops compiling, and the page is
 changed with it.
+
+## Links
+
+Write a link to another page with its extension, `./testing.md#frames`. The pages are read on GitHub too, which cannot
+follow `./testing`. `tools/guide_check.py` fails on a link that GitHub would not find.

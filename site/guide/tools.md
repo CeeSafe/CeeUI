@@ -22,7 +22,7 @@ cd tasks && ceesafec fetch && ceesafec build && out/tasks
 `new NAME` makes the directory NAME, an app that builds and runs as it is: a window with a list of tasks to add
 to, tick off and delete. Its state and frame are in `src/app.cee`, its window and memory in `src/main.cee`. The app
 takes CeeUI's packages from GitHub. With `--ceeui PATH` it takes them from the checkout at PATH.
-[Getting started](./getting-started) goes through the app.
+[Getting started](./getting-started.md) goes through the app.
 
 ### Packing an app
 
@@ -42,7 +42,7 @@ cd ceeui-hosts/gpu
 | `ios-simulator` | `out/pack/ios-simulator/NAME.app` | `xcrun simctl install` |
 | `ios` | `out/pack/ios/NAME.app`, signed for a device | `xcrun devicectl device install app` |
 | `android` | `out/pack/NAME.apk`, a `NativeActivity` app signed with the debug key | `adb install` |
-| `web` | `out/pack/web`, a page and a WebAssembly module | Serve it: see [The web](./web) |
+| `web` | `out/pack/web`, a page and a WebAssembly module | Serve it: see [The web](./web.md) |
 
 For the first four it runs `ceesafec build --windowed` for the target, writes the `Info.plist` or the
 `AndroidManifest.xml`, and runs the system's own tools.
@@ -105,7 +105,7 @@ ceeui_pack android --store --id com.example.app --version 1.2.0 --build 14 --ico
 
 `ceeui-pack` needs a Mac for the Apple targets and a Unix for all of them. Windows is not a host for it yet.
 
-[Phones](./phones) says what changes in an app on iOS and Android.
+[Phones](./phones.md) says what changes in an app on iOS and Android.
 
 ## Hot reload
 
@@ -178,7 +178,7 @@ nothing else, and the app needs no change. `--step` gives it input:
 python3 tools/window_png.py --size 390x620 --step click:200,120 --step type:Milk out/tasks tasks.png
 ```
 
-[CeeUI for AI agents](./for-agents#look-at-the-window) says how an agent uses it. The app runs for real while its
+[CeeUI for AI agents](./for-agents.md#look-at-the-window) says how an agent uses it. The app runs for real while its
 picture is taken: what it writes or sends, it writes or sends then too.
 
 ## The headless host
@@ -225,7 +225,7 @@ Every frame is 1/60 of a second, so a script gives the same frames each time it 
 CEEUI_SHOT_EVENTS="5:click:300,200;8:type:hello" CEEUI_SCREENSHOT=typed.bmp ./out/headless
 ```
 
-[Testing an app](./testing) shows how to drive a `Ui` of your own without a window.
+[Testing an app](./testing.md) shows how to drive a `Ui` of your own without a window.
 
 ## The benchmark
 
