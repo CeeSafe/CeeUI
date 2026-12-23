@@ -170,6 +170,14 @@ struct LinkArea {
 
 const LINK_AREAS: usize = 32;
 
+/// A childless element to open again at the frame's end (`LayoutTree.reopen`): its index, how many tree roots there
+/// were when it was built, and the z-index around it.
+struct Reopened {
+    index: usize;
+    roots: usize;
+    z: i32;
+}
+
 /// A layout tree root: the main tree (index 0) and every floating element (Clay__LayoutElementTreeRoot).
 struct TreeRoot {
     index: usize;
@@ -203,6 +211,9 @@ struct Remembered {
     /// A text's words (wordsOf, text_pieces.cee), and the frame before.
     words: u32;
     wasWords: u32;
+    /// Where the looks of a text of several begin (LayoutTree.runLooks), and the frame before.
+    runs: u32;
+    wasRuns: u32;
 }
 
 /// The looks of an element that ease, as it was last drawn.
@@ -237,6 +248,8 @@ fn nothingRemembered() -> Remembered => Remembered {
     wasInk: Ink.none(),
     words: 0,
     wasWords: 0,
+    runs: 0,
+    wasRuns: 0,
 };
 
 /// Keeps a text's box apart from the box of an element drawn in its place in another frame, which has the same id.
@@ -348,9 +361,16 @@ public struct LayoutTree<region r> {
     openStack: FixedList<r, usize>;
     clipStack: FixedList<r, usize>;
     roots: FixedList<r, TreeRoot>;
+    /// While an element is open again (`reopen`): where its floating children go among the roots, and the z-index
+    /// around it.
+    rootsAt: usize?;
+    reopenedZ: i32;
     bytes: FixedList<r, u8>;
     words: FixedList<r, Word>;
     styles: FixedList<r, StyleRun>;
+    /// The colour and size of each of `styles`, for a change of them to be eased from (ink.cee): of this frame and of the
+    /// one before, by turns.
+    runLooks: SliceMut<r, RunLook>;
     /// The line breaker's output and working room for one text element (unicode.cee's lineBreaks).
     breakMarks: SliceMut<r, u8>;
     breakScratch: SliceMut<r, u32>;
@@ -393,6 +413,10 @@ public struct LayoutTree<region r> {
         let text = memory.allocArray(capacity.textBytes, 0u8)?;
         let words = memory.allocArray(capacity.words, Word { start: 0, length: 0, width: 0.0, newline: false })?;
         let styles = memory.allocArray(capacity.styles, StyleRun { start: 0, length: 0, config: TextConfig.of(16.0) })?;
+        let runLooks = memory.allocArray(
+            capacity.styles * 2,
+            RunLook { color: Color.hex(TRANSPARENT), size: 0.0 },
+        )?;
         let breakMarks = memory.allocArray(capacity.textBytes, 0u8)?;
         let breakScratch = memory.allocArray(capacity.textBytes * 2, 0u32)?;
         let lines = memory.allocArray(
@@ -413,9 +437,12 @@ public struct LayoutTree<region r> {
             openStack: FixedList<usize>.over(openStack),
             clipStack: FixedList<usize>.over(clipStack),
             roots: FixedList<TreeRoot>.over(roots),
+            rootsAt: null,
+            reopenedZ: 0,
             bytes: FixedList<u8>.over(text),
             words: FixedList<Word>.over(words),
             styles: FixedList<StyleRun>.over(styles),
+            runLooks: runLooks,
             breakMarks: breakMarks,
             breakScratch: breakScratch,
             lines: FixedList<TextLine>.over(lines),
@@ -471,6 +498,8 @@ public struct LayoutTree<region r> {
         this.commands.clear();
         this.linkCount = 0;
         this.trackCount = 0;
+        this.rootsAt = null;
+        this.reopenedZ = 0;
         this.failed = false;
         this.relayoutCandidates = false;
         this.grouping = Grouping.none();
@@ -530,13 +559,26 @@ public struct LayoutTree<region r> {
             if (!decl.floating.clipToParent) {
                 clip = null;
             }
+            // Part of a raised element (a popup, a sheet), it is no lower than that: it is drawn over it, and placed
+            // after it, from where it is.
+            if (decl.floating.attachTo is AttachTo.Parent) {
+                let under = this.raisedZ(this.openStack.length() - 1);
+                if (decl.floating.zIndex < under) {
+                    this.nodes.items[index].decl.floating.zIndex = under;
+                }
+            }
             this.nodes.items[index].clipIndex = clip;
-            if (!this.roots.push(TreeRoot {
+            // In an element opened again it goes where it would have been, before what was built after that.
+            let at = this.rootsAt ?? this.roots.length();
+            if (!this.roots.insert(at, TreeRoot {
                 index: index, parentIndex: parentIndex, clipIndex: clip,
-                zIndex: decl.floating.zIndex,
+                zIndex: this.nodes.items[index].decl.floating.zIndex,
             })) {
                 this.failed = true;
                 return;
+            }
+            if (this.rootsAt != null) {
+                this.rootsAt = Some(at + 1);
             }
             this.pushClip(clip);
         }
@@ -555,17 +597,9 @@ public struct LayoutTree<region r> {
         if (decl.clip.any() || decl.floating.isFloating()) {
             this.clipStack.pop();
         }
-        // Move this element's children from the buffer into its contiguous child range.
-        let count = this.nodes.items[index].childCount;
-        let bufferEnd = this.childBuffer.length();
-        this.nodes.items[index].childrenStart = this.children.length();
-        for (k in 0..count) {
-            if (!this.children.push(this.childBuffer.get(bufferEnd - count + k))) {
-                this.failed = true;
-                return;
-            }
+        if (!this.gatherChildren(index)) {
+            return;
         }
-        this.childBuffer.count = bufferEnd - count;
         if ((decl.layout.wrap && !decl.layout.isRow()) || decl.aspectRatio != 0.0) {
             this.relayoutCandidates = true;
         }
@@ -579,6 +613,59 @@ public struct LayoutTree<region r> {
         if (!this.childBuffer.push(index)) {
             this.failed = true;
         }
+    }
+
+    /// Where the open element is, for `reopen` to open it again once everything is closed. It must have no children.
+    fn reopenLater(borrow this) -> Reopened {
+        let index = if (this.openStack.length() == 0) 0 else this.openStack.last();
+        return Reopened { index: index, roots: this.roots.length(), z: this.raisedZ(this.openStack.length()) };
+    }
+
+    /// Opens the childless element at `place` again, its content scrolled by `offset`: what is opened next lies in it,
+    /// as if it had been opened when it was built. Only once every element is closed.
+    fn reopen(borrow mut this, place: Reopened, offset: Vec2) {
+        if (this.failed) {
+            return;
+        }
+        this.nodes.items[place.index].decl.clip.childOffset = offset;
+        this.rootsAt = Some(place.roots);
+        this.reopenedZ = place.z;
+        if (!this.openStack.push(place.index)) {
+            this.failed = true;
+        }
+        this.pushClip(place.index);
+    }
+
+    /// Closes it: its parent has it already. How many floating elements were opened in it.
+    fn closeReopened(borrow mut this, place: Reopened) -> usize {
+        if (this.failed) {
+            return 0;
+        }
+        this.clipStack.pop();
+        if (!this.gatherChildren(place.index)) {
+            return 0;
+        }
+        this.openStack.pop();
+        let more = (this.rootsAt ?? place.roots) - place.roots;
+        this.rootsAt = null;
+        this.reopenedZ = 0;
+        return more;
+    }
+
+    /// Moves the children of the element at `index`, the last closed, from the buffer into its contiguous child range.
+    /// False when there is no room.
+    fn gatherChildren(borrow mut this, index: usize) -> bool {
+        let count = this.nodes.items[index].childCount;
+        let bufferEnd = this.childBuffer.length();
+        this.nodes.items[index].childrenStart = this.children.length();
+        for (k in 0..count) {
+            if (!this.children.push(this.childBuffer.get(bufferEnd - count + k))) {
+                this.failed = true;
+                return false;
+            }
+        }
+        this.childBuffer.count = bufferEnd - count;
+        return true;
     }
 
     /// A text leaf (Clay__OpenTextElement). The bytes are copied into the frame's text buffer.
@@ -637,6 +724,10 @@ public struct LayoutTree<region r> {
                 return;
             }
             at += length;
+        }
+        if (at < end && this.styles.length() > first) {
+            // The rest, in `base`, is a run too, for a change of its look to be eased; without room it is as it was.
+            let _ = this.styles.push(StyleRun { start: at, length: end - at, config: base });
         }
         let index = this.nodes.length() - 1;
         this.nodes.items[index].stylesStart = first;
@@ -1020,6 +1111,19 @@ public struct LayoutTree<region r> {
         return 0;
     }
 
+    /// The z-index of the innermost floating element among the `count` outermost open ones; 0 in the page.
+    fn raisedZ(borrow this, count: usize) -> i32 {
+        var k = count;
+        while (k > 0) {
+            k -= 1;
+            let floating = this.nodes.items[this.openStack.items[k]].decl.floating;
+            if (floating.isFloating()) {
+                return floating.zIndex;
+            }
+        }
+        return this.reopenedZ;
+    }
+
     /// Where element `index` of this frame was placed (a text leaf too, which `boxOf` does not know), or null if
     /// the frame is not laid out yet or the element is not in it.
     public fn areaAt(borrow this, index: usize) -> Rect? {
@@ -1083,9 +1187,17 @@ public struct LayoutTree<region r> {
         return null;
     }
 
+    /// Where the looks of `frame`'s runs begin in `runLooks`: those of a frame and of the one before it are kept.
+    fn runLooksOf(borrow this, frame: u32) -> usize => ((frame & 1) as usize) * (this.runLooks.length / 2);
+
     /// Stores every placed element's box for the next frame's queries.
     fn remember(borrow mut this) {
         let size = this.remembered.items.length;
+        let looks = this.runLooksOf(this.frame);
+        for (k in 0..this.styles.length()) {
+            let config = this.styles.items[k].config;
+            this.runLooks[looks + k] = RunLook { color: config.color, size: config.fontSize };
+        }
         // Drop entries older than the previous frame so the table does not fill with ids that went away.
         for (k in 0..size) {
             if (this.remembered.items[k].id != 0 && this.remembered.items[k].frame + 1 < this.frame) {
@@ -1115,6 +1227,8 @@ public struct LayoutTree<region r> {
                         wasInk: if (known) before.ink else Ink.none(),
                         words: wordsOf(this, node),
                         wasWords: if (known) before.words else 0,
+                        runs: truncate<u32>(node.stylesStart),
+                        wasRuns: if (known) before.runs else 0,
                     };
                 }
                 null => {}

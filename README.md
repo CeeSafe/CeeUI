@@ -63,15 +63,14 @@ appears with an animation, is [fifty lines](site/guide/for-agents.md#an-app-that
 | Stacks and grids | `VStack`, `HStack`, `ZStack`, `Grid`, `ScrollView`, and `LazyVStack`, `LazyHStack` and `LazyVGrid`, whose rows can have any height |
 | Lists and forms | `List`, `Form` and `Section`, with selection, swipe actions, delete and drag to reorder |
 | Getting around | `NavigationStack`, `TabView`, menus, context menus, sheets, alerts and confirmation dialogs |
-| Controls | `Button`, `Toggle`, `Slider`, `Stepper`, `Picker`, `TextField`, `SecureField`, `ProgressView` |
+| Controls | `Button`, `Toggle`, `Slider`, `Stepper`, `Picker`, `DatePicker`, `ColorPicker`, `TextField`, `SecureField`, `TextEditor`, `ProgressView` |
 | Motion | `withAnimation`, springs, transitions, and text that slides to its new lines |
 | Drawing | Shapes, paths, and linear and radial gradients, a linear one with up to 32 stops |
-| Symbols | Over 600 of SF Symbols' names, in CeeUI's own drawings, with weights and in several colours |
+| Symbols | Over 850 of SF Symbols' names, in CeeUI's own drawings, with weights and in several colours |
 
 State is where it differs: a control takes `mut app.online`, not `$online`, and there is no `@State`.
 [Coming from SwiftUI](site/guide/swiftui.md) goes through it name by name, and lists
-[what is not there yet](site/guide/swiftui.md#not-there-yet). SwiftUI's `DatePicker`, `ColorPicker` and `TextEditor`
-have no view here; for the last there are the [editors](site/guide/editing.md) you call.
+[what is not there yet](site/guide/swiftui.md#not-there-yet).
 
 ## Make an app
 

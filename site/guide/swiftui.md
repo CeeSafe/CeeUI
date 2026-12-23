@@ -148,6 +148,11 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `Slider(value: $v, in: 0...1)` | `Slider("Volume", mut app.v, 0.0, 1.0)` |
 | `Stepper("Copies", value: $n, in: 1...99)` | `Stepper("Copies", mut app.n, 1, 99)` |
 | `Picker("Size", selection: $s) { ForEach … }` | `Picker("Size", mut app.s, SIZES[..])` |
+| `TextEditor(text: $notes)` | `TextEditor("Notes", mut app.notes)`, `notes` an `EditorText` |
+| `DatePicker("Due", selection: $due)` | `DatePicker("Due", mut app.due)`, `due` a `DateTime` |
+| `DatePicker("Due", selection: $due, in: now..., displayedComponents: .date)` | `DatePicker("Due", mut app.due).range(Some(today), null).displayedComponents(DateParts.Date)` |
+| `.datePickerStyle(.graphical)` | `.datePickerStyle(DatePickerStyle.Graphical)` |
+| `ColorPicker("Tint", selection: $tint, supportsOpacity: false)` | `ColorPicker("Tint", mut app.tint).supportsOpacity(false)`, `tint` a `u32` |
 | `Image(systemName: "plus")` | `SystemImage("plus")` |
 | `.fontWeight(.bold)`, `.imageScale(.large)` on a symbol | `.fontWeight(SymbolWeight.Bold)`, `.imageScale(ImageScale.Large)` |
 | `Image("photo").resizable()` | `Image(handle)` |
@@ -261,15 +266,17 @@ a view: for SwiftUI's `Color.blue` as a view, write `Rectangle().fill(Color.blue
 
 The Ui does not know how large an image is, so `Image(handle)` always fills the room it is given, as a resizable
 SwiftUI image does. Size it with `.frame`, and keep its shape with `.aspectRatio`. `SystemImage` draws more
-than six hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views.md#layers-shapes-and-images) is in Views.
+than eight hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views.md#layers-shapes-and-images) is in Views.
 
 ## Not there yet
 
-- `DatePicker` and `ColorPicker`. `TextEditor` has no view: use the [editors](./editing.md) you call.
-- A text with right-to-left words that wraps anew is in its new lines at once, and a text of several looks changes its
-  colours and sizes at once.
-- SF Symbols beyond CeeUI's more than six hundred: Apple has thousands. A filled symbol is as at regular at the lighter
-  weights.
+- A `TextEditor` has no edit menu for a finger, and its text is at most 8 KB: the [editors](./editing.md) you call take
+  a longer one.
+- A text cut short by a line limit is in its new lines at once in an animation, and a symbol in several colours is in its
+  new ones at once.
+- SF Symbols beyond CeeUI's more than eight hundred: Apple has thousands. `Image(handle)` or `Ui.path` draws one of your
+  own.
+- A `DatePicker` in wheels (`.wheel`), and a 12-hour clock.
 
 The views stand on calls you can use directly: `ui.open(style)`, `ui.label(…)`, `Controls.button(…)`. Views and calls
 mix freely, so a part that has no view yet can be written in calls. See

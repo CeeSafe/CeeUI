@@ -872,6 +872,100 @@ SYMBOLS += [
 # it is drawn, and its colour, 0 for the symbol's own (`.foregroundColor`). One not here has one colour in both.
 # In the hierarchical and palette modes the last layer is the primary one and one behind it the secondary, but for those
 # of FIRST_LEADS, whose first is the primary one.
+# Families: a symbol in a circle, in a square or with a slash through it, made of the drawings above.
+HAVE = {name: d for name, d, _ in SYMBOLS}
+def add(name, d, how):
+    """A symbol of a family, unless it is drawn above."""
+    if name not in HAVE:
+        HAVE[name] = d
+        SYMBOLS.append((name, d, how))
+
+RING, FRAME = D + circ(12, 12, 8), BIG_SQUARE + "M5 5h14v14H5z"
+def rings(name, cut):
+    """`cut` in a ring and in a frame, and left out of a disc and of a square."""
+    add(name + ".circle", RING + cut, E)
+    add(name + ".circle.fill", D + cut, E)
+    add(name + ".square", FRAME + cut, E)
+    add(name + ".square.fill", BIG_SQUARE + cut, E)
+
+# 0 to 9, as shapes that do not cross themselves.
+TWO = arc(12, 10.3, 2.3, 190, 390, 10) + [(9.8, 16), (14.6, 16)]
+THREE = [(9.7, 8), (14.2, 8), (11.8, 11.2)] + arc(11.8, 13.6, 2.4, -80, 150, 10)
+FIVE = [(14.1, 8), (10.4, 8), (10, 11.7)] + arc(11.8, 13.5, 2.5, -120, 140, 10)
+SIX = "M13 7.2h2.1L12.56 10.4A3.25 3.25 0 1 1 9.19 11.98z" + circ(12, 13.6, 1.55)
+DIGIT_SHAPES = [
+    "M12 7.2c1.9 0 3.1 1.9 3.1 4.8s-1.2 4.8-3.1 4.8-3.1-1.9-3.1-4.8 1.2-4.8 3.1-4.8z"
+    "M12 8.9c-.9 0-1.4 1.1-1.4 3.1s.5 3.1 1.4 3.1 1.4-1.1 1.4-3.1-.5-3.1-1.4-3.1z",
+    outline([(10, 9.8), (12.6, 8.1), (12.6, 16.8)], 1.7),
+    outline(TWO, 1.7),
+    outline(THREE, 1.6),
+    "M12 7.2h2.1V13h1.5v1.6h-1.5v2.2h-1.7v-2.2H8.4v-1.5zM12.4 9.7L10.3 13h2.1z",
+    outline(FIVE, 1.7),
+    SIX,
+    outline([(9.4, 8), (14.2, 8), (11, 16.8)], 1.7),
+    "M10.25 11.79A2.65 2.65 0 1 1 13.75 11.79A2.9 2.9 0 1 1 10.25 11.79z" + circ(12, 9.8, 1.05) + circ(12, 14.1, 1.25),
+    moved(SIX, flipx=True, flipy=True),
+]
+for k, cut in enumerate(DIGIT_SHAPES):
+    rings(str(k), cut)
+
+def turned(pts, degrees):
+    """The points turned about the middle of the box."""
+    c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+    return [(12 + (x - 12) * c - (y - 12) * s, 12 + (x - 12) * s + (y - 12) * c) for x, y in pts]
+UP = [(12, 6.2), (17, 11.2), (15.6, 12.6), (13, 10), (13, 17.5), (11, 17.5), (11, 10), (8.4, 12.6), (7, 11.2)]
+for way, degrees in (("up", 0), ("right", 90), ("down", 180), ("left", 270), ("up.right", 45), ("down.right", 135),
+                     ("down.left", 225), ("up.left", 315)):
+    rings("arrow." + way, "M" + "L".join(f"{x:.2f} {y:.2f}" for x, y in turned(UP, degrees)) + "z")
+    if degrees % 90 == 0:
+        rings("chevron." + way, outline(turned([(8, 13.8), (12, 9.8), (16, 13.8)], degrees)))
+
+# Those drawn above, filled, this much smaller in a filled circle, and a little more so in a ring.
+for name, small in (
+        ("archivebox", 0.52), ("backward", 0.5), ("bag", 0.55), ("bell", 0.58), ("bolt", 0.6), ("book", 0.55),
+        ("bookmark", 0.58), ("bubble.left", 0.55), ("camera", 0.55), ("car", 0.55), ("cart", 0.55), ("cloud", 0.6),
+        ("creditcard", 0.55), ("doc", 0.55), ("drop", 0.58), ("envelope", 0.55), ("eye", 0.6), ("flag", 0.55),
+        ("flame", 0.58), ("folder", 0.55), ("forward", 0.5), ("gamecontroller", 0.6), ("gearshape", 0.6),
+        ("gift", 0.52), ("hammer", 0.55), ("hand.raised", 0.58), ("hand.thumbsdown", 0.55), ("hand.thumbsup", 0.55),
+        ("heart", 0.6), ("house", 0.55), ("leaf", 0.58), ("lightbulb", 0.58), ("location", 0.55), ("lock", 0.55),
+        ("map", 0.55), ("mic", 0.55), ("paperplane", 0.55), ("pawprint", 0.6), ("person", 0.55), ("phone", 0.58),
+        ("pin", 0.55), ("stop", 0.48), ("tag", 0.55), ("trash", 0.55), ("tray", 0.55), ("tv", 0.55), ("video", 0.55)):
+    add(name + ".circle", RING + moved(HAVE[name + ".fill"], small * 0.88), E)
+    add(name + ".circle.fill", D + moved(HAVE[name + ".fill"], small), E)
+for name, small in (("arrow.clockwise", 0.5), ("arrow.counterclockwise", 0.5), ("arrow.left.arrow.right", 0.5),
+                    ("arrow.triangle.2.circlepath", 0.55), ("arrow.up.arrow.down", 0.5), ("arrow.uturn.backward", 0.48),
+                    ("arrow.uturn.forward", 0.48),
+                    ("line.3.horizontal", 0.45), ("line.3.horizontal.decrease", 0.45), ("number", 0.5),
+                    ("power", 0.5)):
+    add(name + ".circle", C + moved(HAVE[name], small), S)
+add("line.3.horizontal.circle.fill", D + rects((7,), (7.8, 11.2, 14.6), 10, 1.6), E)
+add("line.3.horizontal.decrease.circle.fill",
+    D + rects((6.8,), (8,), 10.4, 1.6) + rects((8.6,), (11.4,), 6.8, 1.6) + rects((10.4,), (14.8,), 3.2, 1.6), E)
+add("calendar.circle.fill", D + "M7.4 7.6h9.2v2.2H7.4zM7.4 11h9.2v5.6H7.4z", E)
+add("magnifyingglass.circle.fill",
+    D + circ(11, 11, 4.2) + circ(11, 11, 2.4) + outline([(14.1, 14.1), (17, 17)], 2), E)
+add("pencil.circle.fill", D + "M7 17l.8-3.2 6-6 2.4 2.4-6 6zM14.7 6.9l.7-.7a1 1 0 0 1 1.4 0l1 1a1 1 0 0 1 0 1.4l-.7.7z", E)
+add("power.circle.fill", D + outline(arc(12, 12.6, 4.6, -50, 230, 16), 1.8) + "M11.1 6h1.8v6h-1.8z", E)
+add("record.circle.fill", D + circ(12, 12, 4), E)
+for name, cut in (("exclamationmark", BANG), ("info", INFO), ("questionmark", QUERY), ("play", "M9.5 7l8 5-8 5z"),
+                  ("heart", moved(HEART, 0.58, dy=0.4)), ("star", moved(STAR, 0.6))):
+    rings(name, cut)
+add("minus.square.fill", BIG_SQUARE + MINUS, E)
+add("dollarsign.square", SQUARE + HAVE["dollarsign.circle"][len(C):], S)
+add("dollarsign.square.fill", BIG_SQUARE + DOLLAR_CUT, E)
+add("exclamationmark.octagon.fill", OCTAGON + BANG, E)
+add("exclamationmark.shield.fill", SHIELD + moved(BANG, 0.9), E)
+for name in ("bell", "bolt", "bookmark", "eye", "flag", "heart", "lightbulb", "location", "lock", "person", "pin", "star",
+             "tag", "trash"):
+    add(name + ".slash", HAVE[name] + SLASH, S)
+    add(name + ".slash.fill", HAVE[name + ".fill"] + SLASH_CUT, E)
+for name, d in (("app", APP), ("capsule", "M8 6.5h8a5.5 5.5 0 0 1 0 11H8a5.5 5.5 0 0 1 0-11z"),
+                ("diamond", HAVE["diamond"]), ("hexagon", HAVE["hexagon"]), ("octagon", OCTAGON),
+                ("oval", "M12 6c5 0 9 2.6 9 6s-4 6-9 6-9-2.6-9-6 4-6 9-6z"), ("pentagon", polygon(5, 9.6, cy=12.8)),
+                ("rectangle", HAVE["rectangle"]), ("seal", seal())):
+    add(name, d, S)
+    add(name + ".fill", d, F)
+
 RED, ORANGE, YELLOW, GREEN = 0xFF3B30FF, 0xFF9500FF, 0xFFCC00FF, 0x34C759FF
 CYAN, BLUE, GRAY, WHITE, BLACK = 0x32ADE6FF, 0x007AFFFF, 0x8E8E93FF, 0xFFFFFFFF, 0x000000FF
 CLOUD_GRAY = 0xC7C7CCFF
@@ -941,11 +1035,16 @@ def parted(name, *behind):
 
 DRAWN = {name: (d, how) for name, d, how in SYMBOLS}
 PARTS = {name: slashed(name) for name, (d, _) in DRAWN.items() if d.endswith(SLASH)}
-# A mark in a circle: the mark leads.
+# A mark in a circle or a square: the mark leads.
 for name, (d, how) in DRAWN.items():
-    for ring in (C, D):
+    for ring in (C, RING, D):
         if d.startswith(ring) and d != ring and name not in COLORS and name != "circle.lefthalf.filled":
-            PARTS[name] = [(ring, F if how == E else how, 1), (d[len(ring):], how, 0)]
+            PARTS[name] = [(ring, F if ring == D else how, 1), (d[len(ring):], how, 0)]
+            break
+    for frame in (SQUARE, FRAME, BIG_SQUARE):
+        if d.startswith(frame) and name.endswith((".square", ".square.fill")) and name not in COLORS:
+            PARTS[name] = [(frame, F if frame == BIG_SQUARE else how, 1), (d[len(frame):], how, 0)]
+            break
 PARTS.update({
     "checkmark.square": parted("checkmark.square", (SQUARE, 1)),
     "plus.square": parted("plus.square", (SQUARE, 1)),
@@ -1002,8 +1101,8 @@ def level(name, k, count):
 LAYERS = [(names.index(name), d, how, color, level(name, k, len(layers)))
           for name, layers in COLORS.items() for k, (d, how, color) in enumerate(layers)]
 LAYERS += [(names.index(name), d, how, 0, lv) for name, layers in PARTS.items() for d, how, lv in layers]
-PATHS = [(d, how) for _, d, how in SYMBOLS] + [(d, how) for _, d, how, _, _ in LAYERS]
-assert len(PATHS) <= 4096  # SYMBOL_WEIGHT_STEP
+KINDS = [how for _, _, how in SYMBOLS] + [how for _, _, how, _, _ in LAYERS]
+assert len(KINDS) <= 4096  # SYMBOL_WEIGHT_STEP
 
 def tidy(d):
     """Numbers without zeros that say nothing: 2.500 is 2.5."""
@@ -1019,6 +1118,16 @@ def packed(name, items):
     return arr(name + "_TEXT", "StringView", ['"' + "".join(row) + '"' for row in rows]) + arr(name + "_STARTS", "u16", starts)
 
 PACK = 32
+
+PATHS = [tidy(d) for _, d, _ in SYMBOLS]
+# Where a layer's drawing is: a part of its symbol's own, or one after all of those, whose number stands for the place.
+PLACES = []
+for k, d, _, _, _ in LAYERS:
+    d = tidy(d)
+    at = PATHS[k].find(d)
+    if at < 0:
+        PATHS.append(d)
+    PLACES.append((at, len(d)) if at >= 0 else (len(PATHS) - 1, 0))
 
 def arr(name, typ, items):
     body = "".join(f"    {i},\n" for i in items)
@@ -1051,15 +1160,19 @@ const SYMBOL_LAYERS: usize = {len(LAYERS)};
 /// Their SF Symbol names, in the order of their bytes.
 {packed("SYMBOL_NAMES", names)}
 /// Their paths, then the layers'.
-{packed("SYMBOL_PATHS", [tidy(d) for d, _ in PATHS])}
+{packed("SYMBOL_PATHS", PATHS)}
 /// How each is drawn: 0 stroked, 1 filled, 2 filled by the even-odd rule.
-{arr("SYMBOL_KINDS", "u8", [how for _, how in PATHS])}
+{arr("SYMBOL_KINDS", "u8", KINDS)}
 /// The symbol each layer is of, a symbol's from the back.
 {arr("LAYER_SYMBOLS", "u32", [k for k, _, _, _, _ in LAYERS])}
 /// The colour of each layer, 0 for the symbol's own.
 {arr("LAYER_COLORS", "u32", [f"0x{c:08X}" for _, _, _, c, _ in LAYERS])}
 /// The level of each layer: 0 primary, 1 secondary, 2 tertiary.
 {arr("LAYER_LEVELS", "u8", [lv for _, _, _, _, lv in LAYERS])}
+/// Where each layer's drawing is: the part of its symbol's from here, as long as LAYER_LENGTHS says, or for a length of 0
+/// the drawing of this number.
+{arr("LAYER_PLACES", "u16", [at for at, _ in PLACES])}
+{arr("LAYER_LENGTHS", "u16", [length for _, length in PLACES])}
 /// Where string `k` of those packed {PACK} together ends in its own `length` bytes: at the next one's place.
 fn packedEnd(starts: Slice<u16>, k: usize, length: usize) -> usize =>
     if (k + 1 == starts.length || (k + 1) % {PACK} == 0) length else starts[k + 1] as usize;
@@ -1069,7 +1182,20 @@ fn symbolName(k: usize) -> StringView<static> {{
     return row[SYMBOL_NAMES_STARTS[k] as usize..packedEnd(SYMBOL_NAMES_STARTS[..], k, row.length)];
 }}
 
+/// The path of symbol `k`, or past the symbols of a layer.
 fn symbolDrawing(k: usize) -> StringView<static> {{
+    if (k < SYMBOL_COUNT) {{
+        return packedDrawing(k);
+    }}
+    let from = LAYER_PLACES[k - SYMBOL_COUNT] as usize;
+    let length = LAYER_LENGTHS[k - SYMBOL_COUNT] as usize;
+    if (length == 0) {{
+        return packedDrawing(from);
+    }}
+    return packedDrawing(LAYER_SYMBOLS[k - SYMBOL_COUNT] as usize)[from..from + length];
+}}
+
+fn packedDrawing(k: usize) -> StringView<static> {{
     let row = SYMBOL_PATHS_TEXT[k / {PACK}];
     return row[SYMBOL_PATHS_STARTS[k] as usize..packedEnd(SYMBOL_PATHS_STARTS[..], k, row.length)];
 }}
@@ -1108,12 +1234,16 @@ public fn symbolPath(id: u32, builder: borrow mut PathBuilder, color: Color) -> 
     }}
     let k = ((id - SYMBOL_PATH_BASE) % SYMBOL_WEIGHT_STEP) as usize;
     let weight = ((id - SYMBOL_PATH_BASE) / SYMBOL_WEIGHT_STEP) as usize;
-    if (k >= SYMBOL_PATHS_STARTS.length || weight >= SYMBOL_STROKES.length) {{
+    if (k >= SYMBOL_KINDS.length || weight >= SYMBOL_STROKES.length) {{
         return null;
     }}
     builder.clear();
     if (!builder.svg(symbolDrawing(k)) || builder.overflowed) {{
         return null;
+    }}
+    if (SYMBOL_KINDS[k] != 0 && SYMBOL_STROKES[weight] < SYMBOL_STROKES[0]) {{
+        let share = SYMBOL_STROKES[weight] / SYMBOL_STROKES[0];
+        thinPath(mut builder, SYMBOL_KINDS[k] == 2, share, (SYMBOL_STROKES[0] - SYMBOL_STROKES[weight]) / 2.0);
     }}
     let look = match (SYMBOL_KINDS[k]) {{
         0 => PathLook.stroke(color, SYMBOL_STROKES[weight]),

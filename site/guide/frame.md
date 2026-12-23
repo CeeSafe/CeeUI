@@ -234,6 +234,7 @@ public fn smallUi<region r>(memory: borrow(r) FixedBufferAllocator) -> Result<Ui
 | `animations` | Elements with a transition | 512 |
 | `scrollContainers` | Scroll containers | 64 |
 | `textBytes` | Bytes of clipboard text, and of an input method's composition | 16,384 |
+| `editorBytes` | Bytes of all the frame's `TextEditor`s' text; an editor's lines are at most a quarter of it | `n * 16`, up to 32,768 |
 
 A frame that does not fit is not drawn in part. `endFrame` returns `Err`, and the frame has no commands. A host
 keeps the last frame it drew, or stops:

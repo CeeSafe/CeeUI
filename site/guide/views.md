@@ -92,7 +92,8 @@ empty, look for a missing `@builder`.
 `VStack` and `HStack` centre their children across their axis and put 8 points between them, as SwiftUI's do.
 `ScrollView` starts its children at the top left with no space between them.
 
-The controls are views too: `TextField`, `SecureField`, `Slider`, `Stepper`, `Picker` and `ProgressView`. See
+The controls are views too: `TextField`, `SecureField`, `TextEditor`, `Slider`, `Stepper`, `Picker`, `DatePicker`,
+`ColorPicker` and `ProgressView`. See
 [Controls](#controls). Shapes, images and layers are in [Layers, shapes and images](#layers-shapes-and-images), and sheets, menus, tabs and
 navigation in [Sheets, menus, tabs and navigation](#sheets-menus-tabs-and-navigation).
 
@@ -403,9 +404,17 @@ makes it.
 A view is known from one frame to the next by its `.id`, or by its place while its parent has as many children as
 before. So where views come and go, as a list's rows do, give the others an `.id` for them to slide. A text whose words
 wrap anew goes to its new lines in pieces, as SwiftUI's does: it is cut where the old lines or the new ones break, and
-each piece slides to its new place. One with right-to-left words, or cut short by a line limit, is in its new lines at
-once. A text of several looks changes their colours and sizes at once, and so does a symbol in several colours. At most
-64 views slide at once, and 64 texts and symbols change; one past them is there at once.
+each piece slides to its new place. A line with right-to-left words is also cut where its direction changes. In a text of
+several looks each eases to its own new colour and size, as long as the words and the number of looks stay the same.
+
+These are in their new state at once:
+
+- A text cut short by a line limit, before the change or after it.
+- A line of more than 256 characters or 16 changes of direction that has right-to-left words, and one with several signs
+  by themselves between right-to-left words and numbers.
+- A symbol in several colours.
+- What is past the most that move at a time: 64 views, 64 texts and symbols, 512 pieces of text, and 256 looks in texts
+  of several.
 
 ## Ids
 
@@ -533,9 +542,12 @@ public struct Order {
 |---|---|
 | `TextField(title, mut text)` | A one-line field, showing `title` dimmed while it is empty. `text` is a `FieldText` |
 | `SecureField(title, mut text)` | The same, showing a dot for each character |
+| [`TextEditor(title, mut text)`](#text-of-many-lines) | A text of many lines, edited in place. `text` is an `EditorText` |
 | `Slider(title, mut value, min, max)` | A track as wide as its parent, filled to `value`; a press or a drag sets it |
 | `Stepper(title, mut value, min, max)` | Its title, and a value with - and +; `.step(n)` steps by `n` |
 | `Picker(title, mut selection, items)` | One of `items`, its index in `selection`: a button that opens a list of them |
+| [`DatePicker(title, mut value)`](#dates-and-colours) | A date and a time, a `DateTime`: a button that opens a calendar |
+| [`ColorPicker(title, mut value)`](#dates-and-colours) | A colour, `0xRRGGBBAA`: a button that opens a panel of colours |
 | `Toggle(…).toggleStyle(ToggleStyle.Checkbox)` | A checkbox instead of a switch |
 | `ProgressView()` | A turning ring; `.value(f)` makes it a bar filled to `f`, 0 to 1 |
 
@@ -544,6 +556,75 @@ public struct Order {
 - A picker's list stays open until a choice or a press outside closes it. CeeUI keeps that, so the app keeps no flag.
 - A slider's and a stepper's `title` is what a screen reader calls them. A slider does not draw its title.
 - `ProgressView().label("Upload")` is what a reader hears instead of "Loading".
+
+### Text of many lines
+
+```ceesafe
+import ceeui;
+
+public struct Trip {
+    public notes: EditorText;
+}
+
+@builder public fn notesView(ui: borrow mut Ui, app: borrow mut Trip) {
+    VStack {
+        TextEditor("Notes", mut app.notes)
+            .height(160.0)
+            .padding(8.0)
+            .border(SLATE_600, 1.0);
+    }
+        .maxWidth()
+        .padding(16.0);
+}
+```
+
+A `TextEditor(title, mut text)` fills the room it is given, wraps its lines at its width, and scrolls what does not fit.
+It draws no frame of its own, and does not draw its title, which is what a screen reader calls it. Its text is in the
+look of the views around it; `.font(look)` and `.foregroundColor(color)` give it another.
+
+The keys, the pointer, the clipboard, Undo and an input method work as in the [editors](./editing.md) you call. CeeUI
+keeps the caret, the selection and the undo history. A text the app changes itself starts a new history.
+
+An `EditorText` holds up to `EDITOR_TEXT_CAPACITY` (8,192) bytes, and is used as a `FieldText` is: `EditorText.of("…")`,
+`EditorText.empty()`, `text.view()`, `text.set("…")`, `text.clear()`. For a longer text, or one in several looks, call an
+[editor](./editing.md) with a `TextDocument`. All the editors of a frame hold up to `UiCapacity.editorBytes` together
+([A frame](./frame.md#capacity)).
+
+### Dates and colours
+
+```ceesafe
+import ceeui;
+
+public struct Event {
+    public due: DateTime;
+    public tint: u32;
+}
+
+@builder public fn eventView(ui: borrow mut Ui, app: borrow mut Event, today: Date) {
+    Form {
+        DatePicker("Due", mut app.due).today(today).range(Some(today), null);
+        DatePicker("Day", mut app.due).displayedComponents(DateParts.Date);
+        ColorPicker("Tint", mut app.tint);
+    }
+}
+```
+
+`DateTime`, `Date` and `TimeOfDay` are CeeSafe's own types: a day of the calendar and a time on the clock, with no time
+zone. The value is changed as the user chooses, and the panel stays open until Escape or a press outside.
+
+| Modifier of a `DatePicker` | What it does |
+|---|---|
+| `displayedComponents(parts)` | `DateParts.Date`, `DateParts.HourAndMinute`, or `DateParts.All`, the default |
+| `range(first, last)` | The days that can be chosen; `null` for no end on that side |
+| `datePickerStyle(DatePickerStyle.Graphical)` | The calendar itself, in place of the button that opens it |
+| `today(date)` | Marks today's date. The views do not read the clock, so the app gives it |
+| `firstWeekday(day)` | The day a week begins with: `Weekday.Monday`, the default, or another |
+| `calendarNames(names)` | The months and weekdays in another language than English, a `CalendarNames` |
+
+- In the calendar the arrows move the date by a day or a week, and Page Up and Page Down by a month. Enter closes it.
+- The time is on a 24-hour clock. Up, Down and typed digits set the hour or the minute that has the focus.
+- `ColorPicker(…).supportsOpacity(false)` leaves out the opacity, and what is chosen is opaque.
+- A colour that is only looked at stays as it was, to the last bit.
 
 A `FieldText` holds up to `FIELD_TEXT_CAPACITY` (256) bytes: `FieldText.of("Ada")`, `FieldText.empty()`,
 `text.view()`, `text.set("…")`, `text.clear()`.
@@ -674,7 +755,9 @@ Image(7).resizable().aspectRatio(16.0 / 9.0).accessibilityLabel("The harbour at 
 
 `SystemImage(name)` is SwiftUI's `Image(systemName:)`, by the SF Symbol's name. It is 16 points square in the text's
 colour; `.symbolSize(points)` and `.foregroundColor(color)` change that. `.fontWeight(SymbolWeight.Bold)` draws its
-line heavier, from `UltraLight` to `Black` (a filled one from regular up), and `.imageScale(ImageScale.Large)` or `Small` sizes it beside its size.
+line heavier or lighter, from `UltraLight` to `Black`. A filled symbol grows or shrinks at its edges by as much. The
+lines cut out of it, as the mark's of `checkmark.circle.fill`, get thinner at a light weight, and keep their width at a
+heavy one. `.imageScale(ImageScale.Large)` or `Small` sizes it beside its size.
 `Label("Done", "checkmark")` is a symbol and a text in a row, SwiftUI's `Label(title, systemImage:)`, and a `Tab` takes the same names. CeeUI draws its own
 symbols, not Apple's, in the same spirit. They are `checkmark`, `chevron.down`, `chevron.right`, `xmark`, `plus`,
 `minus` and `circle.fill`, and these:
@@ -773,6 +856,53 @@ symbols, not Apple's, in the same spirit. They are `checkmark`, `chevron.down`, 
 `screwdriver`, `sdcard`, `simcard`, `sofa`, `sportscourt`, `staroflife`, `stethoscope`, `studentdesk`, `sun.haze`,
 `sunrise`, `sunset`, `takeoutbag.and.cup.and.straw`, `theatermasks`, `thermometer`, `thermometer.medium`, `tornado`,
 `tortoise`, `tram`, `tree`, `tv.fill`, `umbrella`, `umbrella.fill`, `washer`, `wineglass`
+
+These are in a circle or a square, have a slash through them, or are plain shapes:
+
+`0.circle`, `0.circle.fill`, `0.square`, `0.square.fill`, `1.circle`, `1.circle.fill`, `1.square`, `1.square.fill`,
+`2.circle`, `2.circle.fill`, `2.square`, `2.square.fill`, `3.circle`, `3.circle.fill`, `3.square`, `3.square.fill`,
+`4.circle`, `4.circle.fill`, `4.square`, `4.square.fill`, `5.circle`, `5.circle.fill`, `5.square`, `5.square.fill`,
+`6.circle`, `6.circle.fill`, `6.square`, `6.square.fill`, `7.circle`, `7.circle.fill`, `7.square`, `7.square.fill`,
+`8.circle`, `8.circle.fill`, `8.square`, `8.square.fill`, `9.circle`, `9.circle.fill`, `9.square`, `9.square.fill`,
+`arrow.up.square`, `arrow.up.square.fill`, `chevron.up.circle.fill`, `chevron.up.square`, `chevron.up.square.fill`,
+`arrow.right.square`, `arrow.right.square.fill`, `chevron.right.circle.fill`, `chevron.right.square`,
+`chevron.right.square.fill`, `arrow.down.square`, `arrow.down.square.fill`, `chevron.down.circle.fill`,
+`chevron.down.square`, `chevron.down.square.fill`, `arrow.left.square`, `arrow.left.square.fill`,
+`chevron.left.circle.fill`, `chevron.left.square`, `chevron.left.square.fill`, `arrow.up.right.circle`,
+`arrow.up.right.circle.fill`, `arrow.up.right.square`, `arrow.up.right.square.fill`, `arrow.down.right.circle`,
+`arrow.down.right.circle.fill`, `arrow.down.right.square`, `arrow.down.right.square.fill`, `arrow.down.left.circle`,
+`arrow.down.left.circle.fill`, `arrow.down.left.square`, `arrow.down.left.square.fill`, `arrow.up.left.circle`,
+`arrow.up.left.circle.fill`, `arrow.up.left.square`, `arrow.up.left.square.fill`, `archivebox.circle`,
+`archivebox.circle.fill`, `backward.circle`, `backward.circle.fill`, `bag.circle`, `bag.circle.fill`,
+`bell.circle.fill`, `bolt.circle.fill`, `book.circle`, `book.circle.fill`, `bookmark.circle.fill`,
+`bubble.left.circle`, `bubble.left.circle.fill`, `camera.circle`, `camera.circle.fill`, `car.circle`,
+`car.circle.fill`, `cart.circle`, `cart.circle.fill`, `cloud.circle`, `cloud.circle.fill`, `creditcard.circle`,
+`creditcard.circle.fill`, `doc.circle`, `doc.circle.fill`, `drop.circle`, `drop.circle.fill`, `envelope.circle`,
+`envelope.circle.fill`, `eye.circle`, `eye.circle.fill`, `flag.circle`, `flag.circle.fill`, `flame.circle`,
+`flame.circle.fill`, `folder.circle`, `folder.circle.fill`, `forward.circle`, `forward.circle.fill`,
+`gamecontroller.circle`, `gamecontroller.circle.fill`, `gearshape.circle`, `gearshape.circle.fill`, `gift.circle`,
+`gift.circle.fill`, `hammer.circle`, `hammer.circle.fill`, `hand.raised.circle`, `hand.raised.circle.fill`,
+`hand.thumbsdown.circle`, `hand.thumbsdown.circle.fill`, `hand.thumbsup.circle`, `hand.thumbsup.circle.fill`,
+`heart.circle.fill`, `house.circle.fill`, `leaf.circle`, `leaf.circle.fill`, `lightbulb.circle`,
+`lightbulb.circle.fill`, `location.circle.fill`, `lock.circle`, `lock.circle.fill`, `map.circle`, `map.circle.fill`,
+`mic.circle`, `paperplane.circle`, `paperplane.circle.fill`, `pawprint.circle`, `pawprint.circle.fill`,
+`person.circle`, `person.circle.fill`, `phone.circle`, `phone.circle.fill`, `pin.circle`, `pin.circle.fill`,
+`stop.circle`, `stop.circle.fill`, `tag.circle`, `tag.circle.fill`, `trash.circle`, `trash.circle.fill`,
+`tray.circle`, `tray.circle.fill`, `tv.circle`, `tv.circle.fill`, `video.circle`, `video.circle.fill`,
+`arrow.clockwise.circle`, `arrow.counterclockwise.circle`, `arrow.left.arrow.right.circle`,
+`arrow.triangle.2.circlepath.circle`, `arrow.up.arrow.down.circle`, `arrow.uturn.backward.circle`,
+`arrow.uturn.forward.circle`, `line.3.horizontal.circle`, `line.3.horizontal.decrease.circle`, `number.circle`,
+`power.circle`, `line.3.horizontal.circle.fill`, `line.3.horizontal.decrease.circle.fill`, `calendar.circle.fill`,
+`magnifyingglass.circle.fill`, `pencil.circle.fill`, `power.circle.fill`, `record.circle.fill`,
+`exclamationmark.square`, `exclamationmark.square.fill`, `info.square`, `info.square.fill`, `questionmark.square`,
+`questionmark.square.fill`, `play.square`, `play.square.fill`, `heart.square`, `heart.square.fill`, `star.square`,
+`star.square.fill`, `minus.square.fill`, `dollarsign.square`, `dollarsign.square.fill`,
+`exclamationmark.octagon.fill`, `exclamationmark.shield.fill`, `bell.slash.fill`, `bolt.slash.fill`,
+`bookmark.slash.fill`, `eye.slash.fill`, `flag.slash`, `flag.slash.fill`, `heart.slash.fill`, `lightbulb.slash.fill`,
+`location.slash.fill`, `lock.slash.fill`, `person.slash`, `person.slash.fill`, `pin.slash.fill`, `star.slash.fill`,
+`tag.slash`, `tag.slash.fill`, `trash.slash`, `trash.slash.fill`, `app`, `app.fill`, `capsule`, `capsule.fill`,
+`diamond.fill`, `hexagon.fill`, `octagon`, `octagon.fill`, `oval`, `oval.fill`, `pentagon`, `pentagon.fill`,
+`rectangle.fill`, `seal`, `seal.fill`
 
 `systemIcon(name)` is 0 for a name not among them, and `symbolNameAt(k)` lists them. Each is drawn by the renderer
 from its path, so a page of them takes none of the frame's text buffer.
