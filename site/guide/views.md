@@ -92,7 +92,7 @@ empty, look for a missing `@builder`.
 `VStack` and `HStack` centre their children across their axis and put 8 points between them, as SwiftUI's do.
 `ScrollView` starts its children at the top left with no space between them.
 
-The controls are views too: `TextField`, `SecureField`, `Slider`, `Stepper`, `Picker`, `DatePicker`,
+The controls are views too: `TextField`, `SecureField`, `TextEditor`, `Slider`, `Stepper`, `Picker`, `DatePicker`,
 `ColorPicker` and `ProgressView`. See
 [Controls](#controls). Shapes, images and layers are in [Layers, shapes and images](#layers-shapes-and-images), and sheets, menus, tabs and
 navigation in [Sheets, menus, tabs and navigation](#sheets-menus-tabs-and-navigation).
@@ -534,6 +534,7 @@ public struct Order {
 |---|---|
 | `TextField(title, mut text)` | A one-line field, showing `title` dimmed while it is empty. `text` is a `FieldText` |
 | `SecureField(title, mut text)` | The same, showing a dot for each character |
+| [`TextEditor(title, mut text)`](#text-of-many-lines) | A text of many lines, edited in place. `text` is an `EditorText` |
 | `Slider(title, mut value, min, max)` | A track as wide as its parent, filled to `value`; a press or a drag sets it |
 | `Stepper(title, mut value, min, max)` | Its title, and a value with - and +; `.step(n)` steps by `n` |
 | `Picker(title, mut selection, items)` | One of `items`, its index in `selection`: a button that opens a list of them |
@@ -547,6 +548,39 @@ public struct Order {
 - A picker's list stays open until a choice or a press outside closes it. CeeUI keeps that, so the app keeps no flag.
 - A slider's and a stepper's `title` is what a screen reader calls them. A slider does not draw its title.
 - `ProgressView().label("Upload")` is what a reader hears instead of "Loading".
+
+### Text of many lines
+
+```ceesafe
+import ceeui;
+
+public struct Trip {
+    public notes: EditorText;
+}
+
+@builder public fn notesView(ui: borrow mut Ui, app: borrow mut Trip) {
+    VStack {
+        TextEditor("Notes", mut app.notes)
+            .height(160.0)
+            .padding(8.0)
+            .border(SLATE_600, 1.0);
+    }
+        .maxWidth()
+        .padding(16.0);
+}
+```
+
+A `TextEditor(title, mut text)` fills the room it is given, wraps its lines at its width, and scrolls what does not fit.
+It draws no frame of its own, and does not draw its title, which is what a screen reader calls it. Its text is in the
+look of the views around it; `.font(look)` and `.foregroundColor(color)` give it another.
+
+The keys, the pointer, the clipboard, Undo and an input method work as in the [editors](./editing.md) you call. CeeUI
+keeps the caret, the selection and the undo history. A text the app changes itself starts a new history.
+
+An `EditorText` holds up to `EDITOR_TEXT_CAPACITY` (8,192) bytes, and is used as a `FieldText` is: `EditorText.of("…")`,
+`EditorText.empty()`, `text.view()`, `text.set("…")`, `text.clear()`. For a longer text, or one in several looks, call an
+[editor](./editing.md) with a `TextDocument`. All the editors of a frame hold up to `UiCapacity.editorBytes` together
+([A frame](./frame.md#capacity)).
 
 ### Dates and colours
 

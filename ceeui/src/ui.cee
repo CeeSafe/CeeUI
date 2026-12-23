@@ -81,12 +81,16 @@ public struct UiCapacity {
     public scrollContainers: usize;
     /// Bytes for text going to and from the clipboard, and for an input method's composition (each).
     public textBytes: usize;
+    /// Bytes for the texts of one frame's `TextEditor`s together. One editor's lines are at most a quarter of it, and the
+    /// undo history kept is half of it.
+    public editorBytes: usize;
 
     public fn of(elements: usize) -> UiCapacity => UiCapacity {
         layout: LayoutCapacity.of(elements),
         animations: 512,
         scrollContainers: 64,
         textBytes: 16384,
+        editorBytes: (elements * 16).min(32768),
     };
 }
 
@@ -146,6 +150,8 @@ public struct Ui<region r> {
     pickerPanel: PickerPanel;
     /// The views' text field: the focused one's caret and selection, and what it measures at the frame's end.
     fieldMarks: FieldMarks<r>;
+    /// The views' text editors (editor_view.cee); null while one is worked on.
+    editors: EditorStore<r>?;
     /// The views' sheets, alerts, menus, tabs and navigation: what is drawn now is inside (presentation.cee).
     presenting: Presenting<r>;
     /// Set when a menu that offers Paste opened: the host reads the clipboard for it (takeClipboardWanted).
@@ -282,6 +288,7 @@ public struct Ui<region r> {
         let composing = memory.allocArray(capacity.textBytes, 0u8)?;
         let handover = memory.allocArray(capacity.textBytes, 0u8)?;
         let fieldMarks = FieldMarks.create(memory)?;
+        let editors = EditorStore.create(memory, capacity.editorBytes)?;
         let presenting = Presenting.create(memory, capacity.layout.elements)?;
         var ui = Ui {
             tree: tree,
@@ -321,6 +328,7 @@ public struct Ui<region r> {
             openPicker: 0,
             pickerPanel: PickerPanel.none(),
             fieldMarks: fieldMarks,
+            editors: Some(editors),
             presenting: presenting,
             clipboardWanted: false,
             pasted: pasted,
@@ -970,7 +978,11 @@ public struct Ui<region r> {
     /// top) into sight; when they are taller than the panel, their top. Not clamped to the content now, which may
     /// have grown this frame (a line typed): the next frame clamps it to the content then laid out.
     public fn scrollIntoView(borrow mut this, name: StringView, top: f32, bottom: f32) {
-        match (this.scrollSlot(hashId(name))) {
+        this.scrollIntoViewHash(hashId(name), top, bottom);
+    }
+
+    fn scrollIntoViewHash(borrow mut this, id: u32, top: f32, bottom: f32) {
+        match (this.scrollSlot(id)) {
             Some(k) => {
                 let s = this.scrolls.items[k];
                 let shownTop = -s.position.y;
@@ -1238,6 +1250,7 @@ impl<region r> Ui<r> {
         platform: borrow mut dyn Platform,
         metrics: borrow M,
     ) -> Result<void, AllocError> {
+        this.placeEditors(metrics);
         if (this.leavingId != 0) {
             if (this.focusedId == this.leavingId) {
                 this.focusedId = 0;
@@ -1253,6 +1266,7 @@ impl<region r> Ui<r> {
         this.leavingAfterLayout();
         this.lazyAfterLayout();
         this.sizesAfterLayout();
+        this.editorsAfterLayout();
         // The views' text fields, measured as their text was laid out: their caret, selection and where carets go.
         this.placeFieldMarks(metrics);
         // Then the views sliding are moved, with the marks placed in them.

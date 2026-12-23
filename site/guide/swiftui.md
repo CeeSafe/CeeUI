@@ -148,6 +148,7 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `Slider(value: $v, in: 0...1)` | `Slider("Volume", mut app.v, 0.0, 1.0)` |
 | `Stepper("Copies", value: $n, in: 1...99)` | `Stepper("Copies", mut app.n, 1, 99)` |
 | `Picker("Size", selection: $s) { ForEach … }` | `Picker("Size", mut app.s, SIZES[..])` |
+| `TextEditor(text: $notes)` | `TextEditor("Notes", mut app.notes)`, `notes` an `EditorText` |
 | `DatePicker("Due", selection: $due)` | `DatePicker("Due", mut app.due)`, `due` a `DateTime` |
 | `DatePicker("Due", selection: $due, in: now..., displayedComponents: .date)` | `DatePicker("Due", mut app.due).range(Some(today), null).displayedComponents(DateParts.Date)` |
 | `.datePickerStyle(.graphical)` | `.datePickerStyle(DatePickerStyle.Graphical)` |
@@ -269,7 +270,8 @@ than six hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views
 
 ## Not there yet
 
-- `TextEditor` has no view: use the [editors](./editing.md) you call.
+- A `TextEditor` has no edit menu for a finger, and its text is at most 8 KB: the [editors](./editing.md) you call take
+  a longer one.
 - A text with right-to-left words that wraps anew is in its new lines at once, and a text of several looks changes its
   colours and sizes at once.
 - SF Symbols beyond CeeUI's more than six hundred: Apple has thousands. A filled symbol is as at regular at the lighter

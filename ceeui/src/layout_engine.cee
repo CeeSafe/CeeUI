@@ -170,6 +170,14 @@ struct LinkArea {
 
 const LINK_AREAS: usize = 32;
 
+/// A childless element to open again at the frame's end (`LayoutTree.reopen`): its index, how many tree roots there
+/// were when it was built, and the z-index around it.
+struct Reopened {
+    index: usize;
+    roots: usize;
+    z: i32;
+}
+
 /// A layout tree root: the main tree (index 0) and every floating element (Clay__LayoutElementTreeRoot).
 struct TreeRoot {
     index: usize;
@@ -348,6 +356,10 @@ public struct LayoutTree<region r> {
     openStack: FixedList<r, usize>;
     clipStack: FixedList<r, usize>;
     roots: FixedList<r, TreeRoot>;
+    /// While an element is open again (`reopen`): where its floating children go among the roots, and the z-index
+    /// around it.
+    rootsAt: usize?;
+    reopenedZ: i32;
     bytes: FixedList<r, u8>;
     words: FixedList<r, Word>;
     styles: FixedList<r, StyleRun>;
@@ -413,6 +425,8 @@ public struct LayoutTree<region r> {
             openStack: FixedList<usize>.over(openStack),
             clipStack: FixedList<usize>.over(clipStack),
             roots: FixedList<TreeRoot>.over(roots),
+            rootsAt: null,
+            reopenedZ: 0,
             bytes: FixedList<u8>.over(text),
             words: FixedList<Word>.over(words),
             styles: FixedList<StyleRun>.over(styles),
@@ -471,6 +485,8 @@ public struct LayoutTree<region r> {
         this.commands.clear();
         this.linkCount = 0;
         this.trackCount = 0;
+        this.rootsAt = null;
+        this.reopenedZ = 0;
         this.failed = false;
         this.relayoutCandidates = false;
         this.grouping = Grouping.none();
@@ -533,18 +549,23 @@ public struct LayoutTree<region r> {
             // Part of a raised element (a popup, a sheet), it is no lower than that: it is drawn over it, and placed
             // after it, from where it is.
             if (decl.floating.attachTo is AttachTo.Parent) {
-                let under = this.raisedZ();
+                let under = this.raisedZ(this.openStack.length() - 1);
                 if (decl.floating.zIndex < under) {
                     this.nodes.items[index].decl.floating.zIndex = under;
                 }
             }
             this.nodes.items[index].clipIndex = clip;
-            if (!this.roots.push(TreeRoot {
+            // In an element opened again it goes where it would have been, before what was built after that.
+            let at = this.rootsAt ?? this.roots.length();
+            if (!this.roots.insert(at, TreeRoot {
                 index: index, parentIndex: parentIndex, clipIndex: clip,
                 zIndex: this.nodes.items[index].decl.floating.zIndex,
             })) {
                 this.failed = true;
                 return;
+            }
+            if (this.rootsAt != null) {
+                this.rootsAt = Some(at + 1);
             }
             this.pushClip(clip);
         }
@@ -563,17 +584,9 @@ public struct LayoutTree<region r> {
         if (decl.clip.any() || decl.floating.isFloating()) {
             this.clipStack.pop();
         }
-        // Move this element's children from the buffer into its contiguous child range.
-        let count = this.nodes.items[index].childCount;
-        let bufferEnd = this.childBuffer.length();
-        this.nodes.items[index].childrenStart = this.children.length();
-        for (k in 0..count) {
-            if (!this.children.push(this.childBuffer.get(bufferEnd - count + k))) {
-                this.failed = true;
-                return;
-            }
+        if (!this.gatherChildren(index)) {
+            return;
         }
-        this.childBuffer.count = bufferEnd - count;
         if ((decl.layout.wrap && !decl.layout.isRow()) || decl.aspectRatio != 0.0) {
             this.relayoutCandidates = true;
         }
@@ -587,6 +600,59 @@ public struct LayoutTree<region r> {
         if (!this.childBuffer.push(index)) {
             this.failed = true;
         }
+    }
+
+    /// Where the open element is, for `reopen` to open it again once everything is closed. It must have no children.
+    fn reopenLater(borrow this) -> Reopened {
+        let index = if (this.openStack.length() == 0) 0 else this.openStack.last();
+        return Reopened { index: index, roots: this.roots.length(), z: this.raisedZ(this.openStack.length()) };
+    }
+
+    /// Opens the childless element at `place` again, its content scrolled by `offset`: what is opened next lies in it,
+    /// as if it had been opened when it was built. Only once every element is closed.
+    fn reopen(borrow mut this, place: Reopened, offset: Vec2) {
+        if (this.failed) {
+            return;
+        }
+        this.nodes.items[place.index].decl.clip.childOffset = offset;
+        this.rootsAt = Some(place.roots);
+        this.reopenedZ = place.z;
+        if (!this.openStack.push(place.index)) {
+            this.failed = true;
+        }
+        this.pushClip(place.index);
+    }
+
+    /// Closes it: its parent has it already. How many floating elements were opened in it.
+    fn closeReopened(borrow mut this, place: Reopened) -> usize {
+        if (this.failed) {
+            return 0;
+        }
+        this.clipStack.pop();
+        if (!this.gatherChildren(place.index)) {
+            return 0;
+        }
+        this.openStack.pop();
+        let more = (this.rootsAt ?? place.roots) - place.roots;
+        this.rootsAt = null;
+        this.reopenedZ = 0;
+        return more;
+    }
+
+    /// Moves the children of the element at `index`, the last closed, from the buffer into its contiguous child range.
+    /// False when there is no room.
+    fn gatherChildren(borrow mut this, index: usize) -> bool {
+        let count = this.nodes.items[index].childCount;
+        let bufferEnd = this.childBuffer.length();
+        this.nodes.items[index].childrenStart = this.children.length();
+        for (k in 0..count) {
+            if (!this.children.push(this.childBuffer.get(bufferEnd - count + k))) {
+                this.failed = true;
+                return false;
+            }
+        }
+        this.childBuffer.count = bufferEnd - count;
+        return true;
     }
 
     /// A text leaf (Clay__OpenTextElement). The bytes are copied into the frame's text buffer.
@@ -1028,9 +1094,9 @@ public struct LayoutTree<region r> {
         return 0;
     }
 
-    /// The z-index of the innermost floating element open around the one opened last; 0 in the page.
-    fn raisedZ(borrow this) -> i32 {
-        var k = this.openStack.length() - 1;
+    /// The z-index of the innermost floating element among the `count` outermost open ones; 0 in the page.
+    fn raisedZ(borrow this, count: usize) -> i32 {
+        var k = count;
         while (k > 0) {
             k -= 1;
             let floating = this.nodes.items[this.openStack.items[k]].decl.floating;
@@ -1038,7 +1104,7 @@ public struct LayoutTree<region r> {
                 return floating.zIndex;
             }
         }
-        return 0;
+        return this.reopenedZ;
     }
 
     /// Where element `index` of this frame was placed (a text leaf too, which `boxOf` does not know), or null if
