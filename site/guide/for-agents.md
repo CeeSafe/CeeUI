@@ -239,7 +239,7 @@ These compile, and the window is wrong. Look for them in the picture.
   in a `@builder` function.
 - **A colour without its alpha is nearly clear.** A colour is `0xRRGGBBAA`: `0x1E293BFF`, not `0x1E293B`.
 - **A symbol CeeUI does not have shows nothing.** `systemIcon("passport") == 0` says that there is none. The
-  [list](./views.md#layers-shapes-and-images) has over six hundred.
+  [list](./views.md#layers-shapes-and-images) has over eight hundred.
 - **Text longer than its buffer is cut.** Count the longest text, in bytes.
 - **Rows with the same id share their state.** For an id made in a loop, use `.idHash(hash)` with a hash of the row's
   own key.

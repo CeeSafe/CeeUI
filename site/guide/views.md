@@ -755,7 +755,9 @@ Image(7).resizable().aspectRatio(16.0 / 9.0).accessibilityLabel("The harbour at 
 
 `SystemImage(name)` is SwiftUI's `Image(systemName:)`, by the SF Symbol's name. It is 16 points square in the text's
 colour; `.symbolSize(points)` and `.foregroundColor(color)` change that. `.fontWeight(SymbolWeight.Bold)` draws its
-line heavier, from `UltraLight` to `Black` (a filled one from regular up), and `.imageScale(ImageScale.Large)` or `Small` sizes it beside its size.
+line heavier or lighter, from `UltraLight` to `Black`. A filled symbol grows or shrinks at its edges by as much. The
+lines cut out of it, as the mark's of `checkmark.circle.fill`, get thinner at a light weight, and keep their width at a
+heavy one. `.imageScale(ImageScale.Large)` or `Small` sizes it beside its size.
 `Label("Done", "checkmark")` is a symbol and a text in a row, SwiftUI's `Label(title, systemImage:)`, and a `Tab` takes the same names. CeeUI draws its own
 symbols, not Apple's, in the same spirit. They are `checkmark`, `chevron.down`, `chevron.right`, `xmark`, `plus`,
 `minus` and `circle.fill`, and these:
@@ -854,6 +856,53 @@ symbols, not Apple's, in the same spirit. They are `checkmark`, `chevron.down`, 
 `screwdriver`, `sdcard`, `simcard`, `sofa`, `sportscourt`, `staroflife`, `stethoscope`, `studentdesk`, `sun.haze`,
 `sunrise`, `sunset`, `takeoutbag.and.cup.and.straw`, `theatermasks`, `thermometer`, `thermometer.medium`, `tornado`,
 `tortoise`, `tram`, `tree`, `tv.fill`, `umbrella`, `umbrella.fill`, `washer`, `wineglass`
+
+These are in a circle or a square, have a slash through them, or are plain shapes:
+
+`0.circle`, `0.circle.fill`, `0.square`, `0.square.fill`, `1.circle`, `1.circle.fill`, `1.square`, `1.square.fill`,
+`2.circle`, `2.circle.fill`, `2.square`, `2.square.fill`, `3.circle`, `3.circle.fill`, `3.square`, `3.square.fill`,
+`4.circle`, `4.circle.fill`, `4.square`, `4.square.fill`, `5.circle`, `5.circle.fill`, `5.square`, `5.square.fill`,
+`6.circle`, `6.circle.fill`, `6.square`, `6.square.fill`, `7.circle`, `7.circle.fill`, `7.square`, `7.square.fill`,
+`8.circle`, `8.circle.fill`, `8.square`, `8.square.fill`, `9.circle`, `9.circle.fill`, `9.square`, `9.square.fill`,
+`arrow.up.square`, `arrow.up.square.fill`, `chevron.up.circle.fill`, `chevron.up.square`, `chevron.up.square.fill`,
+`arrow.right.square`, `arrow.right.square.fill`, `chevron.right.circle.fill`, `chevron.right.square`,
+`chevron.right.square.fill`, `arrow.down.square`, `arrow.down.square.fill`, `chevron.down.circle.fill`,
+`chevron.down.square`, `chevron.down.square.fill`, `arrow.left.square`, `arrow.left.square.fill`,
+`chevron.left.circle.fill`, `chevron.left.square`, `chevron.left.square.fill`, `arrow.up.right.circle`,
+`arrow.up.right.circle.fill`, `arrow.up.right.square`, `arrow.up.right.square.fill`, `arrow.down.right.circle`,
+`arrow.down.right.circle.fill`, `arrow.down.right.square`, `arrow.down.right.square.fill`, `arrow.down.left.circle`,
+`arrow.down.left.circle.fill`, `arrow.down.left.square`, `arrow.down.left.square.fill`, `arrow.up.left.circle`,
+`arrow.up.left.circle.fill`, `arrow.up.left.square`, `arrow.up.left.square.fill`, `archivebox.circle`,
+`archivebox.circle.fill`, `backward.circle`, `backward.circle.fill`, `bag.circle`, `bag.circle.fill`,
+`bell.circle.fill`, `bolt.circle.fill`, `book.circle`, `book.circle.fill`, `bookmark.circle.fill`,
+`bubble.left.circle`, `bubble.left.circle.fill`, `camera.circle`, `camera.circle.fill`, `car.circle`,
+`car.circle.fill`, `cart.circle`, `cart.circle.fill`, `cloud.circle`, `cloud.circle.fill`, `creditcard.circle`,
+`creditcard.circle.fill`, `doc.circle`, `doc.circle.fill`, `drop.circle`, `drop.circle.fill`, `envelope.circle`,
+`envelope.circle.fill`, `eye.circle`, `eye.circle.fill`, `flag.circle`, `flag.circle.fill`, `flame.circle`,
+`flame.circle.fill`, `folder.circle`, `folder.circle.fill`, `forward.circle`, `forward.circle.fill`,
+`gamecontroller.circle`, `gamecontroller.circle.fill`, `gearshape.circle`, `gearshape.circle.fill`, `gift.circle`,
+`gift.circle.fill`, `hammer.circle`, `hammer.circle.fill`, `hand.raised.circle`, `hand.raised.circle.fill`,
+`hand.thumbsdown.circle`, `hand.thumbsdown.circle.fill`, `hand.thumbsup.circle`, `hand.thumbsup.circle.fill`,
+`heart.circle.fill`, `house.circle.fill`, `leaf.circle`, `leaf.circle.fill`, `lightbulb.circle`,
+`lightbulb.circle.fill`, `location.circle.fill`, `lock.circle`, `lock.circle.fill`, `map.circle`, `map.circle.fill`,
+`mic.circle`, `paperplane.circle`, `paperplane.circle.fill`, `pawprint.circle`, `pawprint.circle.fill`,
+`person.circle`, `person.circle.fill`, `phone.circle`, `phone.circle.fill`, `pin.circle`, `pin.circle.fill`,
+`stop.circle`, `stop.circle.fill`, `tag.circle`, `tag.circle.fill`, `trash.circle`, `trash.circle.fill`,
+`tray.circle`, `tray.circle.fill`, `tv.circle`, `tv.circle.fill`, `video.circle`, `video.circle.fill`,
+`arrow.clockwise.circle`, `arrow.counterclockwise.circle`, `arrow.left.arrow.right.circle`,
+`arrow.triangle.2.circlepath.circle`, `arrow.up.arrow.down.circle`, `arrow.uturn.backward.circle`,
+`arrow.uturn.forward.circle`, `line.3.horizontal.circle`, `line.3.horizontal.decrease.circle`, `number.circle`,
+`power.circle`, `line.3.horizontal.circle.fill`, `line.3.horizontal.decrease.circle.fill`, `calendar.circle.fill`,
+`magnifyingglass.circle.fill`, `pencil.circle.fill`, `power.circle.fill`, `record.circle.fill`,
+`exclamationmark.square`, `exclamationmark.square.fill`, `info.square`, `info.square.fill`, `questionmark.square`,
+`questionmark.square.fill`, `play.square`, `play.square.fill`, `heart.square`, `heart.square.fill`, `star.square`,
+`star.square.fill`, `minus.square.fill`, `dollarsign.square`, `dollarsign.square.fill`,
+`exclamationmark.octagon.fill`, `exclamationmark.shield.fill`, `bell.slash.fill`, `bolt.slash.fill`,
+`bookmark.slash.fill`, `eye.slash.fill`, `flag.slash`, `flag.slash.fill`, `heart.slash.fill`, `lightbulb.slash.fill`,
+`location.slash.fill`, `lock.slash.fill`, `person.slash`, `person.slash.fill`, `pin.slash.fill`, `star.slash.fill`,
+`tag.slash`, `tag.slash.fill`, `trash.slash`, `trash.slash.fill`, `app`, `app.fill`, `capsule`, `capsule.fill`,
+`diamond.fill`, `hexagon.fill`, `octagon`, `octagon.fill`, `oval`, `oval.fill`, `pentagon`, `pentagon.fill`,
+`rectangle.fill`, `seal`, `seal.fill`
 
 `systemIcon(name)` is 0 for a name not among them, and `symbolNameAt(k)` lists them. Each is drawn by the renderer
 from its path, so a page of them takes none of the frame's text buffer.

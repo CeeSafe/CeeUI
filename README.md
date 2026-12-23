@@ -66,7 +66,7 @@ appears with an animation, is [fifty lines](site/guide/for-agents.md#an-app-that
 | Controls | `Button`, `Toggle`, `Slider`, `Stepper`, `Picker`, `DatePicker`, `ColorPicker`, `TextField`, `SecureField`, `TextEditor`, `ProgressView` |
 | Motion | `withAnimation`, springs, transitions, and text that slides to its new lines |
 | Drawing | Shapes, paths, and linear and radial gradients, a linear one with up to 32 stops |
-| Symbols | Over 600 of SF Symbols' names, in CeeUI's own drawings, with weights and in several colours |
+| Symbols | Over 850 of SF Symbols' names, in CeeUI's own drawings, with weights and in several colours |
 
 State is where it differs: a control takes `mut app.online`, not `$online`, and there is no `@State`.
 [Coming from SwiftUI](site/guide/swiftui.md) goes through it name by name, and lists

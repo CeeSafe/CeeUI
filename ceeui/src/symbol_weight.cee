@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: MIT
+// A filled symbol at a weight lighter than regular (symbols.cee): its path with each of its shapes drawn in, so that
+// what is a line in it, or a line cut out of it, is as much thinner as a stroked symbol's line. A shape's curves are
+// moved by their control points, each by the edges beside it, which is close enough for the little it is.
+
+/// The most points of a filled symbol's path, and shapes in it; one with more keeps its weight.
+const MOST_THIN_POINTS: usize = 256;
+const MOST_THIN_SHAPES: usize = 40;
+
+/// The width up to which what is between a shape's edge and those of the shapes in it is a line.
+const WIDEST_THIN_LINE: f32 = 2.75;
+
+/// A shape of a path: its points, on its curves and off them, `count` from `from`.
+struct ThinShape {
+    from: usize;
+    count: usize;
+    /// Twice what it takes up; below 0 for one drawn the other way round.
+    area: f32;
+    around: f32;
+    /// The smallest shape it is in, itself for none, and whether it is ink, not cut out of that one.
+    parent: usize;
+    ink: bool;
+    /// How many shapes it is in, and whether what is between its edge and those of the shapes in it is a line.
+    depth: usize;
+    line: bool;
+    /// How many shapes are in it and in none between, and what they take up together, twice, and are around.
+    holes: usize;
+    holesArea: f32;
+    holesAround: f32;
+
+    /// How wide it is but for the shapes in it: as a strip, or a rounder one's diameter; with shapes in it, the mean way
+    /// from its edge to theirs.
+    fn width(this) -> f32 {
+        if (this.holes > 0) {
+            return (this.area.abs() - this.holesArea) / (this.around + this.holesAround);
+        }
+        let area = this.area.abs() / 2.0;
+        let half = this.around / 2.0;
+        let rest = half * half - 4.0 * area;
+        return if (rest >= 0.0) (half - rest.sqrt()) / 2.0 else if (half > 0.0) 2.0 * area / half else 0.0;
+    }
+}
+
+/// Whether `p` is inside `shape` of `points`.
+fn insideThin(points: Slice<Vec2>, shape: ThinShape, p: Vec2) -> bool {
+    var inside = false;
+    var b = points[shape.from + shape.count - 1];
+    for (k in shape.from..shape.from + shape.count) {
+        let a = points[k];
+        if ((a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) {
+            inside = !inside;
+        }
+        b = a;
+    }
+    return inside;
+}
+
+/// The step from point `k` of `shape` to the next one, or to the one before it, that is elsewhere, 1 long.
+fn stepThin(points: Slice<Vec2>, shape: ThinShape, k: usize, forward: bool) -> Vec2 {
+    let p = points[shape.from + k];
+    var at = k;
+    for (_ in 1..shape.count) {
+        at = if (forward) (at + 1) % shape.count else (at + shape.count - 1) % shape.count;
+        let q = points[shape.from + at];
+        let d = Vec2 { x: q.x - p.x, y: q.y - p.y };
+        let far = (d.x * d.x + d.y * d.y).sqrt();
+        if (far > 0.01) {
+            return Vec2 { x: d.x / far, y: d.y / far };
+        }
+    }
+    return Vec2.zero();
+}
+
+/// Draws the shapes of the filled path in `builder` in, for lines `share` (below 1) as wide as they were, at most
+/// `most` at each edge.
+fn thinPath(builder: borrow mut PathBuilder, evenOdd: bool, share: f32, most: f32) {
+    var points = [Vec2.zero(); 256];
+    let none = ThinShape {
+        from: 0,
+        count: 0,
+        area: 0.0,
+        around: 0.0,
+        parent: 0,
+        ink: true,
+        depth: 0,
+        line: false,
+        holes: 0,
+        holesArea: 0.0,
+        holesAround: 0.0,
+    };
+    var shapes = [none; 40];
+    var count: usize = 0;
+    var n: usize = 0;
+    var at: usize = 0;
+    while (at < builder.used) {
+        let verb = builder.buffer[at];
+        let floats = pathArity(verb) ?? { return; };
+        at += 1;
+        if (verb == PATH_MOVE) {
+            if (count == MOST_THIN_SHAPES) {
+                return;
+            }
+            shapes[count] = none;
+            shapes[count].from = n;
+            shapes[count].parent = count;
+            count += 1;
+        }
+        for (k in 0..floats / 2) {
+            if (n == MOST_THIN_POINTS || count == 0) {
+                return;
+            }
+            points[n] = Vec2 {
+                x: pathNumber(builder.buffer, at + k * 8),
+                y: pathNumber(builder.buffer, at + k * 8 + 4),
+            };
+            n += 1;
+            shapes[count - 1].count += 1;
+        }
+        at += floats * 4;
+    }
+    for (s in 0..count) {
+        let shape = shapes[s];
+        if (shape.count == 0) {
+            continue;
+        }
+        var b = points[shape.from + shape.count - 1];
+        for (k in shape.from..shape.from + shape.count) {
+            let a = points[k];
+            shapes[s].area += b.x * a.y - a.x * b.y;
+            shapes[s].around += ((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)).sqrt();
+            b = a;
+        }
+    }
+    for (s in 0..count) {
+        let shape = shapes[s];
+        if (shape.count < 3) {
+            continue;
+        }
+        var turns: i32 = if (shape.area > 0.0) 1 else -1;
+        var depth: usize = 0;
+        var parent = s;
+        for (o in 0..count) {
+            // By one of its points: a smaller one that point is on, it only crosses.
+            let larger = o != s && shapes[o].count > 2 && shapes[o].area.abs() > shape.area.abs();
+            if (larger && insideThin(points[..], shapes[o], points[shape.from])) {
+                depth += 1;
+                turns += if (shapes[o].area > 0.0) 1 else -1;
+                if (parent == s || shapes[o].area.abs() < shapes[parent].area.abs()) {
+                    parent = o;
+                }
+            }
+        }
+        shapes[s].ink = if (evenOdd) depth % 2 == 0 else turns != 0;
+        if (evenOdd || turns == 0) {
+            // One with ink all about it, by the other rule, is by itself.
+            shapes[s].parent = parent;
+            shapes[s].depth = depth;
+        }
+    }
+    for (s in 0..count) {
+        let parent = shapes[s].parent;
+        if (parent != s) {
+            shapes[parent].holes += 1;
+            shapes[parent].holesArea += shapes[s].area.abs();
+            shapes[parent].holesAround += shapes[s].around;
+        }
+    }
+    // From the outside in: what is beside a line is the room about it, and no line itself.
+    for (depth in 0..count) {
+        for (s in 0..count) {
+            let shape = shapes[s];
+            if (shape.depth == depth && shape.count > 2) {
+                shapes[s].line = shape.width() <= WIDEST_THIN_LINE && (shape.parent == s || !shapes[shape.parent].line);
+            }
+        }
+    }
+    var moved = points;
+    for (s in 0..count) {
+        let shape = shapes[s];
+        if (shape.count < 3 || shape.area == 0.0) {
+            continue;
+        }
+        // A line, of ink or cut out, gets thinner at both its edges, and ink that is none at its outer one; what else is
+        // cut out, a figure or a hole, stays as it is.
+        let parent = shapes[shape.parent];
+        var by: f32 = 0.0;
+        if (shape.parent != s && parent.line) {
+            by = 0.0 - most.min(parent.width() * (1.0 - share) / 2.0);
+        } else if (shape.ink || shape.line) {
+            by = most.min(shape.width() * (1.0 - share) / 2.0);
+        }
+        if (shape.area < 0.0) {
+            by = 0.0 - by;
+        }
+        for (k in 0..shape.count) {
+            let back = stepThin(points[..], shape, k, false);
+            let on = stepThin(points[..], shape, k, true);
+            // The way in from the edge before it and from the one after it, and between them as far as both need.
+            let a = Vec2 { x: back.y, y: 0.0 - back.x };
+            let b = Vec2 { x: 0.0 - on.y, y: on.x };
+            let reach = by / (1.0 + a.x * b.x + a.y * b.y).max(0.3);
+            let p = points[shape.from + k];
+            moved[shape.from + k] = Vec2 { x: p.x + (a.x + b.x) * reach, y: p.y + (a.y + b.y) * reach };
+        }
+    }
+    n = 0;
+    at = 0;
+    while (at < builder.used) {
+        let floats = pathArity(builder.buffer[at]) ?? 0;
+        at += 1;
+        for (k in 0..floats / 2) {
+            putPathNumber(mut builder.buffer, at + k * 8, moved[n].x);
+            putPathNumber(mut builder.buffer, at + k * 8 + 4, moved[n].y);
+            n += 1;
+        }
+        at += floats * 4;
+    }
+}
