@@ -62,7 +62,11 @@ at any depth inside, takes what that look sets wherever its own sets nothing, as
 in CSS. `ui.text(s)` is a label with nothing of its own, all its look from its containers. A container inside whose
 look is `TextStyle.inherit()…` adds to the one around it; its look ends with it.
 
-`TextStyle.of()` is a whole look of its own: what it leaves unset is the default, whatever the containers give. CeeUI's
+When neither the label nor a container sets a colour, a look that inherits has the theme's ink: light in dark mode, and
+`SLATE_900` otherwise. So has a view's `Text`. An app that draws a dark page says so with `ui.setDarkMode(true)`.
+
+`TextStyle.of()` is a whole look of its own: what it leaves unset is the default (light grey in both themes), whatever
+the containers give. CeeUI's
 controls draw their text that way, so a container's look never changes a button's or a text field's text.
 
 ```ceesafe frame
