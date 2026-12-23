@@ -2,7 +2,8 @@
 // Texts and symbols easing to another colour, and texts to another size, as SwiftUI's do in a `withAnimation`, under
 // an `.animation(spec, value)` whose value changed, or in a view with `.animation(spec)`. A text is laid out at its new
 // size at once, as a sliding view is in its new place (transition_views.cee), and drawn on its way there from the old.
-// One whose words wrap anew goes there in pieces (text_pieces.cee).
+// One whose words wrap anew goes there in pieces (text_pieces.cee), and so does one of several looks in which a size
+// changes; each of its looks eases by itself.
 
 /// The colour a text or a symbol is drawn in, and a text's size and lines.
 struct Ink {
@@ -14,6 +15,18 @@ struct Ink {
 
     /// Whether it is a text's or a symbol's to be seen.
     fn any(this) -> bool => this.size > 0.0 || this.color.a > 0;
+}
+
+/// The colour and size of one of the looks of a text of several.
+struct RunLook {
+    color: Color;
+    size: f32;
+}
+
+/// The same, on its way.
+struct RunShown {
+    color: ColorF;
+    size: f32;
 }
 
 /// What eases of `node`: a text's in one look, or a symbol's in one colour; none for the rest.
@@ -51,10 +64,16 @@ struct InkEase {
     /// The pieces of a text whose lines break anew, as they were at `start`, and its words then (wordsOf).
     pieces: PieceSpan;
     words: u32;
+    /// The looks of a text of several as they were at `start` (InkEases.runs), one for each it has; none if they are the
+    /// new ones at once.
+    runs: PieceSpan;
 }
 
 /// The most texts and symbols easing at once; one past them is in its new look at once.
 const MOST_INK_EASES: usize = 64;
+
+/// The most looks of texts of several under way at once, of all texts together; a text past them has its own at once.
+const MOST_INK_RUNS: usize = 256;
 
 /// An element with an animation of its own (`.animation(spec)`), for the texts and symbols in it.
 struct InkOwner {
@@ -71,6 +90,9 @@ struct InkEases<region r> {
     /// The pieces the texts whose lines break anew are drawn in, one text's after another's (text_pieces.cee).
     pieces: SliceMut<r, InkPiece>;
     pieceCount: usize;
+    /// The looks that the texts of several ease from, one text's after another's.
+    runs: SliceMut<r, RunShown>;
+    runCount: usize;
 
     fn create(memory: borrow(r) FixedBufferAllocator, most: usize) -> Result<InkEases<r>, AllocError> {
         let nothing = InkShown { color: toF(Color.hex(TRANSPARENT)), size: 0.0, w: 0.0, h: 0.0 };
@@ -85,12 +107,15 @@ struct InkEases<region r> {
                 eased: 0.0,
                 pieces: PieceSpan { from: 0, count: 0 },
                 words: 0,
+                runs: PieceSpan { from: 0, count: 0 },
             }; 64],
             count: 0,
             owners: [InkOwner { node: 0, spec: TransitionSpec.all() }; 64],
             ownerCount: 0,
-            pieces: memory.allocArray(most, InkPiece { at: 0, x: 0.0, y: 0.0 })?,
+            pieces: memory.allocArray(most, InkPiece { at: 0, to: 0, x: 0.0, y: 0.0 })?,
             pieceCount: 0,
+            runs: memory.allocArray(most.min(MOST_INK_RUNS), RunShown { color: nothing.color, size: 0.0 })?,
+            runCount: 0,
         });
     }
 
@@ -113,8 +138,16 @@ struct InkEases<region r> {
     }
 
     /// `node`, which is `seen` now, begins to ease over `spec`; from how it is drawn, if it is on its way already.
-    /// `pieces`, the last ones kept, are the ones it goes in, none if its lines are the ones it had.
-    fn change(borrow mut this, node: Node, seen: Remembered, spec: TransitionSpec, pieces: PieceSpan) {
+    /// `pieces`, the last ones kept, are the ones it goes in, none if its lines are the ones it had; `runs`, the last
+    /// ones kept too, the looks a text of several goes from.
+    fn change(
+        borrow mut this,
+        node: Node,
+        seen: Remembered,
+        spec: TransitionSpec,
+        pieces: PieceSpan,
+        runs: PieceSpan,
+    ) {
         let was = seen.wasInk;
         let now = seen.ink;
         // The same lines go from their old places; words wrapped anew are in their new lines, at the old size.
@@ -129,12 +162,15 @@ struct InkEases<region r> {
         let at = on ?? this.count;
         if (at == MOST_INK_EASES) {
             this.dropPieces(pieces);
+            this.dropRuns(runs);
             return;
         }
         var old = PieceSpan { from: 0, count: 0 };
+        var oldRuns = PieceSpan { from: 0, count: 0 };
         if (on != null) {
             start = this.eases[at].shown;
             old = this.eases[at].pieces;
+            oldRuns = this.eases[at].runs;
         }
         if (!spec.colors) {
             start.color = toF(now.color);
@@ -152,13 +188,39 @@ struct InkEases<region r> {
             eased: 0.0,
             pieces: pieces,
             words: seen.words,
+            runs: runs,
         };
         this.count = this.count.max(at + 1);
         this.dropPieces(old);
+        this.dropRuns(oldRuns);
+    }
+
+    /// Takes `span` out of the looks.
+    fn dropRuns(borrow mut this, span: PieceSpan) {
+        if (span.count == 0) {
+            return;
+        }
+        for (k in span.from + span.count..this.runCount) {
+            this.runs[k - span.count] = this.runs[k];
+        }
+        this.runCount -= span.count;
+        for (k in 0..this.count) {
+            if (this.eases[k].runs.from > span.from) {
+                this.eases[k].runs.from -= span.count;
+            }
+        }
+    }
+
+    /// The text easing at `k` is in its own looks from now on.
+    fn loseRuns(borrow mut this, k: usize) {
+        let span = this.eases[k].runs;
+        this.eases[k].runs.count = 0;
+        this.dropRuns(span);
     }
 
     fn drop(borrow mut this, k: usize) {
         this.losePieces(k);
+        this.loseRuns(k);
         for (j in k + 1..this.count) {
             this.eases[j - 1] = this.eases[j];
         }
@@ -228,8 +290,12 @@ impl<region r> Ui<r> {
         let was = seen.wasInk;
         let now = seen.ink;
         let known = was.any() && now.any();
-        let recolored = known && spec.colors && !colorNear(toF(was.color), toF(now.color));
-        let resized = known && spec.transform && (was.size - now.size).abs() > 0.01;
+        // Of several looks, each that it had goes to the one it has.
+        let several = node.stylesCount > 0 && seen.words != 0 && seen.words == seen.wasWords;
+        let changed = if (several) this.runsChanged(node, seen) else [false, false];
+        let recolored = spec.colors &&
+            (changed[0] || (known && !colorNear(toF(was.color), toF(now.color))));
+        let resized = spec.transform && (changed[1] || (known && (was.size - now.size).abs() > 0.01));
         let wider = wraps && (seen.was.w - node.area.w).abs() > 0.01;
         let on: InkEase? = match (this.leaving.inks.easing(seen.id)) {
             Some(k) => Some(this.leaving.inks.eases[k]),
@@ -243,14 +309,89 @@ impl<region r> Ui<r> {
         if (spec.transform && seen.words != 0 && seen.words == seen.wasWords &&
             (wider || resized || (recolored && inPieces)) && this.canCut(node)) {
             pieces = this.keepPieces(index, seen, on, metrics);
-            if (!inPieces && !this.linesDiffer(node, pieces, !resized)) {
+            // Of several looks, those of another size change places in the line, though it breaks where it did.
+            if (!inPieces && !(several && resized) && !this.linesDiffer(node, pieces, !resized, metrics)) {
                 this.leaving.inks.dropPieces(pieces);
                 pieces.count = 0;
             }
         }
         if (recolored || resized || pieces.count > 0) {
-            this.leaving.inks.change(node, seen, spec, pieces);
+            let runs = if (several) this.keepRuns(node, seen, on, spec) else PieceSpan { from: 0, count: 0 };
+            this.leaving.inks.change(node, seen, spec, pieces, runs);
         }
+    }
+
+    /// The look `k` of the text of several that `seen` is, the frame before.
+    fn runBefore(borrow this, seen: Remembered, k: usize) -> RunLook =>
+        this.tree.runLooks[this.tree.runLooksOf(this.tree.frame - 1) + (seen.wasRuns as usize) + k];
+
+    /// Whether a look of `node`, a text of several with the words it had, is of another colour, and of another size.
+    fn runsChanged(borrow this, node: Node, seen: Remembered) -> [bool; 2] {
+        var changed = [false, false];
+        for (k in 0..node.stylesCount) {
+            let was = this.runBefore(seen, k);
+            let now = this.tree.styles.items[node.stylesStart + k].config;
+            changed[0] = changed[0] || !colorNear(toF(was.color), toF(now.color));
+            changed[1] = changed[1] || (was.size - now.fontSize).abs() > 0.01;
+        }
+        return changed;
+    }
+
+    /// Keeps the looks `node` had the frame before, or those it was drawn in if it is easing as `on` says; none if there
+    /// is no room.
+    fn keepRuns(borrow mut this, node: Node, seen: Remembered, on: InkEase?, spec: TransitionSpec) -> PieceSpan {
+        let first = this.leaving.inks.runCount;
+        if (first + node.stylesCount > this.leaving.inks.runs.length) {
+            return PieceSpan { from: first, count: 0 };
+        }
+        for (k in 0..node.stylesCount) {
+            let was = this.runBefore(seen, k);
+            let now = this.tree.styles.items[node.stylesStart + k].config;
+            var from = RunShown { color: toF(was.color), size: was.size };
+            match (on) {
+                Some(s) => {
+                    if (k < s.runs.count) {
+                        let began = this.leaving.inks.runs[s.runs.from + k];
+                        from.color = lerpColor(began.color, from.color, s.eased);
+                        from.size = Math.lerp(began.size, from.size, s.eased);
+                    }
+                }
+                null => {}
+            }
+            if (!spec.colors) {
+                from.color = toF(now.color);
+            }
+            if (!spec.transform) {
+                from.size = now.fontSize;
+            }
+            this.leaving.inks.runs[first + k] = from;
+        }
+        this.leaving.inks.runCount = first + node.stylesCount;
+        return PieceSpan { from: first, count: node.stylesCount };
+    }
+
+    /// The look that byte `at` of `node`'s text goes from in the ease `s`, for one drawn as `run` now.
+    fn startOf(borrow this, node: Node, s: InkEase, at: usize, run: TextRun) -> RunShown {
+        if (node.stylesCount == 0) {
+            return RunShown { color: s.start.color, size: if (s.start.size > 0.0) s.start.size else run.fontSize };
+        }
+        for (k in 0..node.stylesCount.min(s.runs.count)) {
+            let style = this.tree.styles.items[node.stylesStart + k];
+            let byte = node.textStart + at;
+            if (byte >= style.start && byte < style.start + style.length) {
+                return this.leaving.inks.runs[s.runs.from + k];
+            }
+        }
+        return RunShown { color: toF(run.color), size: run.fontSize };
+    }
+
+    /// The same, `e` of the way from there.
+    fn lookNow(borrow this, node: Node, s: InkEase, at: usize, run: TextRun, e: f32) -> RunShown {
+        let from = this.startOf(node, s, at, run);
+        return RunShown {
+            color: lerpColor(from.color, toF(run.color), e),
+            size: Math.lerp(from.size, run.fontSize, e),
+        };
     }
 
     /// The text at `index`, in an element with an animation of its own: sized anew, it goes from the place it had too,
@@ -285,19 +426,32 @@ impl<region r> Ui<r> {
         };
         this.leaving.inks.eases[k].shown = shown;
         this.leaving.inks.eases[k].eased = e;
+        let same = match (this.tree.seenNow(s.id)) { Some(seen) => seen.words == s.words, null => false };
+        if (!same) {
+            this.leaving.inks.loseRuns(k); // other words, in looks of their own
+        }
         if (s.pieces.count > 0) {
             // Other words, or no room: in its new lines at once.
-            let same = match (this.tree.seenNow(s.id)) {
-                Some(seen) => seen.words == s.words && this.canCut(node),
-                null => false,
-            };
-            if (same && this.drawPieces(node, s, shown, e, metrics)) {
+            if (same && this.canCut(node) && this.drawPieces(node, s, e, metrics)) {
                 return;
             }
             this.leaving.inks.losePieces(k);
         }
         if (node.stylesCount > 0) {
-            return; // a text of several looks has each at once
+            // Each look in its colour on the way; one of another size, not in pieces, is of that size at once.
+            for (i in node.commandsFrom..node.commandsTo) {
+                match (this.tree.commands.items[i]) {
+                    Command.Text(area, run) => {
+                        if (same && run.start >= node.textStart) {
+                            var r = run;
+                            r.color = toColor(this.lookNow(node, s, run.start - node.textStart, run, e).color);
+                            this.tree.commands.items[i] = Command.Text(area, r);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            return;
         }
         let resized = now.size > 0.0 && (s.start.size - now.size).abs() > 0.01;
         let scale = if (resized) (shown.size / now.size).max(0.01) else 1.0;

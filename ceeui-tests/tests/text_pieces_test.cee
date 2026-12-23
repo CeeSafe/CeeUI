@@ -286,18 +286,310 @@ fn otherWordsAreNotDrawnInPieces() -> Result<void, TestFailure> {
     var other = lines(590.0);
     other.words = 1;
     atOnce(lines(170.0), other, 1)?;
-    // A line cut short, before or after, and words from right to left.
+    // A line cut short, before or after.
     var clamped = lines(170.0);
     clamped.limit = 2;
     var whole = lines(590.0);
     whole.limit = 2;
     atOnce(clamped, whole, 1)?;
-    atOnce(whole, clamped, 2)?;
-    var hebrew = lines(100.0);
-    hebrew.words = 3;
-    var wider = hebrew;
-    wider.width = 590.0;
-    return atOnce(hebrew, wider, 1);
+    return atOnce(whole, clamped, 2);
+}
+
+/// Each letter 10 points wide and drawn in the order the Unicode Bidirectional Algorithm gives.
+struct BidiAdvance {
+    unused: u8;
+}
+
+const BIDI_LETTERS: usize = 64;
+
+/// The left edge of the letter at each byte of `utf8`, a line, and whether it goes right to left; its width.
+fn lettersOf(utf8: Slice<u8>, size: f32, left: SliceMut<f32>, back: SliceMut<bool>) -> f32 {
+    var levels = [0u8; 64];
+    var scratch = [0u32; 512];
+    var order = [0u32; 64];
+    var starts = [0 as usize; 64];
+    var n: usize = 0;
+    var at: usize = 0;
+    while (at < utf8.length) {
+        starts[n] = at;
+        at += decodeUtf8(utf8, at)[1] as usize;
+        n += 1;
+    }
+    let _ = bidiLevels(utf8, -1, mut levels[0..n], mut scratch[..]);
+    let ordered = bidiVisualOrder(levels[0..n], mut order[..]);
+    let step = 0.6 * size;
+    for (k in 0..ordered) {
+        let letter = order[k] as usize;
+        left[starts[letter]] = step * round<f32>(k);
+        back[starts[letter]] = (levels[letter] & 1) == 1;
+    }
+    return step * round<f32>(ordered);
+}
+
+impl TextMetrics for BidiAdvance {
+    fn measure(borrow this, utf8: Slice<u8>, config: TextConfig) -> Dims {
+        var left = [0.0 as f32; 256];
+        var back = [false; 256];
+        return Dims { w: lettersOf(utf8, config.fontSize, mut left[..], mut back[..]), h: config.fontSize };
+    }
+    fn baseline(borrow this, config: TextConfig) -> f32 => 0.8 * config.fontSize;
+    fn caretX(borrow this, utf8: Slice<u8>, config: TextConfig, offset: usize) -> f32 {
+        var left = [0.0 as f32; 256];
+        var back = [false; 256];
+        let width = lettersOf(utf8, config.fontSize, mut left[..], mut back[..]);
+        if (utf8.length == 0) {
+            return 0.0;
+        }
+        if (offset >= utf8.length) {
+            return if (bidiParagraphRtl(utf8)) 0.0 else width;
+        }
+        return left[offset] + if (back[offset]) 0.6 * config.fontSize else 0.0;
+    }
+    fn spans(
+        borrow this,
+        utf8: Slice<u8>,
+        config: TextConfig,
+        from: usize,
+        to: usize,
+        out: SliceMut<TextSpan>,
+    ) -> usize {
+        var left = [0.0 as f32; 256];
+        var back = [false; 256];
+        let _ = lettersOf(utf8, config.fontSize, mut left[..], mut back[..]);
+        var count: usize = 0;
+        var at = from;
+        while (at < to) {
+            count = addTextSpan(mut out, count, left[at], left[at] + 0.6 * config.fontSize);
+            at += decodeUtf8(utf8, at)[1] as usize;
+        }
+        return count;
+    }
+}
+
+const BOTH_WAYS: [StringView; 4] = [
+    // Hebrew words in an English text, English and a number in a Hebrew one, and Hebrew alone.
+    "one \u{5D0}\u{5D1}\u{5D2} \u{5D3}\u{5D4} \u{5D5}\u{5D6}\u{5D7} two \u{5D8}\u{5D9} three",
+    "\u{5D0}\u{5D1}\u{5D2} one two \u{5D3}\u{5D4} 12 \u{5D5}\u{5D6}\u{5D7} \u{5D8}\u{5D9}",
+    "\u{5D0}\u{5D1}\u{5D2} \u{5D3}\u{5D4} \u{5D5}\u{5D6}\u{5D7} \u{5D8}\u{5D9} \u{5DA}\u{5DB}",
+    // Signs between numbers, which would change places if they were drawn by themselves.
+    "\u{5D0}\u{5D1} 12 ,. 34 \u{5D2}\u{5D3}\u{5D4} \u{5D5}\u{5D6} \u{5D7}\u{5D8}",
+];
+
+/// A frame of BOTH_WAYS's text `which`, `width` points wide and in letters of `size`; the place of each of its letters
+/// but spaces by its byte, from the commands, and how many there are of these.
+fn bothWaysFrame(
+    which: usize,
+    width: f32,
+    size: f32,
+    eased: bool,
+    places: borrow mut [Vec2; 64],
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<usize, TestFailure> {
+    ui.begin(mut platform);
+    if (eased) {
+        ui.withAnimation(TransitionSpec.all().durationMs(200.0).easing(Ease.Linear));
+    }
+    ui.open(Style.column().id("page").w(Size.fixed(600.0)).h(Size.fixed(400.0)));
+    ui.open(Style.column().id("column").w(Size.fixed(width)));
+    ui.label(BOTH_WAYS[which], TextStyle.inherit().size(size).color(RED_500));
+    ui.close();
+    ui.close();
+    let metrics = BidiAdvance { unused: 0 };
+    Check.isTrue(ui.endFrame(mut platform, metrics).isOk(), "frame fits")?;
+    for (k in 0..64) {
+        places[k] = Vec2 { x: -1.0, y: -1.0 };
+    }
+    var commands: usize = 0;
+    let text = BOTH_WAYS[which].bytes();
+    for (i in 0..ui.commandCount()) {
+        let command = ui.commandAt(i);
+        match (command) {
+            Command.Text(area, run) => {
+                commands += 1;
+                let drawn = ui.textOf(command);
+                var left = [0.0 as f32; 256];
+                var back = [false; 256];
+                let _ = lettersOf(drawn, run.fontSize, mut left[..], mut back[..]);
+                var at: usize = 0;
+                while (at < drawn.length) {
+                    if (drawn[at] != 32) {
+                        let byte = run.start + at;
+                        Check.isTrue(text[byte] == drawn[at], "its own words")?;
+                        Check.isTrue(places[byte].x < 0.0, "a letter drawn once")?;
+                        places[byte] = Vec2 { x: area.x + left[at], y: area.y };
+                    }
+                    at += decodeUtf8(drawn, at)[1] as usize;
+                }
+            }
+            _ => {}
+        }
+    }
+    return Ok(commands);
+}
+
+/// Text `which` from one width and size to another: each letter goes in a straight line, and if it turns back half
+/// way, from where it is.
+fn bothWaysGo(which: usize, wide: [f32; 2], sizes: [f32; 2]) -> Result<void, TestFailure> {
+    var storage = heap(2097152);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(600.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.02;
+    var was = [Vec2.zero(); 64];
+    var now = [Vec2.zero(); 64];
+    var half = [Vec2.zero(); 64];
+    var at = [Vec2.zero(); 64];
+    for (_ in 0..3) {
+        let _ = bothWaysFrame(which, wide[1], sizes[1], false, mut now, mut ui, mut platform)?;
+    }
+    for (_ in 0..3) {
+        let _ = bothWaysFrame(which, wide[0], sizes[0], false, mut was, mut ui, mut platform)?;
+    }
+    for (step in 1..6) {
+        let _ = bothWaysFrame(which, wide[1], sizes[1], step == 1, mut at, mut ui, mut platform)?;
+        lettersOnTheWay(was, now, at, 0.1 * round<f32>(step))?;
+    }
+    half = at;
+    for (step in 1..10) {
+        let _ = bothWaysFrame(which, wide[0], sizes[0], step == 1, mut at, mut ui, mut platform)?;
+        lettersOnTheWay(half, was, at, 0.1 * round<f32>(step))?;
+    }
+    for (_ in 0..3) {
+        let _ = bothWaysFrame(which, wide[0], sizes[0], false, mut at, mut ui, mut platform)?;
+    }
+    lettersOnTheWay(half, was, at, 1.0)?;
+    return Check.isFalse(ui.needsFrame(), "settled");
+}
+
+fn lettersOnTheWay(was: [Vec2; 64], now: [Vec2; 64], at: [Vec2; 64], e: f32) -> Result<void, TestFailure> {
+    for (k in 0..64) {
+        let due = Vec2 { x: Math.lerp(was[k].x, now[k].x, e), y: Math.lerp(was[k].y, now[k].y, e) };
+        Check.isTrue(nearPlace(at[k], due, 0.1), "each letter on its way")?;
+    }
+    return Ok();
+}
+
+@test
+fn rightToLeftWordsWrapAnewInPieces() -> Result<void, TestFailure> {
+    for (which in 0..3) {
+        bothWaysGo(which, [130.0, 590.0], [20.0, 20.0])?;
+        bothWaysGo(which, [590.0, 130.0], [20.0, 20.0])?;
+        bothWaysGo(which, [130.0, 200.0], [20.0, 20.0])?;
+    }
+    return Ok();
+}
+
+@test
+fn rightToLeftWordsOfAnotherSizeGoInPieces() -> Result<void, TestFailure> {
+    for (which in 0..3) {
+        bothWaysGo(which, [160.0, 590.0], [20.0, 30.0])?;
+        bothWaysGo(which, [590.0, 160.0], [30.0, 20.0])?;
+    }
+    return Ok();
+}
+
+@test
+fn signsThatWouldChangePlacesAreNotCut() -> Result<void, TestFailure> {
+    var storage = heap(2097152);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(600.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.02;
+    var now = [Vec2.zero(); 64];
+    var at = [Vec2.zero(); 64];
+    for (_ in 0..3) {
+        let _ = bothWaysFrame(3, 590.0, 20.0, false, mut now, mut ui, mut platform)?;
+    }
+    for (_ in 0..3) {
+        let _ = bothWaysFrame(3, 130.0, 20.0, false, mut at, mut ui, mut platform)?;
+    }
+    let commands = bothWaysFrame(3, 590.0, 20.0, true, mut at, mut ui, mut platform)?;
+    Check.isTrue(commands == 1, "in its new line at once")?;
+    return lettersOnTheWay(now, now, at, 1.0);
+}
+
+/// "one two three", the middle word in a look of its own, eased to other looks: the colour, size and place of each run.
+fn looksFrame(
+    size: f32,
+    color: u32,
+    eased: bool,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<[TextLook; 3], TestFailure> {
+    ui.begin(mut platform);
+    if (eased) {
+        ui.withAnimation(TransitionSpec.all().durationMs(200.0).easing(Ease.Linear));
+    }
+    ui.open(Style.column().id("page").w(Size.fixed(600.0)).h(Size.fixed(400.0)));
+    let look = TextStyle.inherit().size(20.0).color(0x000000FF);
+    let runs = [
+        RichRun { length: 4, look: look },
+        RichRun { length: 4, look: look.size(size).color(color) },
+        RichRun { length: 5, look: look },
+    ];
+    ui.richLabel("one two three".bytes(), look, runs[..]);
+    ui.close();
+    let metrics = FixedAdvance { unused: 0 };
+    Check.isTrue(ui.endFrame(mut platform, metrics).isOk(), "frame fits")?;
+    var seen = [TextLook { x: 0.0, size: 0.0, color: Color.hex(0) }; 3];
+    var n: usize = 0;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Text(area, run) => {
+                Check.isTrue(n < 3, "a command for each look")?;
+                seen[n] = TextLook { x: area.x, size: run.fontSize, color: run.color };
+                n += 1;
+            }
+            _ => {}
+        }
+    }
+    Check.isTrue(n == 3, "each look drawn")?;
+    return Ok(seen);
+}
+
+struct TextLook {
+    x: f32;
+    size: f32;
+    color: Color;
+}
+
+@test
+fn eachOfSeveralLooksEasesByItself() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(600.0, 400.0, -1.0, -1.0);
+    platform.dt = 0.02;
+    for (_ in 0..3) {
+        let _ = looksFrame(20.0, 0x000000FF, false, mut ui, mut platform)?;
+    }
+    // The middle word doubles and turns red, and pushes the last one along.
+    var seen = looksFrame(40.0, 0xFF0000FF, true, mut ui, mut platform)?;
+    for (step in 2..6) {
+        seen = looksFrame(40.0, 0xFF0000FF, false, mut ui, mut platform)?;
+        let e = 0.1 * round<f32>(step);
+        near32("the size on its way", 20.0 + 20.0 * e, seen[1].size, 0.05)?;
+        near32("the last word on its way", 96.0 + 48.0 * e, seen[2].x, 0.1)?;
+        near32("the others keep their size", 20.0, seen[2].size, 0.01)?;
+        Check.isTrue(seen[0].color.same(Color.hex(0x000000FF)), "and their colour")?;
+        Check.isTrue(seen[1].color.r > 0 && seen[1].color.r < 255, "between its colours")?;
+    }
+    // Back again from half way.
+    let half = seen[1];
+    seen = looksFrame(20.0, 0x000000FF, true, mut ui, mut platform)?;
+    near32("back from where it was", 29.0, seen[1].size, 0.1)?;
+    Check.isTrue(seen[1].color.r <= half.color.r && seen[1].color.r > 0, "its colour too")?;
+    for (_ in 0..12) {
+        seen = looksFrame(20.0, 0x000000FF, false, mut ui, mut platform)?;
+    }
+    near32("its size", 20.0, seen[1].size, 0.01)?;
+    near32("its place", 96.0, seen[2].x, 0.1)?;
+    // Without an animation, at once.
+    seen = looksFrame(40.0, 0xFF0000FF, false, mut ui, mut platform)?;
+    near32("at once", 40.0, seen[1].size, 0.01)?;
+    Check.isTrue(seen[1].color.same(Color.hex(0xFF0000FF)), "in its colour at once")?;
+    return Check.isFalse(ui.needsFrame(), "settled");
 }
 
 @test
@@ -352,6 +644,98 @@ fn aTextWithNoRoomForItsPiecesIsNotInPieces() -> Result<void, TestFailure> {
     linesFrame(crowded, false, mut ui, mut platform)?;
     let _ = placesOfWords(ui)?;
     return Check.isTrue(textCommands(ui) == 1, "in its line, with the boxes");
+}
+
+/// The picture of `words`, black on white, in the box and size `now` says, drawn into `ras` by a frame of `ui`.
+fn realFrame(
+    words: StringView,
+    width: f32,
+    size: f32,
+    eased: bool,
+    ui: borrow mut Ui,
+    ras: borrow mut Raster,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    if (eased) {
+        ui.withAnimation(TransitionSpec.all().durationMs(200.0).easing(Ease.Linear));
+    }
+    ui.open(Style.column().id("page").w(Size.fixed(600.0)).h(Size.fixed(200.0)));
+    ui.open(Style.column().id("column").w(Size.fixed(width)));
+    ui.label(words, TextStyle.inherit().size(size).color(0x000000FF));
+    ui.close();
+    ui.close();
+    Check.isTrue(ui.endFrame(mut platform, ras).isOk(), "frame fits")?;
+    ras.begin(Color.hex(0xFFFFFFFF));
+    for (i in 0..ui.commandCount()) {
+        let command = ui.commandAt(i);
+        ras.draw(command, ui.textOf(command));
+    }
+    ras.finish();
+    return Ok();
+}
+
+/// How many pixels of `a` and `b` are unlike by more than a quarter.
+fn unlikePixels(a: Slice<u32>, b: Slice<u32>) -> usize {
+    var n: usize = 0;
+    for (k in 0..a.length) {
+        let x = (a[k] >> 8) & 255;
+        let y = (b[k] >> 8) & 255;
+        if (x.max(y) - x.min(y) > 64) {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+@test
+fn aRealFontsBothWaysSetOffFromTheirLinesInPieces() -> Result<void, TestFailure> {
+    let font = readFile(arialPath());
+    if (font.length == 0) {
+        return Ok();
+    }
+    var storage = heap(67108864);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var room = RasterCapacity.of(600, 200);
+    room.imagePixels = 4;
+    room.fontBytes = 1048576;
+    var ras = Raster.create(memory, room);
+    Check.isTrue(ras.loadFont(0, font.view()), "loads")?;
+    Check.isTrue(ras.resize(600, 200), "fits")?;
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    let texts: [StringView; 3] = [
+        BOTH_WAYS[0],
+        BOTH_WAYS[1],
+        "\u{645}\u{631}\u{62D}\u{628}\u{627} \u{628}\u{643} \u{641}\u{64A} 12 one two \u{627}\u{644}\u{639}\u{627}\u{644}\u{645}",
+    ];
+    for (words in texts) {
+        // Hardly begun, it looks as it did in its old lines; the piece's own shaping leaves nothing out of place.
+        var platform = platformAt(600.0, 200.0, -1.0, -1.0);
+        platform.dt = 0.02;
+        for (_ in 0..3) {
+            realFrame(words, 150.0, 24.0, false, mut ui, mut ras, mut platform)?;
+        }
+        var before = Vector<u32>.create();
+        for (p in ras.pixels()) {
+            before.push(p);
+        }
+        platform.dt = 0.00001;
+        realFrame(words, 590.0, 24.0, true, mut ui, mut ras, mut platform)?;
+        Check.isTrue(ui.needsFrame(), "on its way")?;
+        Check.isTrue(unlikePixels(before.view(), ras.pixels()) < 24, "as in its old lines")?;
+        // And nearly there, as in its new ones.
+        platform.dt = 0.19998;
+        realFrame(words, 590.0, 24.0, false, mut ui, mut ras, mut platform)?;
+        Check.isTrue(ui.needsFrame(), "not there yet")?;
+        before.clear();
+        for (p in ras.pixels()) {
+            before.push(p);
+        }
+        platform.dt = 0.02;
+        realFrame(words, 590.0, 24.0, false, mut ui, mut ras, mut platform)?;
+        Check.isTrue(unlikePixels(before.view(), ras.pixels()) < 24, "as in its new lines")?;
+    }
+    return Ok();
 }
 
 @test

@@ -272,8 +272,8 @@ than six hundred SF Symbols by name, in CeeUI's own drawings: the [list](./views
 
 - A `TextEditor` has no edit menu for a finger, and its text is at most 8 KB: the [editors](./editing.md) you call take
   a longer one.
-- A text with right-to-left words that wraps anew is in its new lines at once, and a text of several looks changes its
-  colours and sizes at once.
+- A text cut short by a line limit is in its new lines at once in an animation, and a symbol in several colours is in its
+  new ones at once.
 - SF Symbols beyond CeeUI's more than six hundred: Apple has thousands. A filled symbol is as at regular at the lighter
   weights.
 - A `DatePicker` in wheels (`.wheel`), and a 12-hour clock.

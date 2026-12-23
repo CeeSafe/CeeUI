@@ -4,12 +4,18 @@
 // piece goes in a straight line from its old place to its new one. The old lines are not kept from frame to frame: when
 // a text's box changes, its words are wrapped again in the box they had (placeAsWas). Part of a text's easing (ink.cee).
 //
-// A text with right-to-left words, or one cut short by a line clamp, is in its new lines at once.
+// A line is also cut where its direction changes: the words of a right-to-left passage, drawn by themselves, stand as
+// they did in their line, while a piece with both directions in it would be put in another order. A piece goes by the
+// side it is read from, so that one cut in two by a new line break parts where the break is.
+//
+// A text cut short by a line clamp is in its new lines at once.
 
-/// Where a piece of a text was when its ease began: the words from byte `at` of the text up to the next piece's, their
-/// top left corner from the text's box.
+/// Where a piece of a text was when its ease began: the words from byte `at` of the text to byte `to`, all in one
+/// direction, and their top left corner from the text's box. The bytes up to the next piece's, spaces a line ended
+/// with, go with it.
 struct InkPiece {
     at: u32;
+    to: u32;
     x: f32;
     y: f32;
 }
@@ -25,8 +31,8 @@ struct PieceSpan {
 
 fn mixWords(h: u32, v: u32) -> u32 => (h ^ v).wrappingMul(0x01000193);
 
-/// A number for a text's words and how they are set, but for their colour and size, which ease: the same number, the
-/// same words. 0 for what is not a text.
+/// A number for a text's words and how they are set, but for their colours and sizes, which ease: the same number, the
+/// same words, in as many looks. 0 for what is not a text.
 fn wordsOf(l: borrow LayoutTree, node: Node) -> u32 {
     if (!node.isText) {
         return 0;
@@ -48,7 +54,6 @@ fn wordsOf(l: borrow LayoutTree, node: Node) -> u32 {
         h = mixWords(h, truncate<u32>(run.start - node.textStart));
         h = mixWords(h, truncate<u32>(run.length));
         h = mixWords(h, run.config.fontId);
-        h = mixWords(h, truncate<u32>(run.config.fontSize.max(0.0) * 64.0));
     }
     return if (h == 0) 1 else h;
 }
@@ -71,6 +76,108 @@ fn hasRightToLeft(utf8: Slice<u8>) -> bool {
     return false;
 }
 
+/// A part of a drawn line whose letters all go one way: bytes [`from`, `to`) of the command's text.
+struct Passage {
+    from: usize;
+    to: usize;
+}
+
+/// The most passages a line is cut in, and the most characters of one that has right-to-left words.
+const MOST_PASSAGES: usize = 16;
+const MOST_CUT_LETTERS: usize = 256;
+
+/// Cuts `utf8`, drawn as one line, where its direction changes, into `out`: how many passages, one for a text all from
+/// left to right. 0 when it cannot be cut: too long, too many, or signs alone among right-to-left words, which would be
+/// put in another order, or stand a space aside, when drawn by themselves.
+fn passagesOf(utf8: Slice<u8>, out: SliceMut<Passage>) -> usize {
+    if (!hasRightToLeft(utf8)) {
+        out[0] = Passage { from: 0, to: utf8.length };
+        return 1;
+    }
+    var n: usize = 0;
+    var at: usize = 0;
+    while (at < utf8.length) {
+        at += (decodeUtf8(utf8, at)[1] as usize).max(1);
+        n += 1;
+    }
+    if (n > MOST_CUT_LETTERS) {
+        return 0;
+    }
+    var levels = [0u8; 256];
+    var scratch = [0u32; 2048];
+    var level: u8 = if (bidiLevels(utf8, -1, mut levels[0..n], mut scratch[..]) > 0) 1 else 0;
+    var count: usize = 0;
+    var strong = false;
+    var signs: usize = 0;
+    // The spaces before the first sign, and after the last.
+    var before: i32 = 0;
+    var after: i32 = 0;
+    at = 0;
+    for (k in 0..n) {
+        let c = decodeUtf8(utf8, at);
+        // A character with no level of its own goes with the one before it.
+        let own = if (levels[k] == BIDI_REMOVED) level else levels[k];
+        if (count == 0 || own != level) {
+            if (count > 0 && (level & 1) == 1 && !strong && (signs > 1 || (signs == 1 && before != after))) {
+                return 0;
+            }
+            if (count == out.length) {
+                return 0;
+            }
+            out[count] = Passage { from: at, to: at };
+            count += 1;
+            strong = false;
+            signs = 0;
+            before = 0;
+            after = 0;
+        }
+        level = own;
+        let class = bidiClass(c[0]);
+        strong = strong || class == BIDI_R || class == BIDI_AL;
+        if (c[0] != 32) {
+            // A mirrored sign alone would face the other way.
+            signs += if (bidiMirror(c[0]) != c[0]) 2 else 1;
+            after = 0;
+        } else if (signs == 0) {
+            before += 1;
+        } else {
+            after += 1;
+        }
+        at += (c[1] as usize).max(1);
+        out[count - 1].to = at;
+    }
+    let uneven = (level & 1) == 1 && !strong && (signs > 1 || (signs == 1 && before != after));
+    return if (uneven) 0 else count;
+}
+
+/// The left edge of bytes [`from`, `to`) of `utf8`, a passage, from its left edge. Bytes past its end, spaces a line
+/// ended with, are after its last letter.
+fn leftIn<M: TextMetrics>(
+    metrics: borrow M,
+    text: Slice<u8>,
+    config: TextConfig,
+    passage: Passage,
+    from: usize,
+    to: usize,
+) -> f32 {
+    let end = passage.to.max(from);
+    let letters = text[passage.from..end];
+    let first = metrics.caretX(letters, config, from - passage.from);
+    let last = metrics.caretX(letters, config, to.min(end) - passage.from);
+    // From right to left, the first letter's caret is at its right.
+    return if (last < first) first - metrics.measure(text[from..to], config).w else first;
+}
+
+/// The left edge of `passage` of the line `utf8`.
+fn leftOfPassage<M: TextMetrics>(metrics: borrow M, utf8: Slice<u8>, config: TextConfig, passage: Passage) -> f32 {
+    if (passage.from == 0 && passage.to == utf8.length) {
+        return 0.0;
+    }
+    var spans = [TextSpan { left: 0.0, right: 0.0 }; 4];
+    let n = metrics.spans(utf8, config, passage.from, passage.to, mut spans[..]);
+    return if (n == 0) 0.0 else spans[0].left;
+}
+
 /// The text at `index`, as it was laid out the frame before, its box's corner at 0, 0: its commands, put after the
 /// frame's, for the caller to read and take away. Null when it cannot be told, or was cut short by a clamp.
 fn placeAsWas<M: TextMetrics>(
@@ -80,6 +187,7 @@ fn placeAsWas<M: TextMetrics>(
     metrics: borrow M,
 ) -> CommandSpan? {
     let node = l.nodes.items[index];
+    let styles = l.styles.count;
     let lines = l.lines.count;
     let words = l.words.count;
     let bytes = l.bytes.count;
@@ -89,25 +197,48 @@ fn placeAsWas<M: TextMetrics>(
     var ok = true;
     var was = node;
     was.dims.w = seen.was.w;
-    if (node.stylesCount == 0 && (seen.wasInk.size - node.text.fontSize).abs() > 0.01) {
+    // How large it was, to what it is: of several looks, the largest.
+    var scale: f32 = 1.0;
+    var resized = false;
+    if (node.stylesCount == 0) {
+        resized = (seen.wasInk.size - node.text.fontSize).abs() > 0.01;
+        scale = seen.wasInk.size / node.text.fontSize;
+    } else if (seen.words == seen.wasWords) {
+        let looks = l.runLooksOf(l.frame - 1) + (seen.wasRuns as usize);
+        var before: f32 = 0.0;
+        var now: f32 = 0.0;
+        was.stylesStart = styles;
+        for (k in 0..node.stylesCount) {
+            var style = l.styles.items[node.stylesStart + k];
+            let size = l.runLooks[looks + k].size;
+            resized = resized || (size - style.config.fontSize).abs() > 0.01;
+            before = before.max(size);
+            now = now.max(style.config.fontSize);
+            style.config.letterSpacing *= if (style.config.fontSize > 0.0) size / style.config.fontSize else 1.0;
+            style.config.fontSize = size;
+            ok = ok && l.styles.push(style);
+        }
+        scale = if (now > 0.0) before / now else 1.0;
+    }
+    if (resized && ok) {
         // At the size it had: its words are measured again, and its lines are as high as they were.
-        let scale = seen.wasInk.size / node.text.fontSize;
         let lineHeight = seen.was.h / usizeF(seen.wasInk.lines.max(1));
-        was.text.fontSize = seen.wasInk.size;
-        was.text.letterSpacing = node.text.letterSpacing * scale;
+        if (node.stylesCount == 0) {
+            was.text.fontSize = seen.wasInk.size;
+            was.text.letterSpacing = node.text.letterSpacing * scale;
+        }
         was.text.lineHeight = lineHeight;
         was.preferred.h = if (node.text.lineHeight > 0.0) node.preferred.h * scale else lineHeight;
         was.preferred.w = if (seen.wasInk.lines <= 1) 0.0 else seen.was.w + 1.0;
         was.wordsStart = words;
         let space = [32u8];
-        let spaceWidth = metrics.measure(space[..], was.text).w;
         for (k in 0..node.wordsCount) {
             var word = l.words.items[node.wordsStart + k];
             let spaced = word.length > 0 && l.bytes.items[word.start + word.length - 1] == ' ';
             let letters = if (spaced) word.length - 1 else word.length;
-            word.width = if (spaced) spaceWidth else 0.0;
+            word.width = if (spaced) metrics.measure(space[..], styleAt(l, was, word.start + letters)).w else 0.0;
             if (letters > 0) {
-                word.width += metrics.measure(l.bytes.items[word.start..word.start + letters], was.text).w;
+                word.width += measureStyled(l, was, word.start, word.start + letters, metrics).w;
             }
             ok = ok && l.words.push(word);
         }
@@ -121,6 +252,7 @@ fn placeAsWas<M: TextMetrics>(
     l.nodes.items[index] = node;
     l.lines.count = lines;
     l.words.count = words;
+    l.styles.count = styles;
     l.bytes.count = bytes;
     l.linkCount = links;
     l.cullingEnabled = culls;
@@ -226,12 +358,14 @@ impl<region r> InkEases<r> {
 }
 
 impl<region r> Ui<r> {
-    /// Bytes [`from`, `to`) of `node`'s text, all in piece `k` of the text easing as `s` and drawn by `run` in `area`
-    /// (from the text's box), `e` of the way from where they were: their top left corner.
+    /// Bytes [`from`, `to`) of `node`'s text, all in piece `k` of the text easing as `s` and in `passage` of the text,
+    /// which `run` draws at (`x`, `y`) from the text's box, `e` of the way from where they were: their top left corner.
     fn pieceNow<M: TextMetrics>(
         borrow this,
         node: Node,
-        area: Rect,
+        passage: Passage,
+        x: f32,
+        y: f32,
         run: TextRun,
         s: InkEase,
         k: usize,
@@ -242,12 +376,12 @@ impl<region r> Ui<r> {
     ) -> Vec2 {
         let piece = this.leaving.inks.pieces[k];
         let text = this.tree.bytes.items[node.textStart..node.textStart + node.textLength];
-        let start = run.start - node.textStart;
-        let began = (piece.at as usize).min(from);
-        let scale = if (s.start.size > 0.0 && run.fontSize > 0.0) s.start.size / run.fontSize else 1.0;
-        let was = piece.x + metrics.caretX(text[began..to], configOfRun(node, run, scale), from - began);
-        let now = area.x + metrics.caretX(text[start..to], configOfRun(node, run, 1.0), from - start);
-        return Vec2 { x: Math.lerp(was, now, e), y: Math.lerp(piece.y, area.y, e) };
+        let start = this.startOf(node, s, from, run);
+        let scale = if (start.size > 0.0 && run.fontSize > 0.0) start.size / run.fontSize else 1.0;
+        let old = Passage { from: (piece.at as usize).min(from), to: piece.to as usize };
+        let was = piece.x + leftIn(metrics, text, configOfRun(node, run, scale), old, from, to);
+        let now = x + leftIn(metrics, text, configOfRun(node, run, 1.0), passage, from, to);
+        return Vec2 { x: Math.lerp(was, now, e), y: Math.lerp(piece.y, y, e) };
     }
 
     /// Keeps where each line of the text at `index` was drawn the frame before, or each piece of one easing already as
@@ -277,7 +411,8 @@ impl<region r> Ui<r> {
         return PieceSpan { from: first, count: this.leaving.inks.pieceCount - first };
     }
 
-    /// The pieces of a line of a text whose box was `box`: one, or as many as it is drawn in while it eases.
+    /// The pieces of a line of a text whose box was `box`: one for each passage, or as many as it is drawn in while it
+    /// eases.
     fn keepLine<M: TextMetrics>(
         borrow mut this,
         node: Node,
@@ -288,31 +423,85 @@ impl<region r> Ui<r> {
         metrics: borrow M,
     ) -> bool {
         let start = run.start - node.textStart;
-        let end = start + run.length;
-        let s = on ?? {
-            return this.leaving.inks.keepPiece(InkPiece { at: truncate<u32>(start), x: area.x, y: area.y });
-        };
-        if (s.pieces.count == 0) {
-            let sized = s.shown.size > 0.0 && (s.shown.size - run.fontSize).abs() > 0.01;
-            let at = if (sized) inkLine(area, box, s.shown, s.shown.size / run.fontSize) else area;
-            return this.leaving.inks.keepPiece(InkPiece { at: truncate<u32>(start), x: at.x, y: at.y });
+        // A text easing whole, not in pieces, is as large as it was drawn.
+        var at = area;
+        var ratio: f32 = 1.0;
+        match (on) {
+            Some(s) => {
+                if (s.pieces.count == 0 && s.shown.size > 0.0 && (s.shown.size - run.fontSize).abs() > 0.01) {
+                    ratio = s.shown.size / run.fontSize;
+                    at = inkLine(area, box, s.shown, ratio);
+                }
+            }
+            null => {}
         }
-        let scale = if (s.shown.size > 0.0 && run.fontSize > 0.0) s.shown.size / run.fontSize else 1.0;
+        var passages = [Passage { from: 0, to: 0 }; 16];
+        let count = passagesOf(this.tree.bytes.items[run.start..run.start + run.length], mut passages[..]);
+        for (p in 0..count) {
+            let line = this.tree.bytes.items[run.start..run.start + run.length];
+            let left = leftOfPassage(metrics, line, configOfRun(node, run, ratio), passages[p]);
+            let passage = Passage { from: start + passages[p].from, to: start + passages[p].to };
+            let kept = match (on) {
+                Some(s) => if (s.pieces.count > 0) this.keepPassage(
+                    node,
+                    passage,
+                    area.x + left,
+                    area.y,
+                    run,
+                    s,
+                    metrics,
+                )
+                    else this.keepWhole(passage, at.x + left, at.y),
+                null => this.keepWhole(passage, at.x + left, at.y),
+            };
+            if (!kept) {
+                return false;
+            }
+        }
+        return count > 0;
+    }
+
+    fn keepWhole(borrow mut this, passage: Passage, x: f32, y: f32) -> bool => this.leaving.inks.keepPiece(InkPiece {
+        at: truncate<u32>(passage.from),
+        to: truncate<u32>(passage.to),
+        x: x,
+        y: y,
+    });
+
+    /// The pieces that `passage` of a line, laid out at (`x`, `y`), is drawn in while it eases as `s` says.
+    fn keepPassage<M: TextMetrics>(
+        borrow mut this,
+        node: Node,
+        passage: Passage,
+        x: f32,
+        y: f32,
+        run: TextRun,
+        s: InkEase,
+        metrics: borrow M,
+    ) -> bool {
+        let start = passage.from;
+        let end = passage.to;
+        let size = if (node.stylesCount == 0) s.shown.size else this.lookNow(node, s, start, run, s.eased).size;
+        let scale = if (size > 0.0 && run.fontSize > 0.0) size / run.fontSize else 1.0;
+        let forward = !hasRightToLeft(this.tree.bytes.items[node.textStart + start..node.textStart + end]);
         var from = start;
         var k = this.leaving.inks.pieceAt(s.pieces, start);
-        var last = InkPiece { at: 0, x: 0.0, y: 0.0 };
+        var last = InkPiece { at: 0, to: 0, x: 0.0, y: 0.0 };
         while (from < end) {
             let to = this.leaving.inks.pieceEnd(s.pieces, k, end);
-            let at = this.pieceNow(node, area, run, s, k, from, to, s.eased, metrics);
+            let at = this.pieceNow(node, passage, x, y, run, s, k, from, to, s.eased, metrics);
             // One that follows the piece before it on its line goes on with it.
             var follows = false;
-            if (from > start) {
+            if (forward && from > start) {
                 let text = this.tree.bytes.items[node.textStart + (last.at as usize)..node.textStart + to];
-                let x = last.x + metrics.caretX(text, configOfRun(node, run, scale), from - (last.at as usize));
-                follows = (x - at.x).abs() < 0.25 && (last.y - at.y).abs() < 0.25;
+                let next = last.x + metrics.caretX(text, configOfRun(node, run, scale), from - (last.at as usize));
+                follows = (next - at.x).abs() < 0.25 && (last.y - at.y).abs() < 0.25;
             }
-            if (!follows) {
-                last = InkPiece { at: truncate<u32>(from), x: at.x, y: at.y };
+            if (follows) {
+                last.to = truncate<u32>(to);
+                this.leaving.inks.pieces[this.leaving.inks.pieceCount - 1] = last;
+            } else {
+                last = InkPiece { at: truncate<u32>(from), to: truncate<u32>(to), x: at.x, y: at.y };
                 if (!this.leaving.inks.keepPiece(last)) {
                     return false;
                 }
@@ -325,20 +514,32 @@ impl<region r> Ui<r> {
 
     /// Whether `node`'s lines are not the ones `span` holds: they break elsewhere, or, if `placed`, are elsewhere in its
     /// box.
-    fn linesDiffer(borrow this, node: Node, span: PieceSpan, placed: bool) -> bool {
+    fn linesDiffer<M: TextMetrics>(
+        borrow this,
+        node: Node,
+        span: PieceSpan,
+        placed: bool,
+        metrics: borrow M,
+    ) -> bool {
         var k: usize = 0;
         for (i in node.commandsFrom..node.commandsTo) {
             match (this.tree.commands.items[i]) {
                 Command.Text(area, run) => {
-                    if (k >= span.count) {
-                        return true;
+                    let line = this.tree.bytes.items[run.start..run.start + run.length];
+                    var passages = [Passage { from: 0, to: 0 }; 16];
+                    for (p in 0..passagesOf(line, mut passages[..])) {
+                        if (k >= span.count) {
+                            return true;
+                        }
+                        let piece = this.leaving.inks.pieces[span.from + k];
+                        let x = area.x + leftOfPassage(metrics, line, configOfRun(node, run, 1.0), passages[p]);
+                        let off = (x - node.area.x - piece.x).abs().max((area.y - node.area.y - piece.y).abs());
+                        let at = run.start - node.textStart + passages[p].from;
+                        if ((piece.at as usize) != at || (placed && off > 0.5)) {
+                            return true;
+                        }
+                        k += 1;
                     }
-                    let piece = this.leaving.inks.pieces[span.from + k];
-                    let off = (area.x - node.area.x - piece.x).abs().max((area.y - node.area.y - piece.y).abs());
-                    if ((piece.at as usize) != run.start - node.textStart || (placed && off > 0.5)) {
-                        return true;
-                    }
-                    k += 1;
                 }
                 _ => {}
             }
@@ -352,30 +553,39 @@ impl<region r> Ui<r> {
             return false;
         }
         for (i in node.commandsFrom..node.commandsTo) {
-            if (!inText(node, this.tree.commands.items[i])) {
+            let command = this.tree.commands.items[i];
+            if (!inText(node, command)) {
                 return false;
             }
+            match (command) {
+                Command.Text(_, run) => {
+                    var passages = [Passage { from: 0, to: 0 }; 16];
+                    if (passagesOf(this.tree.bytes.items[run.start..run.start + run.length], mut passages[..]) == 0) {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
         }
-        return !hasRightToLeft(this.tree.bytes.items[node.textStart..node.textStart + node.textLength]);
+        return true;
     }
 
-    /// `node`'s lines, cut in the pieces `s` has it in, each `e` of the way from its old place and in the colour and at
-    /// the size of `shown`; false, with nothing changed, if the commands have no room for them.
-    fn drawPieces<M: TextMetrics>(
-        borrow mut this,
-        node: Node,
-        s: InkEase,
-        shown: InkShown,
-        e: f32,
-        metrics: borrow M,
-    ) -> bool {
+    /// `node`'s lines, cut in the pieces `s` has it in, each `e` of the way from its old place, its old colour and its
+    /// old size; false, with nothing changed, if the commands have no room for them.
+    fn drawPieces<M: TextMetrics>(borrow mut this, node: Node, s: InkEase, e: f32, metrics: borrow M) -> bool {
+        var passages = [Passage { from: 0, to: 0 }; 16];
         var more: usize = 0;
         for (i in node.commandsFrom..node.commandsTo) {
             match (this.tree.commands.items[i]) {
                 Command.Text(_, run) => {
                     let start = run.start - node.textStart;
-                    let first = this.leaving.inks.pieceAt(s.pieces, start);
-                    more += this.leaving.inks.pieceAt(s.pieces, (start + run.length).max(start + 1) - 1) - first;
+                    let line = this.tree.bytes.items[run.start..run.start + run.length];
+                    for (p in 0..passagesOf(line, mut passages[..])) {
+                        let first = this.leaving.inks.pieceAt(s.pieces, start + passages[p].from);
+                        let last = (start + passages[p].to).max(start + passages[p].from + 1) - 1;
+                        more += this.leaving.inks.pieceAt(s.pieces, last) - first + 1;
+                    }
+                    more -= 1; // the line's own command
                 }
                 _ => {}
             }
@@ -391,37 +601,45 @@ impl<region r> Ui<r> {
             let command = this.tree.commands.items[i];
             match (command) {
                 Command.Text(area, run) => {
-                    let line = Rect { x: area.x - node.area.x, y: area.y - node.area.y, w: area.w, h: area.h };
-                    let sized = shown.size > 0.0 && run.fontSize > 0.0;
-                    let scale = if (sized) (shown.size / run.fontSize).max(0.01) else 1.0;
                     let start = run.start - node.textStart;
-                    var to = start + run.length;
-                    var k = this.leaving.inks.pieceAt(s.pieces, to.max(start + 1) - 1);
-                    loop {
-                        let from = if (k == s.pieces.from) start
-                            else start.max(this.leaving.inks.pieces[k].at as usize);
-                        let at = this.pieceNow(node, line, run, s, k, from, to, e, metrics);
-                        var r = run;
-                        r.start = node.textStart + from;
-                        r.length = to - from;
-                        r.fontSize = run.fontSize * scale;
-                        r.letterSpacing = run.letterSpacing * scale;
-                        r.lineHeight = run.lineHeight * scale;
-                        if (node.stylesCount == 0) {
-                            r.color = toColor(shown.color);
+                    let look = this.lookNow(node, s, start, run, e);
+                    let scale = if (look.size > 0.0 && run.fontSize > 0.0) (look.size / run.fontSize).max(
+                        0.01,
+                    ) else 1.0;
+                    var p = passagesOf(this.tree.bytes.items[run.start..run.start + run.length], mut passages[..]);
+                    while (p > 0) {
+                        p -= 1;
+                        let passage = Passage { from: start + passages[p].from, to: start + passages[p].to };
+                        let line = this.tree.bytes.items[run.start..run.start + run.length];
+                        let x = area.x - node.area.x +
+                            leftOfPassage(metrics, line, configOfRun(node, run, 1.0), passages[p]);
+                        let y = area.y - node.area.y;
+                        var to = passage.to;
+                        var k = this.leaving.inks.pieceAt(s.pieces, to.max(passage.from + 1) - 1);
+                        loop {
+                            let from = if (k == s.pieces.from) passage.from
+                                else passage.from.max(this.leaving.inks.pieces[k].at as usize);
+                            let at = this.pieceNow(node, passage, x, y, run, s, k, from, to, e, metrics);
+                            var r = run;
+                            r.start = node.textStart + from;
+                            r.length = to - from;
+                            r.fontSize = run.fontSize * scale;
+                            r.letterSpacing = run.letterSpacing * scale;
+                            r.lineHeight = run.lineHeight * scale;
+                            r.color = toColor(look.color);
+                            let w = metrics.measure(
+                                this.tree.bytes.items[r.start..r.start + r.length],
+                                configOfRun(node, r, 1.0),
+                            ).w;
+                            let drawn = Rect { x: node.area.x + at.x, y: node.area.y + at.y, w: w, h: area.h * scale };
+                            into -= 1;
+                            this.tree.commands.items[into] = Command.Text(drawn, r);
+                            if (from <= passage.from) {
+                                break;
+                            }
+                            to = from;
+                            k -= 1;
                         }
-                        let w = metrics.measure(
-                            this.tree.bytes.items[r.start..r.start + r.length],
-                            configOfRun(node, r, 1.0),
-                        ).w;
-                        let drawn = Rect { x: node.area.x + at.x, y: node.area.y + at.y, w: w, h: area.h * scale };
-                        into -= 1;
-                        this.tree.commands.items[into] = Command.Text(drawn, r);
-                        if (from <= start) {
-                            break;
-                        }
-                        to = from;
-                        k -= 1;
                     }
                 }
                 _ => {
