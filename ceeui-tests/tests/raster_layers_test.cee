@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: MIT
+// What a layer holds, and its blur: the renderer looks only where something was drawn into a layer, and blurs equal rows
+// and columns once (raster_effects.cee). The pixels must be those of the plain way, which is written out here.
+
+import ceeui;
+
+const W: usize = 220;
+const H: usize = 170;
+
+/// Room for one frame of W by H and `layerPixels` of layers.
+fn layeredRoom(layerPixels: usize) -> RasterCapacity {
+    var c = RasterCapacity.of(W, H);
+    c.fontBytes = 64;
+    c.layerPixels = layerPixels;
+    return c;
+}
+
+fn zeroedBytes(count: usize) -> Result<Vector<u8>, AllocError> {
+    var bytes = Vector<u8>.create();
+    bytes.resize(count, 0)?;
+    return Ok(bytes);
+}
+
+/// One box pass of radius `d` over `count` pixels from `first`, `step` apart, each a sum of its own.
+fn plainPass(pixels: borrow mut Vector<u32>, first: usize, step: usize, count: usize, d: i32) {
+    var line = [0u32; 220];
+    for (i in 0..count) {
+        line[i] = pixels[first + i * step];
+    }
+    let part = 1.0f32 / round<f32>(d + d + 1);
+    for (i in 0..count) {
+        var out: u32 = 0;
+        for (channel in 0..4u32) {
+            var sum: u32 = 0;
+            for (k in -d..d + 1) {
+                let at = (truncate<i32>(i) + k).max(0).min(truncate<i32>(count) - 1);
+                sum += (line[truncate<usize>(at)] >> (channel * 8)) & 0xFF;
+            }
+            out |= truncate<u32>(round<f32>(sum) * part) << (channel * 8);
+        }
+        pixels[first + i * step] = out;
+    }
+}
+
+/// The shadow of `area` alone on an empty frame: blurred by the renderer, or drawn sharp and blurred here.
+fn shadowIsThePlainBlur(area: Rect, radius: f32, blur: f32, d0: i32, d1: i32) -> Result<void, TestFailure> {
+    let empty = [0u8; 1];
+    let none = empty[0..0];
+    let room = layeredRoom(W * H * 2);
+    var bytes = zeroedBytes(room.bytes())!;
+    let memory = FixedBufferAllocator.over(mut bytes.viewMut());
+    var ras = Raster.create(memory, room)!;
+    var shadow = Shadow { color: Color.hex(0x4060C0D0), offsetX: 0.0, offsetY: 0.0, blur: 0.0, spread: 0.0 };
+    ras.begin(Color.hex(0));
+    ras.draw(Command.DropShadow(area, shadow, Corners.all(radius)), none);
+    ras.finish();
+    var plain = Vector<u32>.create();
+    for (p in ras.pixels()) {
+        plain.push(p);
+    }
+    for (d in [d0, d1]) {
+        for (y in 0..H) {
+            plainPass(mut plain, y * W, 1, W, d);
+        }
+    }
+    for (d in [d0, d1]) {
+        for (x in 0..W) {
+            plainPass(mut plain, x, W, H, d);
+        }
+    }
+    shadow.blur = blur;
+    ras.begin(Color.hex(0));
+    ras.draw(Command.DropShadow(area, shadow, Corners.all(radius)), none);
+    ras.finish();
+    Check.isFalse(ras.overflowedThisFrame(), "it fits")?;
+    var some: usize = 0;
+    for (i in 0..plain.length) {
+        Check.equalU64(ras.pixels()[i] as u64, plain[i] as u64)?;
+        if (plain[i] != 0) {
+            some += 1;
+        }
+    }
+    return Check.isTrue(some > 1000, "there is a shadow");
+}
+
+@test
+fn aShadowIsThePlainBlurOfItsBox() -> Result<void, TestFailure> {
+    // A blur of 12 is a sigma of 6, for which ThorVG's boxes have radii 5 and 5.
+    shadowIsThePlainBlur(Rect { x: 50.0, y: 40.0, w: 120.0, h: 90.0 }, 10.0, 12.0, 5, 5)?;
+    // Edges between pixels, no straight side left between its corners, and one pixel wide.
+    shadowIsThePlainBlur(Rect { x: 50.4, y: 40.7, w: 110.3, h: 80.6 }, 7.0, 12.0, 5, 5)?;
+    shadowIsThePlainBlur(Rect { x: 60.0, y: 40.0, w: 80.0, h: 80.0 }, 40.0, 12.0, 5, 5)?;
+    return shadowIsThePlainBlur(Rect { x: 90.0, y: 30.0, w: 1.0, h: 100.0 }, 0.0, 12.0, 5, 5);
+}
+
+/// A faint group with a box beside one in a group of its own, which has room only when `layerPixels` holds two.
+fn groups(ras: borrow mut Raster) {
+    let empty = [0u8; 1];
+    let none = empty[0..0];
+    let all = Rect { x: 0.0, y: 0.0, w: 220.0, h: 170.0 };
+    ras.begin(Color.hex(0x000000FF));
+    ras.draw(Command.OpacityStart(all, 0.5), none);
+    ras.draw(
+        Command.Fill(Rect { x: 10.0, y: 10.0, w: 20.0, h: 20.0 }, Color.hex(0xFF0000FF), Corners.all(0.0)), none,
+    );
+    ras.draw(Command.OpacityStart(all, 1.0), none);
+    ras.draw(
+        Command.Fill(Rect { x: 120.0, y: 90.0, w: 40.0, h: 30.0 }, Color.hex(0x00FF00FF), Corners.all(0.0)), none,
+    );
+    ras.draw(Command.OpacityEnd(1.0), none);
+    ras.draw(Command.OpacityEnd(0.5), none);
+    ras.finish();
+}
+
+@test
+fn aGroupWithoutRoomIsStillDrawn() -> Result<void, TestFailure> {
+    for (layers in [2usize, 1]) {
+        let room = layeredRoom(W * H * layers);
+        var bytes = zeroedBytes(room.bytes())!;
+        let memory = FixedBufferAllocator.over(mut bytes.viewMut());
+        var ras = Raster.create(memory, room)!;
+        groups(mut ras);
+        Check.isTrue(ras.overflowedThisFrame() == (layers == 1), "room for the outer group, and for both")?;
+        Check.isTrue(ras.pixelAt(20, 20).r > 100, "the box of the outer group")?;
+        Check.isTrue(ras.pixelAt(121, 91).g > 100, "the box of the inner one, its first pixels")?;
+        Check.isTrue(ras.pixelAt(159, 119).g > 100, "and its last")?;
+        Check.equalU64(ras.pixelAt(160, 119).g as u64, 0)?;
+    }
+    return Ok();
+}
