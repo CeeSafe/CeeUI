@@ -167,6 +167,25 @@ A phone gives an app no path to write to. The demo's host handles its File menu 
 - Save writes the file into a folder of the app's own, then exports it through the picker
   (`FileDialog.exportFile`).
 
+## Memory
+
+A phone has less memory than a desktop, and its screens come in many sizes. A host asks CeeUI how much the pane and the
+raster need, once the window is open:
+
+```ceesafe skip
+    let capacity = rasterCapacityFor(window);
+    let pixels = capacity.width * capacity.height;
+    var paneStorage = zeros(Pane.bytes(4096, 16384, pixels));
+    var rasterStorage = zeros(capacity.bytes());
+```
+
+`Pane.create` then takes the same `4096`, `16384` and `pixels`.
+
+A phone turns, so the memory is for a square frame of the screen's longer side, and it grows with the square of that
+side. A fixed number that is enough on one phone can be too little on a taller one, where the app then closes as it
+starts. With 4096 elements and 16384 commands, 32 MiB is enough for a longer side of 1600 pixels and too little for
+2340.
+
 ## The app's life
 
 The system may end an app that is off the screen. The demo's hosts save the app's state when it leaves the screen,
