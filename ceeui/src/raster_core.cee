@@ -299,9 +299,7 @@ public struct Raster<region r> {
         let rx0 = if (x0 > rx1) rx1 else x0;
         let ry0 = if (y0 > ry1) ry1 else y0;
         for (y in ry0..ry1) {
-            for (x in rx0..rx1) {
-                this.pool[y * w + x] = c;
-            }
+            this.pool[y * w + rx0..y * w + rx1].fill(c);
         }
         this.regionX0 = truncate<i32>(rx0);
         this.regionY0 = truncate<i32>(ry0);
@@ -703,9 +701,7 @@ public struct Raster<region r> {
             return;
         }
         let offset = this.poolTop;
-        for (i in 0..size) {
-            this.pool[offset + i] = 0;
-        }
+        this.pool[offset..offset + size].fill(0);
         this.poolTop += size;
         let m = this.currentTransform();
         this.layers.push(
@@ -776,23 +772,34 @@ public struct Raster<region r> {
             LayerKind.Filtered(_, _) => { mode = BlendMode.None; }
             _ => {}
         }
-        for (y in region.y0..region.y1) {
-            let dy = top.y0 + truncate<i32>(y);
-            if (dy < parent.y0 || dy >= parent.y1 || dy < target.y0 || dy >= target.y1) {
-                continue;
-            }
-            for (x in region.x0..region.x1) {
-                let dx = top.x0 + truncate<i32>(x);
-                if (dx < parent.x0 || dx >= parent.x1 || dx < target.x0 || dx >= target.x1) {
-                    continue;
+        // The part of the region inside the parent and its limit, in device pixels.
+        let x0 = imax(top.x0 + truncate<i32>(region.x0), imax(parent.x0, target.x0));
+        let y0 = imax(top.y0 + truncate<i32>(region.y0), imax(parent.y0, target.y0));
+        let x1 = imin(top.x0 + truncate<i32>(region.x1), imin(parent.x1, target.x1));
+        let y1 = imin(top.y0 + truncate<i32>(region.y1), imin(parent.y1, target.y1));
+        if (x1 > x0 && y1 > y0) {
+            let parentWidth = idx(parent.x1 - parent.x0);
+            // The last pixel put down: a flat part of the layer over a flat ground is the same one again and again.
+            // (An empty source is skipped, so 0 is no pixel's.)
+            var lastSrc: u32 = 0;
+            var lastDst: u32 = 0;
+            var last: u32 = 0;
+            for (dy in y0..y1) {
+                let from = top.offset + idx(dy - top.y0) * w + idx(x0 - top.x0);
+                let to = parent.offset + idx(dy - parent.y0) * parentWidth + idx(x0 - parent.x0);
+                for (i in 0..idx(x1 - x0)) {
+                    let src = this.pool[from + i];
+                    if (src == 0) {
+                        continue;
+                    }
+                    let dst = this.pool[to + i];
+                    if (src != lastSrc || dst != lastDst) {
+                        last = compositeLayerPixel(src, dst, alpha, mode);
+                        lastSrc = src;
+                        lastDst = dst;
+                    }
+                    this.pool[to + i] = last;
                 }
-                let src = this.pool[top.offset + y * w + x];
-                if (src == 0) {
-                    continue;
-                }
-                let di = parent.offset + (idx(dy - parent.y0)) * (idx(parent.x1 - parent.x0)) + (idx(dx - parent.x0));
-                let dst = this.pool[di];
-                this.pool[di] = compositeLayerPixel(src, dst, alpha, mode);
             }
         }
         this.poolTop = top.offset;

@@ -500,38 +500,68 @@ fn fillPath(r: borrow mut Raster, paint: Paint, target: FillTarget) {
     let sc = paint.color;
     let opaqueSolid = solid && sc.a >= 0.999;
     let packedSolid = pack(sc.r, sc.g, sc.b, sc.a);
+    // The last pixel of a solid paint that was mixed: the inside of a shape has one coverage, so over one ground it is
+    // the same again. (No coverage is -1.)
+    var lastK: f32 = -1.0;
+    var lastDst: u32 = 0;
+    var last: u32 = 0;
     for (y in 0..bh) {
         let row = y * stride;
         let dy = by0 + truncate<i32>(y);
         var sum: f32 = 0.0;
-        for (x in 0..bw) {
+        var x: usize = 0;
+        while (x < bw) {
             sum += r.acc[row + x];
             r.acc[row + x] = 0.0;
+            // The pixels up to the next edge have this one's coverage.
+            let start = x;
+            x += 1;
+            while (x < bw && r.acc[row + x] == 0.0) {
+                x += 1;
+            }
             let coverage = if (paint.evenOdd) evenOddCoverage(sum) else sum.abs().min(1.0);
             if (coverage < 0.002) {
                 continue;
             }
-            let dx = bx0 + truncate<i32>(x);
             match (target) {
                 FillTarget.Layer => {
-                    let k = coverage * r.clipCoverage(clip, dx, dy);
-                    if (k < 0.002) {
+                    let line = layer.offset + idx(dy - layer.y0) * layerStride + idx(bx0 - layer.x0);
+                    if (opaqueSolid && !clip.hasMask && coverage >= 0.999) {
+                        r.pool[line + start..line + x].fill(packedSolid);
                         continue;
                     }
-                    let di = layer.offset + idx(dy - layer.y0) * layerStride + idx(dx - layer.x0);
-                    if (opaqueSolid && k >= 0.999) {
-                        r.pool[di] = packedSolid;
-                    } else if (solid) {
-                        r.pool[di] = over(r.pool[di], sc.r * k, sc.g * k, sc.b * k, sc.a * k);
-                    } else {
-                        let c = evaluatePaint(r, paint, round<f32>(dx) + 0.5, round<f32>(dy) + 0.5);
-                        r.pool[di] = over(r.pool[di], c.r * k, c.g * k, c.b * k, c.a * k);
+                    for (i in start..x) {
+                        let dx = bx0 + truncate<i32>(i);
+                        let k = coverage * r.clipCoverage(clip, dx, dy);
+                        if (k < 0.002) {
+                            continue;
+                        }
+                        let di = line + i;
+                        if (opaqueSolid && k >= 0.999) {
+                            r.pool[di] = packedSolid;
+                        } else if (solid) {
+                            let dst = r.pool[di];
+                            if (k != lastK || dst != lastDst) {
+                                last = over(dst, sc.r * k, sc.g * k, sc.b * k, sc.a * k);
+                                lastK = k;
+                                lastDst = dst;
+                            }
+                            r.pool[di] = last;
+                        } else {
+                            let c = evaluatePaint(r, paint, round<f32>(dx) + 0.5, round<f32>(dy) + 0.5);
+                            r.pool[di] = over(r.pool[di], c.r * k, c.g * k, c.b * k, c.a * k);
+                        }
                     }
                 }
                 FillTarget.Mask(offset, mx0, my0, mw) => {
-                    let mi = offset + (idx(dy - my0)) * (idx(mw)) + (idx(dx - mx0));
-                    let parent = r.clipCoverage(clip, dx, dy);
-                    r.masks[mi] = truncate<u8>(truncate<u32>(Math.clamp(coverage * parent * 255.0 + 0.5, 0.0, 255.0)));
+                    for (i in start..x) {
+                        let dx = bx0 + truncate<i32>(i);
+                        let mi = offset + (idx(dy - my0)) * (idx(mw)) + (idx(dx - mx0));
+                        let parent = r.clipCoverage(clip, dx, dy);
+                        r.masks[mi] = truncate<u8>(
+                            truncate<u32>(Math.clamp(coverage * parent * 255.0 + 0.5, 0.0, 255.0)),
+                        );
+                    }
                 }
             }
         }

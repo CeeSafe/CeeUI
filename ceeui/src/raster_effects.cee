@@ -115,9 +115,11 @@ fn boxPass(r: borrow mut Raster, layer: Layer, axis: i32, d: i32, w: usize, regi
     let length = if (axis == 0) region.x1 - region.x0 else region.y1 - region.y0;
     let end = truncate<i32>(length) - 1;
     let iarr = 1.0 / round<f32>(d + d + 1);
+    let step = if (axis == 0) 1 else w;
     for (line in 0..lines) {
+        let first = layer.offset + pixelIndex(axis, line, 0, w, region);
         for (i in 0..length) {
-            r.line[i] = r.pool[layer.offset + pixelIndex(axis, line, i, w, region)];
+            r.line[i] = r.pool[first + i * step];
         }
         var a0: u32 = 0;
         var a1: u32 = 0;
@@ -134,19 +136,30 @@ fn boxPass(r: borrow mut Raster, layer: Layer, axis: i32, d: i32, w: usize, regi
             a3 += p >> 24;
             x += 1;
         }
+        // Where the pixel that comes in is the one that goes out, the sums stay and so does the result: most of a
+        // shadow is flat.
+        var moved = true;
+        var blurred: u32 = 0;
         for (i in 0..length) {
             let pr = r.line[idx(extend(end, hi))];
             let pl = r.line[idx(extend(end, lo))];
-            a0 = a0 + (pr & 0xFF) - (pl & 0xFF);
-            a1 = a1 + ((pr >> 8) & 0xFF) - ((pl >> 8) & 0xFF);
-            a2 = a2 + ((pr >> 16) & 0xFF) - ((pl >> 16) & 0xFF);
-            a3 = a3 + (pr >> 24) - (pl >> 24);
-            // ThorVG truncates `acc * iarr` (no rounding).
-            let c0 = truncate<u32>(round<f32>(a0) * iarr);
-            let c1 = truncate<u32>(round<f32>(a1) * iarr);
-            let c2 = truncate<u32>(round<f32>(a2) * iarr);
-            let c3 = truncate<u32>(round<f32>(a3) * iarr);
-            r.pool[layer.offset + pixelIndex(axis, line, i, w, region)] = c0 | (c1 << 8) | (c2 << 16) | (c3 << 24);
+            if (pr != pl) {
+                a0 = a0 + (pr & 0xFF) - (pl & 0xFF);
+                a1 = a1 + ((pr >> 8) & 0xFF) - ((pl >> 8) & 0xFF);
+                a2 = a2 + ((pr >> 16) & 0xFF) - ((pl >> 16) & 0xFF);
+                a3 = a3 + (pr >> 24) - (pl >> 24);
+                moved = true;
+            }
+            if (moved) {
+                // ThorVG truncates `acc * iarr` (no rounding).
+                let c0 = truncate<u32>(round<f32>(a0) * iarr);
+                let c1 = truncate<u32>(round<f32>(a1) * iarr);
+                let c2 = truncate<u32>(round<f32>(a2) * iarr);
+                let c3 = truncate<u32>(round<f32>(a3) * iarr);
+                blurred = c0 | (c1 << 8) | (c2 << 16) | (c3 << 24);
+                moved = false;
+            }
+            r.pool[first + i * step] = blurred;
             hi += 1;
             lo += 1;
         }
