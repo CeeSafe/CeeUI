@@ -13,6 +13,7 @@ checked:
   ```ceesafe state      a whole source file that declares `App`, the state of the page's `app` examples after it
   ```ceesafe app        views with that state at hand: statements checked inside
                             @builder public fn example(ui: borrow mut Ui, app: borrow mut App) { ... }
+  ```ceesafe program    a whole program with its window: it is checked as it stands, with ceeui-desktop and ceeui-fonts too
   ```ceesafe skip       not checked (a fragment that cannot stand alone); the count of these is reported
 
 A wrong example ends its fence line with what the compiler must answer, `fails N0241` or `warns N0410`, and is a problem
@@ -28,7 +29,8 @@ The links between the repository's Markdown files are checked too, as GitHub fol
 file that is there and a heading in it. VitePress takes the same links, but would also take `./testing`, which GitHub
 does not.
 
-Each example is a package of its own, a library that depends on ../ceeui by path, checked with `ceesafec check`.
+Each example is a package of its own that depends on ../ceeui by path, checked with `ceesafec check`: a library, or for a
+`program` an executable.
 A failure prints the page, the line the example begins at, and the compiler's errors with the page's own line numbers.
 
 usage: python3 tools/guide_check.py [--ceesafec ceesafec] [--jobs N] [page.md ...]
@@ -53,7 +55,7 @@ VIEW_HEAD = FRAME_HEAD.replace("public fn", "@builder public fn")
 
 AGENTS = os.path.join(ROOT, "ceeui-pack", "template", "AGENTS.md")
 APP_HEAD = "\n@builder public fn example(ui: borrow mut Ui, app: borrow mut App) {\n"
-KINDS = ("file", "frame", "view", "state", "app")
+KINDS = ("file", "frame", "view", "state", "app", "program")
 MISTAKES = "<!-- guide_check: mistakes -->"
 
 
@@ -116,9 +118,12 @@ def check(ceesafec, work, page, start, kind, code, state):
         return (page, start, kind, "an `app` example with no `state` example before it")
     package = tempfile.mkdtemp(prefix=f"{os.path.splitext(os.path.basename(page))[0]}_{start}_", dir=work)
     os.makedirs(os.path.join(package, "src"))
+    program = base == "program"
     with open(os.path.join(package, "ceesafe.toml"), "w", encoding="utf-8") as f:
-        f.write('[package]\nname = "example"\nversion = "0.1.0"\nkind = "library"\n\n[dependencies]\n'
-                f'ceeui = {{ path = "{os.path.join(ROOT, "ceeui")}" }}\n')
+        f.write('[package]\nname = "example"\nversion = "0.1.0"\n'
+                f'kind = "{"executable" if program else "library"}"\n\n[dependencies]\n')
+        for name in ("ceeui", "ceeui-fonts", "ceeui-desktop") if program else ("ceeui",):
+            f.write(f'{name.replace("-", "_")} = {{ path = "{os.path.join(ROOT, name)}" }}\n')
     head_lines = 0
     source = code
     if base == "frame":
@@ -130,7 +135,8 @@ def check(ceesafec, work, page, start, kind, code, state):
     elif base == "app":
         head_lines = (state + APP_HEAD).count("\n")
         source = state + APP_HEAD + code + FRAME_TAIL
-    with open(os.path.join(package, "src", "example.cee"), "w", encoding="utf-8") as f:
+    file = "main.cee" if program else "example.cee"
+    with open(os.path.join(package, "src", file), "w", encoding="utf-8") as f:
         f.write(source)
     # A path dependency still wants its lock: made here, as `ceesafec fetch` writes it.
     fetched = subprocess.run([ceesafec, "fetch"], cwd=package, capture_output=True, text=True)
@@ -158,7 +164,7 @@ def check(ceesafec, work, page, start, kind, code, state):
         return f"{os.path.relpath(page, ROOT)}:{int(match.group(1)) - head_lines + start - 1}:"
 
     errors = [line for line in output.splitlines() if "warning[" not in line]
-    return (page, start, kind, re.sub(r"src/example\.cee:(\d+):", to_page, "\n".join(errors)))
+    return (page, start, kind, re.sub(r"src/(?:example|main)\.cee:(\d+):", to_page, "\n".join(errors)))
 
 
 def prose(path):

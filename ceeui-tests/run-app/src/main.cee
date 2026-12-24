@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: MIT
+// An app that writes down each call runApp makes to it, for tools/run_app_check.py, which runs it in a scripted window.
+
+import ceeui;
+import ceeui_desktop;
+
+struct Calls {
+    frames: u32;
+    /// Set by a frame, and done after it, where the window is.
+    asked: bool;
+    room: AppRoom;
+}
+
+/// Writes one call.
+fn say(what: StringView) {
+    Console.writeLine(what);
+}
+
+impl WindowApp for Calls {
+    fn frame(borrow mut this, ui: borrow mut Ui, metrics: borrow Raster) {
+        this.frames += 1;
+        if (this.frames == 1) {
+            say(if (ui.isDarkMode()) "frame, dark" else "frame, light");
+        }
+        ui.open(Style.column().w(Size.grow()).h(Size.grow()).bg(Color.page));
+        if (Controls.button(mut ui, "ask", "Ask")) {
+            say("frame, pressed");
+            this.asked = true;
+        }
+        if (metrics.measure("Ask".bytes(), TextConfig.of(16.0)).w > 0.0 && this.frames == 1) {
+            say("frame, text has a width");
+        }
+        ui.close();
+    }
+
+    fn start(borrow mut this, ui: borrow mut Ui, window: borrow mut Window, raster: borrow mut Raster) {
+        ui.setDarkMode(false);
+        let _ = window.waker();
+        say(if (raster.addImage(1, 4, 4)) "start, with room for a picture" else "start, no room for a picture");
+    }
+
+    fn update(borrow mut this, _ui: borrow mut Ui) {
+        if (this.frames == 0) {
+            say("update");
+        }
+    }
+
+    fn after(borrow mut this, ui: borrow mut Ui, _window: borrow mut Window, raster: borrow mut Raster) {
+        if (this.frames == 1) {
+            say(if (raster.frameWidth() > 0) "after, drawn" else "after, not drawn");
+        }
+        if (this.asked) {
+            this.asked = false;
+            say("after, asked");
+            ui.requestFrame();
+        }
+    }
+
+    fn event(borrow mut this, event: WindowAppEvent) {
+        say(match (event) {
+            WindowAppEvent.Background => "event, background",
+            WindowAppEvent.Foreground => "event, foreground",
+            WindowAppEvent.MemoryWarning => "event, memory",
+        });
+    }
+
+    fn stop(borrow mut this) {
+        say("stop");
+    }
+
+    fn room(borrow this) -> AppRoom => this.room;
+}
+
+fn main() -> i32 {
+    var room = AppRoom.standard();
+    room.elements = if (Environment.variable("FEW_ELEMENTS") == null) 256 else 1;
+    var app = Calls { frames: 0, asked: false, room: room };
+    return runApp("run-app", 320, 200, mut app);
+}

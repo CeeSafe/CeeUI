@@ -37,6 +37,7 @@ Change the source and run the script. CI fails when `templates.cee` is not what 
 (cd ceeui && ceesafec check && ceesafec fmt --check)     # and in every other package you touched
 (cd ceeui-tests && ceesafec test)
 python3 tools/guide_check.py                             # the README's, the guide's and a new app's examples
+python3 tools/run_app_check.py                           # after changing runApp or the Pane
 (cd site && pnpm install && pnpm run build)              # after changing the guide; fails on a dead link
 ```
 

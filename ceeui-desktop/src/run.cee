@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: MIT
+// An app in one call: runApp opens its window, sets its memory aside, loads the fonts, and runs its frames until the window
+// is closed. An app that needs more than the points WindowApp gives (a second window, a frame drawn in another way) keeps
+// a loop of its own, as the guide's desktop page writes it: runApp is that loop.
+
+import ceeui;
+import ceeui_fonts;
+
+/// An app as `runApp` runs it: its state, and what is done with it. Only `frame` must be written.
+public interface WindowApp {
+    /// One frame: the whole window, from the state. `metrics` is what the calls that measure text take. A frame runs when
+    /// something may have changed: input, a request for one, a wake.
+    fn frame(borrow mut this, ui: borrow mut Ui, metrics: borrow Raster);
+
+    /// Once, before the first frame, with the window open and the fonts loaded: to choose the theme, load pictures into
+    /// `raster`, and hand `window.waker()` to threads that bring answers.
+    fn start(borrow mut this, _ui: borrow mut Ui, _window: borrow mut Window, _raster: borrow mut Raster) {}
+
+    /// Before each frame: to take what threads have brought.
+    fn update(borrow mut this, _ui: borrow mut Ui) {}
+
+    /// After each frame is shown: for what a frame only asks for, since it has no window (a file dialog, a new picture,
+    /// a request to a server). `ui.requestFrame()` shows what this changed.
+    fn after(borrow mut this, _ui: borrow mut Ui, _window: borrow mut Window, _raster: borrow mut Raster) {}
+
+    /// The system's word on the app's life on a phone: it left the screen, came back, or memory is short.
+    fn event(borrow mut this, _event: WindowAppEvent) {}
+
+    /// Once, after the last frame: to save, and to end threads.
+    fn stop(borrow mut this) {}
+
+    /// How much the window holds at once, for an app that outgrows `AppRoom.standard()`.
+    fn room(borrow this) -> AppRoom => AppRoom.standard();
+}
+
+/// How much an app's window holds at once. Room for elements and commands takes memory whether a frame uses it or not:
+/// about 3 KB an element, and 80 bytes a command. Room for pictures takes none until there are pictures.
+public struct AppRoom {
+    /// The most elements a frame may declare. A frame with more is not laid out, and the app stops with a message.
+    public elements: usize;
+    /// The most render commands a frame may produce.
+    public commands: usize;
+    /// The most pixels the pictures may have together; 0 is one frame's.
+    public imagePixels: usize;
+
+    /// What a new app has: 4096 elements, 16384 commands, and one frame's pixels for pictures.
+    public fn standard() -> AppRoom => AppRoom { elements: 4096, commands: 16384, imagePixels: 0 };
+}
+
+/// Opens a window titled `title`, `width` by `height` points, and runs `app` in it until it is closed (on a phone the
+/// window is the screen). It gives the program's exit code: 0 once the window was closed, or 1 when it cannot run, with
+/// the reason written to the error output. Call it on the main thread, as the last thing `main` does:
+///
+///     fn main() -> i32 {
+///         var app = App.create();
+///         return runApp("Tasks", 720, 560, mut app);
+///     }
+public fn runApp<A: WindowApp>(title: StringView, width: u32, height: u32, app: borrow mut A) -> i32 {
+    var window = match (Window.open(title, width, height)) {
+        Ok(w) => w,
+        Err(e) => { return cannotRun(title, "cannot open a window", windowError(e)); }
+    };
+    // Set aside once: a frame allocates nothing. What is not used takes none of the machine's memory.
+    let room = app.room();
+    var capacity = rasterCapacityFor(window);
+    if (room.imagePixels > 0) {
+        capacity.imagePixels = room.imagePixels;
+    }
+    let pixels = capacity.width * capacity.height;
+    var storage = zeros(Pane.bytes(room.elements, room.commands, pixels) + capacity.restBytes());
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var rasterStorage = RasterStorage.create(capacity);
+    var pane = match (Pane.create(memory, 1, room.elements, room.commands, pixels, window.size())) {
+        Ok(p) => p,
+        Err(_) => { return cannotRun(title, "not enough memory for the UI", ""); }
+    };
+    var raster = match (Raster.over(memory, capacity, rasterStorage.buffers())) {
+        Ok(r) => r,
+        Err(_) => { return cannotRun(title, "not enough memory for the renderer", ""); }
+    };
+    if (!loadSystemFonts(mut raster)) {
+        return cannotRun(title, "no fonts found", "set CEEUI_FONT_DIR");
+    }
+    // Fonts for what the loaded ones lack (other scripts, emoji), found among the system's when a frame needs them.
+    var systemFonts = SystemFonts.create();
+    var share = RasterShare.create();
+    pane.ui.setDarkMode(true);
+    // Shortcuts use Command on a Mac, and Control elsewhere.
+    pane.ui.setSecondaryIsCommand(match (window.nativeHandle()) {
+        WindowHandle.AppKit(_, _) => true,
+        _ => false,
+    });
+    app.start(mut pane.ui, mut window, mut raster);
+    loop {
+        if (pane.takeEvents(mut window)) {
+            break; // the window was closed
+        }
+        loop {
+            let event = pane.nextAppEvent() ?? { break; };
+            app.event(event);
+        }
+        app.update(mut pane.ui);
+        pane.begin(mut window);
+        app.frame(mut pane.ui, raster);
+        if (!pane.end(mut window, raster)) {
+            app.stop();
+            return cannotRun(title, "the frame has more elements than AppRoom.elements", "");
+        }
+        if (systemFonts.supplyFrame(mut raster, pane.ui) > 0) {
+            // The same commands draw other glyphs now; the next frame lays them out with the fonts' measures.
+            pane.damage.invalidate();
+            pane.ui.requestFrame();
+        }
+        if (!pane.draw(mut raster, mut share, mut window, Color.hex(pane.ui.resolve(Color.page)))) {
+            app.stop();
+            return cannotRun(title, "the window refused a frame", "");
+        }
+        pane.platform.endFrame();
+        app.after(mut pane.ui, mut window, mut raster);
+        if (pane.ui.needsFrame()) {
+            window.waitFrame();
+        } else {
+            Window.waitAny(pane.ui.frameDelayMs(IDLE_MS));
+        }
+    }
+    app.stop();
+    return 0;
+}
+
+/// Writes why `title` cannot run to the error output, and gives the exit code for it.
+fn cannotRun(title: StringView, why: StringView, more: StringView) -> i32 {
+    Console.writeError(title);
+    Console.writeError(": ");
+    Console.writeError(why);
+    if (more.length > 0) {
+        Console.writeError(": ");
+        Console.writeError(more);
+    }
+    Console.writeErrorLine("");
+    return 1;
+}

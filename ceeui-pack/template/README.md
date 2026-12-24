@@ -11,7 +11,7 @@ out/__NAME__
 
 - `src/app.cee` is the app: its state (`App`) and the frame that lays out the window from it (`appFrame`). CeeUI
   is immediate mode: the frame runs whenever something changes, and the controls say what the user did.
-- `src/main.cee` opens the window, sets aside the UI's and the renderer's memory, and runs the frames.
+- `src/main.cee` opens the window and runs the frames, with one call: `runApp`.
 - `AGENTS.md` tells coding agents how to write CeeUI. `ceesafec agents --agent claude` (or `gemini`, `copilot`,
   `cursor`) adds CeeSafe's own rules and sets the agent up.
 

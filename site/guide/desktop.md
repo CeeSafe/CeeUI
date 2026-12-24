@@ -1,8 +1,9 @@
 # A desktop host
 
-This page explains the host of a desktop app: the file that opens the window, sets memory aside, and runs the
-frames. It goes through the `src/main.cee` that `ceeui-pack new` makes, step by step, then covers the manifest,
-Linux, the title bar, menus, file drops, the theme and the environment variables.
+This page explains the host of a desktop app: the part that opens the window, sets memory aside, and runs the frames. For
+most apps that is one call, [`runApp`](#runapp). The page then goes through what `runApp` does, step by step, for an app
+that writes [a loop of its own](#a-loop-of-your-own), and covers the manifest, Linux, the title bar, menus, file drops, the
+theme and the environment variables.
 
 ## What a host does
 
@@ -18,13 +19,111 @@ The `ceeui` package has no window, reads no files and allocates nothing by itsel
 On a desktop the `ceeui-desktop` package does most of this over CeeSafe's `Window`. Its `Pane` holds one
 window's `Ui`, `Damage` and input. The same host also runs on iOS and Android; see [Phones](./phones.md).
 
-The host's source needs three packages:
+## runApp
 
-```ceesafe skip
+`runApp`, of `ceeui-desktop`, is a desktop app's window in one call. It opens the window, sets the memory aside, loads the
+system's fonts, and runs frames until the window is closed. This is a whole program:
+
+```ceesafe program
 import ceeui;
 import ceeui_desktop;
-import ceeui_fonts;
+
+struct Counter {
+    count: u64;
+}
+
+@builder fn counterView(ui: borrow mut Ui, app: borrow mut Counter) {
+    VStack {
+        FormatText($"Count: {app.count}").title2();
+        Button("Add one") { app.count += 1; }
+    }
+        .maxWidth()
+        .maxHeight()
+        .background(Color.page);
+}
+
+impl WindowApp for Counter {
+    fn frame(borrow mut this, ui: borrow mut Ui, _metrics: borrow Raster) {
+        counterView(mut ui, mut this);
+    }
+}
+
+fn main() -> i32 {
+    var app = Counter { count: 0 };
+    return runApp("Counter", 320, 200, mut app);
+}
 ```
+
+`runApp(title, width, height, mut app)` takes the size in points. It gives the exit code for `main`: 0 once the window was
+closed, or 1 when the app cannot run, with the reason on the error output. It must be called on the main thread.
+
+The app's state is a struct with an `impl WindowApp`. Only `frame` must be written. `@builder` cannot be put on a method, so
+a frame made of views calls a function that is one, as here.
+
+| Method | When it is called | What it is for |
+|---|---|---|
+| `frame(ui, metrics)` | Each frame | Declares the window from the state. `metrics` is what the calls that measure text take |
+| `start(ui, window, raster)` | Once, before the first frame | The theme, pictures for the raster, `window.waker()` for a thread |
+| `update(ui)` | Before each frame | Taking what threads brought |
+| `after(ui, window, raster)` | After each frame is shown | What needs the window or the raster: a file dialog, a new picture. `ui.requestFrame()` shows what it changed |
+| `event(event)` | On a phone, before the next frame | `WindowAppEvent`: the app left the screen, came back, or memory is short |
+| `stop()` | Once, after the last frame | Saving, ending threads |
+| `room()` | Once, before the pane is made | How much a frame may hold, as an `AppRoom` |
+
+A frame has no window, so it notes what was asked, and `after` does it:
+
+```ceesafe program
+import ceeui;
+import ceeui_desktop;
+
+struct Notes {
+    full: bool; // asked by the frame, done after it
+}
+
+impl WindowApp for Notes {
+    fn frame(borrow mut this, ui: borrow mut Ui, _metrics: borrow Raster) {
+        ui.open(Style.column().w(Size.grow()).h(Size.grow()).p(space(4.0)).bg(Color.page));
+        if (Controls.button(mut ui, "full", "Maximize")) {
+            this.full = true;
+        }
+        ui.close();
+    }
+
+    fn start(borrow mut this, ui: borrow mut Ui, _window: borrow mut Window, _raster: borrow mut Raster) {
+        ui.setDarkMode(false); // it is dark unless this says so
+    }
+
+    fn after(borrow mut this, _ui: borrow mut Ui, window: borrow mut Window, _raster: borrow mut Raster) {
+        if (this.full) {
+            this.full = false;
+            window.toggleMaximized();
+        }
+    }
+
+    fn room(borrow this) -> AppRoom {
+        var room = AppRoom.standard();
+        room.elements = 8192;
+        return room;
+    }
+}
+
+fn main() -> i32 {
+    var app = Notes { full: false };
+    return runApp("Notes", 720, 560, mut app);
+}
+```
+
+| `AppRoom` | A new app's | Meaning |
+|---|---|---|
+| `elements` | 4096 | The most elements a frame may declare. With more, the app stops and says so |
+| `commands` | 16384 | The most render commands a frame may produce |
+| `imagePixels` | 0 | The most pixels the pictures may have together; 0 is one frame's |
+
+Room for elements and commands takes memory whether a frame uses it or not: about 3 KB an element, and 80 bytes a command.
+Room for pictures takes none until there are pictures.
+
+`runApp` runs one window, with the software renderer. For a second window, the system's menu bar, a title bar of the app's
+own, hot reload that keeps the app where it was, or the GPU, write [a loop of your own](#a-loop-of-your-own).
 
 ## The manifest
 
@@ -69,18 +168,28 @@ ceeui_desktop = { git = "https://github.com/CeeSafe/CeeUI.git", branch = "main",
 ceeui = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.6.0", dir = "ceeui" }
 ```
 
-## The window
+## A loop of your own
 
-`main` creates the app's state, then opens a window with a title and a size in points. In the template, `__NAME__`
-stands for the app's name.
+The rest of the walk, from here to the end of [the loop](#the-loop), is what `runApp` does, written out in a `main`. The
+pieces follow one another in one file, for an app called `tasks`. Its source needs three packages:
+
+```ceesafe skip
+import ceeui;
+import ceeui_desktop;
+import ceeui_fonts;
+```
+
+### The window
+
+`main` creates the app's state, then opens a window with a title and a size in points.
 
 ```ceesafe skip
 fn main() -> i32 {
     var app = App.create();
-    var window = match (Window.open("__NAME__", 720, 560)) {
+    var window = match (Window.open("tasks", 720, 560)) {
         Ok(w) => w,
         Err(e) => {
-            Console.writeError("__NAME__: cannot open a window: ");
+            Console.writeError("tasks: cannot open a window: ");
             Console.writeErrorLine(windowError(e));
             return 1;
         }
@@ -90,7 +199,7 @@ fn main() -> i32 {
 `Window` is CeeSafe's, from its standard library. It is AppKit on macOS, Win32 on Windows, and Wayland or X11 on
 Linux. `windowError` is `ceeui-desktop`'s: it turns the reason a window did not open into words.
 
-## Memory
+### Memory
 
 All of CeeUI's memory is set aside here, once. A frame allocates nothing.
 
@@ -111,13 +220,13 @@ Do not write a number of your own. One that is too small shows only when the app
 window closes at once. For a pane with other capacities, `Pane.bytes(elements, commands, pixels)` says how much is enough,
 given what `Pane.create` is given. Add `capacity.restBytes()` when the raster's small parts come from the same memory.
 
-## The pane and its capacities
+### The pane and its capacities
 
 ```ceesafe skip
     var pane = match (Pane.create(memory, 1, 4096, 16384, MAX_PIXELS_WIDTH * MAX_PIXELS_HEIGHT, window.size())) {
         Ok(p) => p,
         Err(_) => {
-            Console.writeErrorLine("__NAME__: not enough memory for the UI");
+            Console.writeErrorLine("tasks: not enough memory for the UI");
             return 1;
         }
     };
@@ -144,7 +253,7 @@ A pane has three public parts that the host uses:
 | `pane.damage` | The `Damage` that finds what changed between frames |
 | `pane.platform` | The `DesktopPlatform`: this frame's input, as the `Ui` reads it |
 
-## The raster
+### The raster
 
 ```ceesafe skip
     let capacity = rasterCapacityFor(window);
@@ -152,7 +261,7 @@ A pane has three public parts that the host uses:
     var raster = match (Raster.over(memory, capacity, rasterStorage.buffers())) {
         Ok(r) => r,
         Err(_) => {
-            Console.writeErrorLine("__NAME__: not enough memory for the renderer");
+            Console.writeErrorLine("tasks: not enough memory for the renderer");
             return 1;
         }
     };
@@ -170,11 +279,11 @@ fonts. `Raster.over` makes the raster over them, with its small parts from `memo
 allocator alone, `Raster.create(memory, capacity)`, with `capacity.bytes()` of memory. That is for a program without a
 heap: it writes all of the memory as it starts, so all of it is in use from then on.
 
-## Fonts
+### Fonts
 
 ```ceesafe skip
     if (!loadSystemFonts(mut raster)) {
-        Console.writeErrorLine("__NAME__: no fonts found; set CEEUI_FONT_DIR");
+        Console.writeErrorLine("tasks: no fonts found; set CEEUI_FONT_DIR");
         return 1;
     }
     // Fonts for what the loaded ones lack (other scripts, emoji), found among the system's when a frame needs them.
@@ -204,7 +313,7 @@ and font ids.
 fonts lack: other scripts, and emoji. It scans the system's font folders the first time a character is missing,
 so text the loaded fonts cover never causes a scan.
 
-## Before the loop
+### Before the loop
 
 ```ceesafe skip
     var share = RasterShare.create();
@@ -220,7 +329,7 @@ so text the loaded fonts cover never causes a scan.
 - `setSecondaryIsCommand` says which key `secondary` means in key bindings: Command on macOS (an AppKit window),
   Control elsewhere. See [State, actions and menus](./app.md#actions-and-key-bindings).
 
-## The loop
+### The loop
 
 Each turn of the loop is one frame. This is the whole of it:
 
@@ -232,7 +341,7 @@ Each turn of the loop is one frame. This is the whole of it:
         pane.begin(mut window);
         appFrame(mut pane.ui, mut app, raster);
         if (!pane.end(mut window, raster)) {
-            Console.writeErrorLine("__NAME__: the frame does not fit the UI's capacity");
+            Console.writeErrorLine("tasks: the frame does not fit the UI's capacity");
             return 1;
         }
         if (systemFonts.supplyFrame(mut raster, pane.ui) > 0) {
@@ -244,9 +353,9 @@ Each turn of the loop is one frame. This is the whole of it:
             mut raster,
             mut share,
             mut window,
-            Color.hex(if (pane.ui.isDarkMode()) SLATE_950 else SLATE_50),
+            Color.hex(pane.ui.resolve(Color.page)),
         )) {
-            Console.writeErrorLine("__NAME__: the window refused a frame");
+            Console.writeErrorLine("tasks: the window refused a frame");
             return 1;
         }
         pane.platform.endFrame();
@@ -271,22 +380,22 @@ Each turn of the loop is one frame. This is the whole of it:
 | `pane.platform.endFrame()` | Clears the input that lasts one frame: presses, releases, typed characters |
 | `window.waitFrame()` or `Window.waitAny(ms)` | Waits for the next frame |
 
-### After new fonts
+#### After new fonts
 
 When `supplyFrame` loads a face, the frame just laid out was measured without it. Two calls put that right:
 
 - `pane.damage.invalidate()` makes the next frame draw whole, because the same commands now draw other glyphs.
 - `pane.ui.requestFrame()` runs the next frame at once, so the text is laid out with the new font's measures.
 
-### Drawing
+#### Drawing
 
 `pane.draw` draws at the window's pixel ratio, so a Retina display gets one pixel per pixel. A window too large for
 `MAX_PIXELS_WIDTH` by `MAX_PIXELS_HEIGHT` at its ratio is drawn at a lower one, which the window scales up.
 
 Only what changed is redrawn, and the window is given only those boxes. When nothing changed, nothing is drawn or
-shown. The clear color is what shows where no element has a background; the template uses the page's color.
+shown. The clear color is what shows where no element has a background; here it is the page's color.
 
-### Waiting
+#### Waiting
 
 ```ceesafe skip
         if (pane.ui.needsFrame()) {
@@ -366,7 +475,7 @@ ui.label("Below the title bar", TextStyle.of().color(SLATE_100));
 ui.close();
 ```
 
-The template's frame does this already. The same call keeps the content clear of a phone's status bar.
+A new app's frame does this already. The same call keeps the content clear of a phone's status bar.
 
 `WindowBar` uses `TitleBar`, which is in `ceeui` and knows nothing of windows. A host of another kind can draw
 the bar itself:
@@ -486,10 +595,10 @@ ui.close();
 The built-in controls draw in the theme by themselves. The host follows it for the clear color:
 
 ```ceesafe skip
-            Color.hex(if (pane.ui.isDarkMode()) SLATE_950 else SLATE_50),
+            Color.hex(pane.ui.resolve(Color.page)),
 ```
 
-The template starts dark. The demo's host starts dark unless `CEEUI_LIGHT` is set:
+`runApp` starts dark, and the app's `start` may say otherwise. The demo's host starts dark unless `CEEUI_LIGHT` is set:
 
 ```ceesafe skip
     let dark = match (resumed) {
@@ -502,7 +611,7 @@ The template starts dark. The demo's host starts dark unless `CEEUI_LIGHT` is se
 
 | Variable | Read by | Effect |
 |---|---|---|
-| `CEEUI_FONT_DIR=DIR` | `loadSystemFonts`, so the template's app and the demo | The directory that holds `Arial.ttf`, `Arial Bold.ttf` and `Courier New.ttf` |
+| `CEEUI_FONT_DIR=DIR` | `loadSystemFonts`, so `runApp` and the demo | The directory that holds `Arial.ttf`, `Arial Bold.ttf` and `Courier New.ttf` |
 | `CEEUI_FONT_PATH=DIR` | `SystemFonts` | One more folder to search for fallback fonts |
 | `CEEUI_LIGHT=1` | The demo's host | Starts in light mode |
 | `CEEUI_DRAWN_MENUS=1` | The demo's host | Draws the menu bar in the window on every system |
@@ -513,7 +622,7 @@ CEEUI_LIGHT=1 CEEUI_FONT_DIR=/usr/share/fonts/truetype/dejavu ./out/desktop
 
 ## More in the demo's host
 
-`ceeui-hosts/desktop/src/main.cee` is a fuller host. Beyond the template's it has:
+`ceeui-hosts/desktop/src/main.cee` is a fuller host. Beyond what `runApp` does it has:
 
 - a second window that shares the app's state and the raster: [Several windows](./app.md#several-windows);
 - the system's file dialogs: [File dialogs](./app.md#file-dialogs);

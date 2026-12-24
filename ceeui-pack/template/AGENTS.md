@@ -17,7 +17,7 @@ ceesafec fmt        # before you finish
 Then look at the window. This runs the app without a screen and writes a PNG; the steps are optional:
 
 ```sh
-python3 CeeUI/tools/window_png.py --size 390x620 --step click:200,120 --step type:Milk out/<name> window.png
+python3 CeeUI/tools/window_png.py --size 390x620 --step click:200,90 --step type:Milk out/<name> window.png
 ```
 
 `CeeUI` is CeeUI's directory: `ceesafe.toml` has its path, or a `git` dependency is under `~/.ceesafe/git/checkouts`.

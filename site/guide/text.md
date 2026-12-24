@@ -269,7 +269,7 @@ public fn loadVariable(raster: borrow mut Raster, font: Slice<u8>) -> bool {
 }
 ```
 
-A desktop host made from the template does not call these itself. `ceeui-desktop`'s `loadSystemFonts` finds a
+A desktop app does not call these itself. `ceeui-desktop`'s `loadSystemFonts` finds a
 regular, a bold and a monospaced face among the system's fonts and loads them:
 
 ```ceesafe skip

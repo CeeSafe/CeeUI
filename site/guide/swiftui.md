@@ -98,6 +98,7 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 
 | SwiftUI | CeeUI |
 |---|---|
+| `@main struct A: App { … WindowGroup { … } }` | `runApp("Tasks", 720, 560, mut app)` in `main`, with an `impl WindowApp` that has the frame ([A desktop host](./desktop.md#runapp)) |
 | `struct V: View { var body … }` | `@builder fn v(ui: borrow mut Ui, …) { … }`, or a struct with a `draw` method for modifiers of its own ([Views of your own](./views.md#views-of-your-own)) |
 | `@State var x` | A field of the app's state struct |
 | `@Binding var x: T` | A parameter `x: borrow mut T`; at the call, `mut app.x` |
