@@ -31,13 +31,24 @@ public struct RasterCapacity {
     /// At most the bytes `Raster.create` takes from its allocator for this capacity: what to give it, and no more
     /// (each array at its element's 64-bit size, with room to align it; the text buffers' 256 KiB as 384 KiB).
     public fn bytes(this) -> usize {
-        let frame = this.width * this.height;
+        return this.restBytes() + (this.poolPixels() + this.coverageCells() + this.imagePixels) * 4 + this.maskBytes +
+            this.fontBytes;
+    }
+
+    /// At most the bytes `Raster.over` takes from its allocator for this capacity: `bytes` without the five buffers a
+    /// `RasterBuffers` brings.
+    public fn restBytes(this) -> usize {
         let side = this.width.max(this.height);
         let arrays: usize = 13 * 16; // alignment
-        return (frame + this.layerPixels) * 4 + (this.width + 3) * (this.height + 1) * 4 + side * 4 + this.maskBytes +
-            this.pathPoints * 8 + (this.pathPoints / 2 + 1) * 8 + 32 * 64 + 64 * 64 + 64 * 24 + this.images * 56 +
-            this.imagePixels * 4 + this.fontBytes + 393216 + arrays;
+        return side * 4 + this.pathPoints * 8 + (this.pathPoints / 2 + 1) * 8 + 32 * 64 + 64 * 64 + 64 * 24 +
+            this.images * 56 + 393216 + arrays;
     }
+
+    /// How many pixels `RasterBuffers.pool` holds for this capacity: a frame, and the layers above it.
+    public fn poolPixels(this) -> usize => this.width * this.height + this.layerPixels;
+
+    /// How many numbers `RasterBuffers.coverage` holds for this capacity.
+    public fn coverageCells(this) -> usize => (this.width + 3) * (this.height + 1);
 
     public fn of(width: usize, height: usize) -> RasterCapacity => RasterCapacity {
         width: width,
@@ -50,6 +61,22 @@ public struct RasterCapacity {
         colorGlyphs: 256,
         fontBytes: 4194304,
     };
+}
+
+/// The five large buffers of a `Raster`, for `Raster.over`: nearly all of its memory. All of them must be zero. A program
+/// with a heap takes them from memory the system gives as zeros, and pays only for the parts that are drawn on
+/// (`ceeui_desktop`'s `RasterStorage`); `Raster.create` writes them, all of them, in its allocator's memory.
+public struct RasterBuffers<region r> {
+    /// The frame and the layers above it: `capacity.poolPixels()` pixels.
+    public pool: SliceMut<r, u32>;
+    /// The coverage of the shape being filled: `capacity.coverageCells()` numbers.
+    public coverage: SliceMut<r, f32>;
+    /// Clip masks: `capacity.maskBytes` bytes.
+    public masks: SliceMut<r, u8>;
+    /// The images held: `capacity.imagePixels` pixels.
+    public images: SliceMut<r, u32>;
+    /// The fonts loaded: `capacity.fontBytes` bytes.
+    public fonts: SliceMut<r, u8>;
 }
 
 /// What a layer does when it is popped.
@@ -179,11 +206,31 @@ public struct Raster<region r> {
         memory: borrow(r) FixedBufferAllocator,
         capacity: RasterCapacity,
     ) -> Result<Raster<r>, AllocError> {
+        let buffers = RasterBuffers {
+            pool: memory.allocArray(capacity.poolPixels(), 0u32)?,
+            coverage: memory.allocArray(capacity.coverageCells(), 0.0f32)?,
+            masks: memory.allocArray(capacity.maskBytes, 0u8)?,
+            images: memory.allocArray(capacity.imagePixels, 0u32)?,
+            fonts: memory.allocArray(capacity.fontBytes, 0u8)?,
+        };
+        return Raster.over(memory, capacity, buffers);
+    }
+
+    /// A raster for `capacity` over buffers of its sizes, all zeros, that the caller made; the rest,
+    /// `capacity.restBytes()`, comes from `memory`. An error when a buffer is shorter than the capacity says.
+    public fn over(
+        memory: borrow(r) FixedBufferAllocator,
+        capacity: RasterCapacity,
+        buffers: RasterBuffers<r>,
+    ) -> Result<Raster<r>, AllocError> {
+        if (buffers.pool.length < capacity.poolPixels() || buffers.coverage.length < capacity.coverageCells() ||
+            buffers.masks.length < capacity.maskBytes || buffers.images.length < capacity.imagePixels ||
+            buffers.fonts.length < capacity.fontBytes) {
+            return Err(AllocError.OutOfMemory);
+        }
+        let RasterBuffers { pool, coverage, masks, images: imagePool, fonts: fontPool } = buffers;
         let frame = capacity.width * capacity.height;
-        let pool = memory.allocArray(frame + capacity.layerPixels, 0u32)?;
-        let acc = memory.allocArray((capacity.width + 3) * (capacity.height + 1), 0.0f32)?;
         let line = memory.allocArray(if (capacity.width > capacity.height) capacity.width else capacity.height, 0u32)?;
-        let masks = memory.allocArray(capacity.maskBytes, 0u8)?;
         let points = memory.allocArray(capacity.pathPoints, Pt { x: 0.0, y: 0.0 })?;
         let contours = memory.allocArray(capacity.pathPoints / 2 + 1, 0usize)?;
         let layer = Layer { offset: 0, x0: 0, y0: 0, x1: 0, y1: 0, kind: LayerKind.Opacity(1.0), scale2: 1.0 };
@@ -196,8 +243,6 @@ public struct Raster<region r> {
             ImageRecord { handle: 0, offset: 0, w: 0, h: 0, version: 0, drawn: 0 },
         )?;
         let missing = memory.allocArray(capacity.images, 0u32)?;
-        let imagePool = memory.allocArray(capacity.imagePixels, 0u32)?;
-        let fontPool = memory.allocArray(capacity.fontBytes, 0u8)?;
         // The three text buffers are 256 KiB together: in the memory, not in the Raster, which is moved about by value.
         let layout: borrow(r) RefCell<LayoutBuffer> = memory.alloc(RefCell<LayoutBuffer>.create(emptyLayoutBuffer()))?;
         let bidi: borrow(r) RefCell<BidiBuffer> = memory.alloc(RefCell<BidiBuffer>.create(emptyBidiBuffer()))?;
@@ -238,7 +283,7 @@ public struct Raster<region r> {
         return Ok(Raster {
             pool: pool,
             poolTop: frame,
-            acc: acc,
+            acc: coverage,
             line: line,
             masks: masks,
             maskTop: 0,

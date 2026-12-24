@@ -96,28 +96,25 @@ All of CeeUI's memory is set aside here, once. A frame allocates nothing.
 
 ```ceesafe skip
     // The UI's and the renderer's memory, set aside once: a frame allocates nothing.
-    var paneStorage = zeros(PANE_BYTES);
-    var rasterStorage = zeros(301989888);
-    let paneMemory = FixedBufferAllocator.over(mut paneStorage.viewMut());
-    let rasterMemory = FixedBufferAllocator.over(mut rasterStorage.viewMut());
+    var storage = zeros(PANE_BYTES);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
 ```
 
-`zeros(count)` gives that many zero bytes. The pane gets `PANE_BYTES`, 64 MiB, and the raster 288 MiB. Each
-`FixedBufferAllocator` hands that memory out to what is created from it.
+`zeros(count)` gives that many zero bytes, and the `FixedBufferAllocator` hands them out to what is created from it.
+`PANE_BYTES`, 64 MiB, is room for the pane below, with a frame of any size, and for the renderer's small parts. The
+renderer's large buffers come [with the raster](#the-raster).
 
-The raster's share is large because it is sized for the largest frame, 2880 by 1800 pixels, with its layers and
-masks, and for about 96 MB of fonts, since a CJK fallback font is tens of megabytes. A host that also runs on a phone
-sizes it for the window instead, with `rasterCapacityFor(window)` and `capacity.bytes()`, as the demo's host does.
+This is room, not use. The system gives large memory as zeros, and a part of it takes none of the machine's memory until
+something is written there. A new app sets aside about 350 MB on a desktop, and uses about 60 MB on a Mac.
 
-Do not write the pane's size as a number of your own. `PANE_BYTES` is enough for the capacities below. For others,
-`Pane.bytes(elements, commands, pixels)` says how much is enough, given what `Pane.create` is given. A number that is
-too small shows only when the app starts: `Pane.create` fails, and the window closes at once. 32 MiB, for one, is too
-little for the pane below. [Phones](./phones.md#memory) has the code for a host that also runs on one.
+Do not write a number of your own. One that is too small shows only when the app starts: `Pane.create` fails, and the
+window closes at once. For a pane with other capacities, `Pane.bytes(elements, commands, pixels)` says how much is enough,
+given what `Pane.create` is given. Add `capacity.restBytes()` when the raster's small parts come from the same memory.
 
 ## The pane and its capacities
 
 ```ceesafe skip
-    var pane = match (Pane.create(paneMemory, 1, 4096, 16384, MAX_PIXELS_WIDTH * MAX_PIXELS_HEIGHT, window.size())) {
+    var pane = match (Pane.create(memory, 1, 4096, 16384, MAX_PIXELS_WIDTH * MAX_PIXELS_HEIGHT, window.size())) {
         Ok(p) => p,
         Err(_) => {
             Console.writeErrorLine("__NAME__: not enough memory for the UI");
@@ -150,7 +147,9 @@ A pane has three public parts that the host uses:
 ## The raster
 
 ```ceesafe skip
-    var raster = match (Raster.create(rasterMemory, desktopRasterCapacity())) {
+    let capacity = rasterCapacityFor(window);
+    var rasterStorage = RasterStorage.create(capacity);
+    var raster = match (Raster.over(memory, capacity, rasterStorage.buffers())) {
         Ok(r) => r,
         Err(_) => {
             Console.writeErrorLine("__NAME__: not enough memory for the renderer");
@@ -160,9 +159,16 @@ A pane has three public parts that the host uses:
 ```
 
 The `Raster` is the software renderer. It also holds the fonts and measures text, which is why the frame function
-and `pane.end` take it. `desktopRasterCapacity()` is a `RasterCapacity` for frames up to `MAX_PIXELS_WIDTH` by
-`MAX_PIXELS_HEIGHT`, with room for the system's fallback fonts. [Drawing](./drawing.md) covers the raster's images
-and the pixel ratio.
+and `pane.end` take it. [Drawing](./drawing.md) covers the raster's images and the pixel ratio.
+
+`rasterCapacityFor(window)` is a `RasterCapacity`. On a desktop it is for frames up to `MAX_PIXELS_WIDTH` by
+`MAX_PIXELS_HEIGHT`, 2880 by 1800, with layers and masks, and 96 MiB for the system's fallback fonts, since a CJK font
+is tens of megabytes. On a phone it is for the phone's screen.
+
+A `RasterStorage` is the raster's large buffers, for a capacity: the pixels, the layers, the masks, the images and the
+fonts. `Raster.over` makes the raster over them, with its small parts from `memory`. A raster can also be made from an
+allocator alone, `Raster.create(memory, capacity)`, with `capacity.bytes()` of memory. That is for a program without a
+heap: it writes all of the memory as it starts, so all of it is in use from then on.
 
 ## Fonts
 

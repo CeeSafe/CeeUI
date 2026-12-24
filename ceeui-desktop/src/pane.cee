@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // A CeeUI window on the desktop: a Pane is one window's Ui, Damage, input (DesktopPlatform) and clock, drawn by a
 // Raster that several panes may share (its fonts and caches loaded once). The raster keeps the frame it drew last;
-// with more than one window open, each pane keeps a copy of its own last frame (RasterFrame), so drawing another
-// window between its frames costs it nothing: its next frame is still redrawn only where it changed.
+// with more than one window open, each pane keeps a copy of its own last frame, so drawing another window between its
+// frames costs it nothing: its next frame is still redrawn only where it changed.
 //
 //     var share = RasterShare.create();
 //     loop {
@@ -20,7 +20,7 @@ import ceeui;
 /// The largest frame a desktop Raster is made for: a window larger than this at its scale is drawn at a lower one.
 public const MAX_PIXELS_WIDTH: usize = 2880;
 public const MAX_PIXELS_HEIGHT: usize = 1800;
-/// Memory for a Pane of 4096 elements and 16384 commands whose frames are as large as those (it takes just over half).
+/// Memory for a Pane of 4096 elements and 16384 commands whose frames are as large as those (it takes about a quarter).
 public const PANE_BYTES: usize = 67108864;
 
 /// How long an idle app sleeps for want of an event (an event or a wake ends it sooner).
@@ -102,7 +102,10 @@ public struct RasterShare {
 public struct Pane<region r> {
     public ui: Ui<r>;
     public damage: Damage<r>;
-    frame: RasterFrame<r>;
+    /// The window's last frame while the raster draws another window's: its pixels, in memory that is not touched while
+    /// there is only one window, and its shape while a frame is kept.
+    framePixels: Vector<u32>;
+    frameShape: FrameShape?;
     public platform: DesktopPlatform;
     last: u64;
     id: u32;
@@ -118,9 +121,10 @@ public struct Pane<region r> {
     appCount: usize;
 
     /// Memory enough for a pane made with these (`create`'s own): what a phone, whose memory is small, sets aside for
-    /// one where a desktop takes PANE_BYTES.
-    public fn bytes(elements: usize, commands: usize, pixels: usize) -> usize =>
-        524288 + elements * 3072 + commands * 80 + pixels * 4;
+    /// one where a desktop takes PANE_BYTES. The copy of its frame, `_pixels`, takes none of it: the pane has that in
+    /// memory of its own.
+    public fn bytes(elements: usize, commands: usize, _pixels: usize) -> usize =>
+        524288 + elements * 3072 + commands * 80;
 
     /// A pane numbered `id` (each window's its own, from 1), with room for `elements` elements and `commands` render
     /// commands a frame, frames of up to `pixels` pixels kept, for a window of `size` points.
@@ -132,10 +136,13 @@ public struct Pane<region r> {
         pixels: usize,
         size: WindowSize,
     ) -> Result<Pane<r>, AllocError> {
+        var framePixels = Vector<u32>.create();
+        framePixels.resize(pixels, 0)?;
         return Ok(Pane {
             ui: Ui.create(memory, UiCapacity.of(elements))?,
             damage: Damage.create(memory, commands)?,
-            frame: RasterFrame.create(memory, pixels)?,
+            framePixels: framePixels,
+            frameShape: null,
             platform: DesktopPlatform.create(Dims { w: round<f32>(size.width), h: round<f32>(size.height) }),
             last: Timer.now(),
             id: id,
@@ -261,7 +268,7 @@ public struct Pane<region r> {
             return true;
         }
         if (share.owner != this.id) {
-            if (!raster.takeFrame(mut this.frame)) {
+            if (!this.putFrameBack(mut raster)) {
                 this.damage.invalidate(); // no frame of its own to draw over: draw it whole
                 boxes = this.damage.plan(this.ui, raster, clear, px[0], px[1], ratio);
             }
@@ -270,8 +277,9 @@ public struct Pane<region r> {
         raster.setPixelRatio(ratio);
         raster.resize(px[0], px[1]);
         this.damage.draw(mut raster, this.ui, clear);
-        if (share.windows > 1 && !raster.keepFrame(mut this.frame)) {
-            this.frame.clear(); // too large to keep: drawn whole after another window's frame
+        if (share.windows > 1) {
+            // Null when it is too large to keep: it is drawn whole after another window's frame.
+            this.frameShape = raster.copyFrame(this.framePixels.viewMut());
         }
         // Only the boxes Damage redrew changed: the window shows just those (Window.presentChanged).
         var shown = [WindowBox { x: 0, y: 0, width: 0, height: 0 }; 4];
@@ -289,9 +297,16 @@ public struct Pane<region r> {
         return window.presentChanged(raster.pixels(), width, height, shown[0..boxes]).isOk();
     }
 
+    /// Gives the raster this pane's last frame again, if it kept one.
+    fn putFrameBack(borrow mut this, raster: borrow mut Raster) -> bool {
+        let shape = this.frameShape ?? { return false; };
+        this.frameShape = null;
+        return raster.putFrame(shape, this.framePixels.view());
+    }
+
     /// The pane's window closed: it forgets its frame, and its next window starts with a whole one.
     public fn forget(borrow mut this, share: borrow mut RasterShare) {
-        this.frame.clear();
+        this.frameShape = null;
         this.damage.invalidate();
         if (share.owner == this.id) {
             share.owner = 0;

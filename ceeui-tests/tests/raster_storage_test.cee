@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: MIT
+// A Raster over buffers made elsewhere (RasterStorage) is the Raster its own allocator makes: it draws the same pixels, and
+// so does the next one over the same storage. Buffers too short for the capacity make none.
+
+import ceeui;
+import ceeui_desktop;
+
+/// A frame that uses every buffer: shapes, a shadow (a layer), a rounded clip (a mask) and a picture.
+fn fullFrame(ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    ui.open(Style.column().w(Size.fixed(120.0)).h(Size.fixed(60.0)).bg(0x0F172AFF).p(6.0).gap(4.0));
+    ui.open(Style.box().w(Size.fixed(40.0)).h(Size.fixed(16.0)).bg(0x3B82F6FF).rounded(Radius.Md).shadow(ShadowSize.Lg));
+    ui.close();
+    ui.open(Style.box().w(Size.fixed(30.0)).h(Size.fixed(16.0)).rounded(Radius.Lg).clip());
+    ui.open(Style.box().w(Size.fixed(30.0)).h(Size.fixed(16.0)).image(7));
+    ui.close();
+    ui.close();
+    ui.close();
+    return finish(mut ui, mut platform);
+}
+
+/// Draws that frame with `ras`, and adds its pixels to `out`.
+fn draw(ras: borrow mut Raster, out: borrow mut Vector<u32>) -> Result<void, TestFailure> {
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(32));
+    var damage = Damage.create(memory, 128);
+    var platform = platformAt(120.0, 60.0, -1.0, -1.0);
+    Check.isTrue(ras.resize(240, 120), "fits")?;
+    ras.setPixelRatio(2.0);
+    Check.isTrue(ras.addImage(7, 2, 2), "the picture fits")?;
+    for (k in 0usize..4) {
+        ras.setImagePixel(7, k % 2, k / 2, 0xFF2080F0 + truncate<u32>(k) * 40);
+    }
+    fullFrame(mut ui, mut platform)?;
+    Check.isTrue(damage.render(mut ras, ui, Color.hex(0x000000FF)), "drawn")?;
+    out.clear();
+    for (p in ras.pixels()) {
+        out.push(p);
+    }
+    return Ok();
+}
+
+fn differing(a: Slice<u32>, b: Slice<u32>) -> u64 {
+    var n: u64 = if (a.length == b.length) 0 else 1;
+    for (i in 0..a.length.min(b.length)) {
+        if (a[i] != b[i]) { n += 1; }
+    }
+    return n;
+}
+
+@test
+fn aStorageMakesTheSameRaster() -> Result<void, TestFailure> {
+    let capacity = RasterCapacity.of(240, 120);
+    var expected = Vector<u32>.create();
+    {
+        var whole = zeros(capacity.bytes());
+        let memory = FixedBufferAllocator.over(mut whole.viewMut());
+        var ras = Raster.create(memory, capacity);
+        draw(mut ras, mut expected)?;
+    }
+    Check.isTrue(expected[0] != expected[30 * 240 + 30], "something is drawn")?;
+    var storage = RasterStorage.create(capacity);
+    for (_ in 0..2) { // the second is made of a storage the first has drawn in
+        var rest = zeros(capacity.restBytes());
+        let memory = FixedBufferAllocator.over(mut rest.viewMut());
+        var ras = Raster.over(memory, capacity, storage.buffers());
+        var got = Vector<u32>.create();
+        draw(mut ras, mut got)?;
+        Check.equalU64(0, differing(expected.view(), got.view()))?;
+    }
+    return Ok();
+}
+
+@test
+fn aStorageIsClearedForItsNextRaster() -> Result<void, TestFailure> {
+    var storage = RasterStorage.create(RasterCapacity.of(16, 16));
+    {
+        let first = storage.buffers();
+        first.pool.fill(9);
+        first.coverage.fill(1.0);
+        first.masks.fill(9);
+        first.images.fill(9);
+        first.fonts.fill(9);
+    }
+    let next = storage.buffers();
+    for (p in next.pool) { Check.isTrue(p == 0, "the pool")?; }
+    for (c in next.coverage) { Check.isTrue(c == 0.0, "the coverage")?; }
+    for (m in next.masks) { Check.isTrue(m == 0, "the masks")?; }
+    for (p in next.images) { Check.isTrue(p == 0, "the images")?; }
+    for (b in next.fonts) { Check.isTrue(b == 0, "the fonts")?; }
+    return Ok();
+}
+
+@test
+fn buffersTooShortMakeNoRaster() -> Result<void, TestFailure> {
+    let capacity = RasterCapacity.of(64, 64);
+    var storage = RasterStorage.create(RasterCapacity.of(64, 63));
+    var rest = zeros(capacity.restBytes());
+    let memory = FixedBufferAllocator.over(mut rest.viewMut());
+    return Check.isTrue(Raster.over(memory, capacity, storage.buffers()).isErr(), "a row short");
+}
+
+@test
+fn aFrameIsCopiedOnlyWhereItFits() -> Result<void, TestFailure> {
+    let capacity = RasterCapacity.of(8, 8);
+    var whole = zeros(capacity.bytes());
+    let memory = FixedBufferAllocator.over(mut whole.viewMut());
+    var ras = Raster.create(memory, capacity);
+    ras.begin(Color.hex(0x3B82F6FF));
+    var pixels = [0u32; 64];
+    Check.isTrue(ras.copyFrame(mut pixels[0..63]).isNull(), "a pixel short")?;
+    Check.isTrue(pixels[0] == 0, "nothing is copied")?;
+    let shape = ras.copyFrame(mut pixels[..]) ?? { return Check.isTrue(false, "it fits"); };
+    ras.begin(Color.hex(0x000000FF));
+    Check.isTrue(!ras.putFrame(shape, pixels[0..63]), "a pixel short, back")?;
+    Check.isTrue(ras.pixelAt(3, 3).b == 0, "no change")?;
+    Check.isTrue(ras.putFrame(shape, pixels[..]), "back")?;
+    return Check.isTrue(ras.pixelAt(3, 3).b > 200, "the blue frame is there again");
+}
