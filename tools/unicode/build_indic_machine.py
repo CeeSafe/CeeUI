@@ -38,7 +38,7 @@ def main():
     for name, const, kind in ARRAYS:
         body = re.search(r"_indic_syllable_machine_%s\[\] = \{(.*?)\};" % name, src, re.S).group(1)
         values = [int(x) for x in re.findall(r"-?\d+", body)]
-        lines.append(f"const {const}: [{kind}; {len(values)}] = [")
+        lines.append(f"static {const}: [{kind}; {len(values)}] = [")
         for k in range(0, len(values), 16):
             lines.append("    " + ", ".join(str(v) for v in values[k:k + 16]) + ",")
         lines += ["];", ""]

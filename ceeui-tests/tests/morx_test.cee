@@ -53,3 +53,21 @@ fn aMissingSpaceIsNotTakenFromAColourFont() -> Result<void, TestFailure> {
     Check.equalU64(2, out[0].font as u64)?;
     return Check.equalU64(3, out[0].glyph as u64);
 }
+
+@test
+fn aCaretInALineOfManyGlyphs() -> Result<void, TestFailure> {
+    var storage = heap(33554432);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    let ras = rasterWith(memory, ["fixtures/fonts/morx.ttf"][..]) ?? {
+        return Check.fail("the fixture font loads (run fixtures/make_morx.py fixtures/fonts)");
+    };
+    var text = Vector<u8>.create();
+    for (n in 0..1300) { text.push('L')!; }
+    let one = ras.caretAt(text.view(), 0, 100.0, 0.0, 1);
+    Check.isTrue(one > 0.0, "a glyph is wide")?;
+    for (at in [0usize, 63, 64, 65, 511, 512, 513, 1023, 1024, 1299, 1300]) {
+        let x = ras.caretAt(text.view(), 0, 100.0, 0.0, at);
+        Check.isTrue((x - one * round<f32>(at)).abs() < 1.0, "each glyph is as wide as the first")?;
+    }
+    return Ok();
+}

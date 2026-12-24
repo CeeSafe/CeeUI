@@ -1131,7 +1131,7 @@ for k, d, _, _, _ in LAYERS:
 
 def arr(name, typ, items):
     body = "".join(f"    {i},\n" for i in items)
-    return f"const {name}: [{typ}; {len(items)}] = [\n{body}];\n"
+    return f"static {name}: [{typ}; {len(items)}] = [\n{body}];\n"
 
 out = f"""// SPDX-License-Identifier: MIT
 // SF Symbols beyond the renderer's seven icons: CeeUI's own drawings of {n} more, by their SF Symbol names, each SVG path
@@ -1151,7 +1151,7 @@ const SYMBOL_IN_STRENGTHS: u32 = 2097152;
 const SYMBOL_IN_PALETTE: u32 = 4194304;
 /// The width of a stroked symbol's line in its 24 by 24 box, by weight: regular, then ultralight, thin, light, medium,
 /// semibold, bold, heavy and black (`SymbolWeight.code`).
-const SYMBOL_STROKES: [f32; 9] = [2.0, 0.8, 1.1, 1.5, 2.3, 2.6, 3.0, 3.4, 3.8];
+static SYMBOL_STROKES: [f32; 9] = [2.0, 0.8, 1.1, 1.5, 2.3, 2.6, 3.0, 3.4, 3.8];
 /// How many symbols are drawn as paths.
 const SYMBOL_COUNT: usize = {n};
 /// How many layers the symbols that have some have together. Their paths follow the symbols'.
