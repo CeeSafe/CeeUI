@@ -169,22 +169,19 @@ A phone gives an app no path to write to. The demo's host handles its File menu 
 
 ## Memory
 
-A phone has less memory than a desktop, and its screens come in many sizes. A host asks CeeUI how much the pane and the
-raster need, once the window is open:
+A phone has less memory than a desktop, and its screens come in many sizes. A host that sets its memory aside as a new
+app does needs nothing more for a phone: `rasterCapacityFor(window)` is for the phone's screen, either way up, and
+`PANE_BYTES` is enough for any of them. What is set aside and never written takes none of the phone's memory.
 
 ```ceesafe skip
+    var storage = zeros(PANE_BYTES);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
     let capacity = rasterCapacityFor(window);
-    let pixels = capacity.width * capacity.height;
-    var paneStorage = zeros(Pane.bytes(4096, 16384, pixels));
-    var rasterStorage = zeros(capacity.bytes());
+    var rasterStorage = RasterStorage.create(capacity);
 ```
 
-`Pane.create` then takes the same `4096`, `16384` and `pixels`.
-
-A phone turns, so the memory is for a square frame of the screen's longer side, and it grows with the square of that
-side. A fixed number that is enough on one phone can be too little on a taller one, where the app then closes as it
-starts. With 4096 elements and 16384 commands, 32 MiB is enough for a longer side of 1600 pixels and too little for
-2340.
+[A desktop host](./desktop.md#memory) explains each line. Do not write a number of your own in place of `PANE_BYTES`: one
+that is too small closes the app as it starts.
 
 ## The app's life
 

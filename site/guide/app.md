@@ -576,7 +576,7 @@ earlier job's results never arrive.
 ## Several windows
 
 Each window has its own `Ui` and its own `Damage`. The windows can share one `Raster`, with its fonts and caches.
-The raster keeps each window's last frame in a `RasterFrame` while it draws another's, so every window is still
+Each window's `Pane` keeps its last frame while the raster draws another's, so every window is still
 redrawn only where it changed.
 
 With `ceeui-desktop`, a `Pane` is one window's `Ui`, `Damage`, input and kept frame. The demo's host makes two,

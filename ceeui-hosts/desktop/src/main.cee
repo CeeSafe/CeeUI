@@ -161,15 +161,14 @@ fn main() -> i32 {
             return 1;
         }
     };
-    // Memory for the window's size: a phone's frames are its screen's, and it has a tenth of a desktop's memory.
+    // Room for the window's size (a phone's frames are its screen's); memory is taken as it is used.
     let capacity = rasterCapacityFor(window);
     let full = capacity.width * capacity.height;
-    var mainStorage = zeros(if (phone) Pane.bytes(4096, 16384, full) else PANE_BYTES);
+    var mainStorage = zeros(PANE_BYTES);
     var inspectorStorage = zeros(Pane.bytes(512, 2048, full / 2));
-    var rasterStorage = zeros(capacity.bytes());
+    var rasterStorage = RasterStorage.create(capacity);
     let mainMemory = FixedBufferAllocator.over(mut mainStorage.viewMut());
     let inspectorMemory = FixedBufferAllocator.over(mut inspectorStorage.viewMut());
-    let rasterMemory = FixedBufferAllocator.over(mut rasterStorage.viewMut());
     var main = match (Pane.create(mainMemory, 1, 4096, 16384, full, window.size())) {
         Ok(p) => p,
         Err(_) => {
@@ -185,7 +184,7 @@ fn main() -> i32 {
             return 1;
         }
     };
-    var raster = match (Raster.create(rasterMemory, capacity)) {
+    var raster = match (Raster.over(mainMemory, capacity, rasterStorage.buffers())) {
         Ok(r) => r,
         Err(_) => {
             Console.writeErrorLine("desktop: not enough memory for the renderer");

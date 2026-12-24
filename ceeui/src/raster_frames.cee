@@ -5,27 +5,30 @@
 // kept in its window's RasterFrame (`keepFrame`), and that window's frame is put back (`takeFrame`) before it is drawn
 // again, so each window's next frame is still redrawn only where it changed.
 
-/// A window's frame while the Raster draws another's: its pixels, and the size and ratio they were drawn at.
-public struct RasterFrame<region r> {
-    pixels: SliceMut<r, u32>;
+/// The size and ratio of a frame whose pixels were copied out of a Raster (`copyFrame`), for `putFrame`.
+public struct FrameShape {
     width: usize;
     height: usize;
     ratio: f32;
-    kept: bool;
+}
+
+/// A window's frame while the Raster draws another's: its pixels, and the size and ratio they were drawn at.
+public struct RasterFrame<region r> {
+    pixels: SliceMut<r, u32>;
+    /// The size and ratio of the frame it holds, while it holds one.
+    shape: FrameShape?;
 
     /// Room for a frame of up to `pixels` pixels (width × height at the window's ratio).
     public fn create(memory: borrow(r) FixedBufferAllocator, pixels: usize) -> Result<RasterFrame<r>, AllocError> {
-        return Ok(
-            RasterFrame { pixels: memory.allocArray(pixels, 0u32)?, width: 0, height: 0, ratio: 1.0, kept: false },
-        );
+        return Ok(RasterFrame { pixels: memory.allocArray(pixels, 0u32)?, shape: null });
     }
 
     /// Whether it holds a frame (`keepFrame` kept one, and `takeFrame` has not taken it since).
-    public fn isKept(borrow this) -> bool => this.kept;
+    public fn isKept(borrow this) -> bool => this.shape.isSome();
 
     /// Forgets the frame it holds (the window closed or lost its pixels).
     public fn clear(borrow mut this) {
-        this.kept = false;
+        this.shape = null;
     }
 }
 
@@ -34,30 +37,42 @@ impl<region r> Raster<r> {
     /// window's. False, and nothing kept, when the frame does not fit: that window's next frame is then drawn whole
     /// (its Damage `invalidate`d).
     public fn keepFrame(borrow this, frame: borrow mut RasterFrame) -> bool {
-        let w = idx(this.width);
-        let h = idx(this.height);
-        frame.kept = false;
-        if (w * h > frame.pixels.length) {
-            return false;
-        }
-        frame.pixels[0..w * h].copyFrom(this.pool[0..w * h]);
-        frame.width = w;
-        frame.height = h;
-        frame.ratio = this.ratio;
-        frame.kept = true;
-        return true;
+        frame.shape = this.copyFrame(mut frame.pixels);
+        return frame.shape.isSome();
     }
 
     /// Puts back a frame `keepFrame` kept: the raster holds it again, at its size and ratio, and `frame` no longer
     /// holds it. False, and no change, when it holds none (or no longer fits): its window is then drawn whole.
     public fn takeFrame(borrow mut this, frame: borrow mut RasterFrame) -> bool {
-        if (!frame.kept || !this.resize(frame.width, frame.height)) {
+        let shape = frame.shape ?? { return false; };
+        if (!this.putFrame(shape, frame.pixels)) {
             return false;
         }
-        let n = frame.width * frame.height;
-        this.pool[0..n].copyFrom(frame.pixels[0..n]);
-        this.ratio = frame.ratio;
-        frame.kept = false;
+        frame.shape = null;
+        return true;
+    }
+
+    /// What `keepFrame` does, into pixels the caller keeps by its own means: copies the frame this raster holds to the
+    /// start of `pixels`, and gives its shape, for `putFrame`. Null, and nothing copied, when the frame does not fit.
+    public fn copyFrame(borrow this, pixels: SliceMut<u32>) -> FrameShape? {
+        let shape = FrameShape { width: idx(this.width), height: idx(this.height), ratio: this.ratio };
+        let n = shape.width * shape.height;
+        if (n > pixels.length) {
+            return null;
+        }
+        pixels[0..n].copyFrom(this.pool[0..n]);
+        return Some(shape);
+    }
+
+    /// Puts back a frame that `copyFrame` copied to `pixels`, at its size and ratio. False, and no change, when it does
+    /// not fit this raster or `pixels` is shorter than the frame.
+    public fn putFrame(borrow mut this, shape: FrameShape, pixels: Slice<u32>) -> bool {
+        let n = shape.width * shape.height;
+        if (n > pixels.length || !this.resize(shape.width, shape.height)) {
+            return false;
+        }
+        this.pool[0..n].copyFrom(pixels[0..n]);
+        this.ratio = shape.ratio;
         return true;
     }
 }

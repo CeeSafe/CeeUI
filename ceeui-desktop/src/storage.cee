@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: MIT
+// A Raster's memory in a program with a heap. Nearly all of it is five large buffers that must be zero. The system gives
+// large memory as zeros and takes nothing for a part until it is written, so a window pays for what it draws, not for the
+// largest frame, the most layers and the most fonts it could hold.
+
+import ceeui;
+
+/// The large part of a `Raster`'s memory, for a capacity. The rest, `capacity.restBytes()`, about half a megabyte, comes
+/// from an allocator, and a pane's PANE_BYTES has room for it:
+///
+///     var storage = zeros(PANE_BYTES);
+///     let memory = FixedBufferAllocator.over(mut storage.viewMut());
+///     let capacity = rasterCapacityFor(window);
+///     var rasterStorage = RasterStorage.create(capacity);
+///     var raster = match (Raster.over(memory, capacity, rasterStorage.buffers())) { … };
+///
+/// It takes far less of the machine's memory than `Raster.create` over `zeros(capacity.bytes())`, which writes all of it.
+public struct RasterStorage {
+    pool: Vector<u32>;
+    coverage: Vector<f32>;
+    masks: Vector<u8>;
+    images: Vector<u32>;
+    fonts: Vector<u8>;
+    /// Whether a raster was made of it, so that the buffers may hold what it drew.
+    used: bool;
+
+    /// Memory for a raster of `capacity`. The program stops when the system has no room for it, as with
+    /// `zeros`.
+    public fn create(capacity: RasterCapacity) -> RasterStorage {
+        var storage = RasterStorage {
+            pool: Vector<u32>.create(),
+            coverage: Vector<f32>.create(),
+            masks: Vector<u8>.create(),
+            images: Vector<u32>.create(),
+            fonts: Vector<u8>.create(),
+            used: false,
+        };
+        storage.pool.resize(capacity.poolPixels(), 0);
+        storage.coverage.resize(capacity.coverageCells(), 0.0);
+        storage.masks.resize(capacity.maskBytes, 0);
+        storage.images.resize(capacity.imagePixels, 0);
+        storage.fonts.resize(capacity.fontBytes, 0);
+        return storage;
+    }
+
+    /// The buffers, for `Raster.over`: all zeros. After a raster of this storage is gone, it is cleared for the next one.
+    public fn buffers(borrow mut this) -> RasterBuffers {
+        if (this.used) {
+            this.pool.viewMut().fill(0);
+            this.coverage.viewMut().fill(0.0);
+            this.masks.viewMut().fill(0);
+            this.images.viewMut().fill(0);
+            this.fonts.viewMut().fill(0);
+        }
+        this.used = true;
+        return RasterBuffers {
+            pool: this.pool.viewMut(),
+            coverage: this.coverage.viewMut(),
+            masks: this.masks.viewMut(),
+            images: this.images.viewMut(),
+            fonts: this.fonts.viewMut(),
+        };
+    }
+}
