@@ -1092,6 +1092,8 @@ public fn ScrollView<region r, region u>(content: borrow mut(r) @builder fn(borr
 /// environment does, unless `.font(look)` gives a whole one.
 public struct TextView<region r> {
     text: StringView<r>;
+    /// FormatText's, in place of `text`.
+    shown: Interpolation<r>?;
     look: TextStyle;
 
     /// The look: `TextStyle.of()…` starts from the default, `TextStyle.inherit()…` adds to the containers'.
@@ -1162,7 +1164,10 @@ public struct TextView<region r> {
     }
 
     public fn draw<region u>(this, ui: borrow mut Ui<u>) {
-        ui.label(this.text, this.look);
+        match (this.shown) {
+            Some(shown) => { ui.labelFormat(shown, this.look); }
+            null => { ui.label(this.text, this.look); }
+        }
     }
 }
 
@@ -1173,7 +1178,20 @@ impl<region r> Labelled<r> for TextView<r> {}
 impl<region r> Identified<r> for TextView<r> {}
 
 /// A label: `Text("Contacts").bold()`.
-public fn Text<region r>(text: StringView<r>) -> TextView<r> => TextView { text: text, look: TextStyle.inherit() };
+public fn Text<region r>(text: StringView<r>) -> TextView<r> => TextView {
+    text: text,
+    shown: null,
+    look: TextStyle.inherit(),
+};
+
+/// `FormatText($"{count} items")`: a Text with values in it, with a Text's modifiers. SwiftUI's
+/// `Text("\(count) items")`. A hole names a value or its field, `{app.count}`, with a format after a colon if it needs
+/// one, `{price:.2}`; a value to work out goes into a `let` first. It needs no buffer and allocates nothing.
+public fn FormatText<region r>(text: Interpolation<r>) -> TextView<r> => TextView {
+    text: "",
+    shown: Some(text),
+    look: TextStyle.inherit(),
+};
 
 /// `Button("Save") { … }`: runs its action on the frame it is pressed (a click, or Enter or Space with focus). It is
 /// known by its place among its parent's children, so a list's rows can each have a "Call"; `.id(name)` names it where

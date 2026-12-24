@@ -35,11 +35,8 @@ public struct Counter {
 @builder public fn counterView(ui: borrow mut Ui, app: borrow mut Counter) {
     let motion = ui.motion();
     let open = app.open; // read before the button whose action changes it
-    var bytes = [0u8; 64];
-    var w = TextWriter.create(mut bytes[..]);
-    w.format($"Pressed {app.count} times");
     VStack {
-        Text(StringView.fromUtf8(w.written()) ?? "").title2().bold();
+        FormatText($"Pressed {app.count} times").title2().bold();
         Button("Press") { app.count += 1; }
         Button(if (open) "Less" else "More") {
             motion.withAnimation { app.open = !app.open; }

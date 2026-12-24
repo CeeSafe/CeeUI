@@ -673,12 +673,6 @@ public struct LayoutTree<region r> {
 
     /// A text leaf (Clay__OpenTextElement). The bytes are copied into the frame's text buffer.
     public fn text(borrow mut this, utf8: Slice<u8>, config: TextConfig) {
-        if (this.failed || this.openStack.length() == 0) {
-            this.failed = true;
-            return;
-        }
-        this.groupIfDue();
-        let parent = this.openStack.last();
         let start = this.bytes.length();
         for (b in utf8) {
             if (!this.bytes.push(b)) {
@@ -686,12 +680,43 @@ public struct LayoutTree<region r> {
                 return;
             }
         }
+        this.textWritten(start, config);
+    }
+
+    /// Writes `text` at the end of the frame's text bytes and returns where it starts: for `textWritten`.
+    fn write(borrow mut this, text: Interpolation) -> usize {
+        let start = this.bytes.length();
+        var full = false;
+        var out = TextOut.over(
+            (piece) => {
+                for (b in piece.bytes()) {
+                    if (!this.bytes.push(b)) {
+                        full = true;
+                    }
+                }
+            },
+        );
+        text.display(mut out, FormatSpec.plain());
+        if (full) {
+            this.failed = true;
+        }
+        return start;
+    }
+
+    /// A text leaf of the frame's text bytes from `start` to their end.
+    fn textWritten(borrow mut this, start: usize, config: TextConfig) {
+        if (this.failed || this.openStack.length() == 0) {
+            this.failed = true;
+            return;
+        }
+        this.groupIfDue();
+        let parent = this.openStack.last();
         var node = emptyNode();
         node.isText = true;
         node.text = config;
         node.text.color = this.named.real(config.color);
         node.textStart = start;
-        node.textLength = utf8.length;
+        node.textLength = this.bytes.length() - start;
         node.id = derivedId(
             this.nodes.items[parent].id,
             this.nodes.items[parent].childCount + this.nodes.items[parent].floatingCount,
