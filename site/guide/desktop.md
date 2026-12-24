@@ -107,8 +107,12 @@ All of CeeUI's memory is set aside here, once. A frame allocates nothing.
 
 The raster's share is large because it is sized for the largest frame, 2880 by 1800 pixels, with its layers and
 masks, and for about 96 MB of fonts, since a CJK fallback font is tens of megabytes. A host that also runs on a phone
-sizes it for the window instead, with `rasterCapacityFor(window)` and `capacity.bytes()`, as the demo's host does. For
-a pane smaller than a desktop's, `Pane.bytes(elements, commands, pixels)` says how much memory is enough.
+sizes it for the window instead, with `rasterCapacityFor(window)` and `capacity.bytes()`, as the demo's host does.
+
+Do not write the pane's size as a number of your own. `PANE_BYTES` is enough for the capacities below. For others,
+`Pane.bytes(elements, commands, pixels)` says how much is enough, given what `Pane.create` is given. A number that is
+too small shows only when the app starts: `Pane.create` fails, and the window closes at once. 32 MiB, for one, is too
+little for the pane below. [Phones](./phones.md#memory) has the code for a host that also runs on one.
 
 ## The pane and its capacities
 
