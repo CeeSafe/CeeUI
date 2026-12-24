@@ -105,6 +105,9 @@ public struct Ui<region r> {
     scrolls: FixedList<r, ScrollState>;
     pressedIds: FixedList<r, u32>;
     clickedIds: FixedList<r, u32>;
+    /// How many controls and tapped views this frame's click has been on so far: a view that is tapped leaves the click
+    /// to one drawn inside it (views.cee).
+    clickTakers: u32;
     pointerState: Pointer;
     frameDt: f32;
     cursorWanted: Cursor;
@@ -298,6 +301,7 @@ public struct Ui<region r> {
             scrolls: FixedList<ScrollState>.over(scrolls),
             pressedIds: FixedList<u32>.over(pressed),
             clickedIds: FixedList<u32>.over(clicked),
+            clickTakers: 0,
             pointerState: Pointer.at(Vec2 { x: -1.0, y: -1.0 }),
             frameDt: 0.0,
             cursorWanted: Cursor.Default,
@@ -467,6 +471,7 @@ public struct Ui<region r> {
 
         // Clicks: an element is clicked when the pointer went down and came back up over it.
         this.clickedIds.clear();
+        this.clickTakers = 0;
         if (this.pressCancelled) {
             this.pressedIds.clear(); // a pan, pinch or long press took the finger: its lift is no click
         }
@@ -840,6 +845,9 @@ public struct Ui<region r> {
     public fn registerFocusable(borrow mut this, id: u32) {
         if (this.hiddenDepth != 0) {
             return; // inside a hidden element
+        }
+        if (this.clickedHash(id)) {
+            this.clickTakers += 1;
         }
         this.focusables.push(id);
         if (id == this.focusedId && id != 0) {

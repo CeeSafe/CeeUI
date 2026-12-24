@@ -85,6 +85,7 @@ empty, look for a missing `@builder`.
 | `List { … }`, `Form { … }`, `Section(header) { … }` | Rows in cards, with a line between each two |
 | `Sheet(name) { … }`, `Alert(name, title, message) { … }` | A sheet or an alert, while it is presented |
 | `ConfirmationDialog(name, title) { … }` | A card of choices at the bottom of the window, while it is presented |
+| `SheetWhile(mut shown) { … }`, `AlertWhile`, `ConfirmationDialogWhile` | The same three, while a `bool` of your own is true: see [A sheet shown by your own state](#a-sheet-shown-by-your-own-state) |
 | `MenuButton(title) { … }` | A button that opens a menu |
 | `TabView { Tab(title, systemImage) { … } }` | Tabs, and the open one's content |
 | `NavigationStack { … }`, `NavigationLink(title, value)` | Pages pushed and popped, with a bar and Back |
@@ -345,6 +346,57 @@ public struct Profile {
 
 The block runs during the frame, when its view has been drawn. What it changes shows in the views after it, and in
 the rest of the window on the next frame.
+
+A click is the innermost view's: a Button or another control in the row takes it, and the row is not tapped. A disabled
+button takes none, so there it is the row's.
+
+### Messages
+
+With more than one press, or views in functions of their own, send what a press asks for and handle it in one place after
+the view. An `Outbox<A>` keeps the messages; `A` is an enum of yours. Sending borrows only the outbox, so any number of
+blocks can send, also on a view that reads what the message changes:
+
+```ceesafe
+import ceeui;
+
+public enum Act { Open(usize), Remove(usize), Save }
+
+public struct Shop {
+    public items: Vector<u32>;
+    public open: usize?;
+    public saves: u32;
+
+    public fn run(borrow mut this, act: Act) {
+        match (act) {
+            Act.Open(k) => { this.open = Some(k); }
+            Act.Remove(k) => { let _ = this.items.remove(k); }
+            Act.Save => { this.saves += 1; }
+        }
+    }
+}
+
+@builder fn itemRow(ui: borrow mut Ui, app: borrow Shop, k: usize, out: borrow Outbox<Act>) {
+    HStack { Text(if (app.items[k] > 9) "Large" else "Small"); }
+        .onTapGesture { out.send(Act.Open(k)); }
+        .onDelete { out.send(Act.Remove(k)); }
+}
+
+@builder public fn shopView(ui: borrow mut Ui, app: borrow mut Shop) {
+    let out = Outbox<Act>.create();
+    List {
+        for (k in 0..app.items.length) {
+            itemRow(mut ui, app, k, out);
+        }
+        Button("Save") { out.send(Act.Save); }
+    }
+    while (out.take() is Some(act)) {
+        app.run(act);
+    }
+}
+```
+
+A row then takes the app as `borrow Shop`: it reads, and what it changes is in `run`. A message must be `Copy`, so it says
+which row by an index or an id, not by a `String`. An outbox holds 16 messages, and `lost()` counts any sent past that.
 
 ## Appearing and changing
 
@@ -1449,15 +1501,61 @@ id. Its block draws the page for the top of the path, `ui.navigationTop()`, whic
 shows the `.navigationTitle` of the page drawn. `ui.navigationPath(name)` and `ui.setNavigationPath(name, path)` read
 and set the path from code, `NavigationPath.create()` being the root.
 
-### Why there are no bindings here
+### A sheet shown by your own state
 
-SwiftUI writes `.sheet(isPresented: $app.showing)` and `TabView(selection: $app.tab)`. In CeeSafe a block
-borrows what it uses until its view is built, and a method such as `app.save()` uses all of `app`. So one statement cannot
-also lend `app.showing` to the sheet, and a sheet's block in a modifier could not change what the view's own block uses.
-CeeUI keeps these states itself, by name,
-as SwiftUI does for a TabView or a NavigationStack given no binding. `.contextMenu` is a modifier, and the same rule
-holds there: on a stack whose own block reads `app`, give the menu's buttons what they need through locals made
-before the statement.
+`Sheet`, `Alert` and `ConfirmationDialog` keep by name whether they are shown. To keep it in a field of your own instead,
+as SwiftUI's `isPresented: $app.renaming` does, use the form that takes one:
+
+| View | SwiftUI |
+|---|---|
+| `SheetWhile(mut app.renaming) { … }` | `.sheet(isPresented:)` |
+| `AlertWhile(mut app.failed, title, message) { … }` | `.alert(_:isPresented:)` |
+| `ConfirmationDialogWhile(mut app.leaving, title) { … }` | `.confirmationDialog(_:isPresented:)` |
+
+It is shown while the field is true, and what closes it, a press beside it, Escape, Back or a button, sets the field to
+false. The app may set it at any time.
+
+```ceesafe
+import ceeui;
+
+public struct Page {
+    public name: FieldText;
+    public renaming: bool;
+    public discarding: u32?;
+}
+
+@builder public fn pageView(ui: borrow mut Ui, app: borrow mut Page) {
+    VStack {
+        Button("Rename") { app.renaming = true; }
+        Button("Discard") { app.discarding = Some(7); }
+    }
+    SheetWhile(mut app.renaming) {
+        TextField("Name", mut app.name);
+        Button("Done") {}.dismisses();
+    }
+        .id("rename");
+    // SwiftUI's `.sheet(item:)`: shown while there is a value, which its block may read.
+    if (app.discarding is Some(page)) {
+        var shown = true;
+        SheetWhile(mut shown) {
+            Text(if (page == 7) "The seventh page" else "A page");
+            Button("Keep") {}.dismisses();
+        }
+        if (!shown) {
+            app.discarding = null;
+        }
+    }
+}
+```
+
+- It is a statement after the view with the button that opens it, not a modifier of that view: the view's block sets
+  `app.renaming`, so one statement cannot also lend it to the sheet.
+- For the same reason its own block cannot use `app.renaming` or call a method of `app`. Close it with `.dismisses()`, and
+  [send a message](#messages) for what a method does.
+- `.id(name)` is for a sheet with a field in it, so that the focus stays when a view before it comes or goes.
+
+`.contextMenu` is a modifier, and the same rule holds there: on a stack whose own block reads `app`, its buttons send a
+message, or use locals made before the statement.
 
 ## What a view stands for
 

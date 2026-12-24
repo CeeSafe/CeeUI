@@ -763,6 +763,7 @@ public struct Stack<region r, region u> {
         if (view.takesFocus) {
             ui.registerFocusable(h);
         }
+        let takersBefore = ui.clickTakers;
         // A TabView's and a NavigationStack's content is drawn inside what they tell their Tabs and links.
         if (presents.tabs) {
             let saved = ui.beginTabs(h);
@@ -816,7 +817,9 @@ public struct Stack<region r, region u> {
             Some(text) => { Controls.tooltipHash(mut ui, h, text); }
             null => {}
         }
-        let pressed = ui.clickedHash(h) || (view.takesFocus && ui.activatedByKey(h));
+        // A click on a control in it, or on a view in it that is tapped, is that one's alone, as in SwiftUI.
+        let clicked = ui.clickedHash(h) && ui.clickTakers == takersBefore;
+        let pressed = clicked || (view.takesFocus && ui.activatedByKey(h));
         if (selectable && ui.clickedHash(h)) {
             if (ui.presenting.choosing.list == selectList) {
                 ui.noteChoosingClick(selectList, presents.tag);
@@ -827,6 +830,9 @@ public struct Stack<region r, region u> {
         }
         match (view.tap) {
             Some(action) => {
+                if (clicked) {
+                    ui.clickTakers += 1;
+                }
                 if (pressed) {
                     ui.animatePress();
                     action();
