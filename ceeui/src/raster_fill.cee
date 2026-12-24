@@ -500,6 +500,8 @@ fn fillPath(r: borrow mut Raster, paint: Paint, target: FillTarget) {
     let sc = paint.color;
     let opaqueSolid = solid && sc.a >= 0.999;
     let packedSolid = pack(sc.r, sc.g, sc.b, sc.a);
+    let plainImage = paint.kind is PaintKind.Image && !paint.tinted && paint.opacity == 1.0 &&
+        paint.inverse.b == 0.0 && paint.inverse.c == 0.0;
     // The last pixel of a solid paint that was mixed: the inside of a shape has one coverage, so over one ground it is
     // the same again. (No coverage is -1.)
     var lastK: f32 = -1.0;
@@ -528,6 +530,10 @@ fn fillPath(r: borrow mut Raster, paint: Paint, target: FillTarget) {
                     let line = layer.offset + idx(dy - layer.y0) * layerStride + idx(bx0 - layer.x0);
                     if (opaqueSolid && !clip.hasMask && coverage >= 0.999) {
                         r.pool[line + start..line + x].fill(packedSolid);
+                        continue;
+                    }
+                    if (plainImage && !clip.hasMask && coverage >= 0.999) {
+                        imageRow(mut r, paint, line + start, x - start, bx0 + truncate<i32>(start), dy);
                         continue;
                     }
                     for (i in start..x) {
@@ -717,6 +723,86 @@ fn sampleImage(r: borrow Raster, paint: borrow Paint, lx: f32, ly: f32) -> RGBAf
     }
     return RGBAf { r: c.r * paint.opacity, g: c.g * paint.opacity, b: c.b * paint.opacity, a: c.a * paint.opacity };
 }
+
+/// `count` pixels of a row that an image without a tint covers fully, from device pixel (x, y) and the pool's `at`:
+/// what `sampleImage` gives, but in whole numbers, less than two levels of 255 from it. Where all four texels are opaque, the pixel is stored.
+fn imageRow(r: borrow mut Raster, paint: borrow Paint, at: usize, count: usize, x: i32, y: i32) {
+    let rec = r.images.get(paint.image);
+    let m = paint.inverse;
+    let perX = round<f64>(rec.w) / (paint.box.w as f64);
+    let perY = round<f64>(rec.h) / (paint.box.h as f64);
+    // Along the row from device pixel 0, not from `x`: a part of the frame drawn anew has the whole one's pixels.
+    let lx = (m.a as f64) * 0.5 + (m.e as f64);
+    let ly = (m.d as f64) * (round<f64>(y) + 0.5) + (m.f as f64);
+    // Places in the image, in parts of IMAGE_ONE.
+    let v = imagePlace((ly - (paint.box.y as f64)) * perY - 0.5, rec.h - 1);
+    let step = truncate<i64>(((m.a as f64) * perX * round<f64>(IMAGE_ONE)).floor());
+    let u = truncate<i64>((((lx - (paint.box.x as f64)) * perX - 0.5) * round<f64>(IMAGE_ONE)).floor()) +
+        (x as i64) * step;
+    let v0 = truncate<usize>(v / IMAGE_ONE);
+    let fv = (truncate<u64>(v % IMAGE_ONE) + 0x8000) >> 16;
+    let from = rec.offset + v0 * rec.w;
+    let below = rec.offset + (v0 + 1).min(rec.h - 1) * rec.w;
+    var i: usize = 0;
+    while (i < count) {
+        let done = opaqueRow(
+            mut r.pool[at + i..at + count], r.imagePool[from..from + rec.w], r.imagePool[below..below + rec.w],
+            u + truncate<i64>(i) * step, step, fv,
+        );
+        i += done;
+        if (i < count) {
+            let p = m.apply(Vec2 { x: round<f32>(x + truncate<i32>(i)) + 0.5, y: round<f32>(y) + 0.5 });
+            let c = sampleImage(r, paint, p.x, p.y);
+            r.pool[at + i] = over(r.pool[at + i], c.r, c.g, c.b, c.a);
+            i += 1;
+        }
+    }
+}
+
+/// Pixels of a row, each mixed from two texels of each of two rows of an image, up to the first with a texel that is
+/// not opaque; how many. `first` is the first one's place along the rows, `step` the way to the next, and `part` how
+/// much of 256 is the lower row's.
+fn opaqueRow(
+    out: SliceMut<u32>, upper: Slice<u32>, lower: Slice<u32>, first: i64, step: i64, part: u64,
+) -> usize {
+    let last = upper.length - 1;
+    let end = truncate<i64>(last) * IMAGE_ONE;
+    var u = first;
+    for (i in 0..out.length) {
+        let place = truncate<u64>(u.max(0).min(end));
+        u = u.wrappingAdd(step);
+        let u0 = truncate<usize>(place >> 24);
+        let u1 = if (u0 < last) u0 + 1 else last;
+        let p00 = upper[u0];
+        let p10 = upper[u1];
+        let p01 = lower[u0];
+        let p11 = lower[u1];
+        if ((p00 & p10 & p01 & p11) < 0xFF000000) {
+            return i;
+        }
+        let across = ((place & 0xFFFFFF) + 0x8000) >> 16;
+        let c = mixLanes(
+            mixLanes(lanes(p00), lanes(p10), across), mixLanes(lanes(p01), lanes(p11), across), part,
+        );
+        out[i] = truncate<u32>(c | (c >> 24));
+    }
+    return out.length;
+}
+
+/// One texel in a place of `imageRow`: 24 bits of it are the part between two.
+const IMAGE_ONE: i64 = 0x1000000;
+
+/// A place in texels, at the edge where it is beyond.
+fn imagePlace(t: f64, last: usize) -> i64 =>
+    truncate<i64>((t * round<f64>(IMAGE_ONE)).floor()).max(0).min(truncate<i64>(last) * IMAGE_ONE);
+
+/// A pixel's four channels with 16 bits for each: 0 and 2 in the low half, 1 and 3 in the high one.
+fn lanes(p: u32) -> u64 => ((p as u64) | ((p as u64) << 24)) & 0x00FF00FF00FF00FF;
+
+/// From `a` (part 0) to `b` (part 256), each channel by itself.
+fn mixLanes(a: u64, b: u64, part: u64) -> u64 =>
+    (a.wrappingMul(256 - part).wrappingAdd(b.wrappingMul(part)).wrappingAdd(0x0080008000800080) >> 8) &
+        0x00FF00FF00FF00FF;
 
 /// An image texel (clamped to the edge), premultiplied.
 fn texel(r: borrow Raster, rec: ImageRecord, u: f32, v: f32) -> RGBAf {
