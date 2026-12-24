@@ -384,6 +384,8 @@ public struct LayoutTree<region r> {
     /// Where the frame drew text that is a link (Text.link), for hitTest; at most LINK_AREAS.
     links: [LinkArea; 32];
     linkCount: usize;
+    /// What the colours by name (`Color.primary`) are now: texts and paths take the real ones.
+    named: NamedColors;
     /// The innermost element under the pointer at the last hitTest, in the topmost tree it hit; 0 for none.
     pointerDeepest: u32;
     screen: Dims;
@@ -454,6 +456,7 @@ public struct LayoutTree<region r> {
             pointerOver: FixedList<u32>.over(pointerOver),
             links: [LinkArea { id: 0, area: Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, clipIndex: null }; 32],
             linkCount: 0,
+            named: Palette.slate().named(false),
             pointerDeepest: 0,
             screen: Dims { w: 0.0, h: 0.0 },
             frame: 1,
@@ -686,6 +689,7 @@ public struct LayoutTree<region r> {
         var node = emptyNode();
         node.isText = true;
         node.text = config;
+        node.text.color = this.named.real(config.color);
         node.textStart = start;
         node.textLength = utf8.length;
         node.id = derivedId(
@@ -719,7 +723,9 @@ public struct LayoutTree<region r> {
                 break;
             }
             let length = span.length.min(end - at);
-            if (length > 0 && !this.styles.push(StyleRun { start: at, length: length, config: span.config })) {
+            var config = span.config;
+            config.color = this.named.real(config.color);
+            if (length > 0 && !this.styles.push(StyleRun { start: at, length: length, config: config })) {
                 this.failed = true;
                 return;
             }
@@ -727,7 +733,9 @@ public struct LayoutTree<region r> {
         }
         if (at < end && this.styles.length() > first) {
             // The rest, in `base`, is a run too, for a change of its look to be eased; without room it is as it was.
-            let _ = this.styles.push(StyleRun { start: at, length: end - at, config: base });
+            var rest = base;
+            rest.color = this.named.real(rest.color);
+            let _ = this.styles.push(StyleRun { start: at, length: end - at, config: rest });
         }
         let index = this.nodes.length() - 1;
         this.nodes.items[index].stylesStart = first;
@@ -853,6 +861,7 @@ public struct LayoutTree<region r> {
             }
         }
         var placed = look;
+        placed.color = this.named.real(look.color);
         placed.start = start;
         placed.length = encoded.length;
         let open = this.openStack.last();
@@ -868,14 +877,18 @@ public struct LayoutTree<region r> {
         let tail = this.pushGradient(gradient);
         let open = this.openStack.last();
         this.nodes.items[open].decl.path.gradient = true;
-        this.nodes.items[open].decl.path.color = gradient.stops[0].color;
+        this.nodes.items[open].decl.path.color = this.named.real(gradient.stops[0].color);
         this.nodes.items[open].decl.path.length = encoded.length + tail;
     }
 
     /// Puts `gradient`'s bytes in the frame's buffer; how many.
     fn pushGradient(borrow mut this, gradient: PathGradient) -> usize {
         var room = [0u8; 264];
-        let length = pathGradientBytes(gradient, mut room[..]);
+        var real = gradient;
+        for (k in 0..real.stopCount.min(PATH_MAX_STOPS)) {
+            real.stops[k].color = this.named.real(real.stops[k].color);
+        }
+        let length = pathGradientBytes(real, mut room[..]);
         for (k in 0..length) {
             if (!this.bytes.push(room[k])) {
                 this.failed = true;

@@ -113,7 +113,7 @@ The first four are for stacks only:
 |---|---|
 | `spacing(v)` | The space between children |
 | `leading()`, `center()`, `trailing()` | Where a column's children sit across it |
-| `top()`, `bottom()` | The same for a row's |
+| `alignTop()`, `alignBottom()` | The same for a row's |
 | `justify(Justify)` | Where the children go along the stack's own axis when there is room left |
 | `padding(v)`, `paddingX(v)`, `paddingY(v)` | Space inside the edges: all four, left and right, top and bottom |
 | `paddingTop(v)`, `paddingBottom(v)`, `paddingLeading(v)`, `paddingTrailing(v)` | Space inside one edge |
@@ -1096,8 +1096,22 @@ These have parts, and the others are in the first colour:
 `Color.red`, `Color.orange`, `Color.yellow`, `Color.green`, `Color.mint`, `Color.teal`, `Color.cyan`, `Color.blue`,
 `Color.indigo`, `Color.purple`, `Color.pink`, `Color.brown`, `Color.gray`, `Color.black`, `Color.white` and
 `Color.clear` are Apple's system colours, as `u32` values, so every modifier that takes a colour takes them:
-`.foregroundColor(Color.red)`. They are the light screen's colours; the palette constants (`BLUE_500`, `SLATE_800`) and
-`ui.tone` are for a look that follows the theme ([Styles](./styles.md#colours)).
+`.foregroundColor(Color.red)`. They are the light screen's colours, the same in both themes.
+
+`Color.primary`, `Color.secondary` and `Color.accentColor`, and `Color.page`, `Color.surface`, `Color.field`,
+`Color.separator` and `Color.danger`, say what a colour is for, and follow the theme:
+
+```ceesafe view
+VStack {
+    Text("Ada Lovelace").foregroundColor(Color.primary);
+    Text("Last seen today").foregroundColor(Color.secondary);
+}
+    .padding(16.0)
+    .background(Color.surface)
+    .border(Color.separator, 1.0);
+```
+
+An app gives them its own values once: see [Colours by what they are for](./styles.md#colours-by-what-they-are-for).
 
 ## Lists and forms
 

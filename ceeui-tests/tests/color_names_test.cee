@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: MIT
+// The colours by name (`Color.primary`, ...): what the palette and the theme make of them, wherever a colour goes. Uses
+// ui_test.cee's FakePlatform, platformAt, finish and fillAt.
+
+import ceeui;
+
+const COLOR_NAMES: [u32; 8] = [
+    Color.primary, Color.secondary, Color.accentColor, Color.page, Color.surface, Color.field, Color.separator,
+    Color.danger,
+];
+
+fn isHex(c: Color?, hex: u32) -> bool => match (c) {
+    Some(x) => x.packed() == hex,
+    null => false,
+};
+
+/// A box of `color`, 20 points high, for each name, and one half faded.
+@builder fn swatches(ui: borrow mut Ui) {
+    VStack {
+        for (k in 0..8usize) {
+            HStack {}.frame(50.0, 20.0).background(COLOR_NAMES[k]);
+        }
+        HStack {}.frame(50.0, 20.0).background(withAlpha(Color.primary, 128));
+    }
+        .leading()
+        .spacing(0.0);
+}
+
+fn checkSwatches(ui: borrow Ui, want: [u32; 8]) -> Result<void, TestFailure> {
+    for (k in 0..8usize) {
+        Check.isTrue(isHex(fillAt(ui, 0.0, 20.0 * round<f32>(k)), want[k]), "the palette's colour")?;
+        Check.isTrue(ui.resolve(COLOR_NAMES[k]) == want[k], "resolve says the same")?;
+    }
+    return Check.isTrue(isHex(fillAt(ui, 0.0, 160.0), withAlpha(want[0], 128)), "a faded name");
+}
+
+fn ownPalette() -> Palette {
+    var p = Palette.slate();
+    p.accent = TEAL_700;
+    p.primary = Some(Tone { light: 0x000001FF, dark: 0xFFFFFEFF });
+    p.secondary = Some(Tone { light: 0x000002FF, dark: 0xFFFFFDFF });
+    p.page = Some(Tone { light: 0x000003FF, dark: 0xFFFFFCFF });
+    p.surface = Some(Tone { light: 0x000004FF, dark: 0xFFFFFBFF });
+    p.field = Some(Tone { light: 0x000005FF, dark: 0xFFFFFAFF });
+    p.separator = Some(Tone { light: 0x000006FF, dark: 0xFFFFF9FF });
+    p.danger = Some(Tone { light: 0x000007FF, dark: 0xFFFFF8FF });
+    return p;
+}
+
+@test
+fn aColourByNameIsThePalettesInTheTheme() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    for (own in [false, true]) {
+        if (own) {
+            ui.setPalette(ownPalette());
+        }
+        for (dark in [true, false]) {
+            ui.setDarkMode(dark);
+            ui.begin(mut platform);
+            swatches(mut ui);
+            finish(mut ui, mut platform)?;
+            let want: [u32; 8] = if (own && dark) [
+                0xFFFFFEFF, 0xFFFFFDFF, TEAL_700, 0xFFFFFCFF, 0xFFFFFBFF, 0xFFFFFAFF, 0xFFFFF9FF, 0xFFFFF8FF,
+            ] else if (own) [
+                0x000001FF, 0x000002FF, TEAL_700, 0x000003FF, 0x000004FF, 0x000005FF, 0x000006FF, 0x000007FF,
+            ] else if (dark) [
+                SLATE_100, SLATE_400, BLUE_500, SLATE_950, SLATE_900, SLATE_800, SLATE_700, RED_500,
+            ] else [
+                SLATE_900, SLATE_600, BLUE_500, SLATE_50, SLATE_100, SLATE_200, SLATE_300, RED_500,
+            ];
+            checkSwatches(ui, want)?;
+        }
+    }
+    Check.isTrue(ui.resolve(BLUE_500) == BLUE_500 && ui.resolve(Color.clear) == 0, "any other colour is itself")?;
+    return Ok();
+}
+
+@builder fn everywhere(ui: borrow mut Ui) {
+    VStack {
+        Text("Label").foregroundColor(Color.danger);
+        HStack { Text("Given"); }.foregroundColor(Color.secondary);
+        HStack {}.frame(20.0, 20.0).border(Color.separator, 2.0);
+        HStack {}.frame(20.0, 20.0).background(BLUE_500).hover((s) => s.bg(Color.danger)).id("hover");
+        HStack {}.frame(20.0, 20.0).styled((s) => s.ring(2.0, Color.accentColor, 1.0));
+        HStack {}.frame(20.0, 20.0).styled((s) => s.icon(ICON_PLUS, Color.primary, 0.0));
+        HStack {}.frame(20.0, 20.0).styled((s) => s.gradient(GradientDir.ToRight, Color.page, Color.surface));
+        Circle().fill(Color.field).frame(20.0, 20.0);
+        Path("M0 0 L10 10 L0 10 Z").fill(Color.danger).frame(20.0, 20.0);
+    };
+    let runs: [RichRun; 2] = [
+        RichRun { length: 2, look: TextStyle.of().color(Color.primary) },
+        RichRun { length: 2, look: TextStyle.of().color(Color.danger) },
+    ];
+    ui.richLabel("abcd".bytes(), TextStyle.of(), runs[..]);
+}
+
+@test
+fn noNameReachesTheRenderer() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    ui.setPalette(ownPalette());
+    ui.setDarkMode(true);
+    ui.begin(mut platform);
+    everywhere(mut ui);
+    finish(mut ui, mut platform)?;
+    var seen: usize = 0;
+    let b = ui.boxOf("hover") ?? { return Check.fail("laid out"); };
+    platform.pointerState.position = Vec2 { x: b.x + 5.0, y: b.y + 5.0 };
+    ui.begin(mut platform);
+    everywhere(mut ui);
+    finish(mut ui, mut platform)?;
+    Check.isTrue(isHex(fillAt(ui, b.x, b.y), 0xFFFFF8FF), "a hover's")?;
+    for (i in 0..ui.commandCount()) {
+        let c: Color? = match (ui.commandAt(i)) {
+            Command.Fill(_, color, _) => Some(color),
+            Command.Text(_, run) => Some(run.color),
+            Command.Stroke(_, color, _, _) => Some(color),
+            Command.RingStroke(_, ring, _) => Some(ring.color),
+            Command.IconDraw(_, icon) => Some(icon.color),
+            Command.Path(_, look) => Some(look.color),
+            Command.GradientFill(_, g, _) => Some(g.settled().stops[0].color),
+            _ => null,
+        };
+        if (c is Some(color)) {
+            seen += 1;
+            Check.isFalse(color.r == 0xC0 && color.g == 0x10, "a name reached a command")?;
+        }
+    }
+    return Check.isTrue(seen >= 10, "every kind of command was drawn");
+}
+
+@builder fn ownControls(ui: borrow mut Ui) {
+    VStack {
+        Text("Plain");
+        Button("Go") {}.id("go");
+        Button("Delete") {}.role(ButtonRole.Destructive);
+        Divider().width(50.0).id("line");
+    }
+        .foregroundColor(Color.primary);
+    Sheet("card") { Text("In it"); }
+}
+
+@test
+fn theControlsFollowTheNamesAnAppSets() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    ui.setPalette(ownPalette());
+    ui.setDarkMode(false);
+    ui.present("card");
+    ui.begin(mut platform);
+    ownControls(mut ui);
+    finish(mut ui, mut platform)?;
+    let want: [u32; 4] = [0x000001FF, 0x000001FF, 0x000007FF, 0x000001FF];
+    var texts: usize = 0;
+    var card = false;
+    var edge = false;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Text(_, run) => {
+                Check.isTrue(texts < 4 && run.color.packed() == want[texts], "a title, a deleting one, a text without a look")?;
+                texts += 1;
+            }
+            Command.Fill(_, color, _) => { card = card || color.packed() == 0x000004FF; }
+            Command.Stroke(_, color, _, _) => { edge = edge || color.packed() == 0x000006FF; }
+            _ => {}
+        }
+    }
+    return Check.isTrue(texts == 4 && card && edge, "the sheet's card is the surface, its edge the separator");
+}

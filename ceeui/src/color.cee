@@ -29,6 +29,27 @@ public struct Color {
     public const white: u32 = 0xFFFFFFFF;
     public const clear: u32 = 0x00000000;
 
+    // Colours by what they are for. Each stands for one of the palette's (`ui.setPalette`), in the theme that is on, and
+    // goes wherever a colour goes: a modifier, a Style, a TextStyle, a gradient, a constant, `withAlpha`. The Ui puts the
+    // palette's colour in its place as it draws. The numbers are names, not colours: `ui.resolve` gives the colour. So the
+    // eight dark reds 0xC01001 to 0xC01008 cannot be drawn.
+    /// The main text's colour.
+    public const primary: u32 = 0xC01001FF;
+    /// Quieter text's.
+    public const secondary: u32 = 0xC01002FF;
+    /// What is on, a link, the main button: the palette's `accent`.
+    public const accentColor: u32 = 0xC01003FF;
+    /// The window's ground.
+    public const page: u32 = 0xC01004FF;
+    /// A card's or a sheet's ground, on the page.
+    public const surface: u32 = 0xC01005FF;
+    /// A text field's ground.
+    public const field: u32 = 0xC01006FF;
+    /// A line between things, a border.
+    public const separator: u32 = 0xC01007FF;
+    /// What deletes, and what went wrong.
+    public const danger: u32 = 0xC01008FF;
+
     public fn rgb(r: u8, g: u8, b: u8) -> Color => Color { r: r, g: g, b: b, a: 255 };
     public fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color => Color { r: r, g: g, b: b, a: a };
 
@@ -332,6 +353,16 @@ public struct Palette {
     public ring: u32;
     public accent: u32;
     public chosen: u32;
+    /// What `Color.primary`, `secondary`, `page`, `surface`, `field`, `separator` and `danger` are, where the app sets
+    /// them; null leaves each what CeeUI draws it with: SLATE_100, 400, 950, 900, 800 and 700 of the scales above, and
+    /// RED_500. The controls follow the ones set: `surface` is a sheet's, a menu's and a List's cards too.
+    public primary: Tone?;
+    public secondary: Tone?;
+    public page: Tone?;
+    public surface: Tone?;
+    public field: Tone?;
+    public separator: Tone?;
+    public danger: Tone?;
 
     /// CeeUI's own: the slates, mirrored for the light theme, and blue.
     public fn slate() -> Palette => Palette {
@@ -346,13 +377,70 @@ public struct Palette {
         ring: BLUE_400,
         accent: BLUE_500,
         chosen: BLUE_600,
+        primary: null,
+        secondary: null,
+        page: null,
+        surface: null,
+        field: null,
+        separator: null,
+        danger: null,
     };
 
     /// What the slate `c` is in this palette, for the dark theme or the light one; a colour that is not a slate is
     /// itself.
     public fn of(borrow this, c: u32, dark: bool) -> u32 {
         let k = slateIndex(c) ?? { return c; };
+        let named: Tone? = match (k) {
+            1 => this.primary,
+            4 => this.secondary,
+            8 => this.field,
+            9 => this.surface,
+            10 => this.page,
+            _ => null,
+        };
+        if (named is Some(tone)) {
+            return if (dark) tone.dark else tone.light;
+        }
         return if (dark) this.dark[k] else this.light[k];
+    }
+
+    /// A line's colour: the app's `separator`, or the slate `c`.
+    fn line(borrow this, c: u32, dark: bool) -> u32 => match (this.separator) {
+        Some(tone) => if (dark) tone.dark else tone.light,
+        null => this.of(c, dark),
+    };
+    /// What deletes: the app's `danger`, or `red`.
+    fn warning(borrow this, red: u32, dark: bool) -> u32 => match (this.danger) {
+        Some(tone) => if (dark) tone.dark else tone.light,
+        null => red,
+    };
+
+    /// What the colours by name are in the theme.
+    fn named(borrow this, dark: bool) -> NamedColors => NamedColors {
+        colors: [
+            Color.hex(this.of(SLATE_100, dark)), Color.hex(this.of(SLATE_400, dark)), Color.hex(this.accent),
+            Color.hex(
+                this.of(SLATE_950, dark),
+            ), Color.hex(this.of(SLATE_900, dark)), Color.hex(this.of(SLATE_800, dark)),
+            Color.hex(this.line(SLATE_700, dark)), Color.hex(this.warning(RED_500, dark)),
+        ],
+    };
+}
+
+/// The palette's colours that `Color.primary` and the rest stand for, in the theme that is on.
+struct NamedColors {
+    colors: [Color; 8];
+
+    /// `c`, or what it stands for when it is a colour by name (0xC0100N..), with the alpha that `withAlpha` gave it.
+    fn real(borrow this, c: Color) -> Color {
+        if (c.r != 0xC0 || c.g != 0x10 || c.b == 0 || c.b > 8) {
+            return c;
+        }
+        var real = this.colors[(c.b - 1) as usize];
+        if (c.a != 255) {
+            real.a = c.a;
+        }
+        return real;
     }
 }
 

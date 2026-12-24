@@ -334,6 +334,41 @@ A rotated phone is a new screen size: the next frame's breakpoints and size clas
 
 The `Ui` holds one flag, dark mode. The host or the app sets it, and styles choose colours by it.
 
+### Colours by what they are for
+
+These follow the theme by themselves. They go wherever a colour goes, in a view's modifier, a Style, a gradient or a
+constant, and `withAlpha(Color.primary, 128)` fades one:
+
+| Colour | For | In the dark theme | In the light one |
+|---|---|---|---|
+| `Color.primary` | The main text | `SLATE_100` | `SLATE_900` |
+| `Color.secondary` | Quieter text | `SLATE_400` | `SLATE_600` |
+| `Color.accentColor` | What is on, a link, the main button | `BLUE_500` | `BLUE_500` |
+| `Color.page` | The window's ground | `SLATE_950` | `SLATE_50` |
+| `Color.surface` | A card's, a sheet's or a menu's ground | `SLATE_900` | `SLATE_100` |
+| `Color.field` | A text field's ground | `SLATE_800` | `SLATE_200` |
+| `Color.separator` | A line, a border | `SLATE_700` | `SLATE_300` |
+| `Color.danger` | What deletes, an error | `RED_500` | `RED_500` |
+
+An app with a design of its own says what each is, once, and the controls take them too:
+
+```ceesafe frame
+var palette = Palette.slate();
+palette.accent = TEAL_700;
+palette.page = Some(Tone { light: SLATE_100, dark: 0x000000FF });
+palette.surface = Some(Tone { light: WHITE, dark: 0x1C1C1EFF });
+ui.setPalette(palette);
+ui.open(Style.column().p(space(4.0)).bg(Color.surface).border(1.0, Color.separator));
+ui.label("Last seen today", TextStyle.of().sm().color(Color.secondary));
+ui.close();
+```
+
+A name is a number that the Ui replaces as it draws, not the colour itself. To calculate with one, or to give it to
+something other than the Ui, ask `ui.resolve(Color.page)`. The names take eight dark reds, `0xC01001` to `0xC01008`, which
+therefore cannot be drawn.
+
+### Choosing by the theme
+
 ```ceesafe frame
 if (Controls.button(mut ui, "theme", if (ui.isDarkMode()) "Light" else "Dark")) {
     ui.setDarkMode(!ui.isDarkMode());
@@ -352,6 +387,7 @@ ui.close();
 | `ui.tone(dark)` | A slate as the palette has it in the current mode (by default: `dark` in dark mode, turned over in light mode); any other colour unchanged |
 | `ui.setPalette(p)` | The colours the controls and `ui.tone` use from now on: a `Palette` |
 | `ui.palette()` | The current `Palette` |
+| `ui.resolve(color)` | What a colour by name is drawn as now; any other colour unchanged |
 
 `ui.tone` is for styles written for the dark theme. In light mode it gives the slate at the other end of the
 scale: `SLATE_50` for `SLATE_950`, `SLATE_100` for `SLATE_900`, and so on to `SLATE_400` for `SLATE_600`;
@@ -367,7 +403,7 @@ The controls draw themselves in the current theme.
 
 ### Tones
 
-An app with a design of its own names each of its colours once, for both themes, as a `Tone` (usually a constant,
+For a colour that has no name above, an app names it once, for both themes, as a `Tone` (usually a constant,
 `const SURFACE: Tone = Tone { light: WHITE, dark: SLATE_900 };`): what it is in the
 light theme and in the dark one. `ui.ink(tone)` is the one the current theme shows, and goes wherever a colour goes:
 a background, a border, a text's colour, a variant's colours. It is how Zed's UI names its colours (`Color::Muted`)
@@ -391,7 +427,9 @@ An app whose design has its own colours gives them to the controls as a `Palette
 `ui.tone`) use them in place of the slates. `dark` holds the 11 colours that stand for `SLATE_50` to `SLATE_950`
 in the dark theme, and `light` those for the light theme, in the same order. `ring` is a focused control's ring
 (`BLUE_400` by default), `accent` what is on or filled, such as a checked box or a slider (`BLUE_500`), and `chosen`
-a selected row (`BLUE_600`). `Palette.slate()` is CeeUI's own, and the default.
+a selected row (`BLUE_600`). `primary`, `secondary`, `page`, `surface`, `field`, `separator` and `danger` are the
+[colours by name](#colours-by-what-they-are-for), and one that is set goes before its place in `dark` and `light`.
+`Palette.slate()` is CeeUI's own, and the default.
 
 ```ceesafe frame
 var palette = Palette.slate();
