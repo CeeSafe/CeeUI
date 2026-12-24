@@ -29,14 +29,14 @@ public struct RasterCapacity {
     public fontBytes: usize;
 
     /// At most the bytes `Raster.create` takes from its allocator for this capacity: what to give it, and no more
-    /// (each array at its element's 64-bit size, with room to align it; the text buffers' 120 KiB as 256 KiB).
+    /// (each array at its element's 64-bit size, with room to align it; the text buffers' 256 KiB as 384 KiB).
     public fn bytes(this) -> usize {
         let frame = this.width * this.height;
         let side = this.width.max(this.height);
         let arrays: usize = 13 * 16; // alignment
         return (frame + this.layerPixels) * 4 + (this.width + 3) * (this.height + 1) * 4 + side * 4 + this.maskBytes +
             this.pathPoints * 8 + (this.pathPoints / 2 + 1) * 8 + 32 * 64 + 64 * 64 + 64 * 24 + this.images * 56 +
-            this.imagePixels * 4 + this.fontBytes + 262144 + arrays;
+            this.imagePixels * 4 + this.fontBytes + 393216 + arrays;
     }
 
     public fn of(width: usize, height: usize) -> RasterCapacity => RasterCapacity {
@@ -152,11 +152,15 @@ public struct Raster<region r> {
     /// The fallback chain (raster_text.cee): font ids tried for a character a run's font lacks.
     fallbacks: [u32; 24];
     fallbackCount: usize;
+    /// Bumped with every change to the fonts or the chain: a character may then come from another font.
+    fontClock: u32;
     /// The shaping buffer (raster_text.cee, font_layout.cee), in the Raster's memory: borrowed while a line is shaped,
     /// even by measuring.
     layout: borrow(r) RefCell<LayoutBuffer>;
     /// The bidi buffer (raster_text.cee): borrowed while a line with right-to-left text is shaped.
     bidi: borrow(r) RefCell<BidiBuffer>;
+    /// The widths of texts measured before (raster_text.cee): a frame asks for each several times, and the next again.
+    widths: borrow(r) RefCell<WidthCache>;
     width: i32;
     height: i32;
     /// The largest frame `create` made room for; `resize` stays within it.
@@ -194,9 +198,10 @@ public struct Raster<region r> {
         let missing = memory.allocArray(capacity.images, 0u32)?;
         let imagePool = memory.allocArray(capacity.imagePixels, 0u32)?;
         let fontPool = memory.allocArray(capacity.fontBytes, 0u8)?;
-        // The two text buffers are 120 KiB together: in the memory, not in the Raster, which is moved about by value.
+        // The three text buffers are 256 KiB together: in the memory, not in the Raster, which is moved about by value.
         let layout: borrow(r) RefCell<LayoutBuffer> = memory.alloc(RefCell<LayoutBuffer>.create(emptyLayoutBuffer()))?;
         let bidi: borrow(r) RefCell<BidiBuffer> = memory.alloc(RefCell<BidiBuffer>.create(emptyBidiBuffer()))?;
+        let widths: borrow(r) RefCell<WidthCache> = memory.alloc(RefCell<WidthCache>.create(emptyWidthCache()))?;
         let noFont = FontInfo {
             unitsPerEm: 1.0,
             ascent: 0.0,
@@ -258,8 +263,10 @@ public struct Raster<region r> {
             colorGeneration: 0,
             fallbacks: [0u32; 24],
             fallbackCount: 0,
+            fontClock: 0,
             layout: layout,
             bidi: bidi,
+            widths: widths,
             width: truncate<i32>(capacity.width),
             height: truncate<i32>(capacity.height),
             capacityWidth: truncate<i32>(capacity.width),
@@ -576,6 +583,7 @@ public struct Raster<region r> {
             this.fontPool[offset + i] = bytes[i];
         }
         this.fontTop += bytes.length;
+        this.fontClock += 1;
         this.fonts.push(
             FontSlot { id: id, offset: offset, size: bytes.length, info: info, strikes: [0u32; 16], strikeCount: 0 },
         );
@@ -593,6 +601,7 @@ public struct Raster<region r> {
                     return false;
                 }
                 slot.info = varied;
+                this.fontClock += 1;
                 this.fonts.set(k, slot);
                 return true;
             }

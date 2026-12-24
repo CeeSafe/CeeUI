@@ -67,6 +67,13 @@ fn emptyOutline() -> GlyphOutline => GlyphOutline {
     overflowed: false,
 };
 
+/// Makes `o` ready for another glyph.
+fn clearOutline(o: borrow mut GlyphOutline) {
+    o.opCount = 0;
+    o.ptCount = 0;
+    o.overflowed = false;
+}
+
 fn outlineOp(o: borrow mut GlyphOutline, op: u8, x: f32, y: f32) {
     if (o.opCount >= 1024 || o.ptCount >= 3072) {
         o.overflowed = true;
@@ -669,7 +676,7 @@ fn decodeGlyph(
         return decodeComposite(d, f, glyph, at, ox, oy, depth + 1, out);
     }
     let cn = truncate<usize>(contours);
-    var p = at + 10;
+    let p = at + 10;
     if (!valid(d, p, cn * 2 + 2)) {
         return false;
     }
@@ -678,18 +685,73 @@ fn decodeGlyph(
         out.overflowed = true;
         return false;
     }
-    var ends = [0usize; 256];
     if (cn > 256) {
         out.overflowed = true;
         return false;
     }
+    // Most glyphs are small, and a frame has thousands: clearing room for the largest would take longer than the rest.
+    if (cn <= 16 && pointCount <= 128) {
+        var fewEnds = [0usize; 16];
+        var fewFlags = [0u8; 128];
+        var fewX = [0.0f32; 128];
+        var fewY = [0.0f32; 128];
+        return decodeSimple(
+            d,
+            f,
+            glyph,
+            p,
+            ox,
+            oy,
+            mut fewEnds[0..cn],
+            mut fewFlags[0..pointCount],
+            mut fewX[0..pointCount],
+            mut fewY[0..pointCount],
+            out,
+        );
+    }
+    var ends = [0usize; 256];
+    var flags = [0u8; 1024];
+    var px = [0.0f32; 1024];
+    var py = [0.0f32; 1024];
+    return decodeSimple(
+        d,
+        f,
+        glyph,
+        p,
+        ox,
+        oy,
+        mut ends[0..cn],
+        mut flags[0..pointCount],
+        mut px[0..pointCount],
+        mut py[0..pointCount],
+        out,
+    );
+}
+
+/// decodeGlyph for a glyph of contours of its own, whose contours' ends are at `from`: `ends` has room for one of each
+/// contour, the rest for one of each point.
+fn decodeSimple(
+    d: Slice<u8>,
+    f: FontInfo,
+    glyph: u32,
+    from: usize,
+    ox: f32,
+    oy: f32,
+    ends: SliceMut<usize>,
+    flags: SliceMut<u8>,
+    px: SliceMut<f32>,
+    py: SliceMut<f32>,
+    out: borrow mut GlyphOutline,
+) -> bool {
+    let cn = ends.length;
+    let pointCount = flags.length;
+    var p = from;
     for (i in 0..cn) {
         ends[i] = u16at(d, p) as usize;
         p += 2;
     }
     p += 2 + (u16at(d, p) as usize);
     // Flags.
-    var flags = [0u8; 1024];
     var value: u8 = 0;
     var repeat: u32 = 0;
     for (i in 0..pointCount) {
@@ -712,8 +774,6 @@ fn decodeGlyph(
         flags[i] = value;
     }
     // Coordinates: x deltas, then y deltas (y negated, as ThorVG builds it).
-    var px = [0.0f32; 1024];
-    var py = [0.0f32; 1024];
     var acc: i32 = 0;
     for (i in 0..pointCount) {
         let fl = flags[i];
