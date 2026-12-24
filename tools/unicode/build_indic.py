@@ -112,7 +112,7 @@ def main():
         "",
         "/// Every code point's Indic category (bits 0-7) and position (bits 8-15) as (first code point, value) pairs,",
         "/// sorted; a range runs to the next pair's first code point.",
-        f"const INDIC_RANGES: [u32; {len(ranges) * 2}] = [",
+        f"static INDIC_RANGES: [u32; {len(ranges) * 2}] = [",
     ]
     for k in range(0, len(ranges), 6):
         lines.append("    " + ", ".join(f"0x{a:X}, 0x{b:X}" for a, b in ranges[k:k + 6]) + ",")
@@ -123,7 +123,7 @@ def main():
         f"const INDIC_DECOMPOSITION_COUNT: usize = {len(decompositions)};",
         "",
         "/// The Indic characters the shaper decomposes, as (character, its parts: two or three, 0 for none), sorted.",
-        f"const INDIC_DECOMPOSITIONS: [u32; {len(decompositions) * 4}] = [",
+        f"static INDIC_DECOMPOSITIONS: [u32; {len(decompositions) * 4}] = [",
     ]
     for k in range(0, len(decompositions), 4):
         lines.append("    " + ", ".join(f"0x{a:X}, 0x{b:X}, 0x{c:X}, 0x{e:X}" for a, b, c, e in decompositions[k:k + 4]) + ",")
@@ -134,7 +134,7 @@ def main():
         f"const INDIC_COMPOSITION_COUNT: usize = {len(compositions)};",
         "",
         "/// The pairs the shaper composes (when the font has the result), as (base, mark, composed), sorted.",
-        f"const INDIC_COMPOSITIONS: [u32; {len(compositions) * 3}] = [",
+        f"static INDIC_COMPOSITIONS: [u32; {len(compositions) * 3}] = [",
     ]
     for k in range(0, len(compositions), 5):
         lines.append("    " + ", ".join(f"0x{a:X}, 0x{b:X}, 0x{c:X}" for a, b, c in compositions[k:k + 5]) + ",")

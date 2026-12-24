@@ -155,7 +155,7 @@ def main():
     lines += [
         "",
         "/// ASCII's properties, for a lookup without the search.",
-        "const UNICODE_ASCII: [u32; 128] = [",
+        "static UNICODE_ASCII: [u32; 128] = [",
     ]
     ascii = [pack(cp) for cp in range(128)]
     for k in range(0, 128, 8):
@@ -168,7 +168,7 @@ def main():
         "",
         "/// Every code point's properties as (first code point, packed value) pairs, sorted; a range runs to the next",
         "/// pair's first code point. See tools/unicode/build_tables.py for the packing.",
-        f"const UNICODE_RANGES: [u32; {len(ranges) * 2}] = [",
+        f"static UNICODE_RANGES: [u32; {len(ranges) * 2}] = [",
     ]
     row = []
     for first, v in ranges:
@@ -185,7 +185,7 @@ def main():
         f"const BIDI_BRACKET_COUNT: usize = {len(brackets)};",
         "",
         "/// The bidi paired brackets (BidiBrackets.txt) as (code point, its pair, 1 for a closing bracket), sorted.",
-        f"const BIDI_BRACKETS: [u32; {len(brackets) * 3}] = [",
+        f"static BIDI_BRACKETS: [u32; {len(brackets) * 3}] = [",
     ]
     for k in range(0, len(brackets), 6):
         lines.append("    " + ", ".join(f"0x{a:X}, 0x{b:X}, {c}" for a, b, c in brackets[k:k + 6]) + ",")
@@ -196,7 +196,7 @@ def main():
         f"const BIDI_MIRROR_COUNT: usize = {len(mirrors)};",
         "",
         "/// Each character with a mirrored glyph (BidiMirroring.txt) and that glyph's character, sorted.",
-        f"const BIDI_MIRRORS: [u32; {len(mirrors) * 2}] = [",
+        f"static BIDI_MIRRORS: [u32; {len(mirrors) * 2}] = [",
     ]
     for k in range(0, len(mirrors), 8):
         lines.append("    " + ", ".join(f"0x{a:X}, 0x{b:X}" for a, b in mirrors[k:k + 8]) + ",")
