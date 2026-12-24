@@ -1,8 +1,8 @@
 # Controls
 
 This page lists CeeUI's controls: what each one is, how to call it, and what the call returns. Lists of many
-rows, grids and charts are on [Lists, grids and charts](./lists-grids-charts); text fields with a selection and
-editors are on [Editing text](./editing).
+rows, grids and charts are on [Lists, grids and charts](./lists-grids-charts.md); text fields with a selection and
+editors are on [Editing text](./editing.md).
 
 ## How a control works
 
@@ -36,7 +36,7 @@ Three things hold for every control:
   and the control changes it there. Most controls return `true` in the frame the value changed.
 
 A control without a label of its own (a text input, a slider, a dropdown) is named by its id to a screen reader.
-`ui.accessName` gives it a proper name; see [Accessibility](./accessibility).
+`ui.accessName` gives it a proper name; see [Accessibility](./accessibility.md).
 
 ```ceesafe frame
 var volume: f32 = 0.5;
@@ -277,7 +277,7 @@ public fn composerFrame<M: TextMetrics>(ui: borrow mut Ui, app: borrow mut Chat,
 }
 ```
 
-[Editing text](./editing) describes `textField`, the password field and the multi-line editors.
+[Editing text](./editing.md) describes `textField`, the password field and the multi-line editors.
 
 ## Dropdown
 
@@ -327,7 +327,7 @@ public fn filesFrame(ui: borrow mut Ui, app: borrow mut Files) {
 The list is a Tab stop. With the focus, Up and Down choose the row.
 
 A listbox builds every item each frame. For hundreds of rows or more, or rows that hold more than a label, use a
-[virtual list](./lists-grids-charts).
+[virtual list](./lists-grids-charts.md).
 
 ### Multiple selection
 
@@ -412,7 +412,7 @@ public fn clipMenu(ui: borrow mut Ui, app: borrow mut Clip) -> usize? {
 }
 ```
 
-For text, `Controls.editMenu` is this menu ready made; see [Editing text](./editing#the-edit-menu).
+For text, `Controls.editMenu` is this menu ready made; see [Editing text](./editing.md#the-edit-menu).
 
 ## Tooltip
 
@@ -456,5 +456,5 @@ A menu's item does not return a value. Each item names an action, and choosing i
 next frame, as its key binding would. The frame asks `ui.action("name")` whether it was triggered.
 
 A host shows the same `MenuModel` as the system's menus: a macOS menu bar, a Windows window's menu.
-`Controls.menuBar` is for where the system has no menu bar, such as X11. [The app](./app) describes menus,
+`Controls.menuBar` is for where the system has no menu bar, such as X11. [The app](./app.md) describes menus,
 actions and key bindings.

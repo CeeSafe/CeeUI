@@ -32,7 +32,7 @@ match (ui.tapOn("photo")) {
 }
 ```
 
-[Input](./input) describes each gesture and its values.
+[Input](./input.md) describes each gesture and its values.
 
 ## The safe area
 
@@ -95,7 +95,7 @@ ui.label("Content", TextStyle.of());
 ui.close();
 ```
 
-[Styles](./styles) has the breakpoints and the other variants. The pixel ratio is the window's scale, as on a
+[Styles](./styles.md) has the breakpoints and the other variants. The pixel ratio is the window's scale, as on a
 desktop.
 
 ## The soft keyboard
@@ -173,7 +173,7 @@ The system may end an app that is off the screen. The demo's hosts save the app'
 and start from that state:
 
 - At `WindowAppEvent.Background` the host saves a snapshot into the app's own folder (`Directory.appData`). It is
-  the same snapshot that [hot reload](./tools#hot-reload) uses, written with `SnapshotWriter`.
+  the same snapshot that [hot reload](./tools.md#hot-reload) uses, written with `SnapshotWriter`.
 - At start the host reads the snapshot, so an app the system ended comes back on its page with its text.
 - Back on the screen, the app lays out and draws its next frame whole.
 - At a memory warning the desktop host lets go of the inspector's cached frame.
@@ -193,4 +193,4 @@ The GPU host (`ceeui-hosts/gpu`) draws with Metal on an iPhone and with Vulkan o
 ## Packing
 
 `ceeui-pack` makes an iOS `.app`, for the simulator or signed for a device, and an Android `.apk`, from an app's
-package directory. [Packing](./tools#packing) has the commands and their options.
+package directory. [Packing](./tools.md#packing) has the commands and their options.

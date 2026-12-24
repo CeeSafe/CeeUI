@@ -10,7 +10,7 @@ import os
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The files of a new app, as they are named in it (gitignore becomes .gitignore).
 FILES = [("ceesafe.toml", "ceesafe.toml"), ("README.md", "README.md"), ("gitignore", ".gitignore"),
-         ("src/main.cee", "src/main.cee"), ("src/app.cee", "src/app.cee")]
+         ("AGENTS.md", "AGENTS.md"), ("src/main.cee", "src/main.cee"), ("src/app.cee", "src/app.cee")]
 
 
 def literal(text):

@@ -126,7 +126,7 @@ cd ceeui-hosts/web
 sh build.sh
 ```
 
-[Packing](./tools#packing) has `ceeui-pack`'s other targets.
+[Packing](./tools.md#packing) has `ceeui-pack`'s other targets.
 
 ## Serving
 
@@ -165,7 +165,7 @@ text, caret and selection. While a field has the app's focus, its input has the 
 
 - A hardware key is typed into the app directly and never reaches the input.
 - A phone shows its keyboard for the input. The keyboard is of the field's kind and has its Return key
-  (`ui.reportTextKind` and `ui.reportReturnKey`: see [Phones](./phones#the-soft-keyboard)).
+  (`ui.reportTextKind` and `ui.reportReturnKey`: see [Phones](./phones.md#the-soft-keyboard)).
 - An input method composes in the input. What it composes shows in the field as the `Ui`'s composition, and its
   result is typed text. A dead key's result comes the same way.
 - A screen reader reads the field there, by character as the caret moves.
@@ -185,7 +185,7 @@ app's focus is the page's.
 Lists, menus, tabs and the data grid are ARIA's containers: a listbox of options, a menu, a tablist, a grid of rows
 of gridcells under columnheaders. A virtual list gives its places and counts.
 
-[Accessibility](./accessibility) says what an app reports and how.
+[Accessibility](./accessibility.md) says what an app reports and how.
 
 ## What is not there
 

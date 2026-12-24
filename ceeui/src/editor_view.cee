@@ -1,0 +1,432 @@
+// SPDX-License-Identifier: MIT
+// SwiftUI's TextEditor, a text of many lines edited in place:
+//
+//     TextEditor("Notes", mut app.notes);              // app.notes: EditorText
+//
+// It is text_view.cee's editor, which measures its text to wrap it and to find where the caret goes, while a view is
+// built without the text metrics. So its work is in two halves:
+//
+// - While the view is built, what was typed, pasted, cut or undone changes the app's text (`takeEdits`), and the view's
+//   scrolling box is opened and closed, empty.
+// - At the frame's end, before the layout (`Ui.placeEditors`), where the metrics are, the box is opened again
+//   (`LayoutTree.reopen`), the pointer and the arrows move the caret, and the rows in sight are laid out in it. The
+//   text is a copy the Ui took: the app's is no longer at hand.
+//
+// The Ui keeps each editor's caret and selection, as it does for a TextField, and the undo history of the one edited
+// last.
+
+/// The most bytes an `EditorText` holds.
+public const EDITOR_TEXT_CAPACITY: usize = 8192;
+
+/// How many editors the Ui remembers.
+const EDITORS: usize = 16;
+
+/// The text a `TextEditor` edits, kept in the app's state as a value: `notes: EditorText`. It holds up to
+/// `EDITOR_TEXT_CAPACITY` bytes of UTF-8; typing past that adds nothing.
+public struct EditorText {
+    store: [u8; 8192];
+    length: usize;
+
+    /// No text.
+    public fn empty() -> EditorText => EditorText { store: [0u8; 8192], length: 0 };
+
+    /// `text`, cut at a character's end where it is longer than the capacity.
+    public fn of(text: StringView) -> EditorText {
+        var t = EditorText.empty();
+        t.set(text);
+        return t;
+    }
+
+    /// The text, as UTF-8 bytes.
+    public fn bytes(borrow this) -> Slice<u8> => this.store[0..this.length];
+
+    /// The text: always valid UTF-8, since an editor adds and takes whole characters.
+    public fn view(borrow this) -> StringView => StringView.fromUtf8(this.store[0..this.length]) ?? "";
+
+    public fn isEmpty(borrow this) -> bool => this.length == 0;
+
+    /// Replaces the text with `text`, cut at a character's end where it is longer than the capacity.
+    public fn set(borrow mut this, text: StringView) {
+        let source = text.bytes();
+        var n = source.length.min(EDITOR_TEXT_CAPACITY);
+        while (n < source.length && n > 0 && (source[n] & 0xC0) == 0x80) {
+            n -= 1;
+        }
+        for (k in 0..n) {
+            this.store[k] = source[k];
+        }
+        this.length = n;
+    }
+
+    public fn clear(borrow mut this) {
+        this.length = 0;
+    }
+}
+
+/// What the Ui keeps of an editor from one frame to the next, and of this frame's until its end.
+struct EditorState {
+    /// Its id; 0 for none.
+    id: u32;
+    /// The frame it was built in last.
+    frame: u32;
+    edit: TextEdit;
+    goalX: f32;
+    /// Its text's copy, in the store's `bytes`.
+    from: usize;
+    length: usize;
+    look: TextStyle;
+    /// Whether the text was edited this frame.
+    edited: bool;
+    /// The width of its box that its rows were wrapped for.
+    width: f32;
+    /// Where its box is in the frame: what is opened in it lies there.
+    place: Reopened;
+
+    fn none() -> EditorState => EditorState {
+        id: 0,
+        frame: 0,
+        edit: TextEdit.at(0),
+        goalX: -1.0,
+        from: 0,
+        length: 0,
+        look: TextStyle.of(),
+        edited: false,
+        width: 0.0,
+        place: Reopened { index: 0, roots: 0, z: 0 },
+    };
+}
+
+/// The memory of the views' editors (`UiCapacity.editorBytes`). A frame whose editors hold more fails, as one with too
+/// many elements does.
+struct EditorStore<region r> {
+    states: SliceMut<r, EditorState>;
+    /// The texts of this frame's editors, one after another.
+    bytes: SliceMut<r, u8>;
+    used: usize;
+    /// The frame `bytes` is of.
+    frame: u32;
+    /// The lines of the text in hand and the rows each wraps into (TextDocument), for one editor at a time.
+    starts: SliceMut<r, u32>;
+    rows: SliceMut<r, u16>;
+    /// What `rows` was counted for: an editor whose text, width and look are the same needs no counting again.
+    counted: u32;
+    countedWidth: f32;
+    /// The undo history, of the editor `owner` with the text that hashes to `ownerText`.
+    history: SliceMut<r, u8>;
+    undo: TextHistory;
+    owner: u32;
+    ownerText: u32;
+
+    fn create(memory: borrow(r) FixedBufferAllocator, size: usize) -> Result<EditorStore<r>, AllocError> {
+        return Ok(EditorStore {
+            states: memory.allocArray(EDITORS, EditorState.none())?,
+            bytes: memory.allocArray(size, 0u8)?,
+            used: 0,
+            frame: 0,
+            starts: memory.allocArray(size / 4 + 1, 0u32)?,
+            rows: memory.allocArray(size / 4 + 1, 0u16)?,
+            counted: 0,
+            countedWidth: 0.0,
+            history: memory.allocArray(size / 2, 0u8)?,
+            undo: TextHistory.create(),
+            owner: 0,
+            ownerText: 0,
+        });
+    }
+
+    /// The place of the editor `id`: its own, or that of the one built longest ago, which is forgotten. Null when all
+    /// were built in `frame`.
+    fn stateFor(borrow mut this, id: u32, frame: u32) -> usize? {
+        var oldest: usize = 0;
+        for (k in 0..this.states.length) {
+            if (this.states[k].id == id) {
+                return Some(k);
+            }
+            if (this.states[k].frame < this.states[oldest].frame) {
+                oldest = k;
+            }
+        }
+        if (this.states[oldest].id != 0 && this.states[oldest].frame == frame) {
+            return null;
+        }
+        this.states[oldest] = EditorState.none();
+        this.states[oldest].id = id;
+        return Some(oldest);
+    }
+}
+
+/// `at`, or the start of the character it is in the middle of: the app may have changed the text under the caret.
+fn characterStart(text: Slice<u8>, at: usize) -> usize {
+    var k = at.min(text.length);
+    while (k > 0 && k < text.length && (text[k] & 0xC0) == 0x80) {
+        k -= 1;
+    }
+    return k;
+}
+
+/// `TextEditor("Notes", mut app.notes)`: a text of many lines, edited in place. It fills the room it is given, wraps its
+/// lines at its width and scrolls what does not fit; `.frame(…)` gives it a size. The pointer places the caret and a
+/// drag selects, the arrows, Home, End and the page keys move it (Shift selects), and typing, Paste, Cut, Copy, Undo,
+/// Redo and an input method work. Its text is in the look of the views around it (`.font`, `.foregroundColor`), and it
+/// draws no frame of its own. A screen reader calls it `title`, which is not drawn.
+public struct TextEditorView<region r> {
+    title: StringView<r>;
+    text: borrow mut(r) EditorText;
+    hash: u32;
+
+    /// Names the editor itself, which is else known by its place; give it before the modifiers.
+    public fn id(this, name: StringView) -> TextEditorView<r> {
+        var s = this;
+        s.hash = hashId(name);
+        return s;
+    }
+
+    /// Its box's `font`, as the modifiers of Modified are: the look its text is in.
+    public fn font<region u>(this, look: TextStyle) -> Stack<r, u> => this.boxed().font(look);
+    /// Its box's `foregroundColor`, as the modifiers of Modified are.
+    public fn foregroundColor<region u>(this, color: u32) -> Stack<r, u> => this.boxed().foregroundColor(color);
+
+    public fn draw<region u>(this, ui: borrow mut Ui<u>) {
+        let h = if (this.hash != 0) this.hash else ui.tree.idFor(0);
+        ui.registerFocusable(h);
+        match (ui.editors.take()) {
+            Some(taken) => {
+                var store = taken;
+                editorBox(mut ui, mut store, h, this.title, mut this.text);
+                ui.editors = Some(store);
+            }
+            null => {}
+        }
+    }
+}
+
+impl<region r> Modified<r> for TextEditorView<r> {
+    fn boxed<region u>(this) -> Stack<r, u> => boxAround(true, OneView.TextEditor(this)).maxHeight();
+}
+impl<region r> Labelled<r> for TextEditorView<r> {}
+
+/// An editor of a text of many lines: `TextEditor("Notes", mut app.notes)`.
+public fn TextEditor<region r>(title: StringView<r>, text: borrow mut(r) EditorText) -> TextEditorView<r> =>
+    TextEditorView { title: title, text: text, hash: 0 };
+
+/// The half of an editor's work done while the view is built: the edits, and its empty box.
+fn editorBox(
+    ui: borrow mut Ui,
+    store: borrow mut EditorStore,
+    h: u32,
+    title: StringView,
+    text: borrow mut EditorText,
+) {
+    let frame = ui.tree.frame;
+    if (store.frame != frame) {
+        store.frame = frame;
+        store.used = 0;
+    }
+    let k = store.stateFor(h, frame) ?? {
+        ui.tree.failed = true; // endFrame says it: more editors than the Ui has room for
+        return;
+    };
+    var state = store.states[k];
+    let anew = state.frame == 0;
+    let focused = ui.hasFocus(h);
+    let length = text.length;
+    if (anew) {
+        state.edit = TextEdit.at(length); // as a field focused anew: the caret at the end
+    }
+    state.edit.caret = characterStart(text.store[0..length], state.edit.caret);
+    state.edit.anchor = characterStart(text.store[0..length], state.edit.anchor);
+    // The history is of the text as it was left: another editor's, or a text the app changed, starts a new one.
+    let mine = store.owner == h && store.ownerText == hashBytes(text.store[0..length]);
+    if (focused && !mine) {
+        store.undo = TextHistory.create();
+        store.owner = h;
+    }
+    let past = if (focused) store.history.length else 0;
+    var doc = TextDocument.over(
+        mut text.store[..],
+        length,
+        mut store.starts[..],
+        mut store.rows[0..0],
+        mut store.history[0..past],
+    );
+    doc.edit = state.edit;
+    doc.goalX = state.goalX;
+    if (focused) {
+        doc.undo = store.undo;
+    }
+    state.edited = takeEdits(mut ui, h, mut doc);
+    state.edit = doc.edit;
+    state.goalX = doc.goalX;
+    let undo = doc.undo;
+    let now = doc.len;
+    let lines = doc.count;
+    text.length = now;
+    let shown = text.store[0..now];
+    if (focused || state.edited) {
+        store.undo = undo;
+        store.owner = h;
+        store.ownerText = hashBytes(shown);
+    }
+    if (state.edited) {
+        ui.requestFrame(); // the parts drawn before the change
+    }
+    if (lines == 0 || store.used + now > store.bytes.length) {
+        ui.tree.failed = true; // endFrame says it
+        return;
+    }
+    state.from = store.used;
+    state.length = copyInto(mut store.bytes[store.used..store.used + now], shown);
+    store.used += now;
+    state.frame = frame;
+    var look = TextStyle.inherit().over(ui.inheritedText()).wrap(TextWrap.Words);
+    look.textColor = Some(look.textColor ?? Color.hex(ui.tone(SLATE_100)));
+    state.look = look;
+    ui.open(editorBoxStyle(h));
+    let node = ui.access(h, AccessRole.TextField, title.bytes());
+    ui.accessValue(node, shown);
+    ui.accessCaret(node, state.edit.caret, state.edit.anchor);
+    state.place = ui.tree.reopenLater();
+    ui.close();
+    store.states[k] = state;
+}
+
+/// Lays out the rows of the editor `state` in its box, which is opened again, once the pointer and the keys have moved
+/// its caret.
+fn placeEditor<M: TextMetrics>(
+    ui: borrow mut Ui,
+    metrics: borrow M,
+    store: borrow mut EditorStore,
+    state: borrow mut EditorState,
+) {
+    let h = state.id;
+    let text = store.bytes[state.from..state.from + state.length];
+    let count = indexLines(text, mut store.starts[..]) ?? 0;
+    // Its rows are counted again only for another text, width or look.
+    let config = state.look.config();
+    let look = [
+        hashBytes(text),
+        config.fontId,
+        truncate<u32>(config.fontSize * 64.0),
+        truncate<u32>((config.letterSpacing + 512.0) * 64.0),
+    ];
+    var key = h;
+    for (part in look) {
+        key = (key ^ part).wrappingMul(16777619);
+    }
+    var width: f32 = if (store.counted == key) store.countedWidth else -1.0;
+    let before = state.edit.caret;
+    let noMarks = [0u8];
+    let noLooks = [state.look];
+    Controls.textViewOf(
+        mut ui,
+        metrics,
+        h,
+        text,
+        store.starts[0..count],
+        count,
+        state.look,
+        false,
+        mut state.edit,
+        true,
+        mut store.rows[..],
+        mut width,
+        mut state.goalX,
+        noMarks[0..0],
+        noLooks[0..0],
+        0,
+        false,
+        Some(state.place),
+    );
+    store.counted = key;
+    store.countedWidth = width;
+    state.width = width;
+    if ((state.edited || state.edit.caret != before) && ui.hasFocus(h) && count > 0) {
+        showCaretLine(mut ui, h, store.starts[0..count], count, store.rows[0..count], state.look, false, state.edit);
+    }
+}
+
+impl<region r> Ui<r> {
+    /// Lays out the text of the frame's TextEditors, each in its box: at the frame's end, where the metrics are.
+    fn placeEditors<M: TextMetrics>(borrow mut this, metrics: borrow M) {
+        match (this.editors.take()) {
+            Some(taken) => {
+                var store = taken;
+                if (store.frame == this.tree.frame) {
+                    // The last built first: what is opened in an editor goes before the floating elements built after it,
+                    // and the places of the editors before it stay as they are.
+                    var below = this.tree.nodes.length();
+                    loop {
+                        var next: usize? = null;
+                        var at: usize = 0;
+                        for (k in 0..store.states.length) {
+                            let s = store.states[k];
+                            if (s.id != 0 && s.frame == store.frame && s.place.index < below && s.place.index > at) {
+                                next = Some(k);
+                                at = s.place.index;
+                            }
+                        }
+                        let k = next ?? { break; };
+                        below = at;
+                        var state = store.states[k];
+                        placeEditor(mut this, metrics, mut store, mut state);
+                        store.states[k] = state;
+                    }
+                }
+                this.editors = Some(store);
+            }
+            null => {}
+        }
+    }
+
+    /// Asks for another frame when an editor's box came out at another width than its rows were wrapped for: its
+    /// first, or the window's new size.
+    fn editorsAfterLayout(borrow mut this) {
+        match (this.editors.take()) {
+            Some(taken) => {
+                let store = taken;
+                if (store.frame == this.tree.frame) {
+                    for (k in 0..store.states.length) {
+                        let s = store.states[k];
+                        if (s.id != 0 && s.frame == store.frame) {
+                            match (this.boxOfHash(s.id)) {
+                                Some(b) => {
+                                    if (((b.w - 4.0).max(1.0) - s.width).abs() > 0.01) {
+                                        this.requestFrame();
+                                    }
+                                }
+                                null => {}
+                            }
+                        }
+                    }
+                }
+                this.editors = Some(store);
+            }
+            null => {}
+        }
+    }
+
+    /// Opens an element of this frame again, once everything is closed, scrolled to where it is now. What is reported
+    /// to screen readers is left as it is: the element said it when it was built.
+    fn reopen(borrow mut this, place: Reopened) {
+        let id = this.tree.nodes.items[place.index].id;
+        let offset = this.scrollOffsetHash(id);
+        this.tree.reopen(place, offset);
+        this.openDepth += 1;
+        this.accessInside = this.openDepth;
+    }
+
+    /// Closes it.
+    fn closeReopened(borrow mut this, place: Reopened) {
+        this.closeAccess();
+        this.openDepth -= 1;
+        let more = truncate<u32>(this.tree.closeReopened(place));
+        // The layers above it are that much higher.
+        for (k in 0..this.accessNodes.length()) {
+            var node = this.accessNodes.get(k);
+            if (more > 0 && node.layer >= truncate<u32>(place.roots)) {
+                node.layer += more;
+                this.accessNodes.set(k, node);
+            }
+        }
+    }
+}

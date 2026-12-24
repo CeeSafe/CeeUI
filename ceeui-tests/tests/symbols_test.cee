@@ -311,7 +311,6 @@ fn aFilledSymbolIsHeavierAtAHeavierWeight() -> Result<void, TestFailure> {
     // Regular 0, light 3, bold 6, black 8 (SymbolWeight.code).
     for (name in ["star.fill", "checkmark.circle.fill", "gearshape.fill"]) {
         let regular = symbolInk(name, 0, 255, mut darkest);
-        Check.isTrue(symbolInk(name, 3, 255, mut darkest) == regular, "none is lighter than regular")?;
         let bold = symbolInk(name, 6, 255, mut darkest);
         let black = symbolInk(name, 8, 255, mut darkest);
         Check.isTrue(bold > regular + regular / 40 && black > bold, name)?;
@@ -321,6 +320,90 @@ fn aFilledSymbolIsHeavierAtAHeavierWeight() -> Result<void, TestFailure> {
     let plain = darkest;
     let _ = symbolInk("star.fill", 8, 128, mut darkest);
     return Check.isTrue(plain.max(darkest) - plain.min(darkest) <= 1, "one strength all over");
+}
+
+@test
+fn aFilledSymbolIsLighterAtALighterWeight() -> Result<void, TestFailure> {
+    var darkest: u8 = 0;
+    // Ultra-light 1, thin 2, light 3 (SymbolWeight.code).
+    for (name in ["star.fill", "heart.fill", "pause.fill", "largecircle.fill.circle", "battery.0"]) {
+        let regular = symbolInk(name, 0, 255, mut darkest);
+        let light = symbolInk(name, 3, 255, mut darkest);
+        let thin = symbolInk(name, 2, 255, mut darkest);
+        let ultra = symbolInk(name, 1, 255, mut darkest);
+        Check.isTrue(ultra < thin && thin < light && light < regular, name)?;
+    }
+    // A bar 2 wide of an empty battery's frame is 0.8 wide at the lightest, as a stroked symbol's line is.
+    let frame = symbolInk("battery.0", 0, 255, mut darkest);
+    let least = symbolInk("battery.0", 1, 255, mut darkest);
+    return Check.isTrue(least * 10 > frame * 3 && least * 10 < frame * 5, "its lines are 0.4 as wide");
+}
+
+/// The width of the part of the middle row of `name` at weight `code`, 48 points square, that is not inked between its
+/// first ink and its last.
+fn cutAcross(name: StringView, code: u32, row: usize) -> f32 {
+    var storage = heap(4194304);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var c = RasterCapacity.of(48, 48);
+    c.imagePixels = 4;
+    c.fontBytes = 16;
+    var ras = Raster.create(memory, c);
+    let nothing = [0u8; 1];
+    ras.begin(Color.rgba(255, 255, 255, 255));
+    let icon = Icon { id: systemIcon(name) + code * 4096, color: Color.rgba(0, 0, 0, 255), stroke: 0.0 };
+    ras.draw(Command.IconDraw(Rect { x: 0.0, y: 0.0, w: 48.0, h: 48.0 }, icon), nothing[0..0]);
+    ras.finish();
+    var first: usize = 48;
+    var last: usize = 0;
+    for (x in 0usize..48) {
+        if (ras.pixelAt(x, row).r < 128) {
+            first = first.min(x);
+            last = x;
+        }
+    }
+    var cut: f32 = 0.0;
+    for (x in first..last) {
+        cut += round<f32>(ras.pixelAt(x, row).r) / 255.0;
+    }
+    return cut;
+}
+
+@test
+fn whatIsCutOutOfAFilledSymbolFollowsItsWeight() -> Result<void, TestFailure> {
+    // The bar of the "!" is a line, cut thinner; the ring's hole is wider; the play sign keeps its size.
+    let bar = cutAcross("exclamationmark.circle.fill", 0, 20);
+    let thin = cutAcross("exclamationmark.circle.fill", 1, 20);
+    near32("the bar is 2 of 24 wide", 4.0, bar, 0.3)?;
+    near32("and 0.8 at the lightest", 1.6, thin, 0.3)?;
+    Check.isTrue(cutAcross("battery.0", 1, 24) > cutAcross("battery.0", 0, 24) + 1.0, "a frame's inside is wider")?;
+    // Both sides of a 0 in a disc, about what is left in it.
+    near32("the 0 is 1.7 wide twice", 6.8, cutAcross("0.circle.fill", 0, 24), 0.5)?;
+    near32("and 0.7 at the lightest", 2.8, cutAcross("0.circle.fill", 1, 24), 0.5)?;
+    let sign = cutAcross("play.circle.fill", 0, 24);
+    return Check.isTrue((cutAcross("play.circle.fill", 1, 24) - sign).abs() < 0.3, "a figure stays as it is");
+}
+
+@test
+fn everyFilledSymbolIsDrawnAtTheLightestWeight() -> Result<void, TestFailure> {
+    var bytes = [0u8; 2048];
+    var path = PathBuilder.over(mut bytes[..]);
+    var darkest: u8 = 0;
+    var filled = 0;
+    var k: usize = 0;
+    while (symbolNameAt(k) != null) {
+        let name = symbolNameAt(k) ?? "";
+        k += 1;
+        let look = symbolPath(systemIcon(name), mut path, Color.hex(WHITE)) ?? { return Check.fail(name); };
+        if (look.width > 0.0) {
+            continue;
+        }
+        filled += 1;
+        let regular = symbolInk(name, 0, 255, mut darkest);
+        let ultra = symbolInk(name, 1, 255, mut darkest);
+        // Thinner, or as it is where all that thins is what is cut out of it; and never gone.
+        Check.isTrue(ultra * 10 > regular * 3 && ultra * 100 < regular * 112, name)?;
+    }
+    return Check.isTrue(filled > 130, "all of them");
 }
 
 @test

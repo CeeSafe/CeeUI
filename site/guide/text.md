@@ -1,11 +1,11 @@
 # Text
 
 This page covers showing text: labels and their look, writing numbers into text, rich labels, fonts and fallbacks,
-wrapping and truncation, and which scripts CeeUI shapes. Editing text is on [Editing text](./editing).
+wrapping and truncation, and which scripts CeeUI shapes. Editing text is on [Editing text](./editing.md).
 
 ## Labels
 
-`ui.label` shows a string. Its second argument, a `TextStyle`, is the label's look. In [views](./views) the same label
+`ui.label` shows a string. Its second argument, a `TextStyle`, is the label's look. In [views](./views.md) the same label
 is `Text("Saved")`, with the look in its modifiers.
 
 ```ceesafe frame
@@ -62,7 +62,11 @@ at any depth inside, takes what that look sets wherever its own sets nothing, as
 in CSS. `ui.text(s)` is a label with nothing of its own, all its look from its containers. A container inside whose
 look is `TextStyle.inherit()…` adds to the one around it; its look ends with it.
 
-`TextStyle.of()` is a whole look of its own: what it leaves unset is the default, whatever the containers give. CeeUI's
+When neither the label nor a container sets a colour, a look that inherits has the theme's ink: light in dark mode, and
+`SLATE_900` otherwise. So has a view's `Text`. An app that draws a dark page says so with `ui.setDarkMode(true)`.
+
+`TextStyle.of()` is a whole look of its own: what it leaves unset is the default (light grey in both themes), whatever
+the containers give. CeeUI's
 controls draw their text that way, so a container's look never changes a button's or a text field's text.
 
 ```ceesafe frame
@@ -275,7 +279,7 @@ regular, a bold and a monospaced face among the system's fonts and loads them:
     }
 ```
 
-[A desktop host](./desktop) and [The web](./web) say how each host gets its fonts.
+[A desktop host](./desktop.md) and [The web](./web.md) say how each host gets its fonts.
 
 ### Fallback fonts
 

@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: MIT
+// TextEditor (editor_view.cee): it types, wraps, undoes and moves its caret as the editor it is made of does, though it
+// is given no text metrics while it is built; its caret and selection are drawn where its rows are, also in a sheet and
+// under what is built after it. The fake font is 10 points for each byte, so a box of 104 points has rows of 10.
+
+import ceeui;
+
+struct Notebook {
+    notes: EditorText;
+    other: EditorText;
+    sheet: bool;
+    command: EditCommand?;
+}
+
+fn aNotebook(notes: StringView) -> Notebook =>
+    Notebook { notes: EditorText.of(notes), other: EditorText.of("other"), sheet: false, command: null };
+
+@builder fn notebookView(app: borrow mut Notebook, ui: borrow mut Ui) {
+    VStack {
+        TextEditor("Notes", mut app.notes).id("notes").frame(104.0, 100.0);
+        TextEditor("Other", mut app.other).id("other").frame(104.0, 60.0);
+    }
+        .leading()
+        .spacing(0.0);
+}
+
+/// Lays out one frame with what `platform` holds, and takes it from there.
+fn notebookFrame(
+    app: borrow mut Notebook,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    match (app.command) {
+        Some(c) => { ui.editCommand(c); }
+        null => {}
+    }
+    app.command = null;
+    notebookView(mut app, mut ui);
+    finish(mut ui, mut platform)?;
+    platform.pressed = 0;
+    platform.typedCount = 0;
+    platform.typedRead = 0;
+    return Ok();
+}
+
+/// A press and a release at (`x`, `y`) of the editor `name`.
+fn pressIn(
+    app: borrow mut Notebook,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    name: StringView,
+    x: f32,
+    y: f32,
+) -> Result<void, TestFailure> {
+    let box = ui.boxOf(name) ?? { return Check.fail(name); };
+    platform.clock += 1.0; // not a double click
+    platform.pointerState.position = Vec2 { x: box.x + x, y: box.y + y };
+    for (phase in 0..3) {
+        platform.pointerState.pressed = phase == 0;
+        platform.pointerState.down = phase == 0;
+        platform.pointerState.released = phase == 1;
+        notebookFrame(mut app, mut ui, mut platform)?;
+    }
+    return Ok();
+}
+
+fn keyIn(app: borrow mut Notebook, ui: borrow mut Ui, platform: borrow mut FakePlatform, k: Key) -> Result<
+    void,
+    TestFailure
+> {
+    press(mut platform, k);
+    return notebookFrame(mut app, mut ui, mut platform);
+}
+
+fn typeIn(app: borrow mut Notebook, ui: borrow mut Ui, platform: borrow mut FakePlatform, text: StringView) -> Result<
+    void,
+    TestFailure
+> {
+    typeChars(mut platform, text);
+    return notebookFrame(mut app, mut ui, mut platform);
+}
+
+@test
+fn aTextEditorTypesAndWraps() -> Result<void, TestFailure> {
+    var storage = heap(4194304);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(512));
+    var app = aNotebook("aaaa bbbb cccc\nd");
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    notebookFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.needsFrame(), "its first frame does not know its width: another is asked for")?;
+    notebookFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(textDrawn(ui, "aaaa bbbb ") || textDrawn(ui, "aaaa bbbb"), "wrapped at its width")?;
+    Check.isTrue(textDrawn(ui, "cccc") && textDrawn(ui, "d") && textDrawn(ui, "other"), "and the rest")?;
+
+    // A press puts the caret in the second row, after "cc"; what is typed there is drawn in the same frame.
+    let row = ui.boxOf("notes")!;
+    pressIn(mut app, mut ui, mut platform, "notes", 21.0, 30.0)?;
+    Check.isTrue(ui.hasFocusNamed("notes"), "a press focuses it")?;
+    typeIn(mut app, mut ui, mut platform, "XY")?;
+    Check.isTrue(app.notes.view() == "aaaa bbbb ccXYcc\nd", "typed at the caret")?;
+    Check.isTrue(textDrawn(ui, "ccXYcc"), "and drawn")?;
+    near32("the caret after it", row.x + 40.0, ui.textInputArea().x, 0.01)?;
+
+    // Up keeps its place across, to the row above; Enter and Backspace split and join.
+    keyIn(mut app, mut ui, mut platform, Key.Up)?;
+    typeIn(mut app, mut ui, mut platform, "_")?;
+    Check.isTrue(app.notes.view() == "aaaa_ bbbb ccXYcc\nd", "Up is a row up")?;
+    keyIn(mut app, mut ui, mut platform, Key.Enter)?;
+    Check.isTrue(app.notes.view() == "aaaa_\n bbbb ccXYcc\nd", "Enter starts a line")?;
+    keyIn(mut app, mut ui, mut platform, Key.Backspace)?;
+    Check.isTrue(app.notes.view() == "aaaa_ bbbb ccXYcc\nd", "Backspace joins them")?;
+
+    // Undo, back to the start, and the other editor's own caret.
+    for (_ in 0..8) {
+        app.command = Some(EditCommand.Undo);
+        notebookFrame(mut app, mut ui, mut platform)?;
+    }
+    Check.isTrue(app.notes.view() == "aaaa bbbb cccc\nd", "Undo takes it all back")?;
+    pressIn(mut app, mut ui, mut platform, "other", 0.0, 5.0)?;
+    typeIn(mut app, mut ui, mut platform, "an")?;
+    Check.isTrue(app.other.view() == "another" && app.notes.view() == "aaaa bbbb cccc\nd", "the one with the focus")?;
+    app.command = Some(EditCommand.SelectAll);
+    notebookFrame(mut app, mut ui, mut platform)?;
+    keyIn(mut app, mut ui, mut platform, Key.Delete)?;
+    return Check.isTrue(app.other.isEmpty(), "Select All, then Delete");
+}
+
+@test
+fn aTextEditorFollowsItsAppsText() -> Result<void, TestFailure> {
+    var storage = heap(4194304);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(512));
+    var app = aNotebook("abcdef");
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    for (_ in 0..2) {
+        notebookFrame(mut app, mut ui, mut platform)?;
+    }
+    pressIn(mut app, mut ui, mut platform, "notes", 30.0, 5.0)?;
+    typeIn(mut app, mut ui, mut platform, "-")?;
+    // The app's own change: the caret, 4 bytes in, would be inside the second letter; it goes before it.
+    app.notes.set("a\u{20AC}\u{20AC}");
+    typeIn(mut app, mut ui, mut platform, "z")?;
+    Check.isTrue(app.notes.view() == "a\u{20AC}z\u{20AC}", "between characters")?;
+    for (_ in 0..3) {
+        app.command = Some(EditCommand.Undo);
+        notebookFrame(mut app, mut ui, mut platform)?;
+    }
+    Check.isTrue(app.notes.view() == "a\u{20AC}\u{20AC}", "Undo goes back to the app's text and no further")?;
+    // Emptied, as after sending a message.
+    app.notes.clear();
+    typeIn(mut app, mut ui, mut platform, "new")?;
+    return Check.isTrue(app.notes.view() == "new", "an emptied editor types from its start");
+}
+
+@test
+fn aTextEditorHoldsAsMuchAsItSays() -> Result<void, TestFailure> {
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(2048));
+    var app = aNotebook("");
+    // 8,192 line breaks: as many lines as a text can have.
+    var breaks = heap(EDITOR_TEXT_CAPACITY + 10);
+    for (k in 0..EDITOR_TEXT_CAPACITY + 10) {
+        breaks.viewMut()[k] = '\n';
+    }
+    app.notes.set(StringView.fromUtf8(breaks.view()) ?? "");
+    Check.equalU64(EDITOR_TEXT_CAPACITY as u64, app.notes.bytes().length as u64)?;
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    for (_ in 0..2) {
+        notebookFrame(mut app, mut ui, mut platform)?;
+    }
+    pressIn(mut app, mut ui, mut platform, "notes", 1.0, 5.0)?;
+    typeIn(mut app, mut ui, mut platform, "x")?;
+    Check.equalU64(EDITOR_TEXT_CAPACITY as u64, app.notes.bytes().length as u64)?;
+    keyIn(mut app, mut ui, mut platform, Key.Delete)?;
+    typeIn(mut app, mut ui, mut platform, "xy")?;
+    Check.isTrue(app.notes.bytes()[0] == 'x' && app.notes.bytes()[1] == '\n', "room for one more, and one only")?;
+    // A Ui too small for its text says so, as for too many elements.
+    var little = heap(1048576);
+    let littleMemory = FixedBufferAllocator.over(mut little.viewMut());
+    var small = Ui.create(littleMemory, UiCapacity.of(64));
+    small.begin(mut platform);
+    notebookView(mut app, mut small);
+    let measure = ClayMeasure { unused: 0 };
+    return Check.isTrue(small.endFrame(mut platform, measure) is Err(_), "the frame does not fit");
+}
+
+@builder fn sheetView(app: borrow mut Notebook, ui: borrow mut Ui) {
+    ZStack {
+        VStack { Text("page"); }.frame(400.0, 300.0);
+        if (app.sheet) {
+            Sheet("editing") { TextEditor("Notes", mut app.notes).id("notes").frame(104.0, 100.0); }
+        } else {
+            TextEditor("Notes", mut app.notes).id("notes").frame(104.0, 100.0);
+        }
+    }
+}
+
+/// The place among the commands of the first box filled 2 points wide (a caret) and of the first text `want`.
+fn caretAndText(ui: borrow Ui, want: StringView) -> [usize?; 2] {
+    var found: [usize?; 2] = [null, null];
+    for (i in 0..ui.commandCount()) {
+        let c = ui.commandAt(i);
+        match (c) {
+            Command.Fill(area, _, _) => {
+                if (area.w == 2.0 && found[0] == null) {
+                    found[0] = Some(i);
+                }
+            }
+            Command.Text(_, _) => {
+                if (ui.textOf(c) == want.bytes() && found[1] == null) {
+                    found[1] = Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    return found;
+}
+
+@test
+fn aTextEditorInASheetIsDrawnInIt() -> Result<void, TestFailure> {
+    var storage = heap(4194304);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(512));
+    var app = aNotebook("abc");
+    app.sheet = true;
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.present("editing");
+    for (frame in 0..40) {
+        platform.clock = 2.0; // the caret's blink is on
+        if (frame == 30) {
+            ui.setFocus(hashId("notes"));
+        }
+        ui.begin(mut platform);
+        sheetView(mut app, mut ui);
+        finish(mut ui, mut platform)?;
+    }
+    let box = ui.boxOf("notes") ?? { return Check.fail("the sheet is up"); };
+    let found = caretAndText(ui, "abc");
+    let caret = found[0] ?? { return Check.fail("the caret is drawn"); };
+    let text = found[1] ?? { return Check.fail("the text is drawn"); };
+    Check.isTrue(caret > text, "over the sheet, not under it")?;
+    match (ui.commandAt(caret)) {
+        Command.Fill(area, _, _) => { near32("at the text's end", box.x + 30.0, area.x, 0.01)?; }
+        _ => {}
+    }
+    // One element to a screen reader, with its text.
+    var editors: usize = 0;
+    for (k in 0..ui.accessCount()) {
+        let node = ui.accessAt(k);
+        if (node.id == hashId("notes")) {
+            editors += 1;
+            Check.isTrue(ui.accessLabel(node) == "Notes".bytes(), "named by its title")?;
+            Check.isTrue(ui.accessValueOf(node) == "abc".bytes(), "its value is its text")?;
+        }
+        Check.isTrue(ui.accessLabel(node) != "abc".bytes(), "its rows are not elements of their own")?;
+    }
+    return Check.equalU64(1, editors as u64);
+}
+
+@test
+fn whatIsBuiltAfterAnEditorIsOverItsCaret() -> Result<void, TestFailure> {
+    var storage = heap(4194304);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(512));
+    var app = aNotebook("abc");
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    for (frame in 0..4) {
+        platform.clock = 2.0;
+        if (frame == 1) {
+            ui.setFocus(hashId("notes"));
+        }
+        ui.begin(mut platform);
+        notebookView(mut app, mut ui);
+        ui.open(Style.box().id("over").absolute().size(Size.fixed(50.0)).bg(SLATE_800));
+        let _ = ui.access(hashId("over"), AccessRole.Button, "Over".bytes());
+        ui.close();
+        finish(mut ui, mut platform)?;
+    }
+    var over: usize = 0;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Fill(area, _, _) => {
+                if (area.w == 50.0) {
+                    over = i;
+                }
+            }
+            _ => {}
+        }
+    }
+    let caret = caretAndText(ui, "abc")[0] ?? { return Check.fail("the caret is drawn"); };
+    Check.isTrue(caret < over, "the caret is under it")?;
+    // Its layer is its own place among the floating elements, with the caret's before it.
+    for (k in 0..ui.accessCount()) {
+        let node = ui.accessAt(k);
+        if (node.id == hashId("over")) {
+            Check.equalU64(2, node.layer as u64)?;
+        }
+    }
+    return Ok();
+}

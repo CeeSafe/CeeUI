@@ -16,7 +16,7 @@ The `ceeui` package has no window, reads no files and allocates nothing by itsel
 | A place for the pixels | The window |
 
 On a desktop the `ceeui-desktop` package does most of this over CeeSafe's `Window`. Its `Pane` holds one
-window's `Ui`, `Damage` and input. The same host also runs on iOS and Android; see [Phones](./phones).
+window's `Ui`, `Damage` and input. The same host also runs on iOS and Android; see [Phones](./phones.md).
 
 The host's source needs three packages:
 
@@ -66,7 +66,7 @@ ceeui_desktop = { git = "https://github.com/CeeSafe/CeeUI.git", branch = "main",
 [release](https://github.com/CeeSafe/CeeUI/releases), put its tag in place of the branch, the same one in each line:
 
 ```toml
-ceeui = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.4.2", dir = "ceeui" }
+ceeui = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.5.0", dir = "ceeui" }
 ```
 
 ## The window
@@ -157,7 +157,7 @@ A pane has three public parts that the host uses:
 
 The `Raster` is the software renderer. It also holds the fonts and measures text, which is why the frame function
 and `pane.end` take it. `desktopRasterCapacity()` is a `RasterCapacity` for frames up to `MAX_PIXELS_WIDTH` by
-`MAX_PIXELS_HEIGHT`, with room for the system's fallback fonts. [Drawing](./drawing) covers the raster's images
+`MAX_PIXELS_HEIGHT`, with room for the system's fallback fonts. [Drawing](./drawing.md) covers the raster's images
 and the pixel ratio.
 
 ## Fonts
@@ -187,7 +187,7 @@ monospaced one as `FONT_MONO`. It takes them from the first of these places that
 
 When `CEEUI_FONT_DIR` is set, only that directory is tried.
 
-To use fonts of your own, read the files and call `raster.loadFont(id, bytes)` instead. [Text](./text) covers fonts
+To use fonts of your own, read the files and call `raster.loadFont(id, bytes)` instead. [Text](./text.md) covers fonts
 and font ids.
 
 `SystemFonts` supplies fallbacks. It finds, among the system's fonts, faces for the characters that the loaded
@@ -208,7 +208,7 @@ so text the loaded fonts cover never causes a scan.
 - `RasterShare` records which pane's frame the raster holds. With one window it needs no more attention.
 - `setDarkMode(true)` starts the app in the dark theme.
 - `setSecondaryIsCommand` says which key `secondary` means in key bindings: Command on macOS (an AppKit window),
-  Control elsewhere. See [State, actions and menus](./app#actions-and-key-bindings).
+  Control elsewhere. See [State, actions and menus](./app.md#actions-and-key-bindings).
 
 ## The loop
 
@@ -294,7 +294,7 @@ shown. The clear color is what shows where no element has a background; the temp
 `frameDelayMs(idle)` gives the time to the next thing the frame itself needs: a caret's blink, or a timer the frame
 asked for with `ui.requestFrameAfter`. With neither it gives `idle`. `IDLE_MS` is the longest wait there is, so an
 idle window uses no CPU until an event arrives. A background job's result wakes it; see
-[State, actions and menus](./app#background-work).
+[State, actions and menus](./app.md#background-work).
 
 ## Linux: Wayland and X11
 
@@ -408,7 +408,7 @@ After the first frame has drawn:
 
 The menus are set after the first frame because that frame binds the actions' keys, and each item's shortcut is
 its action's key binding. When `setMenu` fails, the app draws its own bar with `Controls.menuBar`.
-[State, actions and menus](./app#menus) covers describing menus and handling their actions.
+[State, actions and menus](./app.md#menus) covers describing menus and handling their actions.
 
 ## File drops
 
@@ -428,7 +428,7 @@ In the loop, before the frame:
 ```
 
 The frame sees a drag of kind `DRAG_FILES`, and a drop target takes it; see
-[Input](./input#files-from-the-system). The drop's payload value is a number. After the frame, the host asks
+[Input](./input.md#files-from-the-system). The drop's payload value is a number. After the frame, the host asks
 `Drops` for that drop's paths and hands them to the app:
 
 ```ceesafe skip
@@ -505,7 +505,7 @@ CEEUI_LIGHT=1 CEEUI_FONT_DIR=/usr/share/fonts/truetype/dejavu ./out/desktop
 
 `ceeui-hosts/desktop/src/main.cee` is a fuller host. Beyond the template's it has:
 
-- a second window that shares the app's state and the raster: [Several windows](./app#several-windows);
-- the system's file dialogs: [File dialogs](./app#file-dialogs);
-- background jobs that wake the window: [Background work](./app#background-work);
-- hot reload, and a phone's saved state: [Saving and restoring state](./app#saving-and-restoring-state).
+- a second window that shares the app's state and the raster: [Several windows](./app.md#several-windows);
+- the system's file dialogs: [File dialogs](./app.md#file-dialogs);
+- background jobs that wake the window: [Background work](./app.md#background-work);
+- hot reload, and a phone's saved state: [Saving and restoring state](./app.md#saving-and-restoring-state).
