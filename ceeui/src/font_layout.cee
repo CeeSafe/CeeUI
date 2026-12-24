@@ -81,6 +81,8 @@ const LAYOUT_CAPACITY: usize = 256;
 
 /// The active lookups a cache entry keeps of each table (GSUB, GPOS).
 const CACHED_LOOKUPS: usize = 192;
+/// How many fonts and scripts have their lookups cached: as many as a line that mixes scripts may well have.
+const CACHED_RUNS: usize = 8;
 
 struct LayoutBuffer {
     g: [LayoutGlyph; 256];
@@ -95,21 +97,35 @@ struct LayoutBuffer {
     positioning: bool;
     /// Each lookup's feature mask, while lookups are collected (collectLookups).
     masks: [u32; 2048];
-    /// The lookups recent runs used, by font, script and kerning: 4 entries of each table's active lookups (index
+    /// The lookups recent runs used, by font, script and kerning: a few entries of each table's active lookups (index
     /// and mask), so a run in a font and script seen before collects none.
-    cacheKeys: [u64; 4];
+    cacheKeys: [u64; CACHED_RUNS];
     cacheNext: usize;
-    substIndex: [[u16; CACHED_LOOKUPS]; 4];
-    substMask: [[u32; CACHED_LOOKUPS]; 4];
-    substCount: [usize; 4];
+    substIndex: [[u16; CACHED_LOOKUPS]; CACHED_RUNS];
+    substMask: [[u32; CACHED_LOOKUPS]; CACHED_RUNS];
+    substCount: [usize; CACHED_RUNS];
     /// Each active GSUB lookup's stage.
-    substStage: [[u8; CACHED_LOOKUPS]; 4];
+    substStage: [[u8; CACHED_LOOKUPS]; CACHED_RUNS];
     /// Each active lookup's glyph digest (lookupDigest), two words a lookup.
-    substDigest: [[u64; CACHED_LOOKUPS * 2]; 4];
-    posIndex: [[u16; CACHED_LOOKUPS]; 4];
-    posMask: [[u32; CACHED_LOOKUPS]; 4];
-    posCount: [usize; 4];
-    posDigest: [[u64; CACHED_LOOKUPS * 2]; 4];
+    substDigest: [[u64; CACHED_LOOKUPS * 2]; CACHED_RUNS];
+    posIndex: [[u16; CACHED_LOOKUPS]; CACHED_RUNS];
+    posMask: [[u32; CACHED_LOOKUPS]; CACHED_RUNS];
+    posCount: [usize; CACHED_RUNS];
+    posDigest: [[u64; CACHED_LOOKUPS * 2]; CACHED_RUNS];
+    /// The fonts chosen for characters that are not ASCII (Raster.choose), as Raster.fontClock `choiceClock` had them.
+    choices: [FontChoice; FONT_CHOICES];
+    choiceClock: u32;
+}
+
+/// How many choices of a font are kept: a power of two.
+const FONT_CHOICES: usize = 1024;
+
+/// The font and glyph that draw character `cp` in a run in font `primary`; free where `cp` is 0.
+struct FontChoice {
+    cp: u32;
+    glyph: u32;
+    primary: u16;
+    slot: u16;
 }
 
 fn emptyLayoutBuffer() -> LayoutBuffer => LayoutBuffer {
@@ -120,17 +136,19 @@ fn emptyLayoutBuffer() -> LayoutBuffer => LayoutBuffer {
     perSyllable: false,
     positioning: false,
     masks: [0u32; 2048],
-    cacheKeys: [0u64; 4],
+    cacheKeys: [0u64; CACHED_RUNS],
     cacheNext: 0,
-    substIndex: [[0u16; CACHED_LOOKUPS]; 4],
-    substMask: [[0u32; CACHED_LOOKUPS]; 4],
-    substCount: [0usize; 4],
-    substStage: [[0u8; CACHED_LOOKUPS]; 4],
-    substDigest: [[0u64; CACHED_LOOKUPS * 2]; 4],
-    posIndex: [[0u16; CACHED_LOOKUPS]; 4],
-    posMask: [[0u32; CACHED_LOOKUPS]; 4],
-    posCount: [0usize; 4],
-    posDigest: [[0u64; CACHED_LOOKUPS * 2]; 4],
+    substIndex: [[0u16; CACHED_LOOKUPS]; CACHED_RUNS],
+    substMask: [[0u32; CACHED_LOOKUPS]; CACHED_RUNS],
+    substCount: [0usize; CACHED_RUNS],
+    substStage: [[0u8; CACHED_LOOKUPS]; CACHED_RUNS],
+    substDigest: [[0u64; CACHED_LOOKUPS * 2]; CACHED_RUNS],
+    posIndex: [[0u16; CACHED_LOOKUPS]; CACHED_RUNS],
+    posMask: [[0u32; CACHED_LOOKUPS]; CACHED_RUNS],
+    posCount: [0usize; CACHED_RUNS],
+    posDigest: [[0u64; CACHED_LOOKUPS * 2]; CACHED_RUNS],
+    choices: [FontChoice { cp: 0, glyph: 0, primary: 0, slot: 0 }; FONT_CHOICES],
+    choiceClock: 0,
 };
 
 // ---- common tables ---------------------------------------------------------------------------------------------
@@ -1556,13 +1574,13 @@ fn cachedLookups(
     posMasks: Slice<u32>,
     b: borrow mut LayoutBuffer,
 ) -> usize {
-    for (e in 0usize..4) {
+    for (e in 0..CACHED_RUNS) {
         if (b.cacheKeys[e] == key) {
             return e;
         }
     }
     let e = b.cacheNext;
-    b.cacheNext = (e + 1) % 4;
+    b.cacheNext = (e + 1) % CACHED_RUNS;
     b.cacheKeys[e] = key;
     b.substCount[e] = 0;
     b.posCount[e] = 0;

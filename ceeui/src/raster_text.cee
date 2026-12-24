@@ -225,6 +225,26 @@ fn emptyBidiBuffer() -> BidiBuffer => BidiBuffer {
     order: [0u32; BIDI_CAPACITY],
 };
 
+/// How many widths are kept, a power of two, and of texts of how many bytes at most.
+const WIDTHS: usize = 2048;
+const LONGEST_WIDTH: usize = 1024;
+
+/// The widths of texts by the hash of the text, its font, size and spacing, as Raster.fontClock `clock` had them. The
+/// lengths are one more than the texts', 0 where nothing is kept.
+struct WidthCache {
+    hashes: [u64; WIDTHS];
+    lengths: [u32; WIDTHS];
+    widths: [f32; WIDTHS];
+    clock: u32;
+}
+
+fn emptyWidthCache() -> WidthCache => WidthCache {
+    hashes: [0u64; WIDTHS],
+    lengths: [0u32; WIDTHS],
+    widths: [0.0f32; WIDTHS],
+    clock: 0,
+};
+
 /// Whether `utf8` has right-to-left text or controls (R, AL, RLE, RLO, RLI, FSI), without which every level is even
 /// and the line reads left to right.
 fn needsBidi(utf8: Slice<u8>) -> bool {
@@ -249,6 +269,7 @@ impl<region r> Raster<r> {
     /// A character no font has is drawn as the run's font's missing-glyph box.
     public fn setFallbacks(borrow mut this, ids: Slice<u32>) {
         this.fallbackCount = 0;
+        this.fontClock += 1;
         for (id in ids) {
             let added = this.addFallback(id);
         }
@@ -261,6 +282,7 @@ impl<region r> Raster<r> {
         }
         this.fallbacks[this.fallbackCount] = id;
         this.fallbackCount += 1;
+        this.fontClock += 1;
         return true;
     }
 
@@ -283,8 +305,7 @@ impl<region r> Raster<r> {
 
     /// Whether loaded font `k` draws in colour (bitmaps, or COLR layers).
     fn isColorSlot(borrow this, k: usize) -> bool {
-        let slot = this.fonts.get(k);
-        return slot.strikeCount > 0 || slot.info.colr != 0;
+        return this.fonts.items[k].strikeCount > 0 || this.fonts.items[k].info.colr != 0;
     }
 
     /// The colour font an emoji `cp` in a run in font `primary` comes from: the run's own if it draws in colour,
@@ -295,7 +316,7 @@ impl<region r> Raster<r> {
         }
         for (f in 0..this.fallbackCount) {
             for (k in 0..this.fonts.length()) {
-                if (this.fonts.get(k).id == this.fallbacks[f] && this.isColorSlot(k) && this.glyphIn(k, cp) != 0) {
+                if (this.fonts.items[k].id == this.fallbacks[f] && this.isColorSlot(k) && this.glyphIn(k, cp) != 0) {
                     return k;
                 }
             }
@@ -315,11 +336,11 @@ impl<region r> Raster<r> {
     fn slotIndex(borrow this, id: u32) -> usize? {
         var fallback: usize? = null;
         for (k in 0..this.fonts.length()) {
-            let slot = this.fonts.get(k);
-            if (slot.id == id) {
+            let one = this.fonts.items[k].id;
+            if (one == id) {
                 return k;
             }
-            if (slot.id == 0) {
+            if (one == 0) {
                 fallback = k;
             }
         }
@@ -328,8 +349,9 @@ impl<region r> Raster<r> {
 
     /// The glyph of `cp` in loaded font `k`, or 0 when it has none.
     fn glyphIn(borrow this, k: usize, cp: u32) -> u32 {
-        let slot = this.fonts.get(k);
-        let g = glyphIndex(this.fontPool[slot.offset..slot.offset + slot.size], slot.info, cp);
+        let from = this.fonts.items[k].offset;
+        let to = from + this.fonts.items[k].size;
+        let g = cmapLookup(this.fontPool[from..to], this.fonts.items[k].info.cmap, cp);
         return if (g == INVALID_GLYPH) 0 else g;
     }
 
@@ -350,15 +372,15 @@ impl<region r> Raster<r> {
         // Of the fallbacks that have it, the one nearest the run's font in weight (a bold run's Arabic from a bold
         // face), the earliest in the chain among equals. A colour font's space, digits and signs are for its emoji
         // sequences: a plain font goes before it for those.
-        let want = this.fonts.get(primary).info.weight;
+        let want = this.fonts.items[primary].info.weight;
         var best: [u32; 2]? = null;
         var bestDistance: u32 = 0;
         for (f in 0..this.fallbackCount) {
             for (k in 0..this.fonts.length()) {
-                if (this.fonts.get(k).id == this.fallbacks[f] && k != primary) {
+                if (this.fonts.items[k].id == this.fallbacks[f] && k != primary) {
                     let fg = this.glyphIn(k, cp);
                     if (fg != 0) {
-                        let w = this.fonts.get(k).info.weight;
+                        let w = this.fonts.items[k].info.weight;
                         let away = if (w > want) w - want else want - w;
                         let distance = if (cp < 0x80 && this.isColorSlot(k)) away + 0x10000 else away;
                         if (best == null || distance < bestDistance) {
@@ -372,10 +394,37 @@ impl<region r> Raster<r> {
         return best ?? [truncate<u32>(primary), 0];
     }
 
+    /// `fontFor` with the choices of before kept in `b`: a character that the run's font lacks is looked for in every
+    /// font of the chain, and a text has few different ones.
+    fn choose(borrow this, b: borrow mut LayoutBuffer, primary: usize, cur: borrow ShapeCursor, cp: u32) -> [u32; 2] {
+        if (cp < 0x80 || cur.hasPrevious && combining(cp)) {
+            return this.fontFor(primary, cur, cp);
+        }
+        if (b.choiceClock != this.fontClock) {
+            for (k in 0..FONT_CHOICES) {
+                b.choices[k].cp = 0;
+            }
+            b.choiceClock = this.fontClock;
+        }
+        let place = (cp as usize + primary * 131) & (FONT_CHOICES - 1);
+        let kept = b.choices[place];
+        if (kept.cp == cp && kept.primary as usize == primary) {
+            return [kept.slot as u32, kept.glyph];
+        }
+        let found = this.fontFor(primary, cur, cp);
+        b.choices[place] = FontChoice {
+            cp: cp,
+            glyph: found[1],
+            primary: truncate<u16>(primary),
+            slot: truncate<u16>(found[0]),
+        };
+        return found;
+    }
+
     /// Whether a font was loaded as `id` (no stand-in: slotIndex gives font 0's for an id not loaded).
     public fn hasFont(borrow this, id: u32) -> bool {
         for (k in 0..this.fonts.length()) {
-            if (this.fonts.get(k).id == id) {
+            if (this.fonts.items[k].id == id) {
                 return true;
             }
         }
@@ -384,7 +433,7 @@ impl<region r> Raster<r> {
 
     /// The weight of font `fontId` (FontInfo.weight); 400 when it is not loaded.
     public fn fontWeight(borrow this, fontId: u32) -> u32 => match (this.slotIndex(fontId)) {
-        Some(k) => this.fonts.get(k).info.weight,
+        Some(k) => this.fonts.items[k].info.weight,
         null => 400,
     };
 
@@ -400,7 +449,7 @@ impl<region r> Raster<r> {
         if (found[1] == 0) {
             return null;
         }
-        return this.fonts.get(found[0] as usize).info.weight;
+        return this.fonts.items[found[0] as usize].info.weight;
     }
 
     /// Shapes one line of `utf8` in a run in font `primary`, in visual order: its directional runs (UAX #9, the line
@@ -551,7 +600,7 @@ impl<region r> Raster<r> {
         out: SliceMut<StepGlyph>,
         made: borrow mut usize,
     ) -> f32 {
-        let primaryUpem = this.fonts.get(primary).info.unitsPerEm;
+        let primaryUpem = this.fonts.items[primary].info.unitsPerEm;
         var pen: f32 = 0.0;
         var joining = Joining { joinsNext: false, joinedPrevious: false, glyph: -1 };
         let first: usize = made;
@@ -626,7 +675,7 @@ impl<region r> Raster<r> {
                     continue;
                 }
                 let c = if (rtl) bidiMirror(cp[0]) else cp[0];
-                let pick = this.fontFor(primary, cur, c);
+                let pick = this.choose(b, primary, cur, c);
                 let k = pick[0] as usize;
                 if (b.count > 0 && k != slot) {
                     break;
@@ -756,7 +805,7 @@ impl<region r> Raster<r> {
             return 1.0;
         }
         let line = this.lineUnits(primary, utf8);
-        let natural = line[0] * size / this.fonts.get(primary).info.unitsPerEm;
+        let natural = line[0] * size / this.fonts.items[primary].info.unitsPerEm;
         return if (natural > 0.0) (natural + letterSpacing * line[1]) / natural else 1.0;
     }
 
@@ -764,12 +813,45 @@ impl<region r> Raster<r> {
     /// kerning, as drawn, plus letter spacing after every glyph; a newline starts a new line, and the widest counts.
     /// Without a font, half an em per byte.
     fn measureWidth(borrow this, utf8: Slice<u8>, fontId: u32, fontSize: f32, letterSpacing: f32) -> f32 {
+        if (utf8.length > LONGEST_WIDTH) {
+            return this.shapedWidth(utf8, fontId, fontSize, letterSpacing);
+        }
+        var hash = (fontId as u64) << 32 ^ fontSize.bits() as u64 ^ (letterSpacing.bits() as u64) << 20;
+        for (b in utf8) {
+            hash = (hash ^ b as u64).wrappingMul(0x100000001B3u64);
+            hash ^= hash >> 29;
+        }
+        let place = truncate<usize>((hash >> 7) & (WIDTHS as u64 - 1));
+        {
+            var guard = this.widths.write();
+            let known = guard.data();
+            if (known.clock != this.fontClock) {
+                for (k in 0..WIDTHS) {
+                    known.lengths[k] = 0;
+                }
+                known.clock = this.fontClock;
+            }
+            if (known.lengths[place] as usize == utf8.length + 1 && known.hashes[place] == hash) {
+                return known.widths[place];
+            }
+        }
+        let width = this.shapedWidth(utf8, fontId, fontSize, letterSpacing);
+        var guard = this.widths.write();
+        let known = guard.data();
+        known.hashes[place] = hash;
+        known.lengths[place] = truncate<u32>(utf8.length + 1);
+        known.widths[place] = width;
+        return width;
+    }
+
+    /// `measureWidth`, always from the text itself.
+    fn shapedWidth(borrow this, utf8: Slice<u8>, fontId: u32, fontSize: f32, letterSpacing: f32) -> f32 {
         let size = if (fontSize > 0.0) fontSize else 16.0;
         let primary = match (this.slotIndex(fontId)) {
             Some(k) => k,
             null => { return 0.5 * size * round<f32>(utf8.length); }
         };
-        let scale = size / this.fonts.get(primary).info.unitsPerEm;
+        let scale = size / this.fonts.items[primary].info.unitsPerEm;
         var widest: f32 = 0.0;
         var start: usize = 0;
         for (i in 0..utf8.length + 1) {
@@ -798,7 +880,7 @@ impl<region r> Raster<r> {
             Some(k) => k,
             null => { return 0.5 * fontSize * round<f32>(offset.min(utf8.length)); }
         };
-        let scale = fontSize / this.fonts.get(primary).info.unitsPerEm;
+        let scale = fontSize / this.fonts.items[primary].info.unitsPerEm;
         let spacing = this.spacingFactor(primary, utf8, fontSize, letterSpacing);
         var chunk = [emptyStep(); STEPS];
         var done: usize = 0;
@@ -857,7 +939,7 @@ impl<region r> Raster<r> {
                 return 1;
             }
         };
-        let scale = fontSize / this.fonts.get(primary).info.unitsPerEm;
+        let scale = fontSize / this.fonts.items[primary].info.unitsPerEm;
         let spacing = this.spacingFactor(primary, utf8, fontSize, letterSpacing);
         var chunk = [emptyStep(); STEPS];
         var done: usize = 0;
@@ -987,6 +1069,8 @@ fn drawText(r: borrow mut Raster, area: Rect, run: TextRun, utf8: Slice<u8>) {
     let originX = area.x;
     let originY = area.y + info.ascent * scale;
     beginPath(mut r);
+    // One outline for all the glyphs: it is large, and only its counts say what is in it.
+    var outline = emptyOutline();
     // The glyphs a chunk at a time: shaping borrows the raster, drawing changes it.
     var chunk = [emptyStep(); STEPS];
     var done: usize = 0;
@@ -1030,7 +1114,7 @@ fn drawText(r: borrow mut Raster, area: Rect, run: TextRun, utf8: Slice<u8>) {
                 beginPath(mut r);
                 continue;
             }
-            var outline = emptyOutline();
+            clearOutline(mut outline);
             {
                 let d = r.fontPool[slot.offset..slot.offset + slot.size];
                 // The run's own glyphs are offset in font units, as they always were; a fallback's by its origin.

@@ -71,3 +71,20 @@ fn aCaretInALineOfManyGlyphs() -> Result<void, TestFailure> {
     }
     return Ok();
 }
+
+@test
+fn aWidthIsMeasuredAnewWithAnotherFont() -> Result<void, TestFailure> {
+    var storage = heap(33554432);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    // var.ttf has no A: its missing-glyph box is half an em wide, plain.ttf's A a whole one.
+    var ras = rasterWith(memory, ["fixtures/fonts/var.ttf"][..]) ?? { return Check.fail("the fixture font loads"); };
+    let plain = readFile("fixtures/fonts/plain.ttf");
+    for (n in 0..2) {
+        Check.isTrue(ras.measure("A".bytes(), TextConfig.of(100.0)).w == 50.0, "the box")?;
+        Check.isTrue(ras.measure("A".bytes(), TextConfig.of(20.0)).w == 10.0, "the box, smaller")?;
+        Check.isTrue(ras.measure("AA".bytes(), TextConfig.of(100.0)).w == 100.0, "two of them")?;
+    }
+    Check.isTrue(ras.loadFont(1, plain.view()) && ras.addFallback(1), "another font loads")?;
+    Check.isTrue(ras.measure("A".bytes(), TextConfig.of(100.0)).w == 100.0, "the A of the other font")?;
+    return Check.isTrue(ras.measure("A".bytes(), TextConfig.of(20.0)).w == 20.0, "and the smaller one");
+}
