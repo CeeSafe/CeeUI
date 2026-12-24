@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: MIT
+// What the views' presses ask the app to do, kept until the view is built. A press's block and the view's own block are
+// alive at once, so a press cannot change what the view reads (N0241); it can send a message, which borrows nothing of
+// the app, and the app handles it after the view.
+
+/// The messages a frame's views send, in the order they were sent: make one before the view, lend it to the views
+/// (`out: borrow Outbox<Act>`), and take the messages after them.
+///
+///     let out = Outbox<Act>.create();
+///     screen(mut ui, mut app, out);
+///     while (out.take() is Some(act)) { app.run(act); }
+///
+/// `A` is a type of the app's own, an enum as a rule, that is `Copy`: an index or an id says which row, not its text.
+/// It holds 16, more than one frame's presses send; `lost` counts what was sent past that.
+public struct Outbox<A: Copy> {
+    items: [Cell<A?>; 16];
+    first: Cell<usize>;
+    count: Cell<usize>;
+    lostCount: Cell<usize>;
+
+    public fn create() -> Outbox<A> {
+        let none: A? = null;
+        return Outbox {
+            items: [
+                Cell.create(none), Cell.create(none), Cell.create(none), Cell.create(none),
+                Cell.create(none), Cell.create(none), Cell.create(none), Cell.create(none),
+                Cell.create(none), Cell.create(none), Cell.create(none), Cell.create(none),
+                Cell.create(none), Cell.create(none), Cell.create(none), Cell.create(none),
+            ],
+            first: Cell.create(0usize),
+            count: Cell.create(0usize),
+            lostCount: Cell.create(0usize),
+        };
+    }
+
+    /// Adds `message` after the ones sent before it. It takes the outbox as `borrow`, so any number of blocks can send.
+    public fn send(borrow this, message: A) {
+        let n = this.count.get();
+        if (n == 16) {
+            this.lostCount.set(this.lostCount.get() + 1);
+            return;
+        }
+        this.items[(this.first.get() + n) % 16].set(Some(message));
+        this.count.set(n + 1);
+    }
+
+    /// The message sent first of those not taken, which is then taken; null when there is none.
+    public fn take(borrow this) -> A? {
+        let n = this.count.get();
+        if (n == 0) {
+            return null;
+        }
+        let at = this.first.get();
+        this.first.set((at + 1) % 16);
+        this.count.set(n - 1);
+        return this.items[at].get();
+    }
+
+    /// How many messages wait to be taken.
+    public fn length(borrow this) -> usize => this.count.get();
+    /// How many messages were sent while 16 waited, and so were not kept.
+    public fn lost(borrow this) -> usize => this.lostCount.get();
+}

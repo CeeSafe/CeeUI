@@ -73,7 +73,7 @@ The differences in this example are the ones you will meet most:
   .spacing(12.0)`.
 - Most modifiers have no default arguments: `.padding()` is `.padding(16.0)`.
 - The sheet is a statement of its own, presented by name. The reason is under
-  [Bindings that cannot be written](#bindings-that-cannot-be-written).
+  [Bindings with a block](#bindings-with-a-block).
 - Each statement ends with `;` unless it ends with a block, and each number is a float literal: `12.0`, not `12`.
 
 ## It is immediate mode
@@ -162,9 +162,9 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | A `ButtonStyle` of your own, with `makeBody(configuration:)` | `.buttonStyle(ButtonStyle.Custom(f))`, `f` from a `Style` and a `ButtonState` to a `Style`: see [A button's look](./views.md#a-buttons-look) |
 | `.disabled(!ready)` on a button | `.disabled(!ready)` |
 | `.onHover { … }` to change a look | `.hover((s) => …)` |
-| `.sheet(isPresented: $show) { … }` | `Sheet("name") { … }`, shown by `.presents("name")` or `ui.present("name")` |
-| `.alert("Title", isPresented: $show) { … } message: { … }` | `Alert("name", "Title", "Message") { … }` |
-| `.confirmationDialog("Title", isPresented: $show) { … }` | `ConfirmationDialog("name", "Title") { … }` |
+| `.sheet(isPresented: $show) { … }` | `SheetWhile(mut app.show) { … }`, or `Sheet("name") { … }`, shown by `.presents("name")` or `ui.present("name")` |
+| `.alert("Title", isPresented: $show) { … } message: { … }` | `AlertWhile(mut app.show, "Title", "Message") { … }`, or `Alert("name", "Title", "Message") { … }` |
+| `.confirmationDialog("Title", isPresented: $show) { … }` | `ConfirmationDialogWhile(mut app.show, "Title") { … }`, or `ConfirmationDialog("name", "Title") { … }` |
 | `@Environment(\.dismiss)` | `.dismisses()` on the button that dismisses |
 | `Menu("Sort") { … }` | `MenuButton("Sort") { … }` |
 | A `Menu` inside a `Menu` | A `MenuButton` inside a `MenuButton`: a submenu |
@@ -236,21 +236,20 @@ A hole names a value or its fields, `{app.count}`, with a format after a colon i
 work out goes into a `let` first. Give the buffer room to spare: its last byte is a closing zero, what does not fit is
 left out, and a text cut inside a character is no UTF-8, so the line above would show nothing.
 
-### Bindings that cannot be written
+### Bindings with a block
 
 SwiftUI hands a sheet its flag: `.sheet(isPresented: $app.showing) { Button("Save") { app.save() } }`. In CeeSafe a
 block borrows what it uses until its view is built, and `app.save()` uses all of `app`, so the statement cannot also lend
 `app.showing` to the sheet. For the same reason, a view's own block and a block in one of its modifiers cannot both
 change the same field.
 
-So CeeUI keeps these states itself, by name, as SwiftUI does for a `TabView` or a `NavigationStack` given no binding:
-
-- A sheet or an alert is a statement, `Sheet("name") { … }`, presented by `Button(…).presents("name")` or
-  `ui.present("name")`. `.dismisses()` stands for `dismiss()`.
+- **A sheet is a statement of its own**, after the view: `SheetWhile(mut app.showing) { … }`, `AlertWhile`,
+  `ConfirmationDialogWhile`. Or it keeps the flag itself, by name: `Sheet("name") { … }`, presented by
+  `Button(…).presents("name")` or `ui.present("name")`. `.dismisses()` stands for `dismiss()`.
+- **What calls a method is sent as a message**: `Button("Save") { out.send(Act.Save); }`, and after the view
+  `while (out.take() is Some(act)) { app.run(act); }`. See [Messages](./views.md#messages).
 - A `TabView` keeps its open tab and a `NavigationStack` its path. Read and set them with `ui.selectedTab`,
   `ui.selectTab`, `ui.navigationPath` and `ui.setNavigationPath`.
-- To present from the app's own logic, set a flag in the state and present from the view:
-  `if (app.failed) { ui.present("error"); app.failed = false; }`.
 
 The controls take bindings as SwiftUI's do (`Toggle("Online", mut app.online)`), since they have no block.
 
@@ -258,7 +257,8 @@ The controls take bindings as SwiftUI's do (`Toggle("Online", mut app.online)`),
 
 A press's block and the view's own block are alive at once, so one cannot change what the other reads (N0241). Note
 the press in a variable and act after the view, as
-[When the row and its press use the same state](./views.md#when-the-row-and-its-press-use-the-same-state) shows.
+[When the row and its press use the same state](./views.md#when-the-row-and-its-press-use-the-same-state) shows, or send
+a [message](./views.md#messages).
 
 ### Colours are numbers
 

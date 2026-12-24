@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: MIT
+// The app's own state in views: sheets shown by a `bool` of the app's (SheetWhile, AlertWhile, ConfirmationDialogWhile)
+// and messages sent by presses (Outbox). Uses ui_test.cee's FakePlatform, platformAt and finish.
+
+import ceeui;
+
+enum Act { Open(usize), Remove(usize), Save, Discard }
+
+struct Notes {
+    items: [u32; 4];
+    count: usize;
+    opened: usize?;
+    renaming: bool;
+    failed: bool;
+    leaving: bool;
+    pinned: bool;
+    /// A view more before the sheet.
+    banner: bool;
+    saves: u32;
+    discards: u32;
+}
+
+impl Notes {
+    fn create() -> Notes => Notes {
+        items: [10, 20, 30, 40],
+        count: 4,
+        opened: null,
+        renaming: false,
+        failed: false,
+        leaving: false,
+        pinned: false,
+        banner: false,
+        saves: 0,
+        discards: 0,
+    };
+    /// Uses all of the app, as a view's own block could not while it reads some of it.
+    fn run(borrow mut this, act: Act) {
+        match (act) {
+            Act.Open(k) => { this.opened = Some(k); }
+            Act.Remove(k) => {
+                for (j in k + 1..this.count) {
+                    this.items[j - 1] = this.items[j];
+                }
+                this.count -= 1;
+            }
+            Act.Save => { this.saves += 1; }
+            Act.Discard => { this.discards += 1; }
+        }
+    }
+}
+
+const REMOVE_IDS: [StringView; 4] = ["remove0", "remove1", "remove2", "remove3"];
+
+/// Two handlers on a row that reads what both change.
+@builder fn bindingRow(app: borrow Notes, k: usize, out: borrow Outbox<Act>, ui: borrow mut Ui) {
+    HStack {
+        Text(if (app.items[k] > 25) "Large" else "Small");
+        Button("Remove") { out.send(Act.Remove(k)); }.id(REMOVE_IDS[k]);
+    }
+        .height(30.0)
+        .width(200.0)
+        .onTapGesture { out.send(Act.Open(k)); };
+}
+
+@builder fn notesView(app: borrow mut Notes, out: borrow Outbox<Act>, ui: borrow mut Ui) {
+    VStack {
+        for (k in 0..app.count) {
+            bindingRow(app, k, out, mut ui);
+        }
+        Button("Rename") { app.renaming = true; }.id("rename");
+    }
+        .leading()
+        .spacing(0.0);
+    if (app.banner) {
+        Text("Saved");
+    }
+    SheetWhile(mut app.renaming) {
+        Text("Rename").id("sheetText");
+        Toggle("Pinned", mut app.pinned).id("pinned");
+        Button("Save") { out.send(Act.Save); }.id("save").dismisses();
+    }
+        .id("renameSheet");
+    AlertWhile(mut app.failed, "Not sent", "No answer.") { Button("OK") { out.send(Act.Save); }.id("ok"); }
+    ConfirmationDialogWhile(mut app.leaving, "Discard?") {
+        Button("Discard") { out.send(Act.Discard); }.id("discard").role(ButtonRole.Destructive);
+        Button("Cancel") {}.role(ButtonRole.Cancel);
+    }
+}
+
+fn notesFrame(
+    app: borrow mut Notes,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    let out = Outbox<Act>.create();
+    ui.begin(mut platform);
+    notesView(mut app, out, mut ui);
+    while (out.take() is Some(act)) {
+        app.run(act);
+    }
+    finish(mut ui, mut platform)?;
+    platform.pointerState.pressed = false;
+    platform.pointerState.released = false;
+    platform.pressed = 0;
+    return Ok();
+}
+
+fn notesClick(
+    app: borrow mut Notes,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    x: f32,
+    y: f32,
+) -> Result<void, TestFailure> {
+    platform.pointerState.position = Vec2 { x: x, y: y };
+    notesFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    notesFrame(mut app, mut ui, mut platform)?;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    notesFrame(mut app, mut ui, mut platform)?;
+    return notesFrame(mut app, mut ui, mut platform);
+}
+
+fn notesClickOn(
+    app: borrow mut Notes,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    id: u32,
+) -> Result<void, TestFailure> {
+    let b = ui.boxOfHash(id) ?? { return Check.fail("it is laid out"); };
+    return notesClick(mut app, mut ui, mut platform, b.x + b.w / 2.0, b.y + b.h / 2.0);
+}
+
+@test
+fn aFieldOfTheAppsShowsASheet() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = Notes.create();
+    notesFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.boxOf("sheetText") == null, "no sheet while the field is false")?;
+    notesClickOn(mut app, mut ui, mut platform, hashId("rename"))?;
+    Check.isTrue(app.renaming && ui.boxOf("sheetText") != null, "the button's own block showed it")?;
+    // A control in it takes a field of the app.
+    notesClickOn(mut app, mut ui, mut platform, hashId("pinned"))?;
+    Check.isTrue(app.pinned && app.renaming, "the toggle in it is the app's, and it stays")?;
+    // A button with .dismisses() acts, then sets the field to false.
+    notesClickOn(mut app, mut ui, mut platform, hashId("save"))?;
+    Check.isTrue(app.saves == 1 && !app.renaming, "Save acted, and closed it")?;
+    notesFrame(mut app, mut ui, mut platform)?; // boxOf knows a view one frame longer
+    Check.isTrue(ui.boxOf("sheetText") == null, "it is gone")?;
+    // So does Escape.
+    app.renaming = true;
+    notesFrame(mut app, mut ui, mut platform)?;
+    notesFrame(mut app, mut ui, mut platform)?;
+    platform.pressed = 1u64 << (keyIndex(Key.Escape) as u64);
+    notesFrame(mut app, mut ui, mut platform)?;
+    Check.isFalse(app.renaming, "Escape sets the field to false")?;
+    // And a press beside the card.
+    app.renaming = true;
+    notesFrame(mut app, mut ui, mut platform)?;
+    notesClick(mut app, mut ui, mut platform, 3.0, 3.0)?;
+    Check.isTrue(!app.renaming && app.opened == null, "a press beside it does, and is not the row's under it")?;
+    // The app closes it by its field.
+    app.renaming = true;
+    notesFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.boxOf("sheetText") != null, "shown")?;
+    app.renaming = false;
+    notesFrame(mut app, mut ui, mut platform)?;
+    notesFrame(mut app, mut ui, mut platform)?;
+    return Check.isTrue(ui.boxOf("sheetText") == null, "closed by the app");
+}
+
+@test
+fn aBoundSheetWithAnIdKeepsItsFocus() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = Notes.create();
+    app.renaming = true;
+    notesFrame(mut app, mut ui, mut platform)?;
+    notesFrame(mut app, mut ui, mut platform)?;
+    for (k in 0..4) {
+        platform.pressed = 1u64 << (keyIndex(Key.Tab) as u64);
+        notesFrame(mut app, mut ui, mut platform)?;
+        Check.isTrue(ui.hasFocusNamed("pinned") || ui.hasFocusNamed("save"), "Tab stays in the sheet")?;
+    }
+    let onSave = ui.hasFocusNamed("save");
+    app.banner = true; // a view more before the sheet
+    notesFrame(mut app, mut ui, mut platform)?;
+    notesFrame(mut app, mut ui, mut platform)?;
+    return Check.isTrue(app.renaming && ui.hasFocusNamed("save") == onSave, "and stays where it was");
+}
+
+@test
+fn aFieldShowsAnAlertAndADialog() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = Notes.create();
+    app.failed = true;
+    notesFrame(mut app, mut ui, mut platform)?;
+    notesFrame(mut app, mut ui, mut platform)?;
+    notesClickOn(mut app, mut ui, mut platform, hashId("ok"))?;
+    Check.isTrue(app.saves == 1 && !app.failed, "OK acted and closed the alert")?;
+    app.leaving = true;
+    notesFrame(mut app, mut ui, mut platform)?;
+    notesFrame(mut app, mut ui, mut platform)?;
+    notesClickOn(mut app, mut ui, mut platform, hashId("discard"))?;
+    Check.isTrue(app.discards == 1 && !app.leaving, "Discard acted and closed the dialog")?;
+    app.leaving = true;
+    notesFrame(mut app, mut ui, mut platform)?;
+    notesFrame(mut app, mut ui, mut platform)?;
+    platform.pressed = 1u64 << (keyIndex(Key.Escape) as u64);
+    notesFrame(mut app, mut ui, mut platform)?;
+    return Check.isTrue(app.discards == 1 && !app.leaving, "Escape is Cancel");
+}
+
+@test
+fn anAlertOverABoundSheetTakesEscapeFirst() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = Notes.create();
+    app.renaming = true;
+    app.failed = true;
+    notesFrame(mut app, mut ui, mut platform)?;
+    notesFrame(mut app, mut ui, mut platform)?;
+    platform.pressed = 1u64 << (keyIndex(Key.Escape) as u64);
+    notesFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(!app.failed && app.renaming, "the alert's")?;
+    notesFrame(mut app, mut ui, mut platform)?;
+    platform.pressed = 1u64 << (keyIndex(Key.Escape) as u64);
+    notesFrame(mut app, mut ui, mut platform)?;
+    return Check.isFalse(app.renaming, "then the sheet's");
+}
+
+@test
+fn aRowsPressesSendWhatChangesTheRow() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    var app = Notes.create();
+    notesFrame(mut app, mut ui, mut platform)?;
+    notesClick(mut app, mut ui, mut platform, 195.0, 45.0)?;
+    Check.isTrue(app.opened == Some(1usize) && app.count == 4, "a tap on the second row opened it")?;
+    app.opened = null;
+    notesClickOn(mut app, mut ui, mut platform, hashId("remove1"))?;
+    Check.isTrue(app.count == 3 && app.items[1] == 30, "its button removed it")?;
+    return Check.isTrue(app.opened == null, "and did not tap the row it is on");
+}
+
+@test
+fn messagesAreTakenInTheOrderSent() -> Result<void, TestFailure> {
+    let out = Outbox<u32>.create();
+    Check.isTrue(out.take() == null && out.length() == 0, "empty")?;
+    // Twice round the room it has, so its start moves.
+    var next: u32 = 0;
+    for (round in 0..5u32) {
+        for (k in 0..7u32) {
+            out.send(round * 7 + k);
+        }
+        Check.isTrue(out.length() == 7, "seven wait")?;
+        while (out.take() is Some(m)) {
+            Check.isTrue(m == next, "the first sent first")?;
+            next += 1;
+        }
+    }
+    Check.isTrue(next == 35 && out.lost() == 0, "all of them")?;
+    for (k in 0..18u32) {
+        out.send(k);
+    }
+    Check.isTrue(out.length() == 16 && out.lost() == 2, "past 16 they are counted, not kept")?;
+    return Check.isTrue(out.take() == Some(0u32), "and the first is still the first");
+}
+
+struct Clicks {
+    outer: u32;
+    inner: u32;
+    on: bool;
+}
+
+@builder fn clicksView(n: borrow mut Clicks, ui: borrow mut Ui) {
+    VStack {
+        HStack { Text("Inner"); }.frame(100.0, 40.0).onTapGesture { n.inner += 1; };
+        Toggle("On", mut n.on).id("on");
+        Button("Off") {}.disabled(true).id("off");
+        Text("Outer").id("outer");
+    }
+        .leading()
+        .spacing(0.0)
+        .width(200.0)
+        .onTapGesture { n.outer += 1; };
+}
+
+@test
+fn aClickIsTheInnermostViews() -> Result<void, TestFailure> {
+    let names: [StringView; 4] = ["", "on", "off", "outer"];
+    for (k in 0..4usize) {
+        var storage = [0u8; 1048576];
+        let memory = FixedBufferAllocator.over(mut storage);
+        var ui = Ui.create(memory, UiCapacity.of(64));
+        var platform = platformAt(400.0, 300.0, 20.0, 20.0);
+        var n = Clicks { outer: 0, inner: 0, on: false };
+        ui.begin(mut platform);
+        clicksView(mut n, mut ui);
+        finish(mut ui, mut platform)?;
+        if (k > 0) {
+            let b = ui.boxOf(names[k]) ?? { return Check.fail(names[k]); };
+            platform.pointerState.position = Vec2 { x: b.x + b.w / 2.0, y: b.y + b.h / 2.0 };
+        }
+        for (phase in 0..3u32) {
+            platform.pointerState.pressed = phase == 1;
+            platform.pointerState.down = phase == 1;
+            platform.pointerState.released = phase == 2;
+            ui.begin(mut platform);
+            clicksView(mut n, mut ui);
+            finish(mut ui, mut platform)?;
+        }
+        Check.isTrue(n.inner == (if (k == 0) 1u32 else 0u32), "the tapped view inside")?;
+        Check.isTrue(n.on == (k == 1), "the control inside")?;
+        // A disabled button takes no click, so it is the view's around it.
+        Check.isTrue(n.outer == (if (k >= 2) 1u32 else 0u32), "the view around, when nothing in it takes it")?;
+    }
+    return Ok();
+}

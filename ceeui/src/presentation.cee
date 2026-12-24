@@ -803,16 +803,18 @@ impl<region r> Ui<r> {
 /// The sheet named by `h` while it is presented: a card in the middle of a dimmed window, holding what `content`
 /// draws. Escape, Back, a press beside the card, or a Button with `.dismisses()` in it closes it.
 fn presentSheet<region u>(ui: borrow mut Ui<u>, h: u32, content: borrow mut fn(borrow mut Ui<u>)) {
-    if (!ui.isPresentedHash(h)) {
-        return;
+    if (ui.isPresentedHash(h) && drawSheet(mut ui, h, content)) {
+        ui.dismissHash(h);
     }
+}
+
+/// The card of the sheet `h`; whether something closed it.
+fn drawSheet<region u>(ui: borrow mut Ui<u>, h: u32, content: borrow mut fn(borrow mut Ui<u>)) -> bool {
     let saved = ui.aroundBegin(false, false);
     let ids = ui.openModal(h, SHEET_Z, 320.0, false, "", false);
     content(mut ui);
     let closing = ui.closeModal(ids);
-    if (ui.aroundEnd(saved) || closing) {
-        ui.dismissHash(h);
-    }
+    return ui.aroundEnd(saved) || closing;
 }
 
 /// The alert named by `h` while it is presented: `title`, `message` (none when empty) and the buttons `actions` draws,
@@ -824,9 +826,19 @@ fn presentAlert<region u>(
     message: StringView,
     actions: borrow mut fn(borrow mut Ui<u>),
 ) {
-    if (!ui.isPresentedHash(h)) {
-        return;
+    if (ui.isPresentedHash(h) && drawAlert(mut ui, h, title, message, actions)) {
+        ui.dismissHash(h);
     }
+}
+
+/// The card of the alert `h`; whether something closed it.
+fn drawAlert<region u>(
+    ui: borrow mut Ui<u>,
+    h: u32,
+    title: StringView,
+    message: StringView,
+    actions: borrow mut fn(borrow mut Ui<u>),
+) -> bool {
     let ids = ui.openModal(h, ALERT_Z, 300.0, true, title, false);
     ui.label(title, TextStyle.of().bold().color(ui.tone(SLATE_100)));
     if (message.length > 0) {
@@ -838,9 +850,7 @@ fn presentAlert<region u>(
     let chose = ui.aroundEnd(saved);
     ui.close();
     let closing = ui.closeModal(ids);
-    if (chose || closing) {
-        ui.dismissHash(h);
-    }
+    return chose || closing;
 }
 
 /// `Sheet("settings") { … }`: SwiftUI's `.sheet(isPresented:)`, a statement of its own. While it is presented
@@ -893,9 +903,18 @@ fn presentConfirmation<region u>(
     title: StringView,
     actions: borrow mut fn(borrow mut Ui<u>),
 ) {
-    if (!ui.isPresentedHash(h)) {
-        return;
+    if (ui.isPresentedHash(h) && drawConfirmation(mut ui, h, title, actions)) {
+        ui.dismissHash(h);
     }
+}
+
+/// The card of the confirmation dialog `h`; whether something closed it.
+fn drawConfirmation<region u>(
+    ui: borrow mut Ui<u>,
+    h: u32,
+    title: StringView,
+    actions: borrow mut fn(borrow mut Ui<u>),
+) -> bool {
     let ids = ui.openModal(h, ALERT_Z, 320.0, true, title, true);
     if (title.length > 0) {
         ui.open(Style.box().w(Size.grow()).center());
@@ -908,9 +927,7 @@ fn presentConfirmation<region u>(
     let chose = ui.aroundEnd(saved);
     ui.close();
     let closing = ui.closeModal(ids);
-    if (chose || closing) {
-        ui.dismissHash(h);
-    }
+    return chose || closing;
 }
 
 /// `ConfirmationDialog("discard", "Discard your changes?") { Button("Discard") { … }.role(ButtonRole.Destructive);
@@ -932,6 +949,73 @@ public fn ConfirmationDialog<region r, region u>(
     title: StringView<r>,
     actions: borrow mut(r) @builder fn(borrow mut Ui<u>),
 ) -> ConfirmationDialogView<r, u> => ConfirmationDialogView { hash: hashId(name), title: title, actions: actions };
+
+/// A sheet, an alert or a confirmation dialog shown by a `bool` of the app's own (`SheetWhile`, `AlertWhile`,
+/// `ConfirmationDialogWhile`).
+public struct BoundCard<region r, region u> {
+    /// 0 when no id was given: its place in the tree names it.
+    hash: u32;
+    kind: BoundKind;
+    shown: borrow mut(r) bool;
+    title: StringView<r>;
+    message: StringView<r>;
+    content: borrow mut(r) fn(borrow mut Ui<u>);
+
+    /// Its name, for what keeps its place while the views before it come and go: the focus in it, and its fields'.
+    public fn id(this, name: StringView) -> BoundCard<r, u> {
+        var s = this;
+        s.hash = hashId(name);
+        return s;
+    }
+
+    public fn draw(this, ui: borrow mut Ui<u>) {
+        if (!this.shown) {
+            return;
+        }
+        let h = if (this.hash != 0) this.hash else ui.tree.idFor(0);
+        let closed = match (this.kind) {
+            BoundKind.Sheet => drawSheet(mut ui, h, this.content),
+            BoundKind.Alert => drawAlert(mut ui, h, this.title, this.message, this.content),
+            BoundKind.Confirmation => drawConfirmation(mut ui, h, this.title, this.content),
+        };
+        if (closed) {
+            let shown = this.shown;
+            shown = false;
+            ui.requestFrame();
+        }
+    }
+}
+
+enum BoundKind { Sheet, Alert, Confirmation }
+
+/// `SheetWhile(mut app.renaming) { … }`: a `Sheet` shown while a `bool` of the app's own is true, as SwiftUI's
+/// `.sheet(isPresented: $renaming)`. What closes a `Sheet` sets it to false. It is a statement after the view that sets
+/// it, and its block uses other fields of the app, or sends a message (`Outbox`).
+public fn SheetWhile<region r, region u>(
+    shown: borrow mut(r) bool,
+    content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+) -> BoundCard<r, u> =>
+    BoundCard { hash: 0, kind: BoundKind.Sheet, shown: shown, title: "", message: "", content: content };
+
+/// `AlertWhile(mut app.failed, "Not sent", "The server did not answer.") { Button("OK") {}; }`: an `Alert` shown while
+/// a `bool` of the app's own is true, as SwiftUI's `.alert(_:isPresented:)`. Any of its buttons sets it to false.
+public fn AlertWhile<region r, region u>(
+    shown: borrow mut(r) bool,
+    title: StringView<r>,
+    message: StringView<r>,
+    actions: borrow mut(r) @builder fn(borrow mut Ui<u>),
+) -> BoundCard<r, u> =>
+    BoundCard { hash: 0, kind: BoundKind.Alert, shown: shown, title: title, message: message, content: actions };
+
+/// `ConfirmationDialogWhile(mut app.leaving, "Discard your changes?") { … }`: a `ConfirmationDialog` shown while a
+/// `bool` of the app's own is true, as SwiftUI's `.confirmationDialog(_:isPresented:)`. Any of its buttons sets it to
+/// false.
+public fn ConfirmationDialogWhile<region r, region u>(
+    shown: borrow mut(r) bool,
+    title: StringView<r>,
+    actions: borrow mut(r) @builder fn(borrow mut Ui<u>),
+) -> BoundCard<r, u> =>
+    BoundCard { hash: 0, kind: BoundKind.Confirmation, shown: shown, title: title, message: "", content: actions };
 
 /// `NavigationLink("Alice", 7)`: a row that pushes `value` on the NavigationStack around it, with a chevron at its
 /// end. The stack's block shows the new top (`ui.navigationTop()`) from the next frame.

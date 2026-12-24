@@ -124,7 +124,7 @@ HStack { Text(if (app.open) "Open" else "Closed"); }
     .onTapGesture { app.open = !app.open; };
 ```
 
-There are two ways out. Read the value into a `let` before the view:
+There are three ways out. Read the value into a `let` before the view:
 
 ```ceesafe app
 let open = app.open;
@@ -148,6 +148,43 @@ if (gone is Some(k)) {
 }
 ```
 
+Or send a message. This is the one for a screen with several presses, or with rows in functions of their own:
+
+```ceesafe
+import ceeui;
+
+public enum Act { Toggle(usize), Remove(usize) }
+
+public struct Todo {
+    public done: Vector<bool>;
+
+    public fn run(borrow mut this, act: Act) {
+        match (act) {
+            Act.Toggle(k) => { this.done[k] = !this.done[k]; }
+            Act.Remove(k) => { let _ = this.done.remove(k); }
+        }
+    }
+}
+
+@builder fn todoRow(ui: borrow mut Ui, app: borrow Todo, k: usize, out: borrow Outbox<Act>) {
+    HStack { Text(if (app.done[k]) "Done" else "To do"); }
+        .onTapGesture { out.send(Act.Toggle(k)); }
+        .onDelete { out.send(Act.Remove(k)); }
+}
+
+@builder public fn todoView(ui: borrow mut Ui, app: borrow mut Todo) {
+    let out = Outbox<Act>.create();
+    List {
+        for (k in 0..app.done.length) {
+            todoRow(mut ui, app, k, out);
+        }
+    }
+    while (out.take() is Some(act)) {
+        app.run(act);
+    }
+}
+```
+
 What borrows how much:
 
 - A block borrows the fields it names. Two blocks that use different fields of `app` do not conflict.
@@ -155,7 +192,7 @@ What borrows how much:
 - `ui` is borrowed by the view being built, so an action cannot call `ui.present("name")`. Use the modifier
   `.presents("name")`, or set a flag and call it after the view.
 
-Do not copy the state or restructure the app to silence N0241. One of the two ways above always fits.
+Do not copy the state or restructure the app to silence N0241. One of the ways above always fits.
 
 ## Sheets, alerts and animation
 
@@ -166,6 +203,17 @@ VStack {
     Button("Rename") {}.presents("rename");
 }
 Sheet("rename") {
+    TextField("Name", mut app.name);
+    Button("Done") {}.dismisses();
+}
+```
+
+To keep whether it is shown in a field of the app, as SwiftUI's `isPresented` does, use `SheetWhile`, `AlertWhile` or
+`ConfirmationDialogWhile`:
+
+```ceesafe app
+Button("Rename") { app.open = true; }
+SheetWhile(mut app.open) {
     TextField("Name", mut app.name);
     Button("Done") {}.dismisses();
 }
@@ -223,7 +271,7 @@ These use the `App` above.
 | `Button("A") { withAnimation { app.count += 1; } }` | N0200 | `let motion = ui.motion(); Button("A") { motion.withAnimation { app.count += 1; } }` |
 | `Text("a").background { Rectangle().fill(Color.blue); };` | N0370 | `Text("a").backgroundView { Rectangle().fill(Color.blue); };` |
 | `Color.blue;` | N0225: a colour is a number | `Rectangle().fill(Color.blue);` |
-| `VStack { Text("a"); }.sheet(mut app.open) { Text("b"); };` | N0200 | `Sheet("name") { Text("b"); }` and `.presents("name")` on a button |
+| `VStack { Text("a"); }.sheet(mut app.open) { Text("b"); };` | N0200 | `SheetWhile(mut app.open) { Text("b"); }` after the view |
 | `Button("A") { ui.present("name"); }` | N0241 | `Button("A") {}.presents("name");` |
 | `Button("A") {}.buttonStyle(.borderedProminent);` | N0102 | `Button("A") {}.buttonStyle(ButtonStyle.BorderedProminent);` |
 | `Button("A") {}.padding(4.0).disabled(true);` | N0200: a stack has no `disabled` | `Button("A") {}.disabled(true).padding(4.0);` |
