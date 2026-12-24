@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: MIT
+// The software renderer reuses a pixel's result where the next one is mixed from the same two (Raster.popLayer,
+// fillPath): over a ground that changes from pixel to pixel, each must still be mixed with its own.
+
+import ceeui;
+
+const GROUNDS: [u32; 3] = [0xF0F0F0FF, 0x103070FF, 0x40902080];
+
+/// The ground's colour at column `x`: `only` everywhere, or stripes 1, 2 and 3 pixels wide when it is null.
+fn groundAt(only: usize?, x: usize) -> u32 => match (only) {
+    Some(k) => GROUNDS[k],
+    null => GROUNDS[if (x % 6 == 0) 0 else if (x % 6 < 3) 1 else 2],
+};
+
+/// The ground, then what mixes with it: a blurred shadow and a sharp one, faint shapes, a group, a rounded clip.
+fn drawOver(ras: borrow mut Raster, only: usize?) {
+    let empty = [0u8; 1];
+    let none = empty[0..0];
+    ras.begin(Color.hex(0));
+    for (x in 0..160usize) {
+        let column = Rect { x: round<f32>(x), y: 0.0, w: 1.0, h: 120.0 };
+        ras.draw(Command.Fill(column, Color.hex(groundAt(only, x)), Corners.all(0.0)), none);
+    }
+    let soft = Shadow { color: Color.hex(0x20104090), offsetX: 1.0, offsetY: 3.0, blur: 9.0, spread: 1.0 };
+    let sharp = Shadow { color: Color.hex(0x90102060), offsetX: 4.0, offsetY: 4.0, blur: 0.0, spread: 0.0 };
+    ras.draw(Command.DropShadow(Rect { x: 14.0, y: 14.0, w: 60.0, h: 34.0 }, soft, Corners.all(8.0)), none);
+    ras.draw(Command.DropShadow(Rect { x: 90.0, y: 10.5, w: 50.0, h: 30.0 }, sharp, Corners.all(6.0)), none);
+    ras.draw(Command.Fill(Rect { x: 10.5, y: 66.0, w: 60.0, h: 20.0 }, Color.hex(0xE0402070), Corners.all(5.0)), none);
+    ras.draw(Command.OpacityStart(Rect { x: 80.0, y: 60.0, w: 70.0, h: 30.0 }, 0.4), none);
+    ras.draw(Command.Fill(Rect { x: 82.0, y: 62.0, w: 60.0, h: 20.0 }, Color.hex(0x20C060FF), Corners.all(9.0)), none);
+    ras.draw(Command.OpacityEnd(0.4), none);
+    ras.draw(Command.ClipStart(Rect { x: 20.0, y: 92.0, w: 90.0, h: 24.0 }, Corners.all(11.0), true, true), none);
+    ras.draw(Command.Fill(Rect { x: 0.0, y: 90.0, w: 160.0, h: 30.0 }, Color.hex(0xFFD040FF), Corners.all(0.0)), none);
+    ras.draw(Command.ClipEnd, none);
+    ras.finish();
+}
+
+@test
+fn eachPixelIsMixedWithItsOwnGround() -> Result<void, TestFailure> {
+    var capacity = RasterCapacity.of(160, 120);
+    capacity.fontBytes = 64;
+    var bytes = Vector<u8>.create();
+    for (i in 0..capacity.bytes()) {
+        bytes.push(0);
+    }
+    let memory = FixedBufferAllocator.over(mut bytes.viewMut());
+    var ras = Raster.create(memory, capacity)!;
+    var striped = Vector<u32>.create();
+    drawOver(mut ras, null);
+    Check.isFalse(ras.overflowedThisFrame(), "it all fits")?;
+    for (p in ras.pixels()) {
+        striped.push(p);
+    }
+    var mixed: usize = 0;
+    for (k in 0..3usize) {
+        drawOver(mut ras, Some(k));
+        for (i in 0..striped.length) {
+            if (groundAt(null, i % 160) == GROUNDS[k]) {
+                Check.isTrue(striped[i] == ras.pixels()[i], "the pixel over a plain ground of this colour")?;
+                if (ras.pixels()[i] != ras.pixels()[i % 160]) {
+                    mixed += 1;
+                }
+            }
+        }
+    }
+    return Check.isTrue(mixed > 5000, "the shapes were drawn");
+}
