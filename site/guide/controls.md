@@ -178,11 +178,8 @@ public struct Audio {
 public fn audioFrame(ui: borrow mut Ui, app: borrow mut Audio) {
     ui.open(Style.row().gap(space(3.0)).alignXY(AxisAlign.Start, AxisAlign.Center));
     Controls.slider(mut ui, "volume", mut app.volume, 0.0, 1.0, 200.0);
-    var text = [0u8; 16];
-    var w = TextWriter.create(mut text[..]);
-    Format.fixed(mut w, app.volume * 100.0, 0);
-    w.byte('%');
-    ui.labelBytes(w.written(), TextStyle.of().mono());
+    let percent = app.volume * 100.0;
+    ui.labelFormat($"{percent:.0}%", TextStyle.of().mono());
     ui.close();
 }
 ```

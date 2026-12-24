@@ -145,7 +145,7 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `Image(systemName: "wifi").foregroundStyle(.blue, .gray)` | `SystemImage("wifi").foregroundColors(BLUE_500, SLATE_400)`; a `Label` has it too |
 | `.strokeBorder(LinearGradient(…), lineWidth: 4)` | `.strokeGradient(from, to, dir, 4.0)`, on a shape or a `Path` |
 | `Path { p in p.move(to: …); p.addLine(to: …) }` | `PathOf(p.bytes())` after `p.moveTo(…)`, `p.lineTo(…)` on a `PathBuilder`; or `Path("M0 0 L10 10")`, SVG path data |
-| `Text("\(count) items")` | `$"{count} items"`, written with a `TextWriter` ([below](#text-with-values-in-it)) |
+| `Text("\(count) items")` | `FormatText($"{count} items")` ([below](#text-with-values-in-it)) |
 | `TextField("Name", text: $name)` | `TextField("Name", mut app.name)`, `name` a `FieldText` |
 | `Slider(value: $v, in: 0...1)` | `Slider("Volume", mut app.v, 0.0, 1.0)` |
 | `Stepper("Copies", value: $n, in: 1...99)` | `Stepper("Copies", mut app.n, 1, 99)` |
@@ -220,23 +220,38 @@ CeeUI has two names:
 
 ### Text with values in it
 
-SwiftUI's `Text("\(count) items")` is `$"{count} items"`, written into a buffer: an interpolated string allocates nothing,
-so it has no text until something takes it, and a `Text` takes text that is there. A `TextWriter` writes it:
+SwiftUI's `Text("\(count) items")` is `FormatText($"{count} items")`. It has a name of its own because a `Text` takes text
+that is there, and `$"…"` has none until something writes it. It takes a `Text`'s modifiers:
 
 ```ceesafe
 import ceeui;
 
 @builder public fn itemsView(ui: borrow mut Ui, count: u64) {
-    var bytes = [0u8; 32];
-    var w = TextWriter.create(mut bytes[..]);
-    w.format($"{count} items");
-    Text(StringView.fromUtf8(w.written()) ?? "");
+    let items = if (count == 1) "item" else "items";
+    FormatText($"{count} {items}").bold();
 }
 ```
 
 A hole names a value or its fields, `{app.count}`, with a format after a colon if it needs one, `{price:.2}`; a value to
-work out goes into a `let` first. Give the buffer room to spare: its last byte is a closing zero, what does not fit is
-left out, and a text cut inside a character is no UTF-8, so the line above would show nothing.
+work out goes into a `let` first.
+
+A button's title and an id take text that is there. A `String` holds it, and takes `$"…"` in parts, some of them only at
+times:
+
+```ceesafe
+import ceeui;
+
+@builder public fn orderButton(ui: borrow mut Ui, lines: u64, paid: StringView, opened: borrow mut bool) {
+    var title = String.create();
+    let _ = title.format($"{lines} lines");
+    if (paid.length > 0) {
+        let _ = title.format($", {paid} paid");
+    }
+    Button(title.view()) { opened = true; }
+}
+```
+
+Such a `String` is allocated in every frame; a `FormatText` allocates nothing.
 
 ### Bindings with a block
 

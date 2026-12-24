@@ -103,17 +103,16 @@ ui.label("Two lines of text set a little further apart than the font would.", Te
 
 ## Numbers in text
 
-A frame allocates nothing. To show a number, write it into an array on the stack with a `TextWriter`, then pass
-what was written to `ui.labelBytes`.
+`ui.labelFormat` takes an interpolated string, and writes it into the frame's own text: it needs no buffer and allocates
+nothing. The view is `FormatText($"{unread} unread")`.
 
 ```ceesafe frame
 let unread: u64 = 12;
-var buffer = [0u8; 32];
-var w = TextWriter.create(mut buffer[..]);
-w.decimal(unread);
-w.text(" unread");
-ui.labelBytes(w.written(), TextStyle.of());
+ui.labelFormat($"{unread} unread", TextStyle.of());
 ```
+
+A text put together in steps goes into an array on the stack, with a `TextWriter`, and what was written to
+`ui.labelBytes`. What does not fit in the array is left out.
 
 | Call | What it writes |
 |---|---|

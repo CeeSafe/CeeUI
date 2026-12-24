@@ -23,12 +23,9 @@ public fn inboxFrame(ui: borrow mut Ui, app: borrow mut Inbox) {
     ui.open(Style.column().w(Size.fixed(320.0)).h(Size.fixed(400.0)));
     let list = Controls.virtualList(mut ui, "inbox", app.count, 32.0, Size.grow(), mut app.selected);
     for (i in list.first..list.last) {
-        var text = [0u8; 32];
-        var w = TextWriter.create(mut text[..]);
-        w.text("Message ");
-        w.decimal(i as u64 + 1);
+        let number = i + 1;
         let on = Controls.virtualRow(mut ui, list, i, mut app.selected, "Message");
-        ui.labelBytes(w.written(), TextStyle.of().size(14.0).color(if (on) WHITE else SLATE_200));
+        ui.labelFormat($"Message {number}", TextStyle.of().size(14.0).color(if (on) WHITE else SLATE_200));
         ui.close();
     }
     Controls.endVirtualList(mut ui, list);
@@ -80,11 +77,8 @@ public fn albumFrame(ui: borrow mut Ui, app: borrow mut Album) {
         ui.label(TITLES[i], TextStyle.of().color(if (on) WHITE else SLATE_200));
         ui.open(Style.box().w(Size.grow()));
         ui.close();
-        var text = [0u8; 16];
-        var w = TextWriter.create(mut text[..]);
-        w.decimal(MINUTES[i]);
-        w.text(" min");
-        ui.labelBytes(w.written(), TextStyle.of().size(13.0).color(if (on) WHITE else SLATE_400));
+        let minutes = MINUTES[i];
+        ui.labelFormat($"{minutes} min", TextStyle.of().size(13.0).color(if (on) WHITE else SLATE_400));
         ui.close();
     }
     Controls.endVirtualList(mut ui, list);
@@ -120,12 +114,9 @@ public struct Queue {
 public fn queueFrame(ui: borrow mut Ui, app: borrow mut Queue) {
     let list = Controls.virtualList(mut ui, "queue", app.jobs.length, 32.0, Size.grow(), mut app.selected);
     for (i in list.first..list.last) {
-        var text = [0u8; 32];
-        var w = TextWriter.create(mut text[..]);
-        w.text("Job ");
-        w.decimal(app.jobs[i]);
+        let job = app.jobs[i];
         Controls.virtualRow(mut ui, list, i, mut app.selected, "Job");
-        ui.labelBytes(w.written(), TextStyle.of());
+        ui.labelFormat($"Job {job}", TextStyle.of());
         ui.close();
     }
     Controls.endVirtualList(mut ui, list);
@@ -198,10 +189,8 @@ public fn stockFrame(ui: borrow mut Ui, app: borrow mut Stock) {
         ui.label(PART_NAMES[part], look);
         ui.close();
         Controls.gridCell(mut ui, grid, 1);
-        var text = [0u8; 16];
-        var w = TextWriter.create(mut text[..]);
-        w.decimal(app.counts[part] as u64);
-        ui.labelBytes(w.written(), look);
+        let count = app.counts[part];
+        ui.labelFormat($"{count}", look);
         ui.close();
         ui.close();
     }

@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: MIT
+// FormatText and ui.labelFormat: a text with values in it is the Text of the same characters, on the screen and to a
+// screen reader. Uses ui_test.cee's FakePlatform, platformAt and finish.
+
+import ceeui;
+
+struct Parcel {
+    name: String;
+    count: u32;
+    weight: f64;
+}
+
+fn someParcels(count: u32) -> Vector<Parcel> {
+    var all = Vector<Parcel>.create();
+    all.push(Parcel { name: String.from("Ada"), count: count, weight: 2.5 });
+    all.push(Parcel { name: String.from("Zoë, whose name and address are long enough to need a second line here"), count: 1, weight: 0.125 });
+    return all;
+}
+
+/// The same views, with the text put together by hand or by a FormatText.
+@builder fn parcels(ui: borrow mut Ui, all: borrow Vector<Parcel>, formatted: bool) {
+    var opened = false;
+    VStack {
+        for (p in all.view()) {
+            var line = String.create();
+            line.append(p.name.view());
+            line.append(": ");
+            line.appendNumber(p.count);
+            line.append(if (p.count == 1) " item, " else " items, ");
+            line.append(if (p.weight == 2.5) "2.50 kg" else "0.12 kg");
+            let items = if (p.count == 1) "item" else "items";
+            if (formatted) {
+                FormatText($"{p.name}: {p.count} {items}, {p.weight:.2} kg");
+                FormatText($"{p.count}").title2().foregroundColor(RED_500).padding(6.0);
+                HStack {
+                    Text("Open");
+                    FormatText($"{p.name}: {p.count} {items}, {p.weight:.2} kg").bold();
+                }.onTapGesture { opened = true; };
+            } else {
+                var number = String.create();
+                number.appendNumber(p.count);
+                Text(line.view());
+                Text(number.view()).title2().foregroundColor(RED_500).padding(6.0);
+                HStack {
+                    Text("Open");
+                    Text(line.view()).bold();
+                }.onTapGesture { opened = true; };
+            }
+        }
+        List {
+            if (formatted) {
+                FormatText($"{all.length} parcels");
+            } else {
+                Text("2 parcels");
+            }
+        }
+    }
+        .frame(300.0, 500.0);
+}
+
+/// Everything a frame shows and says, as text.
+fn shownAndSaid(ui: borrow Ui) -> String {
+    var out = String.create();
+    for (i in 0..ui.commandCount()) {
+        let command = ui.commandAt(i);
+        if (command is Command.Text(area, run)) {
+            out.append(StringView.fromUtf8(ui.textOf(command)) ?? "not UTF-8");
+            let color = run.color.packed();
+            let size = run.fontSize;
+            out.format($" at {area.x} {area.y} {area.w} {area.h}, {size} {color:x}\n");
+        }
+    }
+    for (i in 0..ui.accessCount()) {
+        let node = ui.accessAt(i);
+        out.append(StringView.fromUtf8(ui.accessLabel(node)) ?? "not UTF-8");
+        let y = match (ui.accessBox(node)) {
+            Some(box) => box.y,
+            null => -1.0f32,
+        };
+        out.format($" said at {y}\n");
+    }
+    return out;
+}
+
+@test
+fn aFormatTextIsTheTextOfItsCharacters() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(400.0, 600.0, -1.0, -1.0);
+    var before = String.create();
+    for (count in [3u32, 1, 40]) {
+        let all = someParcels(count);
+        ui.begin(mut platform);
+        parcels(mut ui, all, false);
+        finish(mut ui, mut platform)?;
+        let plain = shownAndSaid(ui);
+        ui.begin(mut platform);
+        parcels(mut ui, all, true);
+        finish(mut ui, mut platform)?;
+        let formatted = shownAndSaid(ui);
+        Check.isTrue(plain.view() == formatted.view(), "the same places, looks and names")?;
+        Check.isTrue(formatted.view().contains("Zoë") && formatted.view().contains("0.12 kg"), "all of it")?;
+        Check.isTrue(before.view() != formatted.view(), "the value as it is now")?;
+        before = formatted;
+    }
+    return Ok();
+}
+
+@test
+fn aLabelFormatIsALabel() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    let left: usize = 5;
+    ui.begin(mut platform);
+    ui.label("5 left", TextStyle.of().color(RED_500));
+    finish(mut ui, mut platform)?;
+    let plain = shownAndSaid(ui);
+    ui.begin(mut platform);
+    ui.labelFormat($"{left} left", TextStyle.of().color(RED_500));
+    finish(mut ui, mut platform)?;
+    Check.isTrue(plain.length > 0 && plain.view() == shownAndSaid(ui).view(), "as ui.label shows and says it")?;
+    ui.begin(mut platform);
+    ui.open(Style.column().id("mail"));
+    let _ = ui.accessCombined(hashId("mail"), AccessRole.Button);
+    ui.label("Inbox", TextStyle.of());
+    ui.labelFormat($"{left} left", TextStyle.of());
+    ui.close();
+    finish(mut ui, mut platform)?;
+    Check.isTrue(ui.accessCount() == 1 && labelIs(ui.accessLabel(ui.accessAt(0)), "Inbox, 5 left"), "joined in a name")?;
+    let nothing = "";
+    ui.begin(mut platform);
+    ui.labelFormat($"{nothing}", TextStyle.of());
+    finish(mut ui, mut platform)?;
+    return Check.isTrue(ui.accessCount() == 0, "an empty one says nothing");
+}
