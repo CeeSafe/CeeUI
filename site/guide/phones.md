@@ -169,8 +169,8 @@ A phone gives an app no path to write to. The demo's host handles its File menu 
 
 ## Memory
 
-A phone has less memory than a desktop, and its screens come in many sizes. A host that sets its memory aside as a new
-app does needs nothing more for a phone: `rasterCapacityFor(window)` is for the phone's screen, either way up, and
+A phone has less memory than a desktop, and its screens come in many sizes. `runApp` sets aside
+what the phone needs, and a host with a loop of its own needs nothing more for a phone: `rasterCapacityFor(window)` is for the phone's screen, either way up, and
 `PANE_BYTES` is enough for any of them. What is set aside and never written takes none of the phone's memory.
 
 ```ceesafe skip

@@ -4,7 +4,7 @@
 an app. The window is CeeSafe's scripted one (CEESAFE_WINDOW_SCRIPT), so nothing opens on the desktop.
 
     python3 tools/window_png.py out/tasks tasks.png
-    python3 tools/window_png.py --size 390x844 --step click:200,120 --step type:Milk --step key:enter out/tasks tasks.png
+    python3 tools/window_png.py --size 390x844 --step click:200,90 --step type:Milk --step key:enter out/tasks tasks.png
 
 The steps are given in order, each once the one before has been drawn: click:X,Y, type:TEXT, key:NAME (tab, enter, escape,
 backspace, left, a letter, ...), move:X,Y, wheel:DX,DY for what is under the pointer (move there first), down:0,X,Y and
@@ -50,6 +50,18 @@ def watch(app, dump, seconds):
     return None
 
 
+def whole(dump):
+    """The frame in `dump` as (width, height, pixels), or None when the program is still writing it."""
+    try:
+        with open(dump, "rb") as f:
+            head = f.readline().split()
+            pixels = f.read()
+        w, h = int(head[1]), int(head[2])
+    except (OSError, IndexError, ValueError):
+        return None
+    return (w, h, pixels) if len(pixels) == w * h * 4 else None
+
+
 def main():
     parser = argparse.ArgumentParser(description="Writes the last frame a program draws as a PNG, without a screen.")
     parser.add_argument("--size", default="720x560", help="the window's size in points, WxH (720x560)")
@@ -88,18 +100,21 @@ def main():
             if code != 0:
                 return 1
         else:
+            # A program that never rests (a caret blinks) may be writing a frame now: a whole one is read before it is ended.
+            end = time.monotonic() + 5
+            while (frame := whole(dump)) is None and os.path.exists(dump) and time.monotonic() < end:
+                time.sleep(0.01)
             app.kill()
             app.wait()
         if not os.path.exists(dump):
             print("window_png: %s drew no frame in %g s" % (options.program, options.seconds), file=sys.stderr)
             return 1
-        with open(dump, "rb") as f:
-            head = f.readline().split()
-            pixels = f.read()
-    w, h = int(head[1]), int(head[2])
-    if len(pixels) != w * h * 4:
+        if code is not None:
+            frame = whole(dump)
+    if frame is None:
         print("window_png: the frame was cut short: run it again", file=sys.stderr)
         return 1
+    w, h, pixels = frame
     with open(options.png, "wb") as f:
         f.write(png(w, h, pixels))
     print("window_png: %s, %d x %d pixels" % (options.png, w, h))

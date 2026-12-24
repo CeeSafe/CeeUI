@@ -175,7 +175,7 @@ ui.close();
 nothing else, and the app needs no change. `--step` gives it input:
 
 ```sh
-python3 tools/window_png.py --size 390x620 --step click:200,120 --step type:Milk out/tasks tasks.png
+python3 tools/window_png.py --size 390x620 --step click:200,90 --step type:Milk out/tasks tasks.png
 ```
 
 [CeeUI for AI agents](./for-agents.md#look-at-the-window) says how an agent uses it. The app runs for real while its

@@ -39,7 +39,7 @@ The app is two files:
 | File | What it is |
 |---|---|
 | `src/app.cee` | The app: its state, and the frame that lays the window out from it |
-| `src/main.cee` | The window: it opens one, sets memory aside, and runs the frames |
+| `src/main.cee` | The window: one call, `runApp`, opens it and runs the frames |
 
 ## The frame
 
@@ -127,34 +127,28 @@ a source changes and restarts it where it was.
 
 ## The window
 
-`src/main.cee` is the host: the part that owns the window. The template's is short because `ceeui-desktop`'s
-`Pane` holds a window's `Ui`, its input and its damage tracking:
+`src/main.cee` is the host: the part that owns the window. This is all of it:
 
 ```ceesafe skip
-    loop {
-        if (pane.takeEvents(mut window)) {
-            break; // the window was closed
-        }
-        pane.begin(mut window);
-        appFrame(mut pane.ui, mut app, raster);
-        if (!pane.end(mut window, raster)) {
-            return 1; // the frame does not fit the UI's capacity
-        }
-        if (!pane.draw(mut raster, mut share, mut window, Color.hex(SLATE_950))) {
-            return 1;
-        }
-        pane.platform.endFrame();
-        if (pane.ui.needsFrame()) {
-            window.waitFrame();
-        } else {
-            Window.waitAny(pane.ui.frameDelayMs(IDLE_MS));
-        }
+import ceeui;
+import ceeui_desktop;
+
+impl WindowApp for App {
+    fn frame(borrow mut this, ui: borrow mut Ui, metrics: borrow Raster) {
+        appFrame(mut ui, mut this, metrics);
     }
+}
+
+fn main() -> i32 {
+    var app = App.create();
+    return runApp("tasks", 720, 560, mut app);
+}
 ```
 
-Each turn takes the window's events, runs the frame, lays it out, draws what changed, and then sleeps until there is
-something to do. An idle window uses no CPU. [A frame](./frame.md) says what each step is, and
-[A desktop host](./desktop.md) goes through the whole file.
+`runApp` opens the window, loads the system's fonts, and runs `frame` whenever something may have changed: it takes the
+window's events, lays the frame out, draws what changed, and then sleeps until there is something to do. An idle window uses
+no CPU. `WindowApp` has more methods for an app that needs them, such as `start` before the first frame and `after` for what
+needs the window: [A desktop host](./desktop.md#runapp) has them all. [A frame](./frame.md) says what each step is.
 
 ## Next
 
