@@ -45,11 +45,32 @@ public struct Contacts {
 
 <img src="docs/contacts.png" width="360" alt="The window this code draws: a title, a switch, and three names with a Call button each">
 
-These are [views](site/guide/views.md), in the style of SwiftUI. The same window can be written as plain calls with
+These are [views](site/guide/views.md), with SwiftUI's names. The same window can be written as plain calls with
 Tailwind-style styles, `ui.open(Style.row().p(space(4.0)).bg(SLATE_900).rounded(Radius.Lg))`, and the two mix freely.
 
 CeeUI is immediate mode: the function runs again when something changes, so there are no widgets to keep in step with
 your data. An idle window runs no frames.
+
+## If you know SwiftUI
+
+You know most of CeeUI's views. A `List` in a `NavigationStack`, with sections, controls, symbols and a line that
+appears with an animation, is [fifty lines](site/guide/for-agents.md#an-app-that-shows-the-rules):
+
+<img src="docs/trip.png" width="360" alt="A packing list titled Lisbon: four items with symbols and check marks, then a stepper, a switch, a button and a line of text">
+
+| | What is there |
+|---|---|
+| Stacks and grids | `VStack`, `HStack`, `ZStack`, `Grid`, `ScrollView`, and `LazyVStack`, `LazyHStack` and `LazyVGrid`, whose rows can have any height |
+| Lists and forms | `List`, `Form` and `Section`, with selection, swipe actions, delete and drag to reorder |
+| Getting around | `NavigationStack`, `TabView`, menus, context menus, sheets, alerts and confirmation dialogs |
+| Controls | `Button`, `Toggle`, `Slider`, `Stepper`, `Picker`, `DatePicker`, `ColorPicker`, `TextField`, `SecureField`, `TextEditor`, `ProgressView` |
+| Motion | `withAnimation`, springs, transitions, and text that slides to its new lines |
+| Drawing | Shapes, paths, and linear and radial gradients, a linear one with up to 32 stops |
+| Symbols | Over 850 of SF Symbols' names, in CeeUI's own drawings, with weights and in several colours |
+
+State is where it differs: a control takes `mut app.online`, not `$online`, and there is no `@State`.
+[Coming from SwiftUI](site/guide/swiftui.md) goes through it name by name, and lists
+[what is not there yet](site/guide/swiftui.md#not-there-yet).
 
 ## Make an app
 
@@ -87,8 +108,23 @@ ceesafec build
 ./out/desktop
 ```
 
+## Write it with an AI agent
+
+A new app has an `AGENTS.md` that tells a coding agent how CeeUI is written. Add CeeSafe's rules, and the compiler as a
+tool the agent can call:
+
+```sh
+cd tasks
+ceesafec agents --agent claude       # or gemini, copilot, cursor
+```
+
+[CeeUI for AI agents](site/guide/for-agents.md) is the whole of it: how a view may change the state, the mistakes
+models make with the compiler's answer to each, and how an agent looks at the window it wrote. CI compiles those
+mistakes too, so the answers stay true. To change CeeUI itself with an agent, there is [AGENTS.md](AGENTS.md).
+
 ## What is in it
 
+- **[Views](site/guide/views.md):** SwiftUI's stacks, lists, navigation, sheets and animation, as above.
 - **Layout:** rows, columns, wrapping, scrolling and floating elements, with
   [responsive styles](site/guide/styles.md), themes and transitions.
 - **[Controls](site/guide/controls.md):** buttons, switches, sliders, tabs, menus and tooltips;
@@ -101,7 +137,8 @@ ceesafec build
   Metal, Vulkan and Direct3D 12.
 - **[Accessibility](site/guide/accessibility.md):** VoiceOver, NVDA, Orca and TalkBack read the controls and work them.
 - **[Phones](site/guide/phones.md):** touch and gestures, safe areas, the soft keyboard, and saved state.
-- **[Tools](site/guide/tools.md):** hot reload, a layout inspector, and packing for macOS, iOS, Android and the web.
+- **[Tools](site/guide/tools.md):** hot reload, a layout inspector, pictures of an app without a screen, and packing
+  for macOS, iOS, Android and the web.
 - **[Other languages](site/guide/bindings.md):** a C API, with bindings for Swift, Rust and Kotlin.
 
 ## Where it runs
@@ -132,6 +169,7 @@ library.
 |---|---|
 | Learn the basics | [Getting started](site/guide/getting-started.md), [A frame](site/guide/frame.md), [Views](site/guide/views.md), [Coming from SwiftUI](site/guide/swiftui.md) |
 | Build a window | [Layout](site/guide/layout.md), [Styles](site/guide/styles.md), [Controls](site/guide/controls.md), [Input](site/guide/input.md), [Drawing](site/guide/drawing.md) |
+| Write with an agent | [CeeUI for AI agents](site/guide/for-agents.md) |
 | Structure an app | [An app](site/guide/app.md), [A desktop host](site/guide/desktop.md), [Testing](site/guide/testing.md) |
 | Ship it | [Packing](site/guide/tools.md#packing), [Phones](site/guide/phones.md), [The web](site/guide/web.md) |
 
@@ -146,7 +184,8 @@ library.
 | `ceeui-demo/`, `ceeui-demo-tasks/`, `ceeui-hosts/` | The demo, and the programs that show it in a window, on the GPU, on the web, in a terminal or in files |
 | `ceeui-tests/` | The tests |
 
-Run the tests, and check the guide's examples after changing the library or a page:
+[AGENTS.md](AGENTS.md) has the rules for a change, for people too. Run the tests, and check the guide's examples after
+changing the library or a page:
 
 ```sh
 (cd ceeui-tests && ceesafec test)
@@ -171,6 +210,6 @@ CeeUI is under the MIT licence ([LICENSE](LICENSE)). It began as ClayWind, a C t
 
 - **[Clay](https://github.com/nicbarker/clay)** by Nic Barker: the layout engine is a port of Clay 0.14's, altered for
   CeeSafe. Clay is under the zlib licence ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
-- **[ThorVG](https://github.com/thorvg/thorvg):** the software renderer is written to match its output and contains none
-  of its code.
+- **[ThorVG](https://github.com/thorvg/thorvg):** the software renderer is written to match its output and contains
+  none of its code.
 - **[renderer.h](https://github.com/TomasBorquez/renderer.h)** by Tomas Borquez: the Tailwind-style API began there.

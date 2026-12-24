@@ -2,7 +2,7 @@
 
 This page covers the controls that edit and select text: the one-line text field, the views of long text, the
 multi-line editor and the rich editor. It also says what a host passes in and out for the clipboard and for input
-methods. Showing text is on [Text](./text).
+methods. Showing text is on [Text](./text.md).
 
 ## The text field
 
@@ -164,7 +164,7 @@ public fn formFrame<M: TextMetrics>(ui: borrow mut Ui, app: borrow mut Form, met
 | `Url` | An address | `Send` | Sends what was typed |
 | `Password` | The keyboard neither learns nor suggests | `System` | The system's own key |
 
-The Return key's face changes only what it shows. The key is Enter whichever face it has. [Phones](./phones)
+The Return key's face changes only what it shows. The key is Enter whichever face it has. [Phones](./phones.md)
 describes the rest of a phone host.
 
 ## Shortcuts and the clipboard
@@ -195,7 +195,7 @@ if (ui.typed('!')) {
 }
 ```
 
-[Input](./input) describes actions and key bindings.
+[Input](./input.md) describes actions and key bindings.
 
 ### What a host does
 
@@ -641,4 +641,4 @@ Cut, Copy and Delete are enabled when the last argument is true. Paste is enable
 when the host last looked (`ui.setClipboardHasText`). A host reads the clipboard for this on a secondary press,
 not each frame.
 
-[Controls](./controls#context-menu) describes context menus of your own.
+[Controls](./controls.md#context-menu) describes context menus of your own.

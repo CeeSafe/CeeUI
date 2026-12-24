@@ -40,9 +40,9 @@ ui.close();
 ```
 
 What is not set keeps its default: no background, no border, square corners, a size that fits the content.
-[Layout](./layout) covers the calls that place an element. This page covers the rest.
+[Layout](./layout.md) covers the calls that place an element. This page covers the rest.
 
-A style is for an element. Text has its own builder, `TextStyle` ([Text](./text)).
+A style is for an element. Text has its own builder, `TextStyle` ([Text](./text.md)).
 
 ## The spacing scale
 
@@ -70,7 +70,7 @@ ui.close();
 ```
 
 SwiftUI's colour names are there as well, as Apple's system colours: `Color.red`, `Color.blue`, `Color.clear` and the
-rest ([Views](./views#colours-by-name)).
+rest ([Views](./views.md#colours-by-name)).
 
 | Constants | What they are |
 |---|---|
@@ -238,7 +238,7 @@ ui.open(
 ui.close();
 ```
 
-The controls do this themselves ([Controls](./controls)).
+The controls do this themselves ([Controls](./controls.md)).
 
 `groupHover` styles a child by its parent's hover:
 
@@ -445,7 +445,7 @@ public fn statusDot(ui: borrow mut Ui, online: bool) {
 
 The shown values are kept by the element's id. The first frame an element is seen, it shows its style at once.
 Give an element with a transition an id: an anonymous element's id depends on its place among its siblings
-([A frame](./frame#ids)).
+([A frame](./frame.md#ids)).
 
 While a transition moves, `ui.needsFrame()` is true, so the host runs frames at the display's pace until it ends.
-The number of elements that can have a transition is `UiCapacity.animations` ([A frame](./frame#capacity)).
+The number of elements that can have a transition is `UiCapacity.animations` ([A frame](./frame.md#capacity)).

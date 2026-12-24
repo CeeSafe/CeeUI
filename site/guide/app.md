@@ -34,7 +34,7 @@ A control takes the value it edits as `mut`, changes it in place, and returns wh
 to subscribe to and nothing to keep in step: the next frame reads the struct again.
 
 What CeeUI does keep between frames is small and is kept by element id: the focus, scroll offsets, and
-transitions under way. [A frame](./frame) explains this.
+transitions under way. [A frame](./frame.md) explains this.
 
 ## When a frame runs
 
@@ -175,7 +175,7 @@ A keystroke is modifiers and a key, joined with `-`.
 Examples: `"secondary-shift-p"`, `"ctrl-alt-left"`, `"f5"`, `"escape"`.
 
 The host tells the `Ui` which key `secondary` is with `ui.setSecondaryIsCommand`; see
-[A desktop host](./desktop).
+[A desktop host](./desktop.md).
 
 ### Built-in actions
 
@@ -194,7 +194,7 @@ These are bound by default, and a focused text field or editor acts on them:
 One more default, `secondary-alt-i`, is bound to `toggle-inspector`.
 
 An app may bind them to other keys. A menu item or a `dispatch` that names one of them works on the focused field
-too. [Editing](./editing) covers the text controls.
+too. [Editing](./editing.md) covers the text controls.
 
 ### Key contexts
 
@@ -511,7 +511,7 @@ this:
 | `FileDialog.exportFile(mut window, "Save As", draft.view(), "notes.txt")` | Whether a file the app wrote was saved where the user chose |
 
 On a phone `saveFile` is `Err(WindowError.Unsupported)`, because the system gives no path to write to. The demo then
-writes the file to a temporary folder and calls `exportFile`. See [Phones](./phones).
+writes the file to a temporary folder and calls `exportFile`. See [Phones](./phones.md).
 
 ## Background work
 
@@ -622,7 +622,7 @@ then sleeps until either window needs a frame:
         }
 ```
 
-The full code is in `ceeui-hosts/desktop/src/main.cee`. [A desktop host](./desktop) explains a `Pane`.
+The full code is in `ceeui-hosts/desktop/src/main.cee`. [A desktop host](./desktop.md) explains a `Pane`.
 
 ## Saving and restoring state
 
@@ -728,5 +728,5 @@ take over, then ends:
 ```
 
 The same snapshot serves a phone, where the system may end an app that is off the screen: the demo saves when it
-leaves the screen and starts from what it saved. [Tools](./tools#hot-reload) covers `ceeui-dev`, and
-[Phones](./phones) the app's life on a phone.
+leaves the screen and starts from what it saved. [Tools](./tools.md#hot-reload) covers `ceeui-dev`, and
+[Phones](./phones.md) the app's life on a phone.

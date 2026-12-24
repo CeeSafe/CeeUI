@@ -124,7 +124,7 @@ Change the state before you report it, so the frame says the new state.
 
 ## Views
 
-[Views](./views) report themselves. `Button` and `Toggle` are controls. A stack with `focusable()` and `onTapGesture` is
+[Views](./views.md) report themselves. `Button` and `Toggle` are controls. A stack with `focusable()` and `onTapGesture` is
 a button named by its texts, so the row below is "Last seen, My contacts":
 
 ```ceesafe
@@ -201,7 +201,7 @@ A virtual list draws only the rows in view, so counting them gives the wrong num
 | `ui.accessPlace(node, row, column)` | An element's place in its container, from 1: an item's `row`, a cell's `row` and `column` |
 
 A 0 leaves a number to be counted. `Controls.virtualList` and `Controls.dataGrid` make these calls for their rows
-and cells: see [Lists, grids and charts](./lists-grids-charts).
+and cells: see [Lists, grids and charts](./lists-grids-charts.md).
 
 ```ceesafe frame
 ui.open(Style.column().id("log"));
@@ -265,7 +265,7 @@ A screen reader's user works an app with the keys, and so do many others.
 - Left and Right open the tab before or after. The open tab is the Tab stop.
 - The keys reach menus and the menu bar.
 
-[Input](./input) has the keys and the focus in full.
+[Input](./input.md) has the keys and the focus in full.
 
 ## What each system's reader gets
 
@@ -279,7 +279,7 @@ table, with CeeSafe 0.94.3.
 | Windows | NVDA | UI Automation | NVDA's table keys do not yet step from a grid's row into its cells |
 | Linux | Orca | AT-SPI | Orca's table keys do not yet step from a grid's row into its cells |
 | Android | TalkBack | Android's accessibility nodes | No focus rectangle: the window's surface is the app's. A grid's row is read whole |
-| The web | The browser's | ARIA elements over the canvas | See [The web](./web#screen-readers) |
+| The web | The browser's | ARIA elements over the canvas | See [The web](./web.md#screen-readers) |
 
 On every system:
 

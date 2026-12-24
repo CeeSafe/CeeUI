@@ -537,7 +537,7 @@ impl Controls {
         Controls.textViewOf(
             mut ui,
             metrics,
-            id,
+            hashId(id),
             text,
             starts,
             count,
@@ -552,17 +552,19 @@ impl Controls {
             noLooks[0..0],
             0,
             true,
+            null,
         );
     }
 
     /// selectableTextView's work; an `editable` one also reports its caret to the host (the input method and a
     /// phone's keyboard follow it). With `rows` (one per line, the cache of how many rows each wraps into) and
     /// `look` wrapping words, lines wrap at the view's width; `wrapWidth` is the width the cache is for, and a new
-    /// width clears it.
+    /// width clears it. With a `place`, its box is there already, built empty (editor_view.cee), and its rows are laid out
+    /// in it.
     fn textViewOf<M: TextMetrics>(
         ui: borrow mut Ui,
         metrics: borrow M,
-        id: StringView,
+        h: u32,
         text: Slice<u8>,
         starts: Slice<u32>,
         count: usize,
@@ -577,9 +579,11 @@ impl Controls {
         looks: Slice<TextStyle>,
         typing: u8,
         framed: bool,
+        place: Reopened?,
     ) {
-        let h = hashId(id);
-        ui.registerFocusable(h);
+        if (place == null) {
+            ui.registerFocusable(h);
+        }
         let config0 = look.config();
         let measures = viewMeasures(config0, count, gutter);
         let lineH = measures[0];
@@ -599,7 +603,7 @@ impl Controls {
         edit.caret = edit.caret.min(text.length);
         edit.anchor = edit.anchor.min(text.length);
         let box = ui.boxOfHash(h);
-        let scroll = ui.scrollOffset(id);
+        let scroll = ui.scrollOffsetHash(h);
         // The width rows wrap at: the view's, less the gutter and a caret's room. A new width clears the cache.
         let width = match (box) {
             Some(b) => (b.w - gutterW - 4.0).max(1.0),
@@ -607,7 +611,8 @@ impl Controls {
         };
         // The cache of rows per line: the text's lines long when wrapping, else empty.
         let limit = if (wrap) count else 0;
-        if (wrap && width != wrapWidth) {
+        let recount = wrap && width != wrapWidth;
+        if (recount) {
             for (k in 0..count) {
                 rows[k] = 0;
             }
@@ -622,9 +627,11 @@ impl Controls {
                 null => 0.0,
             };
             let lastRow = truncate<usize>(((viewTop + viewHeight) / lineH).ceil()) + 1;
-            var k = lineOfRow(rows[0..limit], count, truncate<usize>((viewTop / lineH).floor()))[0];
+            // An editor whose rows are not kept from frame to frame has them all counted, not only those in view.
+            let all = recount && place != null;
+            var k = if (all) 0 else lineOfRow(rows[0..limit], count, truncate<usize>((viewTop / lineH).floor()))[0];
             var rowAt = rowsBefore(rows[0..limit], k);
-            while (k < count && rowAt <= lastRow) {
+            while (k < count && (all || rowAt <= lastRow)) {
                 rowAt += layRows(
                     metrics,
                     v,
@@ -937,14 +944,14 @@ impl Controls {
                         dx = shownLeft + b.w - (x + 2.0);
                     }
                     if (dx != 0.0 || dy != 0.0) {
-                        ui.scrollBy(id, dx, dy);
+                        ui.scrollByHash(h, dx, dy);
                     }
                 }
             }
             null => {}
         }
         // The rows in view: from the row at the top, a few either side, line by line.
-        let shownTop = (0.0 - ui.scrollOffset(id).y).max(0.0);
+        let shownTop = (0.0 - ui.scrollOffsetHash(h).y).max(0.0);
         let firstRow = truncate<usize>((shownTop / lineH).floor().max(0.0));
         let fromRow = if (firstRow > 4) firstRow - 4 else 0;
         let lastRow = firstRow + truncate<usize>((viewH / lineH).ceil().max(1.0)) + 4;
@@ -954,9 +961,13 @@ impl Controls {
         // Clipped both ways, so that no row's width can widen the view (wrapped rows fit it, and the view stays as
         // wide as its parent gives it). Its text is selected (and, editable, typed) where the pointer is: the I-beam,
         // as over a text field.
-        let view = Style.column().id(id).w(Size.grow()).h(Size.grow()).scroll(ScrollAxis.Both).noDragScroll()
-            .cursor(Cursor.Text);
-        ui.open(if (framed) view.bg(ui.tone(SLATE_900)) else view);
+        match (place) {
+            Some(at) => { ui.reopen(at); }
+            null => {
+                let view = editorBoxStyle(h);
+                ui.open(if (framed) view.bg(ui.tone(SLATE_900)) else view);
+            }
+        }
         let above = rowsBefore(rows[0..limit], start);
         ui.open(Style.box().w(Size.fixed(1.0)).h(Size.fixed(round<f32>(above) * lineH)));
         ui.close();
@@ -1093,7 +1104,7 @@ impl Controls {
                     match (box) {
                         Some(b) => {
                             if (editable) {
-                                let shown = ui.scrollOffset(id);
+                                let shown = ui.scrollOffsetHash(h);
                                 ui.reportCaret(Rect {
                                     x: b.x + shown.x + gutterW + shift + x,
                                     y: b.y + shown.y + round<f32>(rowAt) * lineH,
@@ -1122,7 +1133,10 @@ impl Controls {
         }
         ui.open(Style.box().w(Size.fixed(1.0)).h(Size.fixed(round<f32>(below) * lineH)));
         ui.close();
-        ui.close();
+        match (place) {
+            Some(at) => { ui.closeReopened(at); }
+            null => { ui.close(); }
+        }
     }
 }
 
@@ -1555,92 +1569,8 @@ impl Controls {
         framed: bool,
     ) -> bool {
         let h = hashId(id);
-        doc.len = doc.len.min(doc.buf.length);
-        if (doc.count == 0 || doc.count > doc.starts.length) {
-            doc.count = indexLines(doc.buf[0..doc.len], doc.starts) ?? 0;
-        }
-        doc.edit.caret = doc.edit.caret.min(doc.len);
-        doc.edit.anchor = doc.edit.anchor.min(doc.len);
-        doc.undo.used = doc.undo.used.min(doc.history.length);
-        doc.undo.end = doc.undo.end.min(doc.history.length).max(doc.undo.used);
-        let caretAtStart = doc.edit.caret;
-        let countBefore = doc.count;
-        var changed = false;
-        // A word the input method was still composing here when the focus left: typed text, as a text field takes it.
-        let handed = ui.handoverFor(h);
-        if (handed.length > 0 && doc.count > 0) {
-            var bytes = [0u8; 1024];
-            let n = handed.length.min(1024);
-            for (i in 0..n) {
-                bytes[i] = handed[i];
-            }
-            changed = replaceIn(mut doc, bytes[0..n], true) || changed;
-        }
-        if (ui.hasFocus(h) && doc.count > 0) {
-            if (ui.commanded(EditCommand.Undo)) {
-                changed = undoIn(mut doc) || changed;
-            }
-            if (ui.commanded(EditCommand.Redo)) {
-                changed = redoIn(mut doc) || changed;
-            }
-            if (ui.commanded(EditCommand.Cut) && doc.edit.selects()) {
-                ui.copyText(doc.buf[doc.edit.from()..doc.edit.to()]);
-                changed = replaceIn(mut doc, "".bytes(), false) || changed;
-            }
-            if (ui.commanded(EditCommand.Delete) && doc.edit.selects()) {
-                changed = replaceIn(mut doc, "".bytes(), false) || changed;
-            }
-            if (ui.commanded(EditCommand.Paste)) {
-                var pasted = [0u8; 4096];
-                let text = ui.pastedText();
-                let n = text.length.min(4096);
-                for (i in 0..n) {
-                    pasted[i] = text[i];
-                }
-                changed = replaceIn(mut doc, pasted[0..n], false) || changed;
-            }
-            loop {
-                let c = ui.nextChar();
-                if (c == 0) {
-                    break;
-                }
-                if (!typeable(c)) {
-                    continue;
-                }
-                var bytes = [0u8; 4];
-                let n = encodeUtf8(c, mut bytes);
-                changed = replaceIn(mut doc, bytes[0..n], true) || changed;
-            }
-            if (ui.keyHit(Key.Enter)) {
-                changed = replaceIn(mut doc, "\n".bytes(), true) || changed;
-            }
-            if (ui.keyHit(Key.Backspace) && (doc.edit.selects() || doc.edit.caret > 0)) {
-                if (!doc.edit.selects()) {
-                    doc.edit.anchor = stepBack(doc.buf[0..doc.len], doc.starts[0..doc.count], doc.edit.caret);
-                }
-                changed = replaceIn(mut doc, "".bytes(), false) || changed;
-            }
-            if (ui.keyHit(Key.Delete) && (doc.edit.selects() || doc.edit.caret < doc.len)) {
-                if (!doc.edit.selects()) {
-                    doc.edit.anchor = stepOn(doc.buf[0..doc.len], doc.starts[0..doc.count], doc.edit.caret);
-                }
-                changed = replaceIn(mut doc, "".bytes(), false) || changed;
-            }
-        }
-        if (changed) {
-            doc.goalX = -1.0;
-        }
-        // An edit moves the lines after it: their rows are counted again (the line count may have changed).
-        if (changed && doc.rows.length > 0) {
-            let first = if (countBefore != doc.count) 0 else lineAt(
-                doc.starts[0..doc.count],
-                doc.count,
-                doc.edit.from(),
-            );
-            for (k in first..doc.count.min(doc.rows.length)) {
-                doc.rows[k] = 0;
-            }
-        }
+        let caretAtStart = doc.edit.caret.min(doc.len);
+        let changed = takeEdits(mut ui, h, mut doc);
         let caretBefore = doc.edit.caret;
         let noMarks = [0u8];
         match (borrow doc.marks) {
@@ -1648,7 +1578,7 @@ impl Controls {
                 Controls.textViewOf(
                     mut ui,
                     metrics,
-                    id,
+                    h,
                     doc.buf[0..doc.len],
                     doc.starts[0..doc.count],
                     doc.count,
@@ -1663,13 +1593,14 @@ impl Controls {
                     looks,
                     doc.typing,
                     framed,
+                    null,
                 );
             }
             null => {
                 Controls.textViewOf(
                     mut ui,
                     metrics,
-                    id,
+                    h,
                     doc.buf[0..doc.len],
                     doc.starts[0..doc.count],
                     doc.count,
@@ -1684,17 +1615,23 @@ impl Controls {
                     looks,
                     doc.typing,
                     framed,
+                    null,
                 );
             }
         }
         // An edit, or a caret the keys or the pointer moved, keeps the caret's line in sight: the view scrolls as little
         // as shows it (a line typed past the view's bottom, Down at its last row).
         if ((changed || doc.edit.caret != caretAtStart) && ui.hasFocus(h) && doc.count > 0) {
-            let lineH = viewMeasures(look.config(), doc.count, gutter)[0];
-            let k = lineAt(doc.starts[0..doc.count], doc.count, doc.edit.caret);
-            let limit = doc.count.min(doc.rows.length);
-            let top = round<f32>(rowsBefore(doc.rows[0..limit], k)) * lineH;
-            ui.scrollIntoView(id, top, top + round<f32>(cachedRows(doc.rows[0..limit], k)) * lineH);
+            showCaretLine(
+                mut ui,
+                h,
+                doc.starts[0..doc.count],
+                doc.count,
+                doc.rows[0..doc.count.min(doc.rows.length)],
+                look,
+                gutter,
+                doc.edit,
+            );
         }
         // The caret moved (not by an edit): typing takes the mark of the byte before it, as in a word processor.
         if (!changed && doc.edit.caret != caretBefore && doc.marks != null) {
@@ -1703,6 +1640,118 @@ impl Controls {
         }
         return changed;
     }
+}
+
+/// What was typed, pasted, cut, deleted, undone and redone in the editor `h` this frame, done to `doc`: whether anything
+/// changed. It measures nothing.
+fn takeEdits(ui: borrow mut Ui, h: u32, doc: borrow mut TextDocument) -> bool {
+    doc.len = doc.len.min(doc.buf.length);
+    if (doc.count == 0 || doc.count > doc.starts.length) {
+        doc.count = indexLines(doc.buf[0..doc.len], doc.starts) ?? 0;
+    }
+    doc.edit.caret = doc.edit.caret.min(doc.len);
+    doc.edit.anchor = doc.edit.anchor.min(doc.len);
+    doc.undo.used = doc.undo.used.min(doc.history.length);
+    doc.undo.end = doc.undo.end.min(doc.history.length).max(doc.undo.used);
+    let countBefore = doc.count;
+    var changed = false;
+    // A word the input method was still composing here when the focus left: typed text, as a text field takes it.
+    let handed = ui.handoverFor(h);
+    if (handed.length > 0 && doc.count > 0) {
+        var bytes = [0u8; 1024];
+        let n = handed.length.min(1024);
+        for (i in 0..n) {
+            bytes[i] = handed[i];
+        }
+        changed = replaceIn(mut doc, bytes[0..n], true) || changed;
+    }
+    if (ui.hasFocus(h) && doc.count > 0) {
+        if (ui.commanded(EditCommand.Undo)) {
+            changed = undoIn(mut doc) || changed;
+        }
+        if (ui.commanded(EditCommand.Redo)) {
+            changed = redoIn(mut doc) || changed;
+        }
+        if (ui.commanded(EditCommand.Cut) && doc.edit.selects()) {
+            ui.copyText(doc.buf[doc.edit.from()..doc.edit.to()]);
+            changed = replaceIn(mut doc, "".bytes(), false) || changed;
+        }
+        if (ui.commanded(EditCommand.Delete) && doc.edit.selects()) {
+            changed = replaceIn(mut doc, "".bytes(), false) || changed;
+        }
+        if (ui.commanded(EditCommand.Paste)) {
+            var pasted = [0u8; 4096];
+            let text = ui.pastedText();
+            let n = text.length.min(4096);
+            for (i in 0..n) {
+                pasted[i] = text[i];
+            }
+            changed = replaceIn(mut doc, pasted[0..n], false) || changed;
+        }
+        loop {
+            let c = ui.nextChar();
+            if (c == 0) {
+                break;
+            }
+            if (!typeable(c)) {
+                continue;
+            }
+            var bytes = [0u8; 4];
+            let n = encodeUtf8(c, mut bytes);
+            changed = replaceIn(mut doc, bytes[0..n], true) || changed;
+        }
+        if (ui.keyHit(Key.Enter)) {
+            changed = replaceIn(mut doc, "\n".bytes(), true) || changed;
+        }
+        if (ui.keyHit(Key.Backspace) && (doc.edit.selects() || doc.edit.caret > 0)) {
+            if (!doc.edit.selects()) {
+                doc.edit.anchor = stepBack(doc.buf[0..doc.len], doc.starts[0..doc.count], doc.edit.caret);
+            }
+            changed = replaceIn(mut doc, "".bytes(), false) || changed;
+        }
+        if (ui.keyHit(Key.Delete) && (doc.edit.selects() || doc.edit.caret < doc.len)) {
+            if (!doc.edit.selects()) {
+                doc.edit.anchor = stepOn(doc.buf[0..doc.len], doc.starts[0..doc.count], doc.edit.caret);
+            }
+            changed = replaceIn(mut doc, "".bytes(), false) || changed;
+        }
+    }
+    if (changed) {
+        doc.goalX = -1.0;
+    }
+    // An edit moves the lines after it: their rows are counted again (the line count may have changed).
+    if (changed && doc.rows.length > 0) {
+        let first = if (countBefore != doc.count) 0 else lineAt(
+            doc.starts[0..doc.count],
+            doc.count,
+            doc.edit.from(),
+        );
+        for (k in first..doc.count.min(doc.rows.length)) {
+            doc.rows[k] = 0;
+        }
+    }
+    return changed;
+}
+
+/// The box an editor's rows are in: it fills the room it is given, scrolls, and is clipped both ways.
+fn editorBoxStyle(h: u32) -> Style => Style.column().idHash(h).w(Size.grow()).h(Size.grow()).scroll(ScrollAxis.Both)
+    .noDragScroll().cursor(Cursor.Text);
+
+/// Scrolls the editor `h` as little as shows the line its caret is in.
+fn showCaretLine(
+    ui: borrow mut Ui,
+    h: u32,
+    starts: Slice<u32>,
+    count: usize,
+    rows: Slice<u16>,
+    look: TextStyle,
+    gutter: bool,
+    edit: TextEdit,
+) {
+    let lineH = viewMeasures(look.config(), count, gutter)[0];
+    let k = lineAt(starts, count, edit.caret);
+    let top = round<f32>(rowsBefore(rows, k)) * lineH;
+    ui.scrollIntoViewHash(h, top, top + round<f32>(cachedRows(rows, k)) * lineH);
 }
 
 /// The selection of `doc` replaced by `insert` (in the document's typing mark, if it has marks), the caret after
