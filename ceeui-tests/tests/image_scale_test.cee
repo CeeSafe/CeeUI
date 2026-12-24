@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: MIT
+// An image scaled to its box against a bilinear filter written out here: opaque, partly transparent, larger and
+// smaller than the image, off the whole pixels, and cut by the frame's edges.
+
+import ceeui;
+
+const SCALED_W: usize = 9;
+const SCALED_H: usize = 7;
+
+/// A texel of the picture: every channel changes from one to the next. `clear` leaves some of them transparent.
+fn scaledTexel(x: usize, y: usize, clear: bool) -> u32 {
+    let n = truncate<u32>(x * 37 + y * 101);
+    let alpha: u32 = if (clear && (x + y) % 3 == 0) (n * 7) % 256 else 255;
+    return (n % 256) | (((n * 5) % 256) << 8) | (((n * 11) % 256) << 16) | (alpha << 24);
+}
+
+/// A channel of the picture at a place in texels, premultiplied, from 0 to 1.
+fn scaledAt(u: f64, v: f64, shift: u32, clear: bool) -> f64 {
+    var sum: f64 = 0.0;
+    for (k in 0..4usize) {
+        let x = u.floor() + (if (k % 2 == 1) 1.0 else 0.0);
+        let y = v.floor() + (if (k > 1) 1.0 else 0.0);
+        let p = scaledTexel(
+            truncate<usize>(x.max(0.0).min(round<f64>(SCALED_W - 1))),
+            truncate<usize>(y.max(0.0).min(round<f64>(SCALED_H - 1))),
+            clear,
+        );
+        let alpha = round<f64>(p >> 24) / 255.0;
+        let value = if (shift == 24) alpha else round<f64>((p >> shift) & 0xFF) / 255.0 * alpha;
+        sum += value * (1.0 - (u - x).abs()) * (1.0 - (v - y).abs());
+    }
+    return sum;
+}
+
+/// The largest difference, in levels of 255, inside a box that the picture is drawn in.
+fn scaledDifference(area: Rect, clear: bool) -> f64 {
+    var c = RasterCapacity.of(64, 64);
+    c.imagePixels = SCALED_W * SCALED_H;
+    c.images = 2;
+    c.fontBytes = 0;
+    var storage = Vector<u8>.withCapacity(c.bytes());
+    for (i in 0..c.bytes()) {
+        storage.push(0);
+    }
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = Raster.create(memory, c);
+    if (!ras.addImage(1, SCALED_W, SCALED_H)) {
+        return 1000.0;
+    }
+    for (y in 0..SCALED_H) {
+        for (x in 0..SCALED_W) {
+            ras.setImagePixel(1, x, y, scaledTexel(x, y, clear));
+        }
+    }
+    let nothing = [0u8; 1];
+    ras.begin(Color.rgba(255, 255, 255, 255));
+    ras.draw(Command.Picture(area, Color.rgba(0, 0, 0, 0), Corners.all(0.0), 1), nothing[0..0]);
+    ras.finish();
+    var worst: f64 = 0.0;
+    var seen = 0;
+    for (y in 0..64usize) {
+        for (x in 0..64usize) {
+            let left = round<f32>(x);
+            let top = round<f32>(y);
+            if (left < area.x || top < area.y || left + 1.0 > area.x + area.w || top + 1.0 > area.y + area.h) {
+                continue;
+            }
+            let u = (round<f64>(x) + 0.5 - (area.x as f64)) / (area.w as f64) * round<f64>(SCALED_W) - 0.5;
+            let v = (round<f64>(y) + 0.5 - (area.y as f64)) / (area.h as f64) * round<f64>(SCALED_H) - 0.5;
+            let got = ras.pixelAt(x, y);
+            let ground = 1.0 - scaledAt(u, v, 24, clear);
+            for (part in [(got.r as u32) | (0u32 << 8), (got.g as u32) | (8u32 << 8), (got.b as u32) | (16u32 << 8)]) {
+                let wanted = (scaledAt(u, v, part >> 8, clear) + ground) * 255.0;
+                worst = worst.max((round<f64>(part & 0xFF) - wanted).abs());
+            }
+            seen += 1;
+        }
+    }
+    return if (seen > 100) worst else 1000.0;
+}
+
+fn scaledBox(x: f32, y: f32, w: f32, h: f32) -> Rect => Rect { x: x, y: y, w: w, h: h };
+
+@test
+fn aScaledImageIsItsTexelsMixed() -> Result<void, TestFailure> {
+    for (clear in [false, true]) {
+        Check.isTrue(scaledDifference(scaledBox(2.0, 3.0, 55.0, 47.0), clear) < 1.6, "larger")?;
+        Check.isTrue(scaledDifference(scaledBox(2.25, 3.5, 55.5, 47.25), clear) < 1.6, "off the whole pixels")?;
+        Check.isTrue(scaledDifference(scaledBox(-30.0, -21.5, 200.0, 170.0), clear) < 1.6, "cut by the frame")?;
+        Check.isTrue(scaledDifference(scaledBox(4.0, 4.0, 45.0, 3.0), clear) < 1.6, "lower than the image")?;
+    }
+    return Ok();
+}
