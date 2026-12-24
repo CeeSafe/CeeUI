@@ -57,6 +57,37 @@ public struct ControlId<region r> {
     };
 }
 
+/// What every button does, whatever `look` it has: Tab reaches it, Enter or Space presses it, a screen reader knows it,
+/// and it is pressed by a click: the pointer went down and came back up over it, as a native button acts (a press
+/// dragged off it does nothing, and a window the button opens is not sent behind by the release). `enabled` false draws
+/// it pale, unless its look has a `disabled` of its own, and leaves all that out but the screen reader, which says so.
+fn pressable(
+    ui: borrow mut Ui,
+    h: u32,
+    label: StringView,
+    look: Style,
+    ink: TextStyle,
+    enabled: bool,
+) -> bool {
+    var style = look.idHash(h);
+    if (enabled) {
+        ui.registerFocusable(h);
+        style = style.cursor(Cursor.Pointer).isFocused(ui.hasFocus(h));
+    } else {
+        style = style.isDisabled(true);
+        if (!style.hasDisabledLook()) {
+            style = style.disabled(Style.of().opacity(0.5));
+        }
+    }
+    ui.open(style);
+    let hit = enabled && (ui.clickedHash(h) || ui.activatedByKey(h));
+    let node = ui.access(h, AccessRole.Button, label.bytes());
+    ui.accessFlag(node, ACCESS_DISABLED, !enabled);
+    ui.label(label, ink);
+    ui.close();
+    return hit;
+}
+
 /// The controls (controls.h's CeeUI_* functions).
 public struct Controls {
     /// ClayWind_Button: true on the frame it is clicked.
@@ -67,46 +98,47 @@ public struct Controls {
     public fn buttonHash(ui: borrow mut Ui, h: u32, label: StringView) -> bool =>
         Controls.buttonRoleHash(mut ui, h, label, false);
 
-    /// `buttonHash` whose label is red when `destructive` (Delete), as SwiftUI's `role: .destructive` is.
-    public fn buttonRoleHash(ui: borrow mut Ui, h: u32, label: StringView, destructive: bool) -> bool {
-        ui.registerFocusable(h); // Tab reaches it, and Enter or Space presses it
-        let focused = ui.hasFocus(h);
-        ui.open(
-            Style.box().idHash(h).px(space(4.0)).py(space(2.0)).bg(
-                ui.tone(SLATE_700),
-            ).rounded(Radius.Md).cursor(Cursor.Pointer)
-                .hover(Style.of().bg(ui.tone(SLATE_600))).active(Style.of().bg(ui.tone(SLATE_500)))
-                .isFocused(focused).focus(Style.of().ring(2.0, ui.palette().ring, 2.0)),
-        );
-        // A click: the pointer went down and came back up over the button, as a native button acts (a press dragged
-        // off it does nothing, and a window the button opens is not sent behind by the release).
-        let hit = ui.clickedHash(h) || ui.activatedByKey(h);
-        ui.access(h, AccessRole.Button, label.bytes());
-        ui.label(label, TextStyle.of().color(if (destructive) RED_400 else ui.tone(SLATE_100)));
-        ui.close();
-        return hit;
+    /// `buttonHash` whose label is red when `destructive` (Delete), as SwiftUI's `role: .destructive` is. With `enabled`
+    /// false it is drawn pale, and takes no press and no focus.
+    public fn buttonRoleHash(
+        ui: borrow mut Ui,
+        h: u32,
+        label: StringView,
+        destructive: bool,
+        enabled: bool = true,
+    ) -> bool {
+        let look = Style.box().px(space(4.0)).py(space(2.0)).bg(ui.tone(SLATE_700)).rounded(Radius.Md)
+            .hover(Style.of().bg(ui.tone(SLATE_600))).active(Style.of().bg(ui.tone(SLATE_500)))
+            .focus(Style.of().ring(2.0, ui.palette().ring, 2.0));
+        let ink = TextStyle.of().color(if (destructive) RED_400 else ui.tone(SLATE_100));
+        return pressable(mut ui, h, label, look, ink, enabled);
     }
 
     /// A button as a List's or a Form's row is: its label in the accent colour (red when `destructive`), the row's
-    /// width, with no ground of its own.
-    public fn rowButtonHash(ui: borrow mut Ui, h: u32, label: StringView, destructive: bool) -> bool {
-        ui.registerFocusable(h);
-        let focused = ui.hasFocus(h);
-        ui.open(
-            Style.row().idHash(h).w(Size.grow()).cursor(Cursor.Pointer).rounded(Radius.Sm)
-                .active(Style.of().opacity(0.6)).isFocused(focused).focus(Style.of().ring(2.0, ui.palette().ring, 2.0)),
-        );
-        let hit = ui.clickedHash(h) || ui.activatedByKey(h);
-        ui.access(h, AccessRole.Button, label.bytes());
-        ui.label(label, TextStyle.of().color(if (destructive) RED_500 else ui.palette().accent));
-        ui.close();
-        return hit;
+    /// width, with no ground of its own. `enabled` is as `buttonRoleHash`'s.
+    public fn rowButtonHash(
+        ui: borrow mut Ui,
+        h: u32,
+        label: StringView,
+        destructive: bool,
+        enabled: bool = true,
+    ) -> bool {
+        let look = Style.row().w(Size.grow()).rounded(Radius.Sm).active(Style.of().opacity(0.6))
+            .focus(Style.of().ring(2.0, ui.palette().ring, 2.0));
+        let ink = TextStyle.of().color(if (destructive) RED_500 else ui.palette().accent);
+        return pressable(mut ui, h, label, look, ink, enabled);
     }
 
     /// A row's swipe action: its label in white on red (`destructive`) or grey, as tall as the row. Past a full swipe
     /// (swipe_views.cee) the first fills the room the row leaves, its label beside the row, and the others are not
-    /// drawn.
-    public fn swipeButtonHash(ui: borrow mut Ui, h: u32, label: StringView, destructive: bool) -> bool {
+    /// drawn. `enabled` is as `buttonRoleHash`'s.
+    public fn swipeButtonHash(
+        ui: borrow mut Ui,
+        h: u32,
+        label: StringView,
+        destructive: bool,
+        enabled: bool = true,
+    ) -> bool {
         let index = ui.presenting.swipeIndex;
         ui.presenting.swipeIndex = index + 1;
         let full = ui.presenting.swipeFull;
@@ -117,23 +149,16 @@ public struct Controls {
         if (index == 0 || ui.presenting.swipeLeading) {
             ui.presenting.swipeEdge = colour; // the first at the end, the last at the start, is beside the room
         }
-        ui.registerFocusable(h);
-        let focused = ui.hasFocus(h);
         let along = if (!full) AxisAlign.Center else if (ui.presenting.swipeLeading) AxisAlign.End else AxisAlign.Start;
-        var style = Style.row().idHash(h).h(Size.grow()).px(space(4.0)).alignXY(along, AxisAlign.Center).bg(colour)
-            .cursor(Cursor.Pointer).isFocused(focused).focus(Style.of().ring(2.0, ui.palette().ring, 0.0));
+        var look = Style.row().h(Size.grow()).px(space(4.0)).alignXY(along, AxisAlign.Center).bg(colour)
+            .focus(Style.of().ring(2.0, ui.palette().ring, 0.0));
         if (full) {
-            style = style.w(Size.grow());
+            look = look.w(Size.grow());
         }
-        ui.open(style);
         // A full swipe presses the first of a row's buttons.
         let fired = ui.presenting.swipeFire;
         ui.presenting.swipeFire = false;
-        let hit = fired || ui.clickedHash(h) || ui.activatedByKey(h);
-        ui.access(h, AccessRole.Button, label.bytes());
-        ui.label(label, TextStyle.of().color(WHITE));
-        ui.close();
-        return hit;
+        return pressable(mut ui, h, label, look, TextStyle.of().color(WHITE), enabled) || (fired && enabled);
     }
 
     /// ClayWind_Checkbox: toggles `value` when clicked.

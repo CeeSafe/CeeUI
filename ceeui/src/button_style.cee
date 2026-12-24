@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: MIT
+// How a Button looks, as SwiftUI's `.buttonStyle`: the look is a Style that a function makes from the button's state, and
+// what a button does (the press, the focus, the keys, a screen reader) stays the button's (`pressable`, controls.cee).
+
+/// What a button is while it is drawn, for the function that gives its look (`ButtonStyle.Custom`), as SwiftUI's
+/// `ButtonStyleConfiguration`.
+public struct ButtonState {
+    /// The pointer is down over it.
+    public isPressed: bool;
+    /// The pointer is over it.
+    public isHovered: bool;
+    /// It has the keyboard's focus.
+    public isFocused: bool;
+    /// `.disabled(true)`.
+    public isDisabled: bool;
+    /// The dark theme is on.
+    public isDark: bool;
+    /// What `.role(…)` gave it.
+    public role: ButtonRole?;
+    palette: Palette;
+
+    /// Its role is `ButtonRole.Destructive`.
+    public fn isDestructive(borrow this) -> bool => match (this.role) {
+        Some(ButtonRole.Destructive) => true,
+        _ => false,
+    };
+    /// `tone` in the theme that is on, as `ui.ink`.
+    public fn ink(borrow this, tone: Tone) -> u32 => if (this.isDark) tone.dark else tone.light;
+    /// A slate as the palette has it in the theme that is on, as `ui.tone`.
+    public fn tone(borrow this, dark: u32) -> u32 => this.palette.of(dark, this.isDark);
+    /// The palette's accent colour (`ui.setPalette`).
+    public fn accent(borrow this) -> u32 => this.palette.accent;
+}
+
+/// How a Button is drawn, as SwiftUI's `.buttonStyle(_:)`.
+public enum ButtonStyle<region r> {
+    /// As the button's place asks: a grey button, or a row in the accent colour in a List or a Form.
+    Automatic,
+    /// A grey button, in a List too.
+    Bordered,
+    /// Filled with the accent colour, or with red when its role is destructive, its title white: the main one.
+    BorderedProminent,
+    /// Its title alone, in the accent colour, or red when its role is destructive.
+    Borderless,
+    /// Its title alone, in the look the stacks around give their text.
+    Plain,
+    /// A look of the app's own. The function gets a Style that sets nothing but how it centres its title and shows the
+    /// focus, and what the button is now, and gives the Style to draw. `.text(TextStyle.inherit()…)` on it is the title's look.
+    Custom(borrow(r) fn(Style, ButtonState) -> Style),
+}
+
+impl<region r> ButtonStyle<r> {
+    /// `s` as this style draws a button that is `b`: for a function of the app's own to begin with. Automatic is Bordered.
+    public fn look(this, s: Style, b: ButtonState) -> Style => match (this) {
+        ButtonStyle.BorderedProminent => s.px(space(4.0)).py(space(2.0)).rounded(Radius.Md)
+            .bg(if (b.isDestructive()) RED_600 else b.accent()).hover(Style.of().opacity(0.9))
+            .active(Style.of().opacity(0.75)).text(TextStyle.inherit().color(WHITE)),
+        ButtonStyle.Borderless => s.rounded(Radius.Sm).active(Style.of().opacity(0.6))
+            .text(TextStyle.inherit().color(if (b.isDestructive()) RED_500 else b.accent())),
+        ButtonStyle.Plain => s.rounded(Radius.Sm).active(Style.of().opacity(0.6)),
+        ButtonStyle.Custom(f) => f(s, b),
+        _ => s.px(space(4.0)).py(space(2.0)).rounded(Radius.Md).bg(b.tone(SLATE_700))
+            .hover(Style.of().bg(b.tone(SLATE_600))).active(Style.of().bg(b.tone(SLATE_500)))
+            .text(TextStyle.inherit().color(if (b.isDestructive()) RED_400 else b.tone(SLATE_100))),
+    };
+}
+
+/// A button titled `label` in `style`; whether it was pressed.
+fn styledButton(
+    ui: borrow mut Ui,
+    h: u32,
+    label: StringView,
+    role: ButtonRole?,
+    enabled: bool,
+    style: ButtonStyle,
+) -> bool {
+    let over = enabled && ui.overHash(h);
+    let state = ButtonState {
+        isPressed: over && ui.pointer().down,
+        isHovered: over,
+        isFocused: enabled && ui.hasFocus(h),
+        isDisabled: !enabled,
+        isDark: ui.isDarkMode(),
+        role: role,
+        palette: ui.palette(),
+    };
+    let bare = Style.row().alignXY(AxisAlign.Center, AxisAlign.Center)
+        .focus(Style.of().ring(2.0, ui.palette().ring, 2.0));
+    return pressable(mut ui, h, label, style.look(bare, state), TextStyle.inherit(), enabled);
+}

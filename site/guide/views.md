@@ -116,6 +116,8 @@ The first four are for stacks only:
 | `justify(Justify)` | Where the children go along the stack's own axis when there is room left |
 | `padding(v)`, `paddingX(v)`, `paddingY(v)` | Space inside the edges: all four, left and right, top and bottom |
 | `paddingTop(v)`, `paddingBottom(v)`, `paddingLeading(v)`, `paddingTrailing(v)` | Space inside one edge |
+| `margin(v)`, `marginX(v)`, `marginY(v)` | Space outside the edges, past the background: all four, left and right, top and bottom |
+| `marginTop(v)`, `marginBottom(v)`, `marginLeading(v)`, `marginTrailing(v)` | Space outside one edge |
 | `width(v)`, `height(v)`, `frame(width, height)` | A fixed size, in points |
 | `maxWidth()`, `maxHeight()` | As wide, or as tall, as the parent lets it be |
 | `background(color)` | The fill behind it |
@@ -145,6 +147,8 @@ The first four are for stacks only:
 | `transition(t)`, `animation(spec)` | Ease the view in and out as it comes and goes, or ease its changes: see [Coming and going](#coming-and-going) |
 | `onAppear { … }`, `onChange(value) { … }` | Run a block when the view comes, or when a value changes: see [Appearing and changing](#appearing-and-changing) |
 | `accessibilityLabel(name)`, `accessibilityRole(role)`, `accessibilitySelected(on)`, `accessibilityHidden()` | What a screen reader is told: see [Accessibility](./accessibility.md#views) |
+| `hover((s) => …)`, `active((s) => …)`, `focus((s) => …)` | How it looks while the pointer is over it, while it is pressed, while it has the focus: see [Looks for a state or a width](#looks-for-a-state-or-a-width) |
+| `sm((s) => …)`, `md`, `lg`, `xl`, `xxl` | How it looks from a window's width up |
 | `styled((s) => …)` | Anything else [Style](./styles.md) has |
 
 `styled` reaches what has no modifier here:
@@ -153,9 +157,32 @@ The first four are for stacks only:
 VStack { Text("A raised card"); }
     .padding(16.0)
     .background(SLATE_800)
-    .shadow(ShadowSize.Lg)
-    .styled((s) => s.mx(16.0));
+    .marginX(16.0)
+    .styled((s) => s.shadow(ShadowSize.Lg).ring(1.0, SLATE_700, 0.0));
 ```
+
+### Looks for a state or a width
+
+These take a function from a [Style](./styles.md) to the Style with what changes, and are Tailwind's `hover:`, `active:`,
+`focus:` and `md:`:
+
+```ceesafe view
+var opened = false;
+HStack { Text("Ada Lovelace"); }
+    .padding(8.0)
+    .background(SLATE_800)
+    .hover((s) => s.bg(SLATE_700))
+    .active((s) => s.bg(SLATE_600))
+    .focus((s) => s.ring(2.0, SKY_500, 0.0))
+    .md((s) => s.p(16.0))
+    .focusable()
+    .onTapGesture { opened = true; }
+```
+
+A second `hover` adds to the first, and the last wins where both set one property. `focus` shows on a `focusable()` view.
+`sm` is for a window 640 points wide or more, `md` 768, `lg` 1024, `xl` 1280 and `xxl` 1536; what the view is without them
+is for the narrower ones. The widths are applied first, then `hover`, `active` and `focus`, each over the one before.
+All of a view's states and widths together hold up to 48 values; past that `endFrame` returns an error.
 
 ### A modifier on a view that is not a stack
 
@@ -182,7 +209,7 @@ another each time. So the order does not matter:
 `.padding(16.0).background(SLATE_800)` and `.background(SLATE_800).padding(16.0)` are the same card, filled to its edge.
 When two modifiers set one property, the last wins: `.padding(16.0).paddingTop(4.0)` has 4 points at the top.
 
-For space outside an edge, SwiftUI's padding after a background, use a margin: `.styled((s) => s.mt(10.0))`.
+For space outside an edge, SwiftUI's padding after a background, use a margin: `.marginTop(10.0)`.
 
 ## Text
 
@@ -208,7 +235,60 @@ VStack {
     .font(TextStyle.of().size(13.0).color(SLATE_400));
 ```
 
-`Button` draws its title in its own look, whatever the stacks give. `Toggle`'s title takes theirs.
+`Button` draws its title in its own look, whatever the stacks give, unless its [style](#a-buttons-look) takes theirs.
+`Toggle`'s title takes theirs.
+
+## A button's look
+
+`.buttonStyle(…)` says how a Button is drawn, as SwiftUI's does. What it does stays the same: Tab reaches it, Enter and
+Space press it, and a screen reader knows it as a button.
+
+| Style | How it is drawn |
+|---|---|
+| `ButtonStyle.Automatic` | As its place asks: grey, or a row in the accent colour in a List or a Form. This is what a Button without a style has |
+| `ButtonStyle.Bordered` | Grey, in a List too |
+| `ButtonStyle.BorderedProminent` | Filled with the accent colour, red when its role is destructive |
+| `ButtonStyle.Borderless` | Its title alone, in the accent colour, red when its role is destructive |
+| `ButtonStyle.Plain` | Its title alone, in the look the stacks around give their text |
+| `ButtonStyle.Custom(f)` | As `f` says |
+
+`f` gets a `Style` and what the button is now, a `ButtonState`, and gives the Style to draw. `.text(…)` on it is the
+title's look:
+
+```ceesafe
+import ceeui;
+
+fn wide(s: Style, strong: bool) -> Style =>
+    s.w(Size.grow()).h(Size.fixed(52.0)).rounded(Radius.Lg).bg(if (strong) TEAL_700 else TEAL_50)
+        .active(Style.of().opacity(0.75))
+        .text(TextStyle.inherit().size(17.0).bold().color(if (strong) WHITE else TEAL_700));
+
+fn pill(s: Style, b: ButtonState) -> Style =>
+    s.px(16.0).py(8.0).rounded(Radius.Full).bg(if (b.isHovered) b.tone(SLATE_600) else b.tone(SLATE_700));
+
+@builder public fn buttons(ui: borrow mut Ui, count: borrow mut u32) {
+    let nothing = count == 0;
+    VStack {
+        Button("Scan") { count += 1; }.buttonStyle(ButtonStyle.Custom((s, b) => wide(s, true)));
+        Button("Try again") { count += 1; }.buttonStyle(ButtonStyle.Custom((s, b) => wide(s, false)));
+        Button("Filter") { count += 1; }.buttonStyle(ButtonStyle.Custom(pill));
+        Button("Save") { count += 1; }.buttonStyle(ButtonStyle.BorderedProminent).disabled(nothing);
+    }
+}
+```
+
+A `ButtonState` has `isPressed`, `isHovered`, `isFocused`, `isDisabled`, `isDark` and `role`, and gives colours:
+`ink(tone)`, `tone(slate)` and `accent()`, as `ui.ink`, `ui.tone` and the palette do. `ButtonStyle.Bordered.look(s, b)` is
+a built-in look to begin from.
+
+- **To choose between two looks, let one function capture the choice**, as `wide` does above. `Custom(if (strong) a else b)`
+  is N0243.
+- `.disabled(on)` draws the button pale, and it takes no press and no focus. A look with a `disabled` of its own is drawn as
+  that says instead. Read what it depends on into a local first, as `nothing` above: the button's block already borrows
+  `count`, so `.disabled(count == 0)` is N0242.
+- In a menu and among a row's swipe actions, a Button is drawn as they draw theirs, whatever its style.
+- A style is for one Button. There is none yet for all the Buttons in a stack, as SwiftUI has.
+- `buttonStyle` and `disabled` are the Button's own, so they come before `padding` and the other modifiers of every view.
 
 ## A row that is pressed
 

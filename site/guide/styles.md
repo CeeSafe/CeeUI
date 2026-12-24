@@ -240,6 +240,9 @@ ui.close();
 
 The controls do this themselves ([Controls](./controls.md)).
 
+On a [view](./views.md#looks-for-a-state-or-a-width) the same are modifiers that take a function,
+`.hover((s) => s.bg(SLATE_700))`, and a `focusable()` view's `focus` needs no `isFocused`.
+
 `groupHover` styles a child by its parent's hover:
 
 ```ceesafe frame

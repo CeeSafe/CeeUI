@@ -607,3 +607,22 @@ Found while using them (2026-12-20, ceesafec 0.95.114):
 - **R12. `ceesafec fmt` spaced an interface's region parameters**, `interface Modified < region r > {`, since it
   passed them over (ADR 0427's formatter). Fixed in ceesafec 0.95.115 (CeeSafe PR #35), with a snapshot; views.cee
   is written as it formats them, so CeeUI needs 0.95.115.
+
+Found while giving a Button a style (2026-12-24, ceesafec 0.95.121):
+
+- **R13. A function chosen by `if` cannot be lent.** `run(one)` checks, but `run(if (strong) one else two)` is N0243, "a
+  temporary value is dropped at the end of this statement while still borrowed", though both are functions of the program
+  and nothing is dropped. `let h = if (strong) hold(one) else hold(two);` is the same. A program:
+
+  ```ceesafe
+  fn one(v: i32) -> i32 => v + 1;
+  fn two(v: i32) -> i32 => v + 2;
+  fn run(f: borrow fn(i32) -> i32) -> i32 => f(1);
+  public fn main() -> i32 {
+      let strong = true;
+      return run(if (strong) one else two);
+  }
+  ```
+
+  It makes `.buttonStyle(ButtonStyle.Custom(if (strong) strongLook else paleLook))` an error; the guide shows a function
+  that captures `strong` instead. A function's name could be lent for `static`.

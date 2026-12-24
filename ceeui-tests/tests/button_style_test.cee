@@ -1,0 +1,332 @@
+// SPDX-License-Identifier: MIT
+// `.buttonStyle` and `.disabled` on a Button, and the views' `.hover`, `.active`, `.focus`, `.md` and margins. Uses
+// ui_test.cee's FakePlatform, platformAt, finish and fillAt.
+
+import ceeui;
+
+struct Presses {
+    count: u32;
+    disabled: bool;
+}
+
+const QUIET: Tone = Tone { light: 0x112233FF, dark: 0x445566FF };
+
+/// A look of the app's own, as a function by name.
+fn wide(s: Style, b: ButtonState) -> Style =>
+    s.w(Size.fixed(200.0)).h(Size.fixed(50.0)).bg(if (b.isPressed) RED_500 else if (b.isHovered) GREEN_500 else BLUE_600)
+        .text(TextStyle.inherit().size(17.0).color(b.ink(QUIET)));
+
+@builder fn wideView(app: borrow mut Presses, ui: borrow mut Ui) {
+    VStack { Button("Go") { app.count += 1; }.buttonStyle(ButtonStyle.Custom(wide)).disabled(app.disabled).id("go"); }
+        .leading()
+        .maxWidth();
+}
+
+/// What a press at (`x`, `y`) in `draw`'s window leaves: how often it ran, and the ground at its corner in each phase
+/// (nothing down yet, down, up).
+struct Pressed {
+    count: u32;
+    grounds: [Color?; 3];
+}
+
+fn pressStyled(
+    draw: borrow fn(borrow mut Presses, borrow mut Ui),
+    disabled: bool,
+    x: f32,
+    y: f32,
+) -> Result<Pressed, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, x, y);
+    var app = Presses { count: 0, disabled: disabled };
+    var out = Pressed { count: 0, grounds: [null, null, null] };
+    ui.begin(mut platform);
+    draw(mut app, mut ui);
+    finish(mut ui, mut platform)?;
+    for (phase in 0..3usize) {
+        platform.pointerState.pressed = phase == 1;
+        platform.pointerState.down = phase == 1;
+        platform.pointerState.released = phase == 2;
+        ui.begin(mut platform);
+        draw(mut app, mut ui);
+        finish(mut ui, mut platform)?;
+        out.grounds[phase] = fillAt(ui, 0.0, 0.0);
+    }
+    out.count = app.count;
+    return Ok(out);
+}
+
+fn isColor(c: Color?, hex: u32) -> bool {
+    let want = Color.hex(hex);
+    return match (c) {
+        Some(x) => x.r == want.r && x.g == want.g && x.b == want.b && x.a == want.a,
+        null => false,
+    };
+}
+
+@test
+fn aButtonTakesALookOfTheAppsOwn() -> Result<void, TestFailure> {
+    let over = pressStyled(wideView, false, 190.0, 40.0)?;
+    Check.isTrue(over.count == 1, "pressed once, near the corner of the look's box")?;
+    Check.isTrue(isColor(over.grounds[0], GREEN_500), "hovered")?;
+    Check.isTrue(isColor(over.grounds[1], RED_500), "pressed")?;
+    let away = pressStyled(wideView, false, 300.0, 200.0)?;
+    return Check.isTrue(away.count == 0 && isColor(away.grounds[1], BLUE_600), "a press elsewhere is not its own");
+}
+
+/// The colour of the frame's first text.
+fn textColor(ui: borrow Ui) -> Color? {
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Text(_, run) => { return run.color; }
+            _ => {}
+        }
+    }
+    return null;
+}
+
+@test
+fn aLookFollowsTheTheme() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var app = Presses { count: 0, disabled: false };
+    for (dark in [true, false]) {
+        ui.setDarkMode(dark);
+        ui.begin(mut platform);
+        wideView(mut app, mut ui);
+        finish(mut ui, mut platform)?;
+        Check.isTrue(isColor(textColor(ui), ui.ink(QUIET)), "the title in the theme's colour")?;
+    }
+    return Ok();
+}
+
+@test
+fn aDisabledButtonTakesNoPress() -> Result<void, TestFailure> {
+    let r = pressStyled(wideView, true, 100.0, 25.0)?;
+    Check.isTrue(r.count == 0, "no press")?;
+    return Check.isTrue(isColor(r.grounds[1], BLUE_600), "it does not look hovered or pressed");
+}
+
+@test
+fn aDisabledButtonTakesNoFocusAndSaysSo() -> Result<void, TestFailure> {
+    for (disabled in [false, true]) {
+        var storage = [0u8; 1048576];
+        let memory = FixedBufferAllocator.over(mut storage);
+        var ui = Ui.create(memory, UiCapacity.of(64));
+        var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+        var app = Presses { count: 0, disabled: disabled };
+        for (phase in 0..4usize) {
+            platform.pressed = if (phase == 1) 1u64 << (keyIndex(Key.Tab) as u64)
+                else if (phase == 3) 1u64 << (keyIndex(Key.Enter) as u64)
+                else 0;
+            ui.begin(mut platform);
+            wideView(mut app, mut ui);
+            finish(mut ui, mut platform)?;
+        }
+        Check.isTrue(ui.hasFocusNamed("go") == !disabled, "Tab reaches it unless it is disabled")?;
+        Check.isTrue(app.count == (if (disabled) 0u32 else 1u32), "Enter presses it unless it is disabled")?;
+        let node = ui.accessAt(0);
+        Check.isTrue(node.role == AccessRole.Button && ui.accessLabel(node) == "Go".bytes(), "a button, by its title")?;
+        Check.isTrue((node.flags & ACCESS_DISABLED != 0) == disabled, "a screen reader hears whether it is disabled")?;
+    }
+    return Ok();
+}
+
+@builder fn plainDisabled(app: borrow mut Presses, ui: borrow mut Ui) {
+    VStack { Button("Go") { app.count += 1; }.disabled(app.disabled); }.leading().maxWidth();
+}
+
+@test
+fn aDisabledButtonOfNoStyleTakesNoPress() -> Result<void, TestFailure> {
+    Check.isTrue(pressStyled(plainDisabled, false, 10.0, 10.0)?.count == 1, "enabled")?;
+    return Check.isTrue(pressStyled(plainDisabled, true, 10.0, 10.0)?.count == 0, "disabled");
+}
+
+/// Whether the frame draws something at part of its opacity.
+fn isPale(ui: borrow Ui) -> bool {
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.OpacityStart(_, _) => { return true; }
+            _ => {}
+        }
+    }
+    return false;
+}
+
+@test
+fn aLookOfItsOwnForDisabledReplacesThePaleOne() -> Result<void, TestFailure> {
+    for (own in [false, true]) {
+        var storage = [0u8; 1048576];
+        let memory = FixedBufferAllocator.over(mut storage);
+        var ui = Ui.create(memory, UiCapacity.of(64));
+        var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+        ui.begin(mut platform);
+        ownDisabled(own, mut ui);
+        finish(mut ui, mut platform)?;
+        Check.isTrue(isPale(ui) != own, "pale, unless the look says how")?;
+    }
+    return Ok();
+}
+
+@builder fn ownDisabled(own: bool, ui: borrow mut Ui) {
+    VStack {
+        Button("Go") {}.disabled(true)
+            .buttonStyle(ButtonStyle.Custom((s, b) => if (own) s.disabled(Style.of().bg(SLATE_300)) else s.bg(SLATE_300)));
+    }
+}
+
+@builder fn builtIns(ui: borrow mut Ui) {
+    VStack {
+        Button("Save") {}.buttonStyle(ButtonStyle.BorderedProminent).id("save");
+        Button("Delete") {}.buttonStyle(ButtonStyle.BorderedProminent).role(ButtonRole.Destructive).id("delete");
+        Button("Open") {}.buttonStyle(ButtonStyle.Bordered).id("open");
+        Button("More") {}.buttonStyle(ButtonStyle.Borderless).id("more");
+        Button("Text") {}.buttonStyle(ButtonStyle.Plain).id("text");
+    }
+        .foregroundColor(PINK_500);
+}
+
+@test
+fn theBuiltInStyles() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 400.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    builtIns(mut ui);
+    finish(mut ui, mut platform)?;
+    let grounds: [u32; 5] = [ui.palette().accent, RED_600, ui.tone(SLATE_700), 0, 0];
+    let inks: [u32; 5] = [WHITE, WHITE, ui.tone(SLATE_100), ui.palette().accent, PINK_500];
+    let names: [StringView; 5] = ["save", "delete", "open", "more", "text"];
+    var texts: usize = 0;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Text(_, run) => {
+                Check.isTrue(isColor(Some(run.color), inks[texts]), names[texts])?;
+                texts += 1;
+            }
+            _ => {}
+        }
+    }
+    Check.isTrue(texts == 5, "five titles")?;
+    for (k in 0..5usize) {
+        let box = ui.boxOf(names[k]) ?? { return Check.fail("each is laid out"); };
+        let ground = fillAt(ui, box.x, box.y);
+        Check.isTrue(if (grounds[k] == 0) ground.isNull() else isColor(ground, grounds[k]), names[k])?;
+    }
+    return Ok();
+}
+
+@builder fn inAList(style: ButtonStyle, ui: borrow mut Ui) {
+    List { Button("Go") {}.buttonStyle(style).id("go"); }
+}
+
+@test
+fn aStyledButtonInAListIsNoRow() -> Result<void, TestFailure> {
+    for (styled in [false, true]) {
+        var storage = [0u8; 1048576];
+        let memory = FixedBufferAllocator.over(mut storage);
+        var ui = Ui.create(memory, UiCapacity.of(64));
+        var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+        ui.begin(mut platform);
+        inAList(if (styled) ButtonStyle.Bordered else ButtonStyle.Automatic, mut ui);
+        finish(mut ui, mut platform)?;
+        let box = ui.boxOf("go") ?? { return Check.fail("it is laid out"); };
+        Check.isTrue((box.w < 100.0) == styled, "a row's width, or its own")?;
+    }
+    return Ok();
+}
+
+@builder fn statesView(app: borrow mut Presses, ui: borrow mut Ui) {
+    HStack { Text("Row"); }
+        .frame(100.0, 40.0)
+        .background(SLATE_800)
+        .hover((s) => s.bg(SLATE_600))
+        .hover((s) => s.rounded(Radius.Lg))
+        .active((s) => s.bg(SLATE_500))
+        .onTapGesture { app.count += 1; };
+}
+
+@test
+fn aStackLooksHoveredAndPressed() -> Result<void, TestFailure> {
+    let over = pressStyled(statesView, false, 50.0, 20.0)?;
+    Check.isTrue(isColor(over.grounds[0], SLATE_600), "a second hover adds to the first")?;
+    Check.isTrue(isColor(over.grounds[1], SLATE_500), "pressed over hovered")?;
+    Check.isTrue(over.count == 1, "tapped")?;
+    let away = pressStyled(statesView, false, 300.0, 200.0)?;
+    return Check.isTrue(isColor(away.grounds[1], SLATE_800), "itself when the pointer is elsewhere");
+}
+
+@builder fn focusView(ui: borrow mut Ui) {
+    HStack { Text("Row"); }
+        .id("row")
+        .frame(100.0, 40.0)
+        .background(SLATE_800)
+        .focus((s) => s.bg(SKY_500))
+        .focusable()
+        .accessibilityLabel("Row");
+}
+
+@test
+fn aStackLooksFocused() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    for (focused in [false, true]) {
+        ui.setFocus(if (focused) hashId("row") else 0);
+        ui.begin(mut platform);
+        focusView(mut ui);
+        finish(mut ui, mut platform)?;
+        Check.isTrue(isColor(fillAt(ui, 0.0, 0.0), if (focused) SKY_500 else SLATE_800), "its ground")?;
+    }
+    return Ok();
+}
+
+@builder fn widthsView(ui: borrow mut Ui) {
+    Text("x").padding(4.0).background(SLATE_800).md((s) => s.bg(SLATE_600)).lg((s) => s.bg(SLATE_500));
+}
+
+@test
+fn aViewChangesWithTheWindowsWidth() -> Result<void, TestFailure> {
+    let widths: [f32; 3] = [767.0, 768.0, 1024.0];
+    let grounds: [u32; 3] = [SLATE_800, SLATE_600, SLATE_500];
+    for (k in 0..3usize) {
+        var storage = [0u8; 1048576];
+        let memory = FixedBufferAllocator.over(mut storage);
+        var ui = Ui.create(memory, UiCapacity.of(64));
+        var platform = platformAt(widths[k], 300.0, -1.0, -1.0);
+        ui.begin(mut platform);
+        widthsView(mut ui);
+        finish(mut ui, mut platform)?;
+        Check.isTrue(isColor(fillAt(ui, 0.0, 0.0), grounds[k]), "the widest that applies")?;
+    }
+    return Ok();
+}
+
+@builder fn marginView(ui: borrow mut Ui) {
+    VStack {
+        Text("a").padding(4.0).background(SLATE_800).margin(5.0).marginLeading(12.0).marginTop(7.0).id("a");
+        Text("b").padding(4.0).background(SLATE_800).id("b");
+    }
+        .leading()
+        .spacing(0.0);
+}
+
+@test
+fn aMarginIsOutsideTheGround() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    marginView(mut ui);
+    finish(mut ui, mut platform)?;
+    let a = ui.boxOf("a") ?? { return Check.fail("a is laid out"); };
+    let b = ui.boxOf("b") ?? { return Check.fail("b is laid out"); };
+    Check.isTrue(a.x == 12.0 && a.y == 7.0, "in from its own edges")?;
+    return Check.isTrue(b.x == 0.0 && b.y == a.y + a.h + 5.0, "the next view clears its bottom margin");
+}
