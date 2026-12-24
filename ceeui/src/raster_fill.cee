@@ -731,12 +731,14 @@ fn imageRow(r: borrow mut Raster, paint: borrow Paint, at: usize, count: usize, 
     let m = paint.inverse;
     let perX = round<f64>(rec.w) / (paint.box.w as f64);
     let perY = round<f64>(rec.h) / (paint.box.h as f64);
-    let lx = (m.a as f64) * (round<f64>(x) + 0.5) + (m.e as f64);
+    // Along the row from device pixel 0, not from `x`: a part of the frame drawn anew has the whole one's pixels.
+    let lx = (m.a as f64) * 0.5 + (m.e as f64);
     let ly = (m.d as f64) * (round<f64>(y) + 0.5) + (m.f as f64);
     // Places in the image, in parts of IMAGE_ONE.
     let v = imagePlace((ly - (paint.box.y as f64)) * perY - 0.5, rec.h - 1);
-    let u = truncate<i64>((((lx - (paint.box.x as f64)) * perX - 0.5) * round<f64>(IMAGE_ONE)).floor());
     let step = truncate<i64>(((m.a as f64) * perX * round<f64>(IMAGE_ONE)).floor());
+    let u = truncate<i64>((((lx - (paint.box.x as f64)) * perX - 0.5) * round<f64>(IMAGE_ONE)).floor()) +
+        (x as i64) * step;
     let v0 = truncate<usize>(v / IMAGE_ONE);
     let fv = (truncate<u64>(v % IMAGE_ONE) + 0x8000) >> 16;
     let from = rec.offset + v0 * rec.w;

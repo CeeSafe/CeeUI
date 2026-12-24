@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT
+// A part of a frame drawn anew (Raster.beginRegion) has the pixels the whole frame would have, in a scaled image too.
+// Uses image_scale_test.cee's scaledTexel.
+
+import ceeui;
+
+fn regionPicture(ras: borrow mut Raster, area: Rect) {
+    let nothing = [0u8; 1];
+    ras.draw(Command.Picture(area, Color.rgba(0, 0, 0, 0), Corners.all(0.0), 1), nothing[0..0]);
+    ras.finish();
+}
+
+@test
+fn aPartOfAScaledImageIsDrawnAsTheWhole() -> Result<void, TestFailure> {
+    let wide: usize = 700;
+    var c = RasterCapacity.of(wide, 8);
+    c.imagePixels = SCALED_W * SCALED_H;
+    c.images = 2;
+    c.fontBytes = 0;
+    var storage = Vector<u8>.create();
+    for (i in 0..c.bytes()) {
+        storage.push(0);
+    }
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = Raster.create(memory, c);
+    var whole = Vector<u32>.create();
+    for (clear in [false, true]) {
+        Check.isTrue(ras.addImage(1, SCALED_W, SCALED_H), "room for the image")?;
+        for (y in 0..SCALED_H) {
+            for (x in 0..SCALED_W) {
+                ras.setImagePixel(1, x, y, scaledTexel(x, y, clear));
+            }
+        }
+        for (k in 0..40usize) {
+            let area = Rect { x: -3.0 + round<f32>(k) * 0.37, y: -20.0, w: 611.0 + round<f32>(k) * 1.7, h: 53.0 };
+            ras.begin(Color.rgba(255, 255, 255, 255));
+            regionPicture(mut ras, area);
+            whole.clear();
+            for (p in ras.pixels()) {
+                whole.push(p);
+            }
+            for (from in [1usize, 97, 333]) {
+                ras.beginRegion(Color.rgba(255, 255, 255, 255), from, 1, wide - 5, 7);
+                regionPicture(mut ras, area);
+                for (i in 0..whole.length) {
+                    Check.isTrue(ras.pixels()[i] == whole[i], "the same pixel")?;
+                }
+            }
+        }
+    }
+    return Ok();
+}
