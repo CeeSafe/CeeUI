@@ -55,11 +55,8 @@ public struct Clock {
 
 public fn clockFrame(ui: borrow mut Ui, app: borrow mut Clock) {
     app.shown = ui.time();
-    var text = [0u8; 32];
-    var w = TextWriter.create(mut text[..]);
-    w.decimal(saturatingTruncate<u64>(app.shown));
-    w.text(" s");
-    ui.labelBytes(w.written(), TextStyle.of().color(SLATE_100));
+    let seconds = saturatingTruncate<u64>(app.shown);
+    ui.labelFormat($"{seconds} s", TextStyle.of().color(SLATE_100));
     ui.requestFrameAfter(1.0);
 }
 ```
@@ -82,11 +79,8 @@ public fn inboxFrame(ui: borrow mut Ui, inbox: borrow mut Model<Inbox>, arrived:
     if (arrived) {
         inbox.update(mut ui, (i) => { i.unread += 1; });
     }
-    var text = [0u8; 32];
-    var w = TextWriter.create(mut text[..]);
-    w.decimal(inbox.get().unread as u64);
-    w.text(" unread");
-    ui.labelBytes(w.written(), TextStyle.of().color(SLATE_100));
+    let unread = inbox.get().unread;
+    ui.labelFormat($"{unread} unread", TextStyle.of().color(SLATE_100));
 }
 ```
 

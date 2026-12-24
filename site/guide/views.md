@@ -72,6 +72,7 @@ empty, look for a missing `@builder`.
 | `HStack { … }` | A row |
 | `ScrollView { … }` | A column that fills its parent and scrolls vertically |
 | `Text(s)` | A label |
+| `FormatText($"{count} items")` | A label with values in it ([Text with values in it](./swiftui.md#text-with-values-in-it)) |
 | `Button(title) { … }` | A button, and what a press does |
 | `Toggle(title, mut value)` | A title, and at the other end of the row a switch that flips `value` |
 | `Spacer()` | Takes the space a stack has left; `.height(v)`, `.width(v)` or `.frame(w, h)` fix its size instead |
@@ -1316,13 +1317,9 @@ public struct Mail {
 }
 
 @builder public fn mailView(ui: borrow mut Ui, app: borrow mut Mail) {
-    var text = [0u8; 32];
-    var w = TextWriter.create(mut text[..]);
-    w.decimal(ui.selectedTagCount("mail") as u64);
-    w.text(" chosen");
-    let chosen = StringView.fromUtf8(w.written()) ?? "";
+    let chosen = ui.selectedTagCount("mail");
     VStack {
-        Text(chosen);
+        FormatText($"{chosen} chosen");
         List {
             for (k in 0..app.subjects.length) {
                 Text(app.subjects[k].view()).tag(truncate<u32>(k));
@@ -1581,6 +1578,7 @@ focus and transitions holds for both:
 | `VStack { … }` | `ui.open(Style.column().items(Items.Center).gap(8.0)); … ui.close();` |
 | `HStack { … }` | `ui.open(Style.row().items(Items.Center).gap(8.0)); … ui.close();` |
 | `Text(s)` | `ui.label(s, TextStyle.inherit());` |
+| `FormatText($"{n} items")` | `ui.labelFormat($"{n} items", TextStyle.inherit());` |
 | `Text(s).padding(8.0)` | `ui.open(Style.column().items(Items.Center).justify(Justify.Center).p(8.0)); ui.label(…); ui.close();` |
 | `Button(title) { act(); }` | `if (Controls.button(mut ui, id, title)) { act(); }` |
 | `Spacer()` | `ui.open(Style.separator()); ui.close();` |

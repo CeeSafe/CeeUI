@@ -58,11 +58,7 @@ public struct Counter {
 
 public fn counterFrame(ui: borrow mut Ui, app: borrow mut Counter) {
     ui.open(Style.column().w(Size.grow()).h(Size.grow()).p(space(6.0)).gap(space(4.0)).bg(SLATE_950));
-    var text = [0u8; 32];
-    var w = TextWriter.create(mut text[..]);
-    w.text("Count: ");
-    w.decimal(app.count);
-    ui.labelBytes(w.written(), TextStyle.of().size(24.0).color(SLATE_100));
+    ui.labelFormat($"Count: {app.count}", TextStyle.of().size(24.0).color(SLATE_100));
     if (Controls.button(mut ui, "add", "Add one")) {
         app.count += 1;
     }
@@ -91,12 +87,8 @@ public struct Counter {
 }
 
 @builder public fn counterFrame(ui: borrow mut Ui, app: borrow mut Counter) {
-    var text = [0u8; 32];
-    var w = TextWriter.create(mut text[..]);
-    w.text("Count: ");
-    w.decimal(app.count);
     VStack {
-        Text(StringView.fromUtf8(w.written()) ?? "").title2().foregroundColor(SLATE_100);
+        FormatText($"Count: {app.count}").title2().foregroundColor(SLATE_100);
         Button("Add one") { app.count += 1; }
     }
         .leading()

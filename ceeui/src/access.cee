@@ -449,13 +449,13 @@ impl<region r> Ui<r> {
     }
 
     /// A text leaf about to be added with layout id `id`: a node of its own unless a reported control holds it.
-    fn accessText(borrow mut this, id: u32, utf8: Slice<u8>) {
-        if (this.accessHidden != 0 || utf8.length == 0) {
+    fn accessText(borrow mut this, id: u32, text: AccessSource) {
+        if (this.accessHidden != 0 || text.length() == 0) {
             return;
         }
         if (this.accessInside != 0) {
             if (this.accessJoining != 0) {
-                this.joinAccessText(this.accessJoining - 1, utf8);
+                this.joinAccessText(this.accessJoining - 1, text);
             }
             return;
         }
@@ -464,17 +464,17 @@ impl<region r> Ui<r> {
         node.parent = this.accessParent();
         node.element = this.tree.nextIndex();
         node.labelStart = this.accessBytes.length();
-        node.labelLength = this.pushAccessBytes(utf8);
+        node.labelLength = this.pushAccessSource(text);
         this.accessNodes.push(node);
     }
 
-    /// Adds `utf8` to node `index`'s name. The name moves to the end of the frame's bytes when something was written
+    /// Adds `text` to node `index`'s name. The name moves to the end of the frame's bytes when something was written
     /// after it; what does not fit is left out.
-    fn joinAccessText(borrow mut this, index: usize, utf8: Slice<u8>) {
+    fn joinAccessText(borrow mut this, index: usize, text: AccessSource) {
         var node = this.accessNodes.get(index);
         let after = this.accessBytes.length();
         let moves = node.labelStart + node.labelLength != after;
-        let room = (if (moves) node.labelLength else 0) + 2 + utf8.length;
+        let room = (if (moves) node.labelLength else 0) + 2 + text.length();
         if (after + room > this.accessBytes.items.length) {
             return;
         }
@@ -488,7 +488,7 @@ impl<region r> Ui<r> {
         if (node.labelLength > 0) {
             node.labelLength += this.pushAccessBytes(", ".bytes());
         }
-        node.labelLength += this.pushAccessBytes(utf8);
+        node.labelLength += this.pushAccessSource(text);
         this.accessNodes.set(index, node);
     }
 
@@ -509,6 +509,23 @@ impl<region r> Ui<r> {
         }
     }
 
+    /// pushAccessBytes for either kind of text.
+    fn pushAccessSource(borrow mut this, text: AccessSource) -> usize {
+        match (text) {
+            AccessSource.Given(utf8) => { return this.pushAccessBytes(utf8); }
+            AccessSource.Written(start, length) => {
+                if (this.accessBytes.length() + length > this.accessBytes.items.length) {
+                    return 0;
+                }
+                for (i in 0..length) {
+                    let b = this.tree.bytes.get(start + i);
+                    this.accessBytes.push(b);
+                }
+                return length;
+            }
+        }
+    }
+
     /// Copies `utf8` into the frame's label bytes; the number kept (all of it, or none when it does not fit).
     fn pushAccessBytes(borrow mut this, utf8: Slice<u8>) -> usize {
         if (this.accessBytes.length() + utf8.length > this.accessBytes.items.length) {
@@ -519,4 +536,17 @@ impl<region r> Ui<r> {
         }
         return utf8.length;
     }
+}
+
+/// A text for a screen reader: bytes that are there, or a part of the frame's own text bytes (LayoutTree.write).
+enum AccessSource<region s> {
+    Given(Slice<s, u8>),
+    Written(usize, usize),
+}
+
+impl<region s> AccessSource<s> {
+    fn length(this) -> usize => match (this) {
+        AccessSource.Given(utf8) => utf8.length,
+        AccessSource.Written(_, length) => length,
+    };
 }

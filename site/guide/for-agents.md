@@ -234,16 +234,15 @@ if (open) {
 
 ## Text with a number in it
 
-A `Text` takes a `StringView`. Write the text into a buffer first, with room to spare:
+A `Text` takes a `StringView`. A `FormatText` takes `$"…"`, and has a `Text`'s modifiers:
 
 ```ceesafe app
-var bytes = [0u8; 64];
-var w = TextWriter.create(mut bytes[..]);
-w.format($"{app.count} items");
-Text(StringView.fromUtf8(w.written()) ?? "");
+FormatText($"{app.count} items").bold();
 ```
 
-What does not fit is left out without an error.
+A hole is a name, a field or one of them with a format, `{price:.2}`; work anything else out in a `let` before. A button's
+title or an id takes a `StringView`: `var title = String.create();`, `let _ = title.format($"Delete {app.count}");`, then
+`title.view()`.
 
 ## Mistakes the compiler catches
 
@@ -262,8 +261,8 @@ These use the `App` above.
 | `Text("a").border(Color.red);` | N0209: the width too | `Text("a").border(Color.red, 1.0);` |
 | `Text("a").padding(4.0).title2();` | N0200: a stack has no `title2` | `Text("a").title2().padding(4.0);` |
 | `Text(app.open ? "a" : "b");` | N0100: no `? :` | `Text(if (app.open) "a" else "b");` |
-| `Text($"{app.count} items");` | N0205: expected `StringView` | `Text("items");` after a [`TextWriter`](#text-with-a-number-in-it) |
-| `Text("{app.count} items");` | N0400: prints the braces | `Text("items");` after a [`TextWriter`](#text-with-a-number-in-it) |
+| `Text($"{app.count} items");` | N0205: expected `StringView` | `FormatText($"{app.count} items");` |
+| `Text("{app.count} items");` | N0400: prints the braces | `FormatText($"{app.count} items");` |
 | `Slider("Volume", $app.volume);` | N0001: no bindings | `Slider("Volume", mut app.volume, 0.0, 1.0);` |
 | `Slider("Volume", app.volume, 0.0, 1.0);` | N0249: `mut` is missing | `Slider("Volume", mut app.volume, 0.0, 1.0);` |
 | `TextField("Title", mut app.title);` | N0205: expected `FieldText` | `TextField("Name", mut app.name);` |

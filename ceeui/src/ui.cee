@@ -652,8 +652,17 @@ public struct Ui<region r> {
 
     /// A text leaf (Label).
     public fn label(borrow mut this, text: StringView, look: TextStyle) {
-        this.accessText(this.tree.idFor(0), text.bytes());
+        this.accessText(this.tree.idFor(0), AccessSource.Given(text.bytes()));
         this.tree.text(text.bytes(), this.lookHere(look).config());
+    }
+
+    /// A text leaf with values in it: `ui.labelFormat($"{count} items", TextStyle.of())`. The text is written into the
+    /// frame's own, so it needs no buffer.
+    public fn labelFormat(borrow mut this, text: Interpolation, look: TextStyle) {
+        let start = this.tree.write(text);
+        let length = this.tree.bytes.length() - start;
+        this.accessText(this.tree.idFor(0), AccessSource.Written(start, length));
+        this.tree.textWritten(start, this.lookHere(look).config());
     }
 
     /// A text leaf in the look the containers around it give (Style.text): `label(text, TextStyle.inherit())`.
@@ -697,7 +706,7 @@ public struct Ui<region r> {
             c.lineClamp = base.lineClamp;
             spans[k] = StyleSpan { length: styles[k].length, config: c };
         }
-        this.accessText(this.tree.idFor(0), utf8);
+        this.accessText(this.tree.idFor(0), AccessSource.Given(utf8));
         // Its links (Text.link), each a button to a screen reader, named by its text: activating it presses it.
         var at: usize = 0;
         for (k in 0..n) {
@@ -720,7 +729,7 @@ public struct Ui<region r> {
 
     /// A text leaf from UTF-8 bytes, such as a `TextWriter`'s output (LabelF with F()).
     public fn labelBytes(borrow mut this, utf8: Slice<u8>, look: TextStyle) {
-        this.accessText(this.tree.idFor(0), utf8);
+        this.accessText(this.tree.idFor(0), AccessSource.Given(utf8));
         this.tree.text(utf8, this.lookHere(look).config());
     }
 
