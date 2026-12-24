@@ -225,6 +225,9 @@ These use the `App` above.
 | `Color.blue;` | N0225: a colour is a number | `Rectangle().fill(Color.blue);` |
 | `VStack { Text("a"); }.sheet(mut app.open) { Text("b"); };` | N0200 | `Sheet("name") { Text("b"); }` and `.presents("name")` on a button |
 | `Button("A") { ui.present("name"); }` | N0241 | `Button("A") {}.presents("name");` |
+| `Button("A") {}.buttonStyle(.borderedProminent);` | N0102 | `Button("A") {}.buttonStyle(ButtonStyle.BorderedProminent);` |
+| `Button("A") {}.padding(4.0).disabled(true);` | N0200: a stack has no `disabled` | `Button("A") {}.disabled(true).padding(4.0);` |
+| `Text("a").hover(Style.of().bg(SLATE_700));` | N0205: a function | `Text("a").hover((s) => s.bg(SLATE_700));` |
 | `Button("A") { app.open.toggle(); }` | N0234 | `Button("A") { app.open = !app.open; }` |
 | `app.items.remove(0);` | N0372: a builder draws a statement's value | `let _ = app.items.remove(0);` |
 | `Controls.button(mut ui, "a", "A");` | N0372: its answer is dropped | `if (Controls.button(mut ui, "a", "A")) { app.count += 1; }` |

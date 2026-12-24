@@ -158,6 +158,10 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `Image("photo").resizable()` | `Image(handle)` |
 | `Label("Add", systemImage: "plus")` | `Label("Add", "plus")` |
 | `Button("Delete", role: .destructive)` | `Button("Delete") { … }.role(ButtonRole.Destructive)` |
+| `.buttonStyle(.borderedProminent)` | `.buttonStyle(ButtonStyle.BorderedProminent)`, on each button: a stack does not pass it on |
+| A `ButtonStyle` of your own, with `makeBody(configuration:)` | `.buttonStyle(ButtonStyle.Custom(f))`, `f` from a `Style` and a `ButtonState` to a `Style`: see [A button's look](./views.md#a-buttons-look) |
+| `.disabled(!ready)` on a button | `.disabled(!ready)` |
+| `.onHover { … }` to change a look | `.hover((s) => …)` |
 | `.sheet(isPresented: $show) { … }` | `Sheet("name") { … }`, shown by `.presents("name")` or `ui.present("name")` |
 | `.alert("Title", isPresented: $show) { … } message: { … }` | `Alert("name", "Title", "Message") { … }` |
 | `.confirmationDialog("Title", isPresented: $show) { … }` | `ConfirmationDialog("name", "Title") { … }` |
@@ -193,11 +197,11 @@ SwiftUI does, and the rest are the box's. Where they differ:
 - **The order does not matter.** A modifier sets a property of its stack; it does not wrap the view again. So
   `.padding(16.0).background(SLATE_800)` and `.background(SLATE_800).padding(16.0)` are the same card, filled to its
   edge. When two set one property, the last wins.
-- **Space outside the background** (SwiftUI's padding after a background) is a margin: `.styled((s) => s.mt(10.0))`.
+- **Space outside the background** (SwiftUI's padding after a background) is a margin: `.marginTop(10.0)`.
 - **What a view has of its own comes first**: `Text("x").bold().padding(4.0)`. After the box is made, `bold()`,
   `font` and `foregroundColor` are the box's, which the text inside takes.
-- **`.styled((s) => …)` reaches everything else** a [Style](./styles.md) has: margins, gradients, rings, hover and focus
-  looks, responsive sizes.
+- **`.styled((s) => …)` reaches everything else** a [Style](./styles.md) has: gradients, rings, a position. Hover, press
+  and focus looks and a window's widths have modifiers: `.hover((s) => …)`, `.md((s) => …)`.
 
 ## Written differently, because of CeeSafe
 
