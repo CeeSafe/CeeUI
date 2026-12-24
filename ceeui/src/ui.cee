@@ -561,6 +561,7 @@ public struct Ui<region r> {
                 this.tree.failed = true; // endFrame says it
             }
         }
+        this.realColors(mut decl);
         this.takeMotion();
         // While `withAnimation`'s change is drawn, a view with no animation of its own eases its looks too.
         var eases = style.transitionSpec;
@@ -611,6 +612,24 @@ public struct Ui<region r> {
         }
     }
 
+    /// The palette's colours in place of `Color.primary` and the others by name, before a change of them is eased.
+    fn realColors(borrow this, d: borrow mut Decl) {
+        d.background = this.tree.named.real(d.background);
+        d.border.color = this.tree.named.real(d.border.color);
+        d.shadow.color = this.tree.named.real(d.shadow.color);
+        d.ring.color = this.tree.named.real(d.ring.color);
+        d.icon.color = this.tree.named.real(d.icon.color);
+        d.symbolInks[0] = this.tree.named.real(d.symbolInks[0]);
+        d.symbolInks[1] = this.tree.named.real(d.symbolInks[1]);
+        if (d.gradient.present()) {
+            d.gradient.from = this.tree.named.real(d.gradient.from);
+            d.gradient.to = this.tree.named.real(d.gradient.to);
+            for (k in 0..d.gradient.stopCount.min(GRADIENT_MAX_STOPS)) {
+                d.gradient.stops[k].color = this.tree.named.real(d.gradient.stops[k].color);
+            }
+        }
+    }
+
     /// Closes the innermost open container.
     public fn close(borrow mut this) {
         // A close with nothing open is the app's mistake, one close too many: say so, not "integer overflow".
@@ -650,8 +669,12 @@ public struct Ui<region r> {
     /// is the theme's ink, dark on a light page, as SwiftUI's `.primary`.
     fn lookHere(borrow this, look: TextStyle) -> TextStyle {
         var here = look.over(this.inheritedText());
-        if (look.inherits && here.textColor.isNull() && !this.darkMode) {
-            here.textColor = Some(Color.hex(SLATE_900));
+        if (look.inherits && here.textColor.isNull()) {
+            if (this.colors.primary != null) {
+                here.textColor = Some(Color.hex(Color.primary)); // the app's own
+            } else if (!this.darkMode) {
+                here.textColor = Some(Color.hex(SLATE_900));
+            }
         }
         return here;
     }
@@ -915,6 +938,7 @@ public struct Ui<region r> {
     /// Dark mode (ClayWind_darkMode) and THEME(dark, light).
     public fn setDarkMode(borrow mut this, on: bool) {
         this.darkMode = on;
+        this.tree.named = this.colors.named(on);
     }
     public fn isDarkMode(borrow this) -> bool => this.darkMode;
     public fn theme(borrow this, dark: u32, light: u32) -> u32 => if (this.darkMode) dark else light;
@@ -927,7 +951,16 @@ public struct Ui<region r> {
     /// The colours the controls draw with from now on (CeeUI's own, Palette.slate(), until this is called).
     public fn setPalette(borrow mut this, palette: Palette) {
         this.colors = palette;
+        this.tree.named = palette.named(this.darkMode);
     }
+
+    /// The colour that `color` is drawn as: what `Color.primary` or another colour by name stands for in the palette and
+    /// the theme that is on, and any other colour itself: for calculating with one, as it is only a name until it is drawn.
+    public fn resolve(borrow this, color: u32) -> u32 => this.tree.named.real(Color.hex(color)).packed();
+    /// A line's colour, for the controls: the app's `separator`, or the slate `dark`.
+    fn line(borrow this, dark: u32) -> u32 => this.colors.line(dark, this.darkMode);
+    /// The colour of what deletes, for the controls: the app's `danger`, or `red`.
+    fn warning(borrow this, red: u32) -> u32 => this.colors.warning(red, this.darkMode);
 
     /// The controls' colours.
     public fn palette(borrow this) -> Palette => this.colors;

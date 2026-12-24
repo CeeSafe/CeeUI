@@ -130,6 +130,8 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `.font(.title2)`, `.font(.caption)` | `.title2()`, `.caption()` |
 | `.foregroundStyle(.red)` | `.foregroundColor(Color.red)` |
 | `.background(.blue)` | `.background(Color.blue)` |
+| `Color.primary`, `Color.secondary`, `Color.accentColor` | The same; and `Color.page`, `surface`, `field`, `separator` and `danger` for UIKit's `systemBackground` and the like |
+| `HStack(alignment: .top)`, `.bottom` | `HStack { … }.alignTop()`, `.alignBottom()` |
 | `.background { RoundedRectangle(…) }` | `.backgroundView { RoundedRectangle(8.0).fill(…); }` |
 | `.overlay(alignment: .topTrailing) { … }` | `.overlay(Alignment.TopTrailing) { … }` |
 | `.clipShape(RoundedRectangle(cornerRadius: 8))` | `.cornerRadius(Radius.Md).clipped()` |
@@ -263,7 +265,8 @@ a [message](./views.md#messages).
 ### Colours are numbers
 
 A colour is a `u32`, `0xRRGGBBAA`. `Color.red`, `Color.blue` and the rest of Apple's system colours are there by name,
-and so is Tailwind's palette (`BLUE_500`, `SLATE_800`). `ui.tone(…)` follows the dark or light theme. A colour is not
+and so is Tailwind's palette (`BLUE_500`, `SLATE_800`). They are the same in both themes; `Color.primary`,
+`Color.surface` and the others [by what they are for](./styles.md#colours-by-what-they-are-for) follow it. A colour is not
 a view: for SwiftUI's `Color.blue` as a view, write `Rectangle().fill(Color.blue)`.
 
 ### Images do not know their size

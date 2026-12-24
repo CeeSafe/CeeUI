@@ -64,7 +64,8 @@ public struct Counter {
 - `for (k in 0..app.items.length) { … }` stands for `ForEach`, and `if (a) b else c` for `a ? b : c`.
 - A sheet is a statement, `Sheet("name") { … }`, that a button shows with `.presents("name")`; `SheetWhile(mut app.open) { … }`
   is shown while the field is true.
-- A colour is `0xRRGGBBAA`, or a name such as `Color.blue` or `SLATE_900`.
+- A colour is `0xRRGGBBAA`, or a name such as `Color.blue` or `SLATE_900`. `Color.primary`, `secondary`, `page`,
+  `surface`, `separator` and `accentColor` follow the dark or light theme.
 - The app can also use plain calls, `ui.open(Style.row().gap(8.0)); … ui.close();`. Both kinds mix. Keep to the kind
   that the file you are in uses.
 
