@@ -116,6 +116,8 @@ void ceeui_page_take(uint8_t *into, size_t room);
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
+#include <unistd.h>
 
 /* ---- news, for all systems ---------------------------------------------------------------------------------------- */
 
@@ -1571,6 +1573,33 @@ static int load(void) {
            PULL(gtk, g_unichar_to_utf8);
 }
 
+/* When the program ends, the libraries are taken down while GTK's thread is still at work, on the pages just closed for
+   one, and it would crash in them. So exit waits until that thread did what it was left, and then holds it. */
+static pthread_mutex_t end_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t end_known = PTHREAD_COND_INITIALIZER;
+static pthread_t gtk_runs;
+static int held;
+
+static int hold(void *unused) {
+    (void)unused;
+    pthread_mutex_lock(&end_lock);
+    held = 1;
+    pthread_cond_signal(&end_known);
+    pthread_mutex_unlock(&end_lock);
+    for (;;) pause();
+}
+
+static void hold_gtk(void) {
+    if (pthread_equal(pthread_self(), gtk_runs)) return;
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += 2; /* a page that hangs is not to keep the program from ending */
+    g_idle_add(hold, NULL);
+    pthread_mutex_lock(&end_lock);
+    while (!held && pthread_cond_timedwait(&end_known, &end_lock, &until) == 0) {}
+    pthread_mutex_unlock(&end_lock);
+}
+
 static void *gtk_thread(void *unused) {
     (void)unused;
     int able = load();
@@ -1601,6 +1630,9 @@ int32_t ceeui_page_start(void) {
         pthread_mutex_lock(&start_lock);
         while (started == 0) pthread_cond_wait(&start_known, &start_lock);
         pthread_mutex_unlock(&start_lock);
+        gtk_runs = thread;
+        /* Only now: what is given to atexit last runs first, so before what the libraries gave it as they came. */
+        if (started > 0) (void)atexit(hold_gtk);
     }
     return started > 0 ? ++news_waiters : 0;
 }
