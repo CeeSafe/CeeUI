@@ -4,9 +4,9 @@
  * app has such a menu. A menu of lib/std has only items that the program does, and no window of its can be told to fill
  * the screen.
  *
- * ceeui_window_menu: puts that menu after those that the app has, for `window`, an NSWindow, or 0, for which it does
- * nothing. Call it on the window's thread, once after each time the window's menu was set, as that makes the whole bar anew. The
- * menu bar holds what is made, and its items the window, so the window must live as long as the bar does.
+ * ceeui_window_menu: puts that menu after those that the app has, and `window`, an NSWindow, in its list. With 0 it does
+ * nothing. Call it on the window's thread, once after each time the window's menu was set, as that makes the whole bar
+ * anew. Its items do what they say to the window that has the keys, whichever of the app's that is.
  * It gives 1 when it was done, or 0: on other systems, and where there is no menu bar or the system lacks what it needs.
  */
 #if defined(__APPLE__)
@@ -66,6 +66,55 @@ static void add(const struct calls *c, object menu, object to, const char *title
     ((void (*)(object, selector, unsigned long))c->send)(item, c->known("setKeyEquivalentModifierMask:"), held);
 }
 
+/* What the items' target below calls with, for as long as the program runs. */
+static struct calls own;
+
+/* The window that the items are for: the one with the keys, or the window it lies over when it is that of a page or a
+   panel, which can do none of this. NULL when no window has the keys. */
+static object front(void) {
+    object window = plain(&own, plain(&own, own.named("NSApplication"), "sharedApplication"), "keyWindow");
+    for (;;) {
+        object under = window != NULL ? plain(&own, window, "parentWindow") : NULL;
+        if (under == NULL) return window;
+        window = under;
+    }
+}
+
+/* All three items: the action goes on to that window as it is. */
+static void act(object self, selector action, object sender) {
+    (void)self;
+    object window = front();
+    if (window != NULL) ((void (*)(object, selector, object))own.send)(window, action, sender);
+}
+
+/* Whether it can. The window also names the item "Exit Full Screen" when that is what it does. */
+static signed char can(object self, selector action, object item) {
+    (void)self;
+    object window = front();
+    return window != NULL ? ((signed char (*)(object, selector, object))own.send)(window, action, item) : 0;
+}
+
+/* The one target of the items, made once; an item does not hold it. NULL when it cannot be made. */
+static object target(const struct calls *c) {
+    static object made;
+    if (made != NULL) return made;
+    object (*pair)(object, const char *, size_t) =
+        (object (*)(object, const char *, size_t))dlsym(RTLD_DEFAULT, "objc_allocateClassPair");
+    void (*done)(object) = (void (*)(object))dlsym(RTLD_DEFAULT, "objc_registerClassPair");
+    signed char (*method)(object, selector, void (*)(void), const char *) =
+        (signed char (*)(object, selector, void (*)(void), const char *))dlsym(RTLD_DEFAULT, "class_addMethod");
+    if (pair == NULL || done == NULL || method == NULL) return NULL;
+    object kind = pair(c->named("NSObject"), "CeeUIWindowMenuTarget", 0);
+    if (kind == NULL) return NULL;
+    static const char *const actions[] = {"performMiniaturize:", "performZoom:", "toggleFullScreen:"};
+    for (size_t i = 0; i < 3; i += 1) (void)method(kind, c->known(actions[i]), (void (*)(void))act, "v@:@");
+    (void)method(kind, c->known("validateMenuItem:"), (void (*)(void))can, "c@:@");
+    done(kind);
+    own = *c;
+    made = plain(c, kind, "new");
+    return made;
+}
+
 int32_t ceeui_window_menu(uint64_t handle) {
     object window = (object)(uintptr_t)handle;
     if (window == NULL) return 0;
@@ -83,15 +132,14 @@ int32_t ceeui_window_menu(uint64_t handle) {
     object pool = plain(&c, pools, "new");
     int32_t done = 0;
     object app = plain(&c, apps, "sharedApplication");
-    object bar = app != NULL ? plain(&c, app, "mainMenu") : NULL;
+    object to = target(&c);
+    object bar = app != NULL && to != NULL ? plain(&c, app, "mainMenu") : NULL;
     object menu = bar != NULL ? with(&c, plain(&c, menus, "alloc"), "initWithTitle:", text(&c, "Window")) : NULL;
     object item = menu != NULL ? plain(&c, items, "new") : NULL;
     if (item != NULL) {
-        /* To the app's window by name: the one with the keys may be that of a page over it, which can do none. */
-        add(&c, menu, window, "Minimize", "performMiniaturize:", "m", COMMAND);
-        add(&c, menu, window, "Zoom", "performZoom:", "", NO_KEYS);
-        /* The window makes it "Exit Full Screen" when that is what it does. */
-        add(&c, menu, window, "Enter Full Screen", "toggleFullScreen:", "f", CONTROL | COMMAND);
+        add(&c, menu, to, "Minimize", "performMiniaturize:", "m", COMMAND);
+        add(&c, menu, to, "Zoom", "performZoom:", "", NO_KEYS);
+        add(&c, menu, to, "Enter Full Screen", "toggleFullScreen:", "f", CONTROL | COMMAND);
         tell(&c, menu, "addItem:", plain(&c, items, "separatorItem"));
         add(&c, menu, app, "Bring All to Front", "arrangeInFront:", "", NO_KEYS);
         tell(&c, item, "setTitle:", text(&c, "Window"));

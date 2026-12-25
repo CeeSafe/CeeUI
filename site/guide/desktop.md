@@ -531,8 +531,8 @@ The menus are set after the first frame because that frame binds the actions' ke
 its action's key binding. When `setMenu` fails, the app draws its own bar with `Controls.menuBar`.
 
 `addWindowMenu` adds the Window menu that a Mac app is expected to have: Minimize, Zoom, full screen, and the list of the
-app's windows. The system does all of it, so its items are no actions of the app's. Call it after each `setMenu`, which makes
-the bar anew. On other systems it does nothing and gives `false`.
+app's windows. The system does all of it, to the window that has the keys, so its items are no actions of the app's. Call it
+after each `setMenu`, which makes the bar anew, and name none of the app's own menus "Window". On other systems it does nothing and gives `false`.
 
 [State, actions and menus](./app.md#menus) covers describing menus and handling their actions.
 
