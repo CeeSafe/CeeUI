@@ -18,6 +18,7 @@ The root is no package. Each directory with a `ceesafe.toml` is one, and command
 | Drawing in software | `ceeui/src/raster_*.cee` |
 | Drawing on the GPU | `ceeui-hosts/gpu/` |
 | The window, the clipboard, a screen reader | `ceeui-desktop/` |
+| Icons from SVG files | `ceeui-svg/` |
 | Web pages in a window | `ceeui-webview/` |
 | A new app's files | `ceeui-pack/template/` |
 | The guide | `site/guide/*.md` |

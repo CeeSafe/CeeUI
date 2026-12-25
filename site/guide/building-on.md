@@ -31,6 +31,7 @@ A project that will change CeeUI too can keep a clone beside its packages, and n
 | Buttons, lists, tabs, menus, sheets | [Views](./views.md), [Controls](./controls.md) |
 | Text fields and editors | [Editing text](./editing.md) |
 | Shortcuts | [Actions and key bindings](./app.md#actions-and-key-bindings) |
+| Icons from SVG files | [`ceeui-svg`](./drawing.md#icons-from-svg-files) |
 | Work on threads | [`ceeui-tasks`](./app.md) |
 | Sites, and pages in HTML, drawn by the system's WebKit | [Web pages in a window](./web-pages.md) |
 | Only drawing and measuring text, for an engine or a layout of your own | `Raster`, `Command` and `TextMetrics` in `ceeui`, and `ceeui-fonts` |

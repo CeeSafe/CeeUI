@@ -179,6 +179,7 @@ library.
 |---|---|
 | `ceeui/` | The library: layout, drawing, text, controls. No C code and no dependencies |
 | `ceeui-desktop/`, `ceeui-fonts/`, `ceeui-tasks/` | What an app adds to it: a window, the system's fonts, background work |
+| `ceeui-svg/` | Icons read from SVG files |
 | `ceeui-webview/` | Web pages in a window, with the system's web view |
 | `ceeui-web/`, `ceeui-capi/` | The web host, and the C API |
 | `ceeui-pack/`, `ceeui-dev/` | The tools: new apps and packing, and hot reload |
