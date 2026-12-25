@@ -125,7 +125,8 @@ transforms, view boxes, `fill`, `stroke` and their opacity, the colours CSS name
   differ: a radial one spreads from its centre, whatever `fx` and `fy` say, and of more than 32 stops the first 31 and the
   last are drawn. `template()` keeps only how see-through each stop is.
 - **Lines have round ends and joins**, whatever the file says, as every CeeUI path has. Dashes are drawn as a whole line.
-- **Left out:** text, pictures, clips, masks, patterns, markers and filters. A blurred shadow is drawn with a hard edge.
+- **Left out:** text, pictures, clips, masks, patterns, markers and filters, and what `mix-blend-mode` blends with the rest.
+  A blurred shadow is drawn with a hard edge.
 - **A view box is always shown whole, in the middle**: `preserveAspectRatio` is not read.
 
 `read` gives null for a file that is no SVG or draws nothing, and for one with more than 96 shapes, 32 KiB of paths and
