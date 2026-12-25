@@ -519,7 +519,10 @@ static void load_failed(object self, selector cmd, object web, object navigation
     long code = SEND(long)(error, named("code"));
     /* It was stopped, or another load came between; or it was refused above, and told. */
     if (p == NULL || !p->site || code == -999 || code == 102) return;
-    const char *address = utf8(get1(get(error, "userInfo"), "objectForKey:", text_of("NSErrorFailingURLStringKey")));
+    /* macOS 27 names the address only as an NSURL, and earlier ones as a string too. */
+    object about = get(error, "userInfo");
+    const char *address = utf8(get(get1(about, "objectForKey:", text_of("NSErrorFailingURLKey")), "absoluteString"));
+    if (address == NULL) address = utf8(get1(about, "objectForKey:", text_of("NSErrorFailingURLStringKey")));
     const char *why = utf8(get(error, "localizedDescription"));
     tell_failed(p->number, address != NULL ? address : "", why != NULL ? why : "");
 }
