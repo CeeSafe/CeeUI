@@ -1410,6 +1410,26 @@ public enum KeyboardShortcut {
     DefaultAction,
     /// Escape.
     CancelAction,
+    /// A keystroke: what the text `.keyboardShortcut("secondary-s")` takes becomes.
+    Keys(ShortcutKeystroke),
+}
+
+/// A keystroke read from its text; none when the text is not one.
+public struct ShortcutKeystroke {
+    binding: Binding?;
+}
+
+/// What `.keyboardShortcut` takes: a `KeyboardShortcut`, or a keystroke's text as `ui.bind` takes it: "secondary-s"
+/// (Command on macOS, Control elsewhere), "f2".
+public interface ShortcutKeys {
+    fn shortcut(this) -> KeyboardShortcut;
+}
+impl ShortcutKeys for KeyboardShortcut {
+    fn shortcut(this) -> KeyboardShortcut => this;
+}
+impl ShortcutKeys for StringView {
+    fn shortcut(this) -> KeyboardShortcut =>
+        KeyboardShortcut.Keys(ShortcutKeystroke { binding: parseKeystroke(this.bytes()) });
 }
 
 public struct ButtonView<region r> {
@@ -1446,12 +1466,14 @@ public struct ButtonView<region r> {
         s.look = style;
         return s;
     }
-    /// The key that presses it from anywhere in the window: SwiftUI's `.keyboardShortcut(.defaultAction)`. While a sheet or
-    /// an alert is up, only its own buttons take theirs. In an alert, `KeyboardShortcut.DefaultAction` says which button
-    /// is Enter's in place of the first: "No", where "Yes" deletes.
-    public fn keyboardShortcut(this, shortcut: KeyboardShortcut) -> ButtonView<r> {
+    /// The key that presses it from anywhere in the window: `.keyboardShortcut("secondary-s")`, as SwiftUI's
+    /// `.keyboardShortcut("s")`, or `KeyboardShortcut.DefaultAction`. It works while the button is drawn and not disabled,
+    /// and under a sheet or an alert only for that one's own buttons. A key that also types or edits ("delete", "a")
+    /// works only while no control has the focus. A text that is no keystroke does nothing. In an alert,
+    /// `KeyboardShortcut.DefaultAction` says which button is Enter's in place of the first: "No", where "Yes" deletes.
+    public fn keyboardShortcut<K: ShortcutKeys>(this, keys: K) -> ButtonView<r> {
         var s = this;
-        s.shortcut = Some(shortcut);
+        s.shortcut = Some(keys.shortcut());
         return s;
     }
     /// While `on`, it is drawn pale and takes no press and no focus: SwiftUI's `.disabled(_:)`.
@@ -1513,6 +1535,10 @@ public struct ButtonView<region r> {
             else if (ui.presenting.rowMode) Controls.rowButtonHash(mut ui, h, this.title, destructive, enabled)
             else Controls.buttonRoleHash(mut ui, h, this.title, destructive, enabled);
         hit = hit || (byEnter && ui.enterForDefault());
+        match (this.shortcut) {
+            Some(KeyboardShortcut.Keys(keys)) => { hit = hit || (enabled && ui.shortcutPressed(keys)); }
+            _ => {}
+        }
         if (!hit && enabled && (byEscape || (cancel && ui.presenting.modalDepth > 0)) && !ui.presenting.escapeTaken &&
             ui.escapeIsFor(ui.presenting.currentCard) && ui.keyPressed(Key.Escape)) {
             hit = true;

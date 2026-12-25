@@ -214,6 +214,30 @@ impl<region r> Ui<r> {
         return false;
     }
 
+    /// Whether a button's shortcut `keys` was pressed this frame, for the button drawn now; the first that asks has it.
+    fn shortcutPressed(borrow mut this, keys: ShortcutKeystroke) -> bool {
+        if (this.keystrokes.length() == 0 || this.hiddenDepth != 0 ||
+            this.presenting.lastTopCard != this.presenting.currentCard) {
+            return false;
+        }
+        let b = keys.binding ?? { return false; };
+        // A key that a text field or a grid may have a use for is theirs: all but F1 to F12, Escape and those with a
+        // modifier.
+        let plain = !(b.control || b.command || b.secondary || b.alt) && b.key != keyIndex(Key.Escape) + 1 &&
+            !(b.key > keyIndex(Key.F1) && b.key <= keyIndex(Key.F12) + 1);
+        if (plain && this.focusedId != 0) {
+            return false;
+        }
+        for (k in 0..this.keystrokes.length()) {
+            let taken = 1u64 << (k as u64);
+            if ((this.shortcutsTaken & taken) == 0 && this.bindingMatches(b, this.keystrokes.get(k))) {
+                this.shortcutsTaken |= taken;
+                return true;
+            }
+        }
+        return false;
+    }
+
     /// Names the element just opened a key context: bindings in context `name` apply while the focused element is
     /// inside it (until the element closes).
     public fn keyContext(borrow mut this, name: StringView) {
@@ -260,6 +284,7 @@ impl<region r> Ui<r> {
     /// frame's focused element, else a global one; built-in actions become edit commands.
     fn takeKeystrokes(borrow mut this, platform: borrow mut dyn Platform) {
         this.keystrokes.clear();
+        this.shortcutsTaken = 0;
         this.triggered.clear();
         for (k in 0..this.nextFocusContextCount) {
             this.focusContexts[k] = this.nextFocusContexts[k];
