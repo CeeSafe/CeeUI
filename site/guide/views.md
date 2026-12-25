@@ -121,9 +121,10 @@ The first four are for stacks only:
 | `margin(v)`, `marginX(v)`, `marginY(v)` | Space outside the edges, past the background: all four, left and right, top and bottom |
 | `marginTop(v)`, `marginBottom(v)`, `marginLeading(v)`, `marginTrailing(v)` | Space outside one edge |
 | `width(v)`, `height(v)`, `frame(width, height)` | A fixed size, in points |
-| `maxWidth()`, `maxHeight()` | As wide, or as tall, as the parent lets it be |
+| `maxWidth()`, `maxHeight()` | As wide, or as tall, as the parent lets it be; with a number, up to that many points |
+| `minWidth(v)`, `minHeight(v)` | At least this wide, or tall |
 | `background(color)` | The fill behind it |
-| `cornerRadius(Radius)` | Rounded corners |
+| `cornerRadius(size)` | Rounded corners: points (`12.0`), a `Radius`, or `Corners`, each its own |
 | `border(color, width)` | A border |
 | `clipped()` | Cuts what it holds to its box, rounded corners included |
 | `opacity(o)` | How opaque it is, from 0 to 1 |
@@ -131,6 +132,10 @@ The first four are for stacks only:
 | `offset(x, y)`, `rotationEffect(degrees)`, `scaleEffect(factor)` | Where it is drawn, turned or scaled; the views around it do not move |
 | `blur(radius)` | Drawn blurred |
 | `zIndex(i)` | Drawn above siblings with a lower index |
+| `absolute(alignment, x, y)` | Out of the flow and over its parent, `x` and `y` points in from `alignment`: see [A view over the others](#a-view-over-the-others) |
+| `fixed(alignment, x, y)` | The same over the whole window |
+| `allowsHitTesting(false)` | The pointer goes through it, and what it holds, to what is behind |
+| `cursor(Cursor)` | The pointer's shape over it |
 | `help(text)` | A tip beside the pointer while it is over the view |
 | `overlay { … }`, `overlay(alignment) { … }` | Views over it, in a box as large as it is |
 | `backgroundView { … }`, `backgroundView(alignment) { … }` | Views behind it, in a box as large as it is |
@@ -144,6 +149,8 @@ The first four are for stacks only:
 | `hidden()` | Not drawn, though it keeps its space: no taps, no focus, nothing for a screen reader |
 | `font(look)`, `foregroundColor(color)`, `bold()` | The look of the text inside |
 | `scrolls()` | Scrolls what it holds vertically (stacks only) |
+| `wrap()` | Its children go on in a new line where they do not fit in one (stacks only) |
+| `safeAreaPadding(insets)` | More padding, each edge its own: with `ui.safeArea()`, it keeps clear of a phone's status bar (stacks only) |
 | `id(name)`, `idHash(hash)` | Its id: see [Ids](#ids) |
 | `onTapGesture { … }`, `focusable()` | Presses: see [A row that is pressed](#a-row-that-is-pressed) |
 | `transition(t)`, `animation(spec)` | Ease the view in and out as it comes and goes, or ease its changes: see [Coming and going](#coming-and-going) |
@@ -160,8 +167,42 @@ VStack { Text("A raised card"); }
     .padding(16.0)
     .background(SLATE_800)
     .marginX(16.0)
-    .styled((s) => s.shadow(ShadowSize.Lg).ring(1.0, SLATE_700, 0.0));
+    .shadow(ShadowSize.Lg)
+    .styled((s) => s.ring(1.0, SLATE_700, 0.0));
 ```
+
+### A view over the others
+
+`absolute` takes a view out of its parent's flow and puts it over the parent, at one of nine places. The two numbers are
+how far in from there it is: from the right and the bottom for `Alignment.BottomTrailing`. In the middle, they go right and
+down. Left out, they are 0.
+
+```ceesafe view
+var added = 0;
+VStack {
+    Text("A list, or a map");
+    Button("Add") { added += 1; }.absolute(Alignment.BottomTrailing, 20.0, 20.0);
+}
+    .maxWidth()
+    .maxHeight();
+```
+
+`fixed` does so over the window, wherever the view is written: a message at its bottom, or a cover over everything. A higher
+`zIndex` is on top.
+
+```ceesafe view
+Text("Saved")
+    .padding(12.0)
+    .background(Color.surface)
+    .cornerRadius(12.0)
+    .fixed(Alignment.Bottom, 0.0, 24.0)
+    .zIndex(10)
+    .allowsHitTesting(false);
+```
+
+`allowsHitTesting(false)` lets the pointer through to what is behind the message. The keyboard and a screen reader still
+reach what is in it. SwiftUI has neither `absolute` nor `fixed`. What it has is here too: `.overlay(alignment) { … }`,
+where the view underneath holds the one over it.
 
 ### Looks for a state or a width
 
@@ -1584,6 +1625,8 @@ focus and transitions holds for both:
 | `Spacer()` | `ui.open(Style.separator()); ui.close();` |
 | `ZStack { … }` | `ui.open(Style.row().overlap().center()); … ui.close();` |
 | `Rectangle().fill(c)` | `ui.open(Style.box().w(Size.grow()).h(Size.grow()).bg(c)); ui.close();` |
+
+[From calls to views](./calls-and-views.md) has the view for each call, for an app that moves to views.
 
 Views are values on the stack, and a frame in views allocates nothing for them. They cost a little more than the calls:
 a contacts screen moved to views took 12 % more instructions a frame. In a part that is drawn thousands of times, calls

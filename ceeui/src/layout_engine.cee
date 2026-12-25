@@ -164,6 +164,8 @@ struct Node {
 /// Where a link's text was drawn: one line of it (a link that wraps has an area for each line).
 struct LinkArea {
     id: u32;
+    /// The text element it is in.
+    text: u32;
     area: Rect;
     clipIndex: usize?;
 }
@@ -454,7 +456,7 @@ public struct LayoutTree<region r> {
             scratch: FixedList<usize>.over(scratch),
             remembered: FixedList<Remembered>.over(remembered),
             pointerOver: FixedList<u32>.over(pointerOver),
-            links: [LinkArea { id: 0, area: Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, clipIndex: null }; 32],
+            links: [LinkArea { id: 0, text: 0, area: Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, clipIndex: null }; 32],
             linkCount: 0,
             named: Palette.slate().named(false),
             pointerDeepest: 0,
@@ -531,6 +533,8 @@ public struct LayoutTree<region r> {
         let parent = this.openStack.last();
         var node = emptyNode();
         node.decl = decl;
+        // What floats in it is a root of its own, so it is told here.
+        node.decl.layout.untouchable = decl.layout.untouchable || this.nodes.items[parent].decl.layout.untouchable;
         let byPlace = derivedId(
             this.nodes.items[parent].id,
             this.nodes.items[parent].childCount + this.nodes.items[parent].floatingCount,
@@ -1033,20 +1037,22 @@ public struct LayoutTree<region r> {
                 break;
             }
         }
-        // A link's text under the pointer is under it as its own element, inside the text's.
+        // A link's text under the pointer is under it as its own element, inside the text's: where the text itself is
+        // not (it is hidden, or something floats over it), nor is the link.
         for (k in 0..this.linkCount) {
             let link = this.links[k];
-            let insideClip = insideClips(this, link.clipIndex, point);
-            if (link.area.contains(point) && insideClip && !this.isPointerOver(link.id)) {
+            let insideText = this.isPointerOver(link.text) && insideClips(this, link.clipIndex, point);
+            if (link.area.contains(point) && insideText && !this.isPointerOver(link.id)) {
                 this.pointerOver.push(link.id);
             }
         }
     }
 
-    /// Notes where the link `id`'s text was drawn on a line (placeText, placeStyledLine).
-    fn noteLink(borrow mut this, id: u32, area: Rect, clipIndex: usize?) {
+    /// Notes where the link `id`'s text, a part of the text element `text`, was drawn on a line (placeText,
+    /// placeStyledLine).
+    fn noteLink(borrow mut this, id: u32, text: u32, area: Rect, clipIndex: usize?) {
         if (id != 0 && this.linkCount < LINK_AREAS) {
-            this.links[this.linkCount] = LinkArea { id: id, area: area, clipIndex: clipIndex };
+            this.links[this.linkCount] = LinkArea { id: id, text: text, area: area, clipIndex: clipIndex };
             this.linkCount += 1;
         }
     }
@@ -1745,8 +1751,8 @@ fn insideClips(l: borrow LayoutTree, index: usize?, point: Vec2) -> bool {
 /// The depth-first part of `hitTest` for one subtree; true when anything in it contains the point.
 fn hitTestNode(l: borrow mut LayoutTree, index: usize, point: Vec2) -> bool {
     let node = l.nodes.items[index];
-    // A hidden element is under the pointer nowhere, nor is what it holds.
-    if (!node.placed || node.decl.layout.invisible) {
+    // A hidden element is under the pointer nowhere, nor is what it holds; nor one the pointer goes through.
+    if (!node.placed || node.decl.layout.invisible || node.decl.layout.untouchable) {
         return false;
     }
     var found = false;

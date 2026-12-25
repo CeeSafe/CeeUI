@@ -126,7 +126,8 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `VStack(alignment: .leading, spacing: 4)` | `VStack { … }.leading().spacing(4.0)` |
 | `ZStack(alignment: .topLeading)` | `ZStack { … }.alignment(Alignment.TopLeading)` |
 | `.frame(width: 80, height: 30)` | `.frame(80.0, 30.0)` |
-| `.frame(maxWidth: .infinity)` | `.maxWidth()` |
+| `.frame(maxWidth: .infinity)`, `.frame(maxWidth: 300)` | `.maxWidth()`, `.maxWidth(300.0)` |
+| `.frame(minWidth: 60)`, `.frame(minHeight: 40)` | `.minWidth(60.0)`, `.minHeight(40.0)` |
 | `.padding()` | `.padding(16.0)` |
 | `.font(.title2)`, `.font(.caption)` | `.title2()`, `.caption()` |
 | `.foregroundStyle(.red)` | `.foregroundColor(Color.red)` |
@@ -135,7 +136,10 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `HStack(alignment: .top)`, `.bottom` | `HStack { … }.alignTop()`, `.alignBottom()` |
 | `.background { RoundedRectangle(…) }` | `.backgroundView { RoundedRectangle(8.0).fill(…); }` |
 | `.overlay(alignment: .topTrailing) { … }` | `.overlay(Alignment.TopTrailing) { … }` |
-| `.clipShape(RoundedRectangle(cornerRadius: 8))` | `.cornerRadius(Radius.Md).clipped()` |
+| `.cornerRadius(12)` | `.cornerRadius(12.0)`; it rounds the background, and `.clipped()` cuts what is inside to it |
+| `.clipShape(RoundedRectangle(cornerRadius: 8))` | `.cornerRadius(8.0).clipped()` |
+| `.allowsHitTesting(false)` | The same |
+| `.safeAreaPadding()` | `.safeAreaPadding(ui.safeArea())`, on a stack |
 | `Ellipse()`, `Capsule()` | `Ellipse()`, `Capsule()` |
 | `LinearGradient(colors: [.red, .blue], startPoint: .leading, endPoint: .trailing)` | `LinearGradient(RED_500, BLUE_500, GradientDir.ToRight)` |
 | `LinearGradient(colors: [.red, .green, .blue], …)` | `LinearGradient(RED_500, BLUE_500, dir).via(GREEN_500)`; eight colours at most, and `.fillStops(stops, dir)` for more |
@@ -203,7 +207,7 @@ SwiftUI does, and the rest are the box's. Where they differ:
 - **Space outside the background** (SwiftUI's padding after a background) is a margin: `.marginTop(10.0)`.
 - **What a view has of its own comes first**: `Text("x").bold().padding(4.0)`. After the box is made, `bold()`,
   `font` and `foregroundColor` are the box's, which the text inside takes.
-- **`.styled((s) => …)` reaches everything else** a [Style](./styles.md) has: gradients, rings, a position. Hover, press
+- **`.styled((s) => …)` reaches everything else** a [Style](./styles.md) has: gradients, rings, blending. Hover, press
   and focus looks and a window's widths have modifiers: `.hover((s) => …)`, `.md((s) => …)`.
 
 ## Written differently, because of CeeSafe
