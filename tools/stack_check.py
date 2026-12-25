@@ -63,8 +63,9 @@ fn main() {
 """
 
 # A function's frame, by the end of its name in the C, and the most it may take in bytes. These are on the stack while what
-# is in a view is drawn, or while an app's action runs.
-BUDGETS = {"5Stack_draw": 2560, "5Stack_drawIn": 512, "_drawHeld": 1024, "10ButtonView_draw": 1024, "13TextFieldView_draw": 1024}
+# is in a view is drawn, or while an app's action runs. Compilers differ: _drawHeld is 736 with clang 21, and 1,136 with the
+# older one on CI's macOS 15.
+BUDGETS = {"5Stack_draw": 2560, "5Stack_drawIn": 512, "_drawHeld": 1536, "10ButtonView_draw": 1024, "13TextFieldView_draw": 1024}
 # A level of nesting: Stack.draw and drawIn, and the block that makes the next stack.
 LEVEL = 5120
 # A block with nine stacks beside each other: they are to share their place.
