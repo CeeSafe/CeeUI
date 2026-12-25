@@ -200,10 +200,11 @@ public struct Stack<region r, region u> {
         s.look.props.background = Color.hex(color);
         return s;
     }
-    /// Rounded corners.
-    public fn cornerRadius(this, r: Radius) -> Stack<r, u> {
+    /// Rounded corners: `size` points, `.cornerRadius(12.0)`, a size of Tailwind's, `.cornerRadius(Radius.Md)`, or each
+    /// corner its own, with `Corners`.
+    public fn cornerRadius<C: CornerSize>(this, size: C) -> Stack<r, u> {
         var s = this;
-        s.look.props.radius = Corners.all(radiusPx(r));
+        s.look.props.radius = size.corners();
         return s;
     }
     /// A border of `width` points.
@@ -238,16 +239,84 @@ public struct Stack<region r, region u> {
         s.look.props.justify = j;
         return s;
     }
-    /// As wide as its parent lets it be (SwiftUI's `.frame(maxWidth: .infinity)`).
-    public fn maxWidth(this) -> Stack<r, u> {
+    /// As wide as its parent lets it be (SwiftUI's `.frame(maxWidth: .infinity)`), or that up to `limit` points
+    /// (`.frame(maxWidth: 300)`).
+    public fn maxWidth(this, limit: f32? = null) -> Stack<r, u> {
         var s = this;
         s.look.props.width = Size.grow();
+        s.look.props.maxW = limit;
         return s;
     }
-    /// As tall as its parent lets it be.
-    public fn maxHeight(this) -> Stack<r, u> {
+    /// As tall as its parent lets it be, or that up to `limit` points.
+    public fn maxHeight(this, limit: f32? = null) -> Stack<r, u> {
         var s = this;
         s.look.props.height = Size.grow();
+        s.look.props.maxH = limit;
+        return s;
+    }
+    /// At least `v` points wide, and wider when what it holds is (SwiftUI's `.frame(minWidth: 60)`).
+    public fn minWidth(this, v: f32) -> Stack<r, u> {
+        var s = this;
+        s.look.props.minW = v;
+        return s;
+    }
+    /// At least `v` points tall, and taller when what it holds is.
+    public fn minHeight(this, v: f32) -> Stack<r, u> {
+        var s = this;
+        s.look.props.minH = v;
+        return s;
+    }
+    /// Its padding and `insets` more, each edge its own: with `ui.safeArea()`, its background reaches the screen's edges
+    /// and what it holds keeps clear of what the system draws there. After the padding it adds to.
+    public fn safeAreaPadding(this, insets: Insets) -> Stack<r, u> {
+        var s = this;
+        s.look = s.look.safe(insets);
+        return s;
+    }
+    /// Its children go on in a new line where they do not fit in one.
+    public fn wrap(this) -> Stack<r, u> {
+        var s = this;
+        s.look.props.wrap = true;
+        return s;
+    }
+    /// The pointer's shape over it: `Cursor.Pointer`.
+    public fn cursor(this, shape: Cursor) -> Stack<r, u> {
+        var s = this;
+        s.look.props.cursor = shape;
+        return s;
+    }
+    /// With false, a press, a hover and a scroll go through it, and through what it holds, to what is behind it: a
+    /// picture over a button. It is drawn as before, and the keyboard and a screen reader still reach it.
+    public fn allowsHitTesting(this, on: bool) -> Stack<r, u> {
+        var s = this;
+        s.look.props.untouchable = !on;
+        return s;
+    }
+    /// Out of its parent's flow and over it, taking no room: at `alignment`, and `x` and `y` points in from there (from
+    /// the middle: right and down). `.absolute(Alignment.BottomTrailing, 20.0, 20.0)` is a round button over a list.
+    /// Tailwind's `absolute`; SwiftUI has only `.overlay(alignment) { … }`, which is here too.
+    public fn absolute(
+        this, alignment: Alignment = Alignment.TopLeading, x: f32 = 0.0, y: f32 = 0.0,
+    ) -> Stack<r, u> => this.placed(Position.Absolute, alignment, x, y);
+    /// As `absolute`, but over the whole window, wherever it is declared: a message at its bottom,
+    /// `.fixed(Alignment.Bottom, 0.0, 24.0)`. `.zIndex` says which of two is on top.
+    public fn fixed(
+        this, alignment: Alignment = Alignment.TopLeading, x: f32 = 0.0, y: f32 = 0.0,
+    ) -> Stack<r, u> => this.placed(Position.Fixed, alignment, x, y);
+
+    fn placed(this, position: Position, alignment: Alignment, x: f32, y: f32) -> Stack<r, u> {
+        let right = alignment.x() is AxisAlign.End;
+        let bottom = alignment.y() is AxisAlign.End;
+        var s = this;
+        s.look.props.position = position;
+        s.look.props.middleX = alignment.x() is AxisAlign.Center;
+        s.look.props.middleY = alignment.y() is AxisAlign.Center;
+        s.look.props.insetRight = right;
+        s.look.props.insetBottom = bottom;
+        s.look.props.left = if (right) 0.0 else x;
+        s.look.props.right = if (right) x else 0.0;
+        s.look.props.top = if (bottom) 0.0 else y;
+        s.look.props.bottom = if (bottom) y else 0.0;
         return s;
     }
     /// The look the text inside takes where it inherits (Text does unless `.font` says otherwise).
@@ -916,10 +985,20 @@ public interface Modified<region r> {
     fn frame<region u>(this, width: f32, height: f32) -> Stack<r, u> => this.boxed().frame(width, height);
     fn width<region u>(this, v: f32) -> Stack<r, u> => this.boxed().width(v);
     fn height<region u>(this, v: f32) -> Stack<r, u> => this.boxed().height(v);
-    fn maxWidth<region u>(this) -> Stack<r, u> => this.boxed().maxWidth();
-    fn maxHeight<region u>(this) -> Stack<r, u> => this.boxed().maxHeight();
+    fn maxWidth<region u>(this, limit: f32? = null) -> Stack<r, u> => this.boxed().maxWidth(limit);
+    fn maxHeight<region u>(this, limit: f32? = null) -> Stack<r, u> => this.boxed().maxHeight(limit);
+    fn minWidth<region u>(this, v: f32) -> Stack<r, u> => this.boxed().minWidth(v);
+    fn minHeight<region u>(this, v: f32) -> Stack<r, u> => this.boxed().minHeight(v);
+    fn cursor<region u>(this, shape: Cursor) -> Stack<r, u> => this.boxed().cursor(shape);
+    fn allowsHitTesting<region u>(this, on: bool) -> Stack<r, u> => this.boxed().allowsHitTesting(on);
+    fn absolute<region u>(
+        this, alignment: Alignment = Alignment.TopLeading, x: f32 = 0.0, y: f32 = 0.0,
+    ) -> Stack<r, u> => this.boxed().absolute(alignment, x, y);
+    fn fixed<region u>(
+        this, alignment: Alignment = Alignment.TopLeading, x: f32 = 0.0, y: f32 = 0.0,
+    ) -> Stack<r, u> => this.boxed().fixed(alignment, x, y);
     fn background<region u>(this, color: u32) -> Stack<r, u> => this.boxed().background(color);
-    fn cornerRadius<region u>(this, radius: Radius) -> Stack<r, u> => this.boxed().cornerRadius(radius);
+    fn cornerRadius<region u, C: CornerSize>(this, size: C) -> Stack<r, u> => this.boxed().cornerRadius(size);
     fn border<region u>(this, color: u32, width: f32) -> Stack<r, u> => this.boxed().border(color, width);
     fn clipped<region u>(this) -> Stack<r, u> => this.boxed().clipped();
     fn opacity<region u>(this, o: f32) -> Stack<r, u> => this.boxed().opacity(o);

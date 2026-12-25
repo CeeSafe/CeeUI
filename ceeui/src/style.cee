@@ -44,6 +44,24 @@ public enum Radius {
     Full,
 }
 
+/// What `.cornerRadius` takes: points, a `Radius`, or `Corners`, each corner its own.
+public interface CornerSize {
+    fn corners(this) -> Corners;
+}
+impl CornerSize for f32 {
+    fn corners(this) -> Corners => Corners.all(this);
+}
+/// A number written as it is, `12.0`.
+impl CornerSize for f64 {
+    fn corners(this) -> Corners => Corners.all(round<f32>(this));
+}
+impl CornerSize for Radius {
+    fn corners(this) -> Corners => Corners.all(radiusPx(this));
+}
+impl CornerSize for Corners {
+    fn corners(this) -> Corners => this;
+}
+
 public fn radiusPx(r: Radius) -> f32 => match (r) {
     Radius.None => 0.0,
     Radius.Xs => 2.0,
@@ -179,6 +197,9 @@ struct Props {
     bottom: f32;
     insetRight: bool;
     insetBottom: bool;
+    /// Placed from the middle across, or down, where neither edge is given (`.absolute(Alignment.Bottom)`).
+    middleX: bool;
+    middleY: bool;
     /// pointer-events-none: an absolute or fixed element lets the pointer through to what is under it.
     passthrough: bool;
     z: i32;
@@ -201,6 +222,7 @@ struct Props {
     filter: FilterMode?;
     filterAmount: f32;
     invisible: bool;
+    untouchable: bool;
     grid: bool;
     gridRow: bool;
     /// Style.columns' columns this wide (0: they share the row's width).
@@ -260,6 +282,8 @@ fn noProps() -> Props => Props {
     bottom: 0.0,
     insetRight: false,
     insetBottom: false,
+    middleX: false,
+    middleY: false,
     passthrough: false,
     z: 0,
     cursor: null,
@@ -280,6 +304,7 @@ fn noProps() -> Props => Props {
     filter: null,
     filterAmount: 0.0,
     invisible: false,
+    untouchable: false,
     grid: false,
     gridRow: false,
     columnWidth: 0.0,
@@ -418,6 +443,7 @@ fn applyProps(d: borrow mut Decl, p: Props) {
     if (p.invisible) {
         d.layout.invisible = true;
     }
+    d.layout.untouchable = p.untouchable;
     // Among its siblings too, when it is not floating (a floating one is ordered among the roots).
     d.layout.order = p.z;
     d.layout.grid = p.grid;
@@ -476,9 +502,9 @@ fn applyProps(d: borrow mut Decl, p: Props) {
             };
             let anchorRight = p.right != 0.0 || p.insetRight;
             let anchorBottom = p.bottom != 0.0 || p.insetBottom;
-            let point =
-                if (anchorRight) (if (anchorBottom) AttachPoint.RightBottom else AttachPoint.RightTop)
-                    else (if (anchorBottom) AttachPoint.LeftBottom else AttachPoint.LeftTop);
+            let point = if (p.middleX || p.middleY) middlePoint(p, anchorRight, anchorBottom)
+                else if (anchorRight) (if (anchorBottom) AttachPoint.RightBottom else AttachPoint.RightTop)
+                else (if (anchorBottom) AttachPoint.LeftBottom else AttachPoint.LeftTop);
             d.floating.element = point;
             d.floating.parent = point;
             d.floating.offset = Vec2 {
@@ -650,6 +676,16 @@ fn applyProps(d: borrow mut Decl, p: Props) {
     if (p.noShrink) {
         d.layout.noShrink = true;
     }
+}
+
+/// The attach point of a floating element in the middle across, or down, or both.
+fn middlePoint(p: borrow Props, right: bool, bottom: bool) -> AttachPoint {
+    if (p.middleX) {
+        return if (p.middleY) AttachPoint.CenterCenter
+            else if (bottom) AttachPoint.CenterBottom
+            else AttachPoint.CenterTop;
+    }
+    return if (right) AttachPoint.RightCenter else AttachPoint.LeftCenter;
 }
 
 /// The gradient block of ParseComponentOptions.

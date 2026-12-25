@@ -20,6 +20,7 @@ const guide = [
     items: [
       { text: "Views", link: "/guide/views" },
       { text: "Coming from SwiftUI", link: "/guide/swiftui" },
+      { text: "From calls to views", link: "/guide/calls-and-views" },
       { text: "Layout", link: "/guide/layout" },
       { text: "Styles", link: "/guide/styles" },
       { text: "Text", link: "/guide/text" },

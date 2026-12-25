@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: MIT
+// The modifiers that place, size and round a view (views.cee): where a floating view is put, what a least and a most size
+// do, what `.cornerRadius` takes, and a view the pointer goes through. Uses ui_test.cee's FakePlatform, platformAt and
+// finish.
+
+import ceeui;
+
+fn isBox(ui: borrow Ui, name: StringView, x: f32, y: f32, w: f32, h: f32) -> Result<void, TestFailure> {
+    let b = ui.boxOf(name) ?? Rect.zero();
+    if (b.x == x && b.y == y && b.w == w && b.h == h) {
+        return Ok();
+    }
+    var said = String.create();
+    said.format($"{name} is at {b.x}, {b.y}, {b.w} by {b.h}");
+    return Check.fail(said.view());
+}
+
+@builder fn placedView(ui: borrow mut Ui) {
+    VStack {
+        VStack {
+            Rectangle().frame(20.0, 10.0).absolute().id("start");
+            Rectangle().frame(20.0, 10.0).absolute(Alignment.TopLeading, 3.0, 4.0).id("in");
+            Rectangle().frame(20.0, 10.0).absolute(Alignment.Top, 0.0, 5.0).id("top");
+            Rectangle().frame(20.0, 10.0).absolute(Alignment.Center).id("center");
+            Rectangle().frame(20.0, 10.0).absolute(Alignment.Leading, 6.0).id("leading");
+            Rectangle().frame(20.0, 10.0).absolute(Alignment.Trailing, 6.0).id("trailing");
+            Rectangle().frame(20.0, 10.0).absolute(Alignment.BottomTrailing, 7.0, 8.0).id("corner");
+            Rectangle().frame(20.0, 10.0).absolute(Alignment.BottomTrailing).id("end");
+            Rectangle().frame(20.0, 10.0).fixed(Alignment.Bottom, 0.0, 24.0).id("message");
+        }
+            .frame(200.0, 100.0)
+            .id("card");
+    }
+        .leading()
+        .padding(50.0);
+}
+
+@test
+fn aFloatingViewIsPlacedByItsAlignment() -> Result<void, TestFailure> {
+    var storage = heap(2097152);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    placedView(mut ui);
+    finish(mut ui, mut platform)?;
+    isBox(ui, "card", 50.0, 50.0, 200.0, 100.0)?;
+    isBox(ui, "start", 50.0, 50.0, 20.0, 10.0)?;
+    isBox(ui, "in", 53.0, 54.0, 20.0, 10.0)?;
+    isBox(ui, "top", 140.0, 55.0, 20.0, 10.0)?;
+    isBox(ui, "center", 140.0, 95.0, 20.0, 10.0)?;
+    isBox(ui, "leading", 56.0, 95.0, 20.0, 10.0)?;
+    isBox(ui, "trailing", 224.0, 95.0, 20.0, 10.0)?;
+    isBox(ui, "corner", 223.0, 132.0, 20.0, 10.0)?;
+    isBox(ui, "end", 230.0, 140.0, 20.0, 10.0)?;
+    return isBox(ui, "message", 190.0, 266.0, 20.0, 10.0);
+}
+
+@builder fn sizedView(ui: borrow mut Ui) {
+    VStack {
+        VStack { Rectangle().frame(20.0, 10.0); }.minWidth(60.0).minHeight(40.0).id("least");
+        VStack { Rectangle().frame(90.0, 50.0); }.minWidth(60.0).minHeight(40.0).id("larger");
+        VStack { Rectangle().frame(20.0, 10.0); }.maxWidth(300.0).id("limited");
+        VStack { Rectangle().frame(20.0, 10.0); }.maxWidth(900.0).id("room");
+        VStack { Rectangle().frame(20.0, 10.0); }.maxWidth(300.0).maxWidth().id("all");
+        VStack { Rectangle().frame(20.0, 10.0); }
+            .padding(5.0)
+            .safeAreaPadding(Insets { left: 1.0, top: 2.0, right: 3.0, bottom: 4.0 })
+            .id("safe");
+        HStack {
+            for (_ in 0..3) {
+                Rectangle().frame(40.0, 10.0);
+            }
+        }
+            .spacing(0.0)
+            .width(100.0)
+            .wrap()
+            .id("lines");
+    }
+        .leading()
+        .spacing(0.0)
+        .width(400.0);
+}
+
+@test
+fn leastAndMostSizes() -> Result<void, TestFailure> {
+    var storage = heap(2097152);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    sizedView(mut ui);
+    finish(mut ui, mut platform)?;
+    isBox(ui, "least", 0.0, 0.0, 60.0, 40.0)?;
+    isBox(ui, "larger", 0.0, 40.0, 90.0, 50.0)?;
+    isBox(ui, "limited", 0.0, 90.0, 300.0, 10.0)?;
+    isBox(ui, "room", 0.0, 100.0, 400.0, 10.0)?;
+    isBox(ui, "all", 0.0, 110.0, 400.0, 10.0)?;
+    isBox(ui, "safe", 0.0, 120.0, 34.0, 26.0)?;
+    return isBox(ui, "lines", 0.0, 146.0, 100.0, 20.0);
+}
+
+@builder fn roundedView(ui: borrow mut Ui, side: f32) {
+    VStack {
+        VStack {}.frame(40.0, 40.0).background(RED_500).cornerRadius(12.0);
+        VStack {}.frame(40.0, 40.0).background(RED_500).cornerRadius(side);
+        VStack {}.frame(40.0, 40.0).background(RED_500).cornerRadius(Radius.Md);
+        VStack {}
+            .frame(40.0, 40.0)
+            .background(RED_500)
+            .cornerRadius(Corners { topLeft: 1.0, topRight: 2.0, bottomRight: 3.0, bottomLeft: 4.0 });
+        Text("x").background(RED_500).cornerRadius(4.0);
+    }
+}
+
+@test
+fn aCornerRadiusIsPointsOrASizeOrEachItsOwn() -> Result<void, TestFailure> {
+    var storage = heap(2097152);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    roundedView(mut ui, 9.5);
+    finish(mut ui, mut platform)?;
+    let first: [f32; 5] = [12.0, 9.5, radiusPx(Radius.Md), 1.0, 4.0];
+    let last: [f32; 5] = [12.0, 9.5, radiusPx(Radius.Md), 4.0, 4.0];
+    var n: usize = 0;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Fill(_, _, corners) => {
+                var said = String.create();
+                said.format($"fill {n} has corners {corners.topLeft} and {corners.bottomLeft}");
+                Check.isTrue(n < 5 && corners.topLeft == first[n] && corners.bottomLeft == last[n], said.view())?;
+                n += 1;
+            }
+            _ => {}
+        }
+    }
+    return Check.equalU64(5, n as u64);
+}
+
+struct CoverPresses {
+    under: u32;
+    over: u32;
+    deep: u32;
+}
+
+/// A button, and over it a cover that holds a button and, floating in it, one more.
+@builder fn coveredView(ui: borrow mut Ui, app: borrow mut CoverPresses, takes: bool) {
+    VStack {
+        Button("Under") { app.under += 1; }.id("under").absolute();
+        VStack {
+            Button("Over") { app.over += 1; }.id("over");
+            Button("Deep") { app.deep += 1; }.id("deep").absolute().zIndex(5);
+        }
+            .frame(200.0, 100.0)
+            .absolute()
+            .zIndex(2)
+            .allowsHitTesting(takes)
+            .id("cover");
+    }
+        .frame(200.0, 100.0);
+}
+
+fn pressCovered(ui: borrow mut Ui, app: borrow mut CoverPresses, takes: bool) -> Result<void, TestFailure> {
+    var platform = platformAt(400.0, 300.0, 6.0, 6.0);
+    for (step in 0..4) {
+        platform.pointerState.pressed = step == 2;
+        platform.pointerState.down = step == 2;
+        platform.pointerState.released = step == 3;
+        ui.begin(mut platform);
+        coveredView(mut ui, mut app, takes);
+        finish(mut ui, mut platform)?;
+    }
+    return Ok();
+}
+
+@test
+fn thePointerGoesThroughWhatDoesNotAllowHits() -> Result<void, TestFailure> {
+    var storage = heap(2097152);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var app = CoverPresses { under: 0, over: 0, deep: 0 };
+    pressCovered(mut ui, mut app, true)?;
+    Check.isTrue(app.under == 0 && app.deep == 1, "the topmost button is pressed, not the one behind the cover")?;
+    app = CoverPresses { under: 0, over: 0, deep: 0 };
+    pressCovered(mut ui, mut app, false)?;
+    Check.isTrue(app.under == 1, "the button behind the cover is pressed")?;
+    return Check.isTrue(app.over == 0 && app.deep == 0, "and none in it, floating or not");
+}
+
+@builder fn linkView(ui: borrow mut Ui, covered: bool) {
+    VStack {
+        let styles = [RichRun.of(14, TextStyle.of().size(14.0).link("privacy"))];
+        ui.richLabel("Privacy Policy".bytes(), TextStyle.of().size(14.0), styles[..]);
+    }
+    if (covered) {
+        VStack {}.frame(300.0, 200.0).background(SLATE_800).fixed().zIndex(3);
+    }
+}
+
+@test
+fn aLinkUnderAPanelOrHiddenIsNotPressed() -> Result<void, TestFailure> {
+    for (k in 0..3) {
+        var storage = heap(2097152);
+        let memory = FixedBufferAllocator.over(mut storage.viewMut());
+        var ui = Ui.create(memory, UiCapacity.of(64));
+        var platform = platformAt(400.0, 300.0, 6.0, 6.0);
+        var hit = false;
+        for (step in 0..4) {
+            platform.pointerState.pressed = step == 2;
+            platform.pointerState.down = step == 2;
+            platform.pointerState.released = step == 3;
+            ui.begin(mut platform);
+            hit = hit || ui.clicked("privacy");
+            if (k == 1) {
+                hiddenLink(mut ui);
+            } else {
+                linkView(mut ui, k == 2);
+            }
+            finish(mut ui, mut platform)?;
+        }
+        Check.isTrue(hit == (k == 0), if (k == 0) "a link is pressed" else if (k == 1) "a hidden one is not" else "nor one under a panel")?;
+    }
+    return Ok();
+}
+
+@builder fn hiddenLink(ui: borrow mut Ui) {
+    VStack {
+        let styles = [RichRun.of(14, TextStyle.of().size(14.0).link("privacy"))];
+        ui.richLabel("Privacy Policy".bytes(), TextStyle.of().size(14.0), styles[..]);
+    }
+        .hidden();
+}
