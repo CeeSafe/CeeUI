@@ -27,7 +27,7 @@ const MOST_ALIKE: usize = 10000;
 /// Safety: the C function reads the path during the call only, and it ends with a zero byte.
 public fn moveToTrash(path: StringView) -> Result<void, TrashError> {
     // A zero byte would end the path early, and name something else.
-    if (!there(path) || !isWhole(path) || path.contains("\0")) {
+    if (!isWhole(path) || path.contains("\0")) {
         return Err(TrashError.Missing);
     }
     var text = Vector<u8>.create();
@@ -35,6 +35,7 @@ public fn moveToTrash(path: StringView) -> Result<void, TrashError> {
     text.push(0);
     return match (unsafe { ceeui_trash(text[..].ptr as *CChar) }) {
         1 => Ok(),
+        2 => Err(TrashError.Missing),
         0 => Err(TrashError.Refused),
         _ => moveIntoTrash(path, usersTrash().view()),
     };

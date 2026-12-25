@@ -3,8 +3,8 @@
  * Puts a file or folder into the trash of macOS or the Recycle Bin of Windows, as the Finder and the Explorer do.
  *
  * ceeui_trash: `path` is a whole path in UTF-8 that ends with a 0. It is read during the call only, and nothing is kept.
- * Any thread may call it. It gives 1 when what has that name is in the trash now, 0 when all is as it was, as the system
- * refused or lacks what it needs, and -1 on other systems.
+ * Any thread may call it. It gives 1 when what has that name is in the trash now, 2 when nothing has that name, 0 when all
+ * is as it was, as the system refused or lacks what it needs, and -1 on other systems.
  */
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE
@@ -21,11 +21,15 @@ int32_t ceeui_trash(const char *path);
 
 #if defined(__APPLE__) && TARGET_OS_OSX
 #include <dlfcn.h>
+#include <errno.h>
+#include <sys/stat.h>
 
 typedef void *object;
 typedef void *selector;
 
 int32_t ceeui_trash(const char *path) {
+    struct stat status;
+    if (path != NULL && lstat(path, &status) != 0 && (errno == ENOENT || errno == ENOTDIR)) return 2;
     /* The window's code loads AppKit the same way, so that no framework is linked. */
     if (dlopen("/System/Library/Frameworks/Foundation.framework/Foundation", RTLD_LAZY) == NULL) return 0;
     object (*named)(const char *) = (object (*)(const char *))dlsym(RTLD_DEFAULT, "objc_getClass");
@@ -61,7 +65,6 @@ int32_t ceeui_trash(const char *path) {
 #include <windows.h>
 #include <shellapi.h>
 #include <stdlib.h>
-#include <stdio.h>
 
 typedef int(WINAPI *file_operation)(LPSHFILEOPSTRUCTW);
 
@@ -70,7 +73,6 @@ int32_t ceeui_trash(const char *path) {
     HMODULE shell = LoadLibraryW(L"shell32.dll");
     file_operation operate =
         shell != NULL ? (file_operation)(void *)GetProcAddress(shell, "SHFileOperationW") : NULL;
-    fprintf(stderr, "shell %p operate %p\n", (void *)shell, (void *)operate);
     if (path == NULL || operate == NULL) return 0;
     int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
     if (length <= 1) return 0;
@@ -84,17 +86,17 @@ int32_t ceeui_trash(const char *path) {
         /* It would take these as a pattern for many files. No file has them in its name. */
         if (names[i] == L'*' || names[i] == L'?') plain = 0;
     }
-    if (plain) {
+    if (plain && GetFileAttributesW(names) == INVALID_FILE_ATTRIBUTES) {
+        DWORD why = GetLastError();
+        done = why == ERROR_FILE_NOT_FOUND || why == ERROR_PATH_NOT_FOUND ? 2 : 0;
+    } else if (plain) {
         SHFILEOPSTRUCTW what = {0};
         what.wFunc = FO_DELETE;
         what.pFrom = names;
         /* Windows asks the user before it deletes for good what the bin cannot hold, and shows nothing else. */
         what.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOF_NOERRORUI | FOF_SILENT;
-        int code = operate(&what);
-        done = code == 0 && !what.fAnyOperationsAborted ? 1 : 0;
-        fprintf(stderr, "code 0x%x aborted %d\n", code, what.fAnyOperationsAborted);
+        done = operate(&what) == 0 && !what.fAnyOperationsAborted ? 1 : 0;
     }
-    fprintf(stderr, "path [%s] length %d plain %d\n", path, length, plain);
     free(names);
     return done;
 }

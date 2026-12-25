@@ -95,17 +95,26 @@ fn theSystemsTrashTakesAFile() -> Result<void, TestFailure> {
     let root = Directory.temporary()!;
     let note = inFolder(root.view(), "CeeUI trash test é.txt");
     make(note.view(), "thrown away")?;
-    let at = note.view();
-    let isThere = there(at);
-    Console.writeLine($"path [{at}] there {isThere}");
     match (moveToTrash(note.view())) {
         Ok(_) => {}
         // Linux has the temporary folder on another disk now and then.
         Err(TrashError.OtherDisk) => { return Check.isTrue(there(note.view()), "it stays"); }
-        Err(e) => {
-            Console.writeLine(if (e == TrashError.Missing) "missing" else "refused");
-            return Check.isTrue(false, "the system took it");
-        }
+        Err(_) => { return Check.isTrue(false, "the system took it"); }
     }
-    return Check.isFalse(there(note.view()), "it is gone from its place");
+    Check.isTrue(File.open(note.view()).isErr(), "it is gone from its place")?;
+    match (moveToTrash(note.view())) {
+        Err(TrashError.Missing) => { return Ok(); }
+        _ => { return Check.isTrue(false, "and cannot go again"); }
+    }
+}
+
+@test
+fn theSystemsTrashWhy() -> Result<void, TestFailure> {
+    let root = Directory.temporary()!;
+    let note = inFolder(root.view(), "plain.txt");
+    make(note.view(), "x")?;
+    match (File.linkStatus(note.view())) { Ok(_) => { Console.writeLine("link ok"); } Err(e) => { Console.writeLine($"link: {e}"); } }
+    match (File.status(note.view())) { Ok(_) => { Console.writeLine("status ok"); } Err(e) => { Console.writeLine($"status: {e}"); } }
+    match (File.status(root.view())) { Ok(_) => { Console.writeLine("folder ok"); } Err(e) => { Console.writeLine($"folder: {e}"); } }
+    return Ok();
 }
