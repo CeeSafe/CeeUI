@@ -529,9 +529,34 @@ impl Controls {
     ) -> FieldEvents {
         // A longer text than the field measures stays whole; typing adds nothing to it.
         let most = room.length.min(FIELD_TEXT_MOST.max(len));
-        let buf = borrow mut room[0..most];
+        let events = Controls.fieldEdited(mut ui, h, masked, borrow mut room[0..most], mut len, given);
+        Controls.fieldDrawn(
+            mut ui,
+            h,
+            if (name.length > 0) name else placeholder,
+            placeholder,
+            masked,
+            room[0..len],
+            events.edit,
+        );
+        if (ui.fieldMenuOwner() == h) {
+            Controls.fieldMenu(mut ui, h, events.edit.selects() && !masked);
+        }
+        return events;
+    }
+
+    /// The frame's keys and pointer on a field's text. It and `fieldDrawn` are apart so that the buffers of the one are
+    /// not on the stack with those of the other: a field is drawn deep in a window's views.
+    @outOfLine
+    fn fieldEdited(
+        ui: borrow mut Ui,
+        h: u32,
+        masked: bool,
+        buf: SliceMut<u8>,
+        len: borrow mut usize,
+        given: TextEdit?,
+    ) -> FieldEvents {
         ui.registerFocusable(h);
-        let row = ControlId.hashed(h).part("text", -1);
         // The caret and selection the Ui keeps for the focused field; a field focused anew starts with its caret at
         // the end.
         var edit = given ?? (if (ui.fieldMarks.owner == h) ui.fieldMarks.edit else TextEdit.at(len));
@@ -742,6 +767,24 @@ impl Controls {
         if (ui.fieldMarks.owner == h) {
             ui.fieldMarks.edit = edit;
         }
+        return FieldEvents { changed: changed, submitted: submitted, edit: edit };
+    }
+
+    /// Draws a field with the text `buf`, and asks for the places of its marks.
+    @outOfLine
+    fn fieldDrawn(
+        ui: borrow mut Ui,
+        h: u32,
+        name: StringView,
+        placeholder: StringView,
+        masked: bool,
+        buf: Slice<u8>,
+        edit: TextEdit,
+    ) {
+        let len = buf.length;
+        let focused = ui.hasFocus(h);
+        let box = ui.boxOfHash(h);
+        let row = ControlId.hashed(h).part("text", -1);
         // A right-to-left paragraph sits at the field's right, as it reads, and in a right-to-left layout one with no
         // direction of its own does: nothing, a number, dots. Longer than the field, those show their start, at the left.
         let rtl = !masked && bidiParagraphRtl(buf[0..len]);
@@ -753,14 +796,8 @@ impl Controls {
             null => false,
         };
         let atRight = rtl || (!wide && fieldAtRight(buf[0..len], masked, ui.isRightToLeft()));
-        var look = Controls.fieldStyle(ui, h, focused);
-        if (atRight) {
-            // In a row, where the text's own row keeps its length (shrink0): squeezed into the field, it would show the
-            // text's end.
-            look = look.flexRow().alignXY(AxisAlign.End, AxisAlign.Center);
-        }
-        ui.open(look);
-        let node = ui.access(h, AccessRole.TextField, (if (name.length > 0) name else placeholder).bytes());
+        Controls.openField(mut ui, h, focused, atRight);
+        let node = ui.access(h, AccessRole.TextField, name.bytes());
         var dots = [0u8; 1020];
         let dotCount = if (masked) maskInto(buf[0..len], mut dots) else 0;
         if (masked) {
@@ -776,9 +813,7 @@ impl Controls {
         }
         let composing = focused && !masked && ui.composition().length > 0;
         let shift = if (focused && ui.fieldMarks.owner == h) ui.fieldMarks.shift else 0.0;
-        // At the field's right, a margin on that side moves it.
-        let line = Style.row().idHash(row).shrink0().alignXY(AxisAlign.Start, AxisAlign.Center);
-        ui.open(if (atRight) line.mr(-shift) else line.ml(shift));
+        Controls.openFieldLine(mut ui, row, atRight, shift);
         if (composing) {
             // The text with the composition spliced in at the caret; its underline and the caret are placed at the
             // frame's end.
@@ -822,23 +857,33 @@ impl Controls {
             let none = [0u8; 1];
             ui.fieldMarks.hovered.ask(h, row, buf[0..len], masked, atRight, false, false, edit, none[0..0], 0);
         }
-        if (ui.fieldMenuOwner() == h) {
-            var open = ui.hasFocus(h);
-            let chose = Controls.editMenu(
-                mut ui,
-                "ceeui-field-menu",
-                mut open,
-                ui.fieldMenuX,
-                ui.fieldMenuY,
-                edit.selects() && !masked,
-            );
-            if (chose) {
-                ui.fieldMenuChoice = h;
-            }
-            if (!open) {
-                ui.closeFieldMenu();
-            }
+    }
+
+    @outOfLine
+    fn openField(ui: borrow mut Ui, h: u32, focused: bool, atRight: bool) {
+        let look = Controls.fieldStyle(ui, h, focused);
+        // At its right, in a row, where the text's own row keeps its length (shrink0): squeezed into the field, it would
+        // show the text's end.
+        ui.open(if (atRight) look.flexRow().alignXY(AxisAlign.End, AxisAlign.Center) else look);
+    }
+
+    /// The row of a field's text, moved by `shift`: at the field's right, by a margin on that side.
+    @outOfLine
+    fn openFieldLine(ui: borrow mut Ui, row: u32, atRight: bool, shift: f32) {
+        let line = Style.row().idHash(row).shrink0().alignXY(AxisAlign.Start, AxisAlign.Center);
+        ui.open(if (atRight) line.mr(-shift) else line.ml(shift));
+    }
+
+    /// The field's edit menu, open where the pointer asked for it.
+    @outOfLine
+    fn fieldMenu(ui: borrow mut Ui, h: u32, selects: bool) {
+        var open = ui.hasFocus(h);
+        let chose = Controls.editMenu(mut ui, "ceeui-field-menu", mut open, ui.fieldMenuX, ui.fieldMenuY, selects);
+        if (chose) {
+            ui.fieldMenuChoice = h;
         }
-        return FieldEvents { changed: changed, submitted: submitted, edit: edit };
+        if (!open) {
+            ui.closeFieldMenu();
+        }
     }
 }

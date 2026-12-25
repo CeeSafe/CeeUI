@@ -60,15 +60,20 @@ fn listLook<region u>(ui: borrow Ui<u>, look: Style, plain: bool) -> Style {
     return look.bg(ui.tone(SLATE_950));
 }
 
+/// Puts the List's rows that are not in a Section in cards from now on; what `restoreGrouping` ends it with.
+@outOfLine
+fn beginCards<region u>(ui: borrow mut Ui<u>, plain: bool) -> Grouping =>
+    ui.tree.beginGrouping(declOf(rowsLook(ui, plain), ui.rightToLeft));
+
 /// A List's content: what is not in a Section goes in cards (LayoutTree.beginGrouping), and every view in it is a row.
 fn drawList<region r, region u>(
     ui: borrow mut Ui<u>,
     h: u32,
-    body: StackBody<r, u>,
+    content: borrow mut(r) fn(borrow mut Ui<u>),
     plain: bool,
     multi: bool,
 ) {
-    let grouping = ui.tree.beginGrouping(declOf(rowsLook(ui, plain), ui.rightToLeft));
+    let grouping = beginCards(mut ui, plain);
     let rowMode = ui.presenting.rowMode;
     let listPlain = ui.presenting.listPlain;
     let selectList = ui.presenting.selectList;
@@ -79,7 +84,7 @@ fn drawList<region r, region u>(
     ui.moveListBegin(h);
     let choosing = ui.presenting.choosing.list;
     ui.presenting.choosing.list = if (multi) h else 0;
-    drawBody(mut ui, body);
+    content(mut ui);
     ui.presenting.choosing.list = choosing;
     ui.moveListEnd(h);
     if (ui.presenting.rowTagCount > 0) {
@@ -175,12 +180,27 @@ impl<region r> Ui<r> {
 fn drawSection<region r, region u>(
     ui: borrow mut Ui<u>,
     h: u32,
-    body: StackBody<r, u>,
+    content: borrow mut(r) fn(borrow mut Ui<u>),
     header: StringView<r>?,
     footer: StringView<r>?,
 ) {
+    openSection(mut ui, h, header);
+    let grouping = ui.tree.pauseGrouping();
+    let rowMode = ui.presenting.rowMode;
+    ui.presenting.rowMode = true;
+    content(mut ui);
+    ui.presenting.rowMode = rowMode;
+    ui.tree.restoreGrouping(grouping);
+    closeSection(mut ui, footer);
+}
+
+/// A Section's header and footer are in the grey of a note.
+fn noteLook<region u>(ui: borrow Ui<u>) -> TextStyle => TextStyle.of().size(13.0).color(ui.tone(SLATE_400));
+
+/// Draws the header, and opens the card of the rows.
+@outOfLine
+fn openSection<region u>(ui: borrow mut Ui<u>, h: u32, header: StringView?) {
     let plain = ui.presenting.listPlain;
-    let note = TextStyle.of().size(13.0).color(ui.tone(SLATE_400));
     match (header) {
         Some(text) => {
             if (text.length > 0) {
@@ -197,24 +217,23 @@ fn drawSection<region r, region u>(
                 } else {
                     ui.open(Style.box().directed().px(ROW_PADDING_X));
                 }
-                ui.label(text, note);
+                ui.label(text, noteLook(ui));
                 ui.close();
             }
         }
         null => {}
     }
     ui.open(rowsLook(ui, plain));
-    let grouping = ui.tree.pauseGrouping();
-    let rowMode = ui.presenting.rowMode;
-    ui.presenting.rowMode = true;
-    drawBody(mut ui, body);
-    ui.presenting.rowMode = rowMode;
-    ui.tree.restoreGrouping(grouping);
+}
+
+/// Closes the card, and draws the footer.
+@outOfLine
+fn closeSection<region u>(ui: borrow mut Ui<u>, footer: StringView?) {
     ui.close();
     match (footer) {
         Some(text) => {
             ui.open(Style.box().directed().px(ROW_PADDING_X));
-            ui.label(text, note);
+            ui.label(text, noteLook(ui));
             ui.close();
         }
         null => {}

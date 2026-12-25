@@ -729,6 +729,7 @@ fn lazyPerRow(lazy: LazyRows, inner: f32, gap: f32) -> usize => match (lazy.colu
 };
 
 /// A spacer of `length` points along a lazy stack, in place of the rows not drawn.
+@outOfLine
 fn lazySpacer<region u>(ui: borrow mut Ui<u>, horizontal: bool, length: f32) {
     if (length <= 0.0) {
         return;
@@ -748,11 +749,33 @@ fn lazyStart(b: Rect, screen: Dims, horizontal: bool, rightToLeft: bool) -> f32 
 fn drawLazy<region r, region u>(
     ui: borrow mut Ui<u>,
     h: u32,
-    body: StackBody<r, u>,
+    content: borrow mut(r) fn(borrow mut Ui<u>),
     lazy: LazyRows,
     gap: f32,
     sizeOf: (borrow mut(r) fn(usize) -> f32)?,
 ) {
+    let savedFirst = ui.presenting.lazyFirst;
+    let savedEnd = ui.presenting.lazyEnd;
+    let after = lazyOpens(mut ui, h, lazy, gap, sizeOf);
+    content(mut ui);
+    if (lazy.columns != null) {
+        ui.close();
+    }
+    ui.presenting.lazyFirst = savedFirst;
+    ui.presenting.lazyEnd = savedEnd;
+    lazySpacer(mut ui, lazy.horizontal, after);
+}
+
+/// What comes before the rows in view: which they are, the spacer for those before, and a grid's columns, opened. The
+/// room of the rows after them.
+@outOfLine
+fn lazyOpens<region u>(
+    ui: borrow mut Ui<u>,
+    h: u32,
+    lazy: LazyRows,
+    gap: f32,
+    sizeOf: (borrow mut fn(usize) -> f32)?,
+) -> f32 {
     let screen = ui.screenSize();
     let extent = if (lazy.horizontal) screen.w else screen.h;
     // Its rows begin after its padding; a grid's columns share what is inside its padding across it, as wide as it
@@ -817,8 +840,6 @@ fn drawLazy<region r, region u>(
     }
     // A spacer and the gap after it take the room of the rows before; the same after.
     lazySpacer(mut ui, lazy.horizontal, plan.before);
-    let savedFirst = ui.presenting.lazyFirst;
-    let savedEnd = ui.presenting.lazyEnd;
     ui.presenting.lazyFirst = firstRow * perRow;
     ui.presenting.lazyEnd = (endRow * perRow).min(lazy.count);
     match (lazy.columns) {
@@ -835,14 +856,10 @@ fn drawLazy<region r, region u>(
                 cells.props.columnTracks = ui.tree.mixedColumns(c.tracks);
             }
             ui.open(cells);
-            drawBody(mut ui, body);
-            ui.close();
         }
-        null => { drawBody(mut ui, body); }
+        null => {}
     }
-    ui.presenting.lazyFirst = savedFirst;
-    ui.presenting.lazyEnd = savedEnd;
-    lazySpacer(mut ui, lazy.horizontal, plan.after);
+    return plan.after;
 }
 
 fn lazyStack<region r, region u>(
