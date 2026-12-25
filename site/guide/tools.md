@@ -84,8 +84,9 @@ What to know of each system:
   `ceeui-pack` does not make a profile.
 - **Android.** From Android 7.1 (API level 25). The NDK, build-tools and platform are the newest under
   `ANDROID_HOME`. `--abi arm64-v8a,x86_64` builds a library for each; the 32-bit `armeabi-v7a` and `x86` need
-  ceesafec 0.84.0 or later. The activity is kept through a rotation and the keyboard. The debug key makes an app
-  that installs but is not a store build.
+  ceesafec 0.84.0 or later. The app stays open through a rotation, the keyboard, and
+  a change of the phone's theme, font size or language. The debug key makes an app that installs but is not a store
+  build.
 - **macOS.** Signed ad hoc, for this Mac. There is no Developer ID, notarization or icon yet.
 
 ### A build for a store
