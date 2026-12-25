@@ -669,6 +669,7 @@ fn update(ui: borrow mut Ui, app: borrow mut DemoApp) {
         ui.bind("secondary-shift-l", "toggle-theme", "");
         ui.bind("secondary-shift-i", "open-inspector", "");
         ui.bind("secondary-b", "mark-bold", "");
+        ui.bind("secondary-i", "mark-italic", "");
         ui.bind("secondary-e", "mark-code", "");
         ui.bind("secondary-k", "mark-accent", "");
         app.bound = true;
@@ -1583,13 +1584,14 @@ fn clipSection(ui: borrow mut Ui) {
 /// The Editor page's text when it first opens: paragraphs that wrap, and lines in Arabic, Hebrew, both directions
 /// and Japanese, to edit, select and undo.
 static EDITOR_SAMPLE: StringView =
-    "CeeUI's text editor: a TextDocument in the program's own memory, edited with Controls.richEditor. Select text and make it bold, code or an accent with the buttons above, or with the platform's B, E and K shortcuts.\n\nType anywhere, select with the pointer (a double click selects a word, a triple click a line) or with Shift and the arrows, and move by words with Option on macOS or Control elsewhere. Undo and Redo take back a word of typing at a time. This paragraph is long, so it wraps at the view's width: Up and Down move by the rows you see, and Page Up and Page Down by a view's height.\n\n\u{645}\u{631}\u{62D}\u{628}\u{627} \u{628}\u{627}\u{644}\u{639}\u{627}\u{644}\u{645}: \u{647}\u{630}\u{627} \u{633}\u{637}\u{631} \u{639}\u{631}\u{628}\u{64A} \u{64A}\u{628}\u{62F}\u{623} \u{645}\u{646} \u{627}\u{644}\u{64A}\u{645}\u{64A}\u{646}.\n\u{5E9}\u{5DC}\u{5D5}\u{5DD} \u{5E2}\u{5D5}\u{5DC}\u{5DD}: \u{5E9}\u{5D5}\u{5E8}\u{5D4} \u{5D1}\u{5E2}\u{5D1}\u{5E8}\u{5D9}\u{5EA}.\nInvoice 1024 \u{644}\u{644}\u{639}\u{645}\u{64A}\u{644} \u{645}\u{62D}\u{645}\u{62F}, paid in full.\n\u{3053}\u{3093}\u{306B}\u{3061}\u{306F}\u{3001}\u{4E16}\u{754C}\u{3002}\u{65E5}\u{672C}\u{8A9E}\u{306E}\u{5165}\u{529B}\u{3082}\u{3067}\u{304D}\u{307E}\u{3059}\u{3002}\n";
+    "CeeUI's text editor: a TextDocument in the program's own memory, edited with Controls.richEditor. Select text and make it bold, italic, code or an accent with the buttons above, or with the platform's B, I, E and K shortcuts.\n\nType anywhere, select with the pointer (a double click selects a word, a triple click a line) or with Shift and the arrows, and move by words with Option on macOS or Control elsewhere. Undo and Redo take back a word of typing at a time. This paragraph is long, so it wraps at the view's width: Up and Down move by the rows you see, and Page Up and Page Down by a view's height.\n\n\u{645}\u{631}\u{62D}\u{628}\u{627} \u{628}\u{627}\u{644}\u{639}\u{627}\u{644}\u{645}: \u{647}\u{630}\u{627} \u{633}\u{637}\u{631} \u{639}\u{631}\u{628}\u{64A} \u{64A}\u{628}\u{62F}\u{623} \u{645}\u{646} \u{627}\u{644}\u{64A}\u{645}\u{64A}\u{646}.\n\u{5E9}\u{5DC}\u{5D5}\u{5DD} \u{5E2}\u{5D5}\u{5DC}\u{5DD}: \u{5E9}\u{5D5}\u{5E8}\u{5D4} \u{5D1}\u{5E2}\u{5D1}\u{5E8}\u{5D9}\u{5EA}.\nInvoice 1024 \u{644}\u{644}\u{639}\u{645}\u{64A}\u{644} \u{645}\u{62D}\u{645}\u{62F}, paid in full.\n\u{3053}\u{3093}\u{306B}\u{3061}\u{306F}\u{3001}\u{4E16}\u{754C}\u{3002}\u{65E5}\u{672C}\u{8A9E}\u{306E}\u{5165}\u{529B}\u{3082}\u{3067}\u{304D}\u{307E}\u{3059}\u{3002}\n";
 
 /// The editor's marks: the index of each byte's look.
 const MARK_PLAIN: u8 = 0;
 const MARK_BOLD: u8 = 1;
 const MARK_CODE: u8 = 2;
 const MARK_ACCENT: u8 = 3;
+const MARK_ITALIC: u8 = 4;
 
 /// Gives the first `needle` in the editor's text mark `mark`.
 fn markFirst(app: borrow mut DemoApp, needle: StringView, mark: u8) {
@@ -1627,9 +1629,11 @@ fn editorPage<M: TextMetrics>(ui: borrow mut Ui, app: borrow mut DemoApp, metric
         markFirst(mut app, "TextDocument", MARK_CODE);
         markFirst(mut app, "Controls.richEditor", MARK_CODE);
         markFirst(mut app, "bold", MARK_BOLD);
+        markFirst(mut app, "italic", MARK_ITALIC);
         markFirst(mut app, "code", MARK_CODE);
         markFirst(mut app, "an accent", MARK_ACCENT);
         markFirst(mut app, "Undo and Redo", MARK_BOLD);
+        markFirst(mut app, "so it wraps at the view's width", MARK_ITALIC);
         app.editorLoaded = true;
     }
     var doc = TextDocument.styled(
@@ -1648,16 +1652,19 @@ fn editorPage<M: TextMetrics>(ui: borrow mut Ui, app: borrow mut DemoApp, metric
     ui.open(Style.column().id("editorPage").w(Size.grow()).h(Size.grow()).p(space(6.0)).gap(space(3.0)));
     ui.label("Editor", TextStyle.of().font(TEXT_XL).color(inkCol(ui)));
     // One paragraph in several styles (Ui.richLabel).
+    let quiet = ui.theme(SLATE_400, SLATE_600);
+    let sky = ui.theme(SKY_400, SKY_700);
+    let amber = ui.theme(AMBER_400, AMBER_700);
     let intro = "Lines wrap; Arabic and Hebrew read right to left; Undo with the platform's shortcut.";
     let styles = [
-        RichRun.of(12, TextStyle.of().color(SLATE_400)),
-        RichRun.of(6, TextStyle.of().bold().color(SKY_400)),
-        RichRun.of(5, TextStyle.of().color(SLATE_400)),
-        RichRun.of(6, TextStyle.of().bold().color(SKY_400)),
-        RichRun.of(21, TextStyle.of().color(SLATE_400)),
-        RichRun.of(4, TextStyle.of().font(FONT_MONO).color(AMBER_400)),
+        RichRun.of(12, TextStyle.of().color(quiet)),
+        RichRun.of(6, TextStyle.of().bold().color(sky)),
+        RichRun.of(5, TextStyle.of().color(quiet)),
+        RichRun.of(6, TextStyle.of().bold().color(sky)),
+        RichRun.of(21, TextStyle.of().color(quiet)),
+        RichRun.of(4, TextStyle.of().font(FONT_MONO).color(amber)),
     ];
-    ui.richLabel(intro.bytes(), TextStyle.of().color(SLATE_400), styles[..]);
+    ui.richLabel(intro.bytes(), TextStyle.of().color(quiet), styles[..]);
     // The marks: a button each (and their shortcuts) give the selection, or what is typed next, its look; the
     // look it has already takes it back to plain.
     ui.open(Style.row().gap(space(2.0)).alignXY(AxisAlign.Start, AxisAlign.Center));
@@ -1667,6 +1674,9 @@ fn editorPage<M: TextMetrics>(ui: borrow mut Ui, app: borrow mut DemoApp, metric
     }
     if (Controls.button(mut ui, "markBold", "Bold") || ui.action("mark-bold")) {
         wanted = MARK_BOLD;
+    }
+    if (Controls.button(mut ui, "markItalic", "Italic") || ui.action("mark-italic")) {
+        wanted = MARK_ITALIC;
     }
     if (Controls.button(mut ui, "markCode", "Code") || ui.action("mark-code")) {
         wanted = MARK_CODE;
@@ -1684,8 +1694,14 @@ fn editorPage<M: TextMetrics>(ui: borrow mut Ui, app: borrow mut DemoApp, metric
         }
         null => {}
     }
-    let plain = TextStyle.of().color(SLATE_100);
-    let looks = [plain, plain.bold().color(WHITE), plain.font(FONT_MONO).color(AMBER_400), plain.color(SKY_400)];
+    let plain = TextStyle.of().color(inkCol(ui));
+    let looks = [
+        plain,
+        plain.bold(),
+        plain.font(FONT_MONO).color(amber),
+        plain.color(sky),
+        plain.italic(),
+    ];
     ui.open(Style.column().w(Size.grow()).h(Size.grow()).rounded(Radius.Md).clip());
     let _ = Controls.richEditor(mut ui, metrics, "editor", mut doc, plain, looks[..], true);
     app.editorSelects = doc.edit.selects(); // for its menu's Cut, Copy and Delete

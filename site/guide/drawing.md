@@ -121,18 +121,25 @@ For the modifiers that every view has, put the icon in a stack. `icon.width` and
 It reads `path`, `rect`, `circle`, `ellipse`, `line`, `polyline` and `polygon`, `g`, `use`, `symbol` and nested `svg`,
 transforms, view boxes, `fill`, `stroke` and their opacity, the colours CSS names, and style sheets by class.
 
-- **A gradient is one colour**, the middle of its stops'.
+- **Gradients** are drawn as the file has them, linear and radial, with their units, transforms, spread and links. Two things
+  differ: a radial one spreads from its centre, whatever `fx` and `fy` say, and of more than 32 stops the first 31 and the
+  last are drawn. `template()` keeps only how see-through each stop is.
 - **Lines have round ends and joins**, whatever the file says, as every CeeUI path has. Dashes are drawn as a whole line.
 - **Left out:** text, pictures, clips, masks, patterns, markers and filters. A blurred shadow is drawn with a hard edge.
 - **A view box is always shown whole, in the middle**: `preserveAspectRatio` is not read.
 
-`read` gives null for a file that is no SVG or draws nothing, and for one with more than 96 shapes, 32 KiB of paths or
-4096 elements. In a frame each shape takes one element. Its paths share the room for the frame's texts, 32 bytes for each
+`read` gives null for a file that is no SVG or draws nothing, and for one with more than 96 shapes, 32 KiB of paths and
+gradients or 4096 elements. In a frame each shape takes one element. Its paths share the room for the frame's texts, 32 bytes for each
 of `AppRoom.elements`: 128 KiB in a new app. Many detailed icons at once need more.
+`icon.shapeCount()` and `icon.byteCount()` say what one icon takes of both. `SvgIcon.readWithin(text, most)` gives null for
+one that takes more than `most` bytes, for files you did not make.
+
+To draw an icon yourself, go through its shapes: `icon.shapeAt(k)` has the path's bytes, its `PathLook`, whether it is in
+`currentColor` (`ink`), and its gradient. They go to `ui.path` and `ui.pathInGradient` as they are, in a box of any size.
 
 ### Fill and stroke
 
-A `PathLook` says how the path is drawn, in one solid color.
+A `PathLook` says how the path is drawn, in one solid color. For a gradient, see [Gradients](#gradients).
 
 | `PathLook` | What it draws |
 |---|---|
@@ -290,6 +297,33 @@ A pixel is `0xAABBGGRR` with straight alpha. `raster.removeImage(handle)` frees 
 can be replaced. An image whose pixels changed is redrawn on the next frame.
 
 ## Gradients
+
+A path is filled or outlined with a gradient by `ui.pathInGradient`, or as a view by `PathOf(bytes).fillGradient`. The gradient is a
+`PathGradient`, of up to 32 stops. It runs over the element's box. With `placedBy` it lies where you put it in the path's
+units: a linear one runs from (0, 0) to (1, 0) and a radial one from (0, 0) to 1 around it, before the transform moves them.
+
+```ceesafe frame
+var bytes = [0u8; 256];
+var p = PathBuilder.over(mut bytes[..]);
+p.circle(12.0, 12.0, 10.0);
+let stops = [
+    GradientStop { color: Color.hex(WHITE), position: 0.0 },
+    GradientStop { color: Color.hex(SKY_500), position: 1.0 },
+];
+// A light from the upper left: around (8, 8), out to 14.
+let light = Affine2.translation(8.0, 8.0).after(Affine2.scaling(14.0, 14.0));
+match (PathGradient.through(stops[..], GradientDir.Radial)) {
+    Some(gradient) => {
+        ui.pathInGradient(
+            Style.box().w(Size.fixed(48.0)).h(Size.fixed(48.0)),
+            p.bytes(),
+            PathLook.fill(Color.hex(SKY_500)).viewBox(24.0, 24.0),
+            gradient.placedBy(light),
+        );
+    }
+    null => {} // no stops
+}
+```
 
 `Style.gradient(dir, from, to)` fills the element with a gradient between two colors.
 

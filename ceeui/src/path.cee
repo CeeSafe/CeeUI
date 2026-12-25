@@ -406,7 +406,7 @@ impl<region r> PathBuilder<r> {
     }
 }
 
-/// A gradient a path is painted with, over the box of the element that draws it: as `Gradient`, its stops written out,
+/// A gradient a path is painted with, over the box of the element that draws it, or where `placedBy` puts it: as `Gradient`, its stops written out,
 /// but with room for PATH_MAX_STOPS of them. It is not part of an element, as `Gradient` is: its bytes go after the
 /// path's in the frame's buffer.
 public struct PathGradient {
@@ -416,6 +416,8 @@ public struct PathGradient {
     public angle: f32;
     public stopCount: usize;
     public stops: [GradientStop; 32];
+    /// Where it lies, when that is not the element's box (`placedBy`).
+    public place: Affine2?;
 
     /// `g`, settled.
     public fn of(g: Gradient) -> PathGradient {
@@ -426,6 +428,7 @@ public struct PathGradient {
             angle: s.angle,
             stopCount: s.stopCount,
             stops: [s.stops[0]; 32],
+            place: null,
         };
         for (k in 0..s.stopCount) {
             p.stops[k] = s.stops[k];
@@ -448,6 +451,15 @@ public struct PathGradient {
             p.stops[k] = GradientStop { color: stop.color, position: last };
         }
         return Some(p);
+    }
+
+    /// This gradient, not over the element's box but where `place` puts it in the path's units (its look's view box, or
+    /// points): a linear one, whatever its angle, from (0, 0) to (1, 0) before `place`, a radial one out of (0, 0) to 1
+    /// around it. It can so be turned, stretched and slanted: SVG's `gradientTransform`.
+    public fn placedBy(this, place: Affine2) -> PathGradient {
+        var p = this;
+        p.place = Some(place);
+        return p;
     }
 }
 
@@ -478,6 +490,9 @@ struct GradientOutline {
 const PATH_GRADIENT_TAIL: usize = 8;
 const PATH_STOP_BYTES: usize = 8;
 const PATH_GRADIENT_MARK: u8 = 0x47;
+/// The mark of one with a place, whose six numbers stand between the stops and the tail.
+const PATH_PLACED_MARK: u8 = 0x48;
+const PATH_PLACE_BYTES: usize = 24;
 
 fn writeNumber(out: SliceMut<u8>, at: usize, value: f32) {
     let bits = value.bits();
@@ -487,10 +502,10 @@ fn writeNumber(out: SliceMut<u8>, at: usize, value: f32) {
 }
 
 /// `g` as the bytes that go after a path's in a Command.Path whose look has `gradient` (LayoutTree.pathInGradient
-/// puts them there), in the first of `out`; how many. 264 hold any gradient's; 0 when `out` is too short.
+/// puts them there), in the first of `out`; how many. 288 hold any gradient's; 0 when `out` is too short.
 public fn pathGradientBytes(g: PathGradient, out: SliceMut<u8>) -> usize {
     let count = g.stopCount.min(PATH_MAX_STOPS);
-    let tail = count * PATH_STOP_BYTES;
+    let tail = count * PATH_STOP_BYTES + (if (g.place.isSome()) PATH_PLACE_BYTES else 0);
     if (out.length < tail + PATH_GRADIENT_TAIL) {
         return 0;
     }
@@ -504,6 +519,16 @@ public fn pathGradientBytes(g: PathGradient, out: SliceMut<u8>) -> usize {
         writeNumber(mut out, at + 4, g.stops[k].position);
     }
     out[tail] = PATH_GRADIENT_MARK;
+    match (g.place) {
+        Some(m) => {
+            out[tail] = PATH_PLACED_MARK;
+            let numbers = [m.a, m.b, m.c, m.d, m.e, m.f];
+            for (k in 0..6) {
+                writeNumber(mut out, tail - PATH_PLACE_BYTES + k * 4, numbers[k]);
+            }
+        }
+        null => {}
+    }
     out[tail + 1] = match (g.kind) {
         GradientKind.Linear => 0,
         GradientKind.Radial => 1,
@@ -525,7 +550,12 @@ fn pathPaintLength(data: Slice<u8>, look: PathLook) -> usize {
     }
     let tail = data.length - PATH_GRADIENT_TAIL;
     let stops = (data[tail + 3] as usize) * PATH_STOP_BYTES;
-    return if (data[tail] != PATH_GRADIENT_MARK || stops == 0 || stops > tail) 0 else stops + PATH_GRADIENT_TAIL;
+    let placed = data[tail] == PATH_PLACED_MARK;
+    let before = stops + (if (placed) PATH_PLACE_BYTES else 0);
+    if ((data[tail] != PATH_GRADIENT_MARK && !placed) || stops == 0 || before > tail) {
+        return 0;
+    }
+    return before + PATH_GRADIENT_TAIL;
 }
 
 /// The path's own bytes of a Command.Path's `data`, without the gradient after them.
@@ -547,7 +577,19 @@ public fn pathGradient(data: Slice<u8>, look: PathLook) -> PathGradient? {
         angle: pathNumber(b, tail + 4),
         stopCount: (b[tail + 3] as usize).min(PATH_MAX_STOPS),
         stops: [GradientStop { color: Color.rgba(0, 0, 0, 0), position: 0.0 }; 32],
+        place: null,
     };
+    if (b[tail] == PATH_PLACED_MARK) {
+        let at = tail - PATH_PLACE_BYTES;
+        g.place = Some(Affine2 {
+            a: pathNumber(b, at),
+            b: pathNumber(b, at + 4),
+            c: pathNumber(b, at + 8),
+            d: pathNumber(b, at + 12),
+            e: pathNumber(b, at + 16),
+            f: pathNumber(b, at + 20),
+        });
+    }
     for (k in 0..g.stopCount) {
         let at = k * PATH_STOP_BYTES;
         g.stops[k] = GradientStop {

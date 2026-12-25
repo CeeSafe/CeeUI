@@ -211,9 +211,74 @@ fn aGradientOfMoreStopsThanItHoldsKeepsItsLast() -> Result<void, TestFailure> {
     let back = pathGradient(bytes[0..13 + length], look) ?? { return Check.fail("read back"); };
     Check.isTrue(back.stopCount == 32 && back.angle == 180.0 && back.stops[31].color.same(g.stops[31].color), "the same")?;
     Check.isTrue(pathVerbs(bytes[0..13 + length], look).length == 13, "after the path")?;
+    // One placed in the path's units keeps its place.
+    let there = Affine2 { a: 1.0, b: 2.0, c: 3.0, d: 4.0, e: 5.0, f: 6.0 };
+    let longer = pathGradientBytes(g.placedBy(there), mut bytes[13..400]);
+    let placed = pathGradient(bytes[0..13 + longer], look) ?? { return Check.fail("a placed one read back"); };
+    let place = placed.place ?? { return Check.fail("its place"); };
+    Check.isTrue(longer == 288 && place.a == 1.0 && place.d == 4.0 && place.f == 6.0, "its place, read back")?;
+    Check.isTrue(placed.stopCount == 32 && placed.stops[31].color.same(g.stops[31].color), "and its stops")?;
+    Check.isTrue(pathVerbs(bytes[0..13 + longer], look).length == 13 && back.place.isNull(), "after the path too")?;
     // Stops out of order go to the one before; one alone is its colour; none, no gradient.
     let odd = [GradientStop { color: Color.hex(WHITE), position: 0.6 }, GradientStop { color: Color.hex(WHITE), position: 0.2 }];
     let settled = PathGradient.through(odd[..], GradientDir.Radial) ?? { return Check.fail("two stops"); };
     Check.isTrue(settled.stops[1].position == 0.6, "no stop before the last")?;
     return Check.isTrue(PathGradient.through(odd[0..0], GradientDir.Radial) == null, "none of no stops");
+}
+
+/// Draws a square of 40 points, in units of which it has 10 to a side, in black to white placed by `place`.
+fn placedSquare(kind: GradientDir, spread: GradientSpread, place: Affine2) -> Result<[u8; 4], TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(40.0, 40.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    var buffer = [0u8; 128];
+    var p = PathBuilder.over(mut buffer[..]);
+    p.rect(0.0, 0.0, 10.0, 10.0);
+    let stops = [
+        GradientStop { color: Color.rgb(0, 0, 0), position: 0.0 },
+        GradientStop { color: Color.rgb(200, 200, 200), position: 1.0 },
+    ];
+    var g = (PathGradient.through(stops[..], kind) ?? { panic("a gradient of two stops"); }).placedBy(place);
+    g.spread = spread;
+    let style = Style.box().w(Size.fixed(40.0)).h(Size.fixed(40.0));
+    ui.pathInGradient(style, p.bytes(), PathLook.fill(Color.hex(WHITE)).viewBox(10.0, 10.0), g);
+    finish(mut ui, mut platform)?;
+    var room = heap(67108864);
+    let rasterMemory = FixedBufferAllocator.over(mut room.viewMut());
+    var ras = Raster.create(rasterMemory, RasterCapacity.of(40, 40))!;
+    ras.begin(Color.rgb(255, 0, 0));
+    ui.renderInto(mut ras);
+    ras.finish();
+    return Ok([ras.pixelAt(2, 2).r, ras.pixelAt(20, 2).r, ras.pixelAt(20, 38).r, ras.pixelAt(38, 20).r]);
+}
+
+fn greys(wanted: [i32; 4], found: [u8; 4], what: StringView) -> Result<void, TestFailure> {
+    for (k in 0..4) {
+        let grey: i32 = found[k] as i32;
+        let want = wanted[k];
+        if ((grey - want).abs() > 2) {
+            var said = String.create();
+            said.format("{}: {} at {}, not {}", what, grey, k, want);
+            return Check.fail(said.view());
+        }
+    }
+    return Ok();
+}
+
+@test
+fn aPathsGradientMayBePlacedInItsUnits() -> Result<void, TestFailure> {
+    // From a quarter of the square's width to three quarters.
+    let middle = Affine2 { a: 5.0, b: 0.0, c: 0.0, d: 5.0, e: 2.5, f: 0.0 };
+    greys([0, 105, 105, 200], placedSquare(GradientDir.ToRight, GradientSpread.Pad, middle)?, "part of the box")?;
+    // Slanted, so that one colour runs along the diagonal: by its angle alone it could not.
+    let slanted = Affine2 { a: 10.0, b: 0.0, c: 10.0, d: 10.0, e: 0.0, f: 0.0 };
+    greys([0, 90, 0, 90], placedSquare(GradientDir.ToBottom, GradientSpread.Pad, slanted)?, "slanted")?;
+    // An ellipse around the corner, four times as wide as high, and over again.
+    let wide = Affine2.scaling(10.0, 2.5);
+    greys([52, 114, 177, 51], placedSquare(GradientDir.Radial, GradientSpread.Repeat, wide)?, "an ellipse")?;
+    // One with no width is its last colour.
+    let flat = Affine2.scaling(0.0, 1.0);
+    return greys([200, 200, 200, 200], placedSquare(GradientDir.ToRight, GradientSpread.Pad, flat)?, "no width");
 }
