@@ -45,6 +45,18 @@ def main():
     if small.returncode != 1 or "run-app: " not in small.stderr or small.stdout.splitlines()[-1:] != ["stop"]:
         failed = True
         print("run_app_check: too few elements gave code %d\n%s\n%s" % (small.returncode, small.stdout, small.stderr))
+    # On Linux a desktop's look comes from a program, which this one stands in for: 1 is dark, 2 light.
+    if sys.platform == "linux":
+        for number, theme in (("1", "dark"), ("2", "light")):
+            with tempfile.TemporaryDirectory() as desk:
+                portal = os.path.join(desk, "gdbus")
+                with open(portal, "w", encoding="utf-8") as f:
+                    f.write("#!/bin/sh\necho '(<<uint32 %s>>,)'\n" % number)
+                os.chmod(portal, 0o755)
+                follows = run(SCRIPT, FOLLOWS="1", PATH=desk + os.pathsep + os.environ["PATH"])
+            if "update, now " + theme not in follows.stdout or "frame, " + theme not in follows.stdout:
+                failed = True
+                print("run_app_check: a %s desktop gave\n%s\n%s" % (theme, follows.stdout, follows.stderr))
     if failed:
         return 1
     print("run_app_check: %d calls in order, and a frame that does not fit is reported" % len(EXPECTED))
