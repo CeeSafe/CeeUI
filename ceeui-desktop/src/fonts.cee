@@ -1,29 +1,95 @@
 // SPDX-License-Identifier: MIT
-// The system's text faces for CeeUI's three font ids (FONT_18 regular, FONT_BOLD, FONT_MONO).
+// The system's text faces for CeeUI's font ids: FONT_18 regular, FONT_BOLD and FONT_MONO before the first frame, the
+// slanted ones and the bold monospaced one when a frame first needs them.
 
 import ceeui;
 
 /// Loads `dir/file` as font `id`; false when it is missing or does not fit.
 fn loadFontFile(raster: borrow mut Raster, id: u32, dir: StringView, file: StringView) -> bool {
-    var path = [0u8; 512];
-    var w = TextWriter.create(mut path[..]);
-    w.text(dir);
-    w.byte('/');
-    w.text(file);
-    let name = match (StringView.fromUtf8(w.written())) {
-        Some(n) => n,
-        null => { return false; }
-    };
-    let bytes = readFile(name);
+    if (file.length == 0) {
+        return false;
+    }
+    let path = hotPath(dir, file);
+    let bytes = readFile(path.view());
     return bytes.length > 0 && raster.loadFont(id, bytes.view());
 }
 
-/// Loads the upright face of weight `weight` (OS/2's: 400 regular, 700 bold) of the font collection at `path` as font
-/// `id`; false when the file is missing, has no such face, or does not fit. A collection's order is its maker's to
-/// change, so the face is found by what it says of itself.
-fn loadCollectionFace(raster: borrow mut Raster, id: u32, path: StringView, weight: u32) -> bool {
-    let bytes = readFile(path);
-    let d = bytes.view();
+fn hasFile(dir: StringView, file: StringView) -> bool {
+    let path = hotPath(dir, file);
+    return File.open(path.view()).isOk();
+}
+
+/// iOS's Helvetica Neue, a collection of the family's faces.
+const HELVETICA_NEUE: StringView<static> = "/System/Library/Fonts/Core/HelveticaNeue.ttc";
+
+/// How far a face leans that stands in for a missing slanted one: as Arial's italic does, 12 degrees.
+const SLANT: f32 = 0.21;
+
+/// Where a system keeps its text faces: the folder of the proportional ones and of the monospaced ones, and the files
+/// of each, in the order regular, bold, italic, bold italic.
+struct FacePlace<region r> {
+    folder: StringView<r>;
+    text: [StringView<r>; 4];
+    monoFolder: StringView<r>;
+    mono: [StringView<r>; 4];
+}
+
+/// CEEUI_FONT_DIR's files, which have the names macOS gives them.
+fn placeIn<region r>(folder: StringView<r>) -> FacePlace<r> => FacePlace {
+    folder: folder,
+    text: ["Arial.ttf", "Arial Bold.ttf", "Arial Italic.ttf", "Arial Bold Italic.ttf"],
+    monoFolder: folder,
+    mono: ["Courier New.ttf", "Courier New Bold.ttf", "Courier New Italic.ttf", "Courier New Bold Italic.ttf"],
+};
+
+/// The places looked in, in order: macOS's, Windows', Linux's Microsoft core fonts, DejaVu's, Android's, and Fedora's
+/// Liberation Sans and Mono, which have Arial's and Courier New's metrics. An empty name is a face that system lacks.
+fn facePlaces() -> [FacePlace<static>; 6] => [
+    placeIn("/System/Library/Fonts/Supplemental"),
+    FacePlace {
+        folder: "C:/Windows/Fonts",
+        text: ["arial.ttf", "arialbd.ttf", "ariali.ttf", "arialbi.ttf"],
+        monoFolder: "C:/Windows/Fonts",
+        mono: ["cour.ttf", "courbd.ttf", "couri.ttf", "courbi.ttf"],
+    },
+    FacePlace {
+        folder: "/usr/share/fonts/truetype/msttcorefonts",
+        text: ["Arial.ttf", "Arial_Bold.ttf", "Arial_Italic.ttf", "Arial_Bold_Italic.ttf"],
+        monoFolder: "/usr/share/fonts/truetype/msttcorefonts",
+        mono: ["Courier_New.ttf", "Courier_New_Bold.ttf", "Courier_New_Italic.ttf", "Courier_New_Bold_Italic.ttf"],
+    },
+    FacePlace {
+        folder: "/usr/share/fonts/truetype/dejavu",
+        text: ["DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "DejaVuSans-Oblique.ttf", "DejaVuSans-BoldOblique.ttf"],
+        monoFolder: "/usr/share/fonts/truetype/dejavu",
+        mono: [
+            "DejaVuSansMono.ttf", "DejaVuSansMono-Bold.ttf", "DejaVuSansMono-Oblique.ttf",
+            "DejaVuSansMono-BoldOblique.ttf",
+        ],
+    },
+    FacePlace {
+        folder: "/system/fonts",
+        text: ["DroidSans.ttf", "DroidSans-Bold.ttf", "", ""],
+        monoFolder: "/system/fonts",
+        mono: ["DroidSansMono.ttf", "", "", ""],
+    },
+    FacePlace {
+        folder: "/usr/share/fonts/liberation-sans-fonts",
+        text: [
+            "LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf", "LiberationSans-Italic.ttf",
+            "LiberationSans-BoldItalic.ttf",
+        ],
+        monoFolder: "/usr/share/fonts/liberation-mono-fonts",
+        mono: [
+            "LiberationMono-Regular.ttf", "LiberationMono-Bold.ttf", "LiberationMono-Italic.ttf",
+            "LiberationMono-BoldItalic.ttf",
+        ],
+    },
+];
+
+/// The face of weight `weight` (OS/2's: 400 regular, 700 bold), slanted or not, of the font collection `d`; null when
+/// it has none. A collection's order is its maker's to change, so the face is found by what it says of itself.
+fn collectionFace(d: Slice<u8>, weight: u32, slanted: bool) -> u32? {
     for (face in 0..fontFaceCount(d)) {
         let at = match (faceDirectory(d, face)) {
             Some(a) => a,
@@ -45,11 +111,11 @@ fn loadCollectionFace(raster: borrow mut Raster, id: u32, path: StringView, weig
         }
         let faceWeight = ((d[os2.offset + 4] as u32) << 8) | (d[os2.offset + 5] as u32);
         let italic = (d[os2.offset + 63] & 1) != 0;
-        if (faceWeight == weight && !italic) {
-            return raster.loadFontFace(id, d, face);
+        if (faceWeight == weight && italic == slanted) {
+            return Some(face);
         }
     }
-    return false;
+    return null;
 }
 
 /// Loads the regular, bold and monospaced faces into FONT_18, FONT_BOLD and FONT_MONO: from CEEUI_FONT_DIR's
@@ -67,51 +133,111 @@ public fn loadSystemFonts(raster: borrow mut Raster) -> bool {
 
 fn loadSystemFaces(raster: borrow mut Raster) -> bool {
     match (Environment.variable("CEEUI_FONT_DIR")) {
-        Some(dir) => {
-            return loadFontFile(mut raster, FONT_18, dir, "Arial.ttf") &&
-                loadFontFile(mut raster, FONT_BOLD, dir, "Arial Bold.ttf") &&
-                loadFontFile(mut raster, FONT_MONO, dir, "Courier New.ttf");
-        }
+        Some(dir) => { return loadPlace(mut raster, placeIn(dir)); }
         null => {}
     }
-    let places: [StringView; 20] = [
-        "/System/Library/Fonts/Supplemental",
-        "Arial.ttf",
-        "Arial Bold.ttf",
-        "Courier New.ttf",
-        "C:/Windows/Fonts",
-        "arial.ttf",
-        "arialbd.ttf",
-        "cour.ttf",
-        "/usr/share/fonts/truetype/msttcorefonts",
-        "Arial.ttf",
-        "Arial_Bold.ttf",
-        "Courier_New.ttf",
-        "/usr/share/fonts/truetype/dejavu",
-        "DejaVuSans.ttf",
-        "DejaVuSans-Bold.ttf",
-        "DejaVuSansMono.ttf",
-        "/system/fonts",
-        "DroidSans.ttf",
-        "DroidSans-Bold.ttf",
-        "DroidSansMono.ttf",
-    ];
-    for (k in 0usize..5) {
-        let dir = places[k * 4];
-        if (loadFontFile(mut raster, FONT_18, dir, places[k * 4 + 1])) {
-            return loadFontFile(mut raster, FONT_BOLD, dir, places[k * 4 + 2]) &&
-                loadFontFile(mut raster, FONT_MONO, dir, places[k * 4 + 3]);
+    for (place in facePlaces()) {
+        if (hasFile(place.folder, place.text[0])) {
+            return loadPlace(mut raster, place);
         }
     }
-    // Fedora and others that keep each family in a folder of its own: Liberation Sans and Mono, which have Arial's and
-    // Courier New's metrics.
-    let sans = "/usr/share/fonts/liberation-sans-fonts";
-    if (loadFontFile(mut raster, FONT_18, sans, "LiberationSans-Regular.ttf")) {
-        return loadFontFile(mut raster, FONT_BOLD, sans, "LiberationSans-Bold.ttf") &&
-            loadFontFile(mut raster, FONT_MONO, "/usr/share/fonts/liberation-mono-fonts", "LiberationMono-Regular.ttf");
-    }
-    // iOS keeps its faces in collections: Helvetica Neue's regular and bold, and Courier New.
-    let neue = "/System/Library/Fonts/Core/HelveticaNeue.ttc";
-    return loadCollectionFace(mut raster, FONT_18, neue, 400) && loadCollectionFace(mut raster, FONT_BOLD, neue, 700) &&
+    // iOS keeps its faces in collections: Helvetica Neue's regular and bold, from one copy of the file.
+    let neue = readFile(HELVETICA_NEUE);
+    let regular = collectionFace(neue.view(), 400, false) ?? { return false; };
+    let bold = collectionFace(neue.view(), 700, false) ?? { return false; };
+    return raster.loadFontFace(FONT_18, neue.view(), regular) && raster.shareFont(FONT_BOLD, FONT_18, Some(bold)) &&
         loadFontFile(mut raster, FONT_MONO, "/System/Library/Fonts/Core", "CourierNew.ttf");
+}
+
+fn loadPlace(raster: borrow mut Raster, place: FacePlace) -> bool {
+    return loadFontFile(mut raster, FONT_18, place.folder, place.text[0]) &&
+        loadFontFile(mut raster, FONT_BOLD, place.folder, place.text[1]) &&
+        loadFontFile(mut raster, FONT_MONO, place.monoFolder, place.mono[0]);
+}
+
+/// The slanted faces and the bold monospaced one of the fonts `loadSystemFonts` loaded, each loaded when a frame first
+/// has text in it: most programs need none of them. One for each Raster.
+public struct SystemStyles {
+    /// The font ids looked for already, a bit each: from FONT_ITALIC on.
+    tried: u32;
+}
+
+impl SystemStyles {
+    public fn create() -> SystemStyles => SystemStyles { tried: 0 };
+
+    /// Loads into `raster` the faces that the text of `ui`'s laid-out frame needs: how many it loaded (lay the frame
+    /// out again when any were).
+    public fn supplyFrame(borrow mut this, raster: borrow mut Raster, ui: borrow Ui) -> u32 {
+        var added: u32 = 0;
+        for (k in 0..ui.commandCount()) {
+            match (ui.commandAt(k)) {
+                Command.Text(_, run) => {
+                    if (this.supply(raster, run.fontId)) {
+                        added += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        return added;
+    }
+
+    /// Loads font `id` into `raster` when it is FONT_ITALIC, FONT_BOLD_ITALIC, FONT_MONO_BOLD, FONT_MONO_ITALIC or
+    /// FONT_MONO_BOLD_ITALIC and nothing is loaded as it: true when it was loaded. Where the system has no slanted
+    /// face, the upright one is loaded, leaning. Each is looked for once.
+    public fn supply(borrow mut this, raster: borrow mut Raster, id: u32) -> bool {
+        if (id < FONT_ITALIC || id > FONT_MONO_BOLD_ITALIC) {
+            return false;
+        }
+        let bit = 1u32 << (id - FONT_ITALIC);
+        if ((this.tried & bit) != 0 || raster.hasFont(id)) {
+            return false;
+        }
+        this.tried |= bit;
+        if (loadStyle(mut raster, id)) {
+            return true;
+        }
+        // No such file: the upright face leans. A missing bold one has no stand-in but the regular.
+        let upright = match (id) {
+            FONT_ITALIC => FONT_18,
+            FONT_BOLD_ITALIC => FONT_BOLD,
+            FONT_MONO_ITALIC => FONT_MONO,
+            FONT_MONO_BOLD_ITALIC => {
+                let _ = this.supply(raster, FONT_MONO_BOLD);
+                if (raster.hasFont(FONT_MONO_BOLD)) FONT_MONO_BOLD else FONT_MONO
+            }
+            _ => { return false; }
+        };
+        return raster.shareFont(id, upright) && raster.setFontSlant(id, SLANT);
+    }
+}
+
+/// Loads font `id`, a slanted or bold monospaced one, from the place loadSystemFonts took the others from; false when
+/// that has no such file.
+fn loadStyle(raster: borrow mut Raster, id: u32) -> bool {
+    match (Environment.variable("CEEUI_FONT_DIR")) {
+        Some(dir) => { return loadStyleIn(mut raster, id, placeIn(dir)); }
+        null => {}
+    }
+    for (place in facePlaces()) {
+        if (hasFile(place.folder, place.text[0])) {
+            return loadStyleIn(mut raster, id, place);
+        }
+    }
+    if (id != FONT_ITALIC && id != FONT_BOLD_ITALIC) {
+        return false;
+    }
+    let neue = readFile(HELVETICA_NEUE);
+    let face = collectionFace(neue.view(), if (id == FONT_ITALIC) 400 else 700, true) ?? { return false; };
+    return raster.shareFont(id, FONT_18, Some(face));
+}
+
+fn loadStyleIn(raster: borrow mut Raster, id: u32, place: FacePlace) -> bool {
+    return match (id) {
+        FONT_ITALIC => loadFontFile(mut raster, id, place.folder, place.text[2]),
+        FONT_BOLD_ITALIC => loadFontFile(mut raster, id, place.folder, place.text[3]),
+        FONT_MONO_BOLD => loadFontFile(mut raster, id, place.monoFolder, place.mono[1]),
+        FONT_MONO_ITALIC => loadFontFile(mut raster, id, place.monoFolder, place.mono[2]),
+        _ => loadFontFile(mut raster, id, place.monoFolder, place.mono[3]),
+    };
 }

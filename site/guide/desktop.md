@@ -289,6 +289,8 @@ heap: it writes all of the memory as it starts, so all of it is in use from then
     }
     // Fonts for what the loaded ones lack (other scripts, emoji), found among the system's when a frame needs them.
     var systemFonts = SystemFonts.create();
+    // The slanted and bold monospaced faces, loaded when a frame first has text in them.
+    var styles = SystemStyles.create();
 ```
 
 `loadSystemFonts` loads three faces into the raster: a regular one as `FONT_18`, a bold one as `FONT_BOLD`, and a
@@ -306,6 +308,22 @@ monospaced one as `FONT_MONO`. It takes them from the first of these places that
 | iOS | Helvetica Neue, its bold, Courier New |
 
 When `CEEUI_FONT_DIR` is set, only that directory is tried.
+
+`SystemStyles` loads the family's other faces from the same place, each when a frame first has text in it: the
+slanted ones, for `italic()`, and the monospaced font's bold and slanted ones, for `mono()` with `bold()` or `italic()`.
+A program that uses none of them loads none. The files are:
+
+| Place | Slanted, bold slanted | Monospaced bold, slanted, bold slanted |
+|---|---|---|
+| `CEEUI_FONT_DIR` | `Arial Italic.ttf`, `Arial Bold Italic.ttf` | `Courier New Bold.ttf`, `Courier New Italic.ttf`, `Courier New Bold Italic.ttf` |
+| macOS, Windows, the Microsoft core fonts | Arial's | Courier New's |
+| DejaVu | Sans Oblique, Sans Bold Oblique | Sans Mono's |
+| Fedora and others | Liberation Sans's | Liberation Mono's |
+| iOS | Helvetica Neue's | None |
+| Android | None | None |
+
+Where the system has no slanted face, the upright one is drawn leaning. Debian and Ubuntu, for one, keep DejaVu Sans's
+slanted faces in a package that is often not installed. Where it has no bold monospaced face, the regular one is drawn.
 
 To use fonts of your own, read the files and call `raster.loadFont(id, bytes)` instead. [Text](./text.md) covers fonts
 and font ids.
@@ -345,7 +363,7 @@ Each turn of the loop is one frame. This is the whole of it:
             Console.writeErrorLine("tasks: the frame does not fit the UI's capacity");
             return 1;
         }
-        if (systemFonts.supplyFrame(mut raster, pane.ui) > 0) {
+        if (styles.supplyFrame(mut raster, pane.ui) + systemFonts.supplyFrame(mut raster, pane.ui) > 0) {
             // The same commands draw other glyphs now; the next frame lays them out with the fonts' measures.
             pane.damage.invalidate();
             pane.ui.requestFrame();
@@ -377,13 +395,14 @@ Each turn of the loop is one frame. This is the whole of it:
 | `appFrame(mut pane.ui, mut app, raster)` | Your frame: declares the window from the app's state |
 | `pane.end(mut window, raster)` | Lays the frame out, with text measured by the raster. Sets the cursor, and tells the window where the text input is and what a screen reader may read. False when the frame does not fit the capacity |
 | `systemFonts.supplyFrame(mut raster, pane.ui)` | Loads fallback fonts for characters in this frame that no loaded font has. It gives how many faces it loaded |
+| `styles.supplyFrame(mut raster, pane.ui)` | Loads the slanted and bold monospaced faces this frame has text in, the first time. It gives how many |
 | `pane.draw(mut raster, mut share, mut window, clear)` | Draws what changed into the raster over the `clear` color, and shows those boxes in the window. False when the window refused the frame |
 | `pane.platform.endFrame()` | Clears the input that lasts one frame: presses, releases, typed characters |
 | `window.waitFrame()` or `Window.waitAny(ms)` | Waits for the next frame |
 
 #### After new fonts
 
-When `supplyFrame` loads a face, the frame just laid out was measured without it. Two calls put that right:
+When either `supplyFrame` loads a face, the frame just laid out was measured without it. Two calls put that right:
 
 - `pane.damage.invalidate()` makes the next frame draw whole, because the same commands now draw other glyphs.
 - `pane.ui.requestFrame()` runs the next frame at once, so the text is laid out with the new font's measures.
@@ -682,7 +701,7 @@ It waits for the disk, so call it on another thread for a large folder.
 
 | Variable | Read by | Effect |
 |---|---|---|
-| `CEEUI_FONT_DIR=DIR` | `loadSystemFonts`, so `runApp` and the demo | The directory that holds `Arial.ttf`, `Arial Bold.ttf` and `Courier New.ttf` |
+| `CEEUI_FONT_DIR=DIR` | `loadSystemFonts` and `SystemStyles`, so `runApp` and the demo | The directory that holds `Arial.ttf`, `Arial Bold.ttf` and `Courier New.ttf`, and their other faces (see [Fonts](#fonts)) |
 | `CEEUI_FONT_PATH=DIR` | `SystemFonts` | One more folder to search for fallback fonts |
 | `CEEUI_LIGHT=1` | The demo's host | Starts in light mode |
 | `CEEUI_DRAWN_MENUS=1` | The demo's host | Draws the menu bar in the window on every system |

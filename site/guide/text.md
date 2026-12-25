@@ -42,6 +42,7 @@ ui.label("id 7f3a", body.mono());
 | `color(rgba)` | The colour, as `0xRRGGBBAA` or a palette constant such as `SLATE_100` |
 | `bold()` | The bold face (`FONT_BOLD`) |
 | `regular()` | Not bold, in a container whose look is bold |
+| `italic()` | The slanted face. `italic(false)` is upright, in a container whose look is slanted |
 | `mono()` | The monospaced face (`FONT_MONO`) |
 | `font(id)` | A font id (`FONT_18`, `FONT_MONO`, ...) or a size preset (`TEXT_LG`, ...) |
 | `tracking(points)` | Space added between letters |
@@ -50,7 +51,8 @@ ui.label("id 7f3a", body.mono());
 | `wrap(TextWrap)` | How lines break |
 | `clamp(lines)` | The most lines shown; the last ends in `...` when text is left out |
 
-`mono()` wins over `bold()`, and both win over `font(id)`.
+`bold()`, `italic()` and `mono()` go together: `mono().bold().italic()` is the monospaced font's bold slanted face.
+`bold()` and `mono()` win over `font(id)`.
 
 `TextStyle.inherit()` begins a look that takes what it leaves unset from its containers: see
 [Looks that containers give](#looks-that-containers-give).
@@ -232,8 +234,12 @@ host loads fonts into the `Raster` before the first frame, each under a font id.
 | `FONT_24` | Also `TEXT_2XL` | 24 |
 | `FONT_BOLD` | The bold face, which `bold()` uses | 18 |
 | `FONT_MONO` | The monospaced face, which `mono()` uses | 18 |
+| `FONT_ITALIC` | The slanted face, which `italic()` uses | The preset's |
+| `FONT_BOLD_ITALIC` | The bold slanted face | 18 |
+| `FONT_MONO_BOLD`, `FONT_MONO_ITALIC`, `FONT_MONO_BOLD_ITALIC` | The monospaced font's other faces | 18 |
 
-A font id with nothing loaded uses the font under id 0, `FONT_18`. So a host that loads three faces (regular, bold
+A font id with nothing loaded uses the font under id 0, `FONT_18`. The slanted faces and the monospaced font's take the
+nearest one loaded first: `FONT_BOLD` for `FONT_BOLD_ITALIC`, and `FONT_MONO` for its bold and slanted faces. So a host that loads three faces (regular, bold
 and monospaced) serves every id, and `TextStyle.of().font(TEXT_XL)` is the regular face at 22 points.
 
 ```ceesafe frame
@@ -255,7 +261,20 @@ public fn loadFaces(raster: borrow mut Raster, regular: Slice<u8>, bold: Slice<u
 }
 ```
 
-`raster.loadFontFace(id, bytes, face)` loads one face of a collection.
+`raster.loadFontFace(id, bytes, face)` loads one face of a collection. It copies the whole file, as the faces share
+tables. `raster.shareFont(id, from, face)` loads another face of the file loaded as `from` without a second copy, and
+`raster.shareFont(id, from)` the same face again.
+
+`raster.setFontSlant(id, slant)` leans the font loaded as `id` to the right, by `slant` for each unit of height. With
+`shareFont` it makes a slanted face for a font that has none:
+
+```ceesafe
+import ceeui;
+
+public fn leanRegular(raster: borrow mut Raster) -> bool {
+    return raster.shareFont(FONT_ITALIC, FONT_18) && raster.setFontSlant(FONT_ITALIC, 0.21);
+}
+```
 
 A variable font holds every weight in one file, along a weight axis. `raster.setFontWeight(id, weight)` draws the
 font loaded as `id` at that weight (400 regular, 700 bold): its glyphs' outlines and advances follow the font's
@@ -277,6 +296,9 @@ regular, a bold and a monospaced face among the system's fonts and loads them:
         return 1; // no fonts to draw text with
     }
 ```
+
+The slanted faces and the bold monospaced one are loaded by `SystemStyles`, when a frame first has text in them: see
+[A desktop host](./desktop.md#fonts). `runApp` does both.
 
 [A desktop host](./desktop.md) and [The web](./web.md) say how each host gets its fonts.
 

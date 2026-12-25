@@ -332,19 +332,18 @@ impl<region r> Raster<r> {
         };
     }
 
-    /// The index of the loaded font `id`, falling back to font 0's (thorvg_backend.c's cw_fontFor).
+    /// The index of the loaded font `id`, else of the one that stands in for it: font 0's in the end
+    /// (thorvg_backend.c's cw_fontFor).
     fn slotIndex(borrow this, id: u32) -> usize? {
-        var fallback: usize? = null;
-        for (k in 0..this.fonts.length()) {
-            let one = this.fonts.items[k].id;
-            if (one == id) {
-                return k;
+        var wanted = id;
+        loop {
+            for (k in 0..this.fonts.length()) {
+                if (this.fonts.items[k].id == wanted) {
+                    return k;
+                }
             }
-            if (one == 0) {
-                fallback = k;
-            }
+            wanted = standInFont(wanted)?;
         }
-        return fallback;
     }
 
     /// The glyph of `cp` in loaded font `k`, or 0 when it has none.
@@ -421,7 +420,7 @@ impl<region r> Raster<r> {
         return found;
     }
 
-    /// Whether a font was loaded as `id` (no stand-in: slotIndex gives font 0's for an id not loaded).
+    /// Whether a font was loaded as `id` (no stand-in, which slotIndex gives for an id not loaded).
     public fn hasFont(borrow this, id: u32) -> bool {
         for (k in 0..this.fonts.length()) {
             if (this.fonts.items[k].id == id) {
@@ -1030,6 +1029,7 @@ impl<region r> Raster<r> {
         {
             let d = this.fontPool[slot.offset..slot.offset + slot.size];
             let decoded = decodeGlyph(d, slot.info, glyph, 0.0, 0.0, 1, mut outline);
+            slantOutline(mut outline, slot.info.slant);
         }
         let savedRatio = this.ratio;
         let savedWidth = idx(this.width);
@@ -1121,6 +1121,7 @@ fn drawText(r: borrow mut Raster, area: Rect, run: TextRun, utf8: Slice<u8>) {
                 let ox = if (g.slot == primary) g.pen else 0.0;
                 let oy = if (g.slot == primary) 0.0 - g.rise else 0.0;
                 let decoded = decodeGlyph(d, slot.info, g.glyph, ox, oy, 1, mut outline);
+                slantOutline(mut outline, slot.info.slant);
             }
             // Flush a long run before the path buffer fills.
             if (r.pointCount + outline.ptCount * 24 > r.points.length) {

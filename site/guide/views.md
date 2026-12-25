@@ -147,7 +147,7 @@ The first four are for stacks only:
 | `tag(value)` | In a List, a row a click selects, known by `value` |
 | `onMove(mut moved)` | In a List, a handle that a drag moves the row by |
 | `hidden()` | Not drawn, though it keeps its space: no taps, no focus, nothing for a screen reader |
-| `font(look)`, `foregroundColor(color)`, `bold()` | The look of the text inside |
+| `font(look)`, `foregroundColor(color)`, `bold()`, `italic()` | The look of the text inside |
 | `scrolls()` | Scrolls what it holds vertically (stacks only) |
 | `wrap()` | Its children go on in a new line where they do not fit in one (stacks only) |
 | `safeAreaPadding(insets)` | More padding, each edge its own: with `ui.safeArea()`, it keeps clear of a phone's status bar (stacks only) |
@@ -234,8 +234,8 @@ the rest are the box's. The box fits the view and centres it, so `Text("OK").fra
 30 points; a `Toggle`'s or a `Divider`'s box is as wide as its parent lets it be, as they are.
 
 What a view has of its own comes before them: `Text("x").bold().padding(4.0)`, and `Button("Go") { … }.id("go")`,
-which names the button, not its box. After them, `bold()`, `font` and `foregroundColor` are the box's, which the text
-inside takes.
+which names the button, not its box. After them, `bold()`, `italic()`, `font` and `foregroundColor` are the box's,
+which the text inside takes.
 
 `Spacer` is not put in a box, which would stop it growing: it takes only `width`, `height` and `frame`.
 
@@ -260,7 +260,7 @@ For space outside an edge, SwiftUI's padding after a background, use a margin: `
 |---|---|
 | `title()`, `title2()`, `title3()`, `body()`, `footnote()`, `caption()` | The size: 30, 24, 20, 16, 14 and 12 points |
 | `size(points)` | Any size |
-| `bold()`, `monospaced()` | The face |
+| `bold()`, `italic()`, `monospaced()` | The face. They go together, and `italic(false)` is upright |
 | `foregroundColor(color)` | The colour |
 | `multilineTextAlignment(TextAlign)` | Where its lines sit in its width |
 | `font(look)` | A whole look: a [`TextStyle`](./text.md#the-look-of-a-label) |
