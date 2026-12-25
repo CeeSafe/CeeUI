@@ -39,6 +39,33 @@ fn anEventWithoutModifiersChangesNone() -> Result<void, TestFailure> {
     return Ok();
 }
 
+/// macOS's right click with one button: the button stays the secondary one until it goes up, Control or not.
+@test
+fn controlAndAClickIsASecondOneOnMacOS() -> Result<void, TestFailure> {
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    platform.controlClicks = true;
+    platform.apply(WindowEvent.PointerButton(WindowButton.Primary, true, 10.0, 10.0), held(false, true));
+    let there = platform.pointer();
+    Check.isTrue(there.secondaryPressed && there.secondaryDown, "the secondary button went down")?;
+    Check.isFalse(there.pressed || there.down, "and not the primary one")?;
+    platform.endFrame();
+    platform.apply(WindowEvent.PointerButton(WindowButton.Primary, false, 10.0, 10.0), held(false, false));
+    Check.isFalse(platform.pointer().secondaryDown || platform.pointer().released, "it went up as it went down")?;
+    platform.endFrame();
+    // A click by itself, with Control pressed before it ends, is a click.
+    platform.apply(WindowEvent.PointerButton(WindowButton.Primary, true, 10.0, 10.0), held(false, false));
+    Check.isTrue(platform.pointer().pressed && !platform.pointer().secondaryPressed, "a click")?;
+    platform.endFrame();
+    platform.apply(WindowEvent.PointerButton(WindowButton.Primary, false, 10.0, 10.0), held(false, true));
+    Check.isTrue(platform.pointer().released, "to its end")?;
+    platform.endFrame();
+    // Elsewhere Control and a click is a click with Control held.
+    platform.controlClicks = false;
+    platform.apply(WindowEvent.PointerButton(WindowButton.Primary, true, 10.0, 10.0), held(false, true));
+    let plain = platform.pointer();
+    return Check.isTrue(plain.pressed && !plain.secondaryPressed && platform.keyDown(Key.LeftControl), "a click");
+}
+
 /// The window has a key of its own for the space bar, not a character.
 @test
 fn theSpaceBarReachesItsBinding() -> Result<void, TestFailure> {

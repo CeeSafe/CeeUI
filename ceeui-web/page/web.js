@@ -64,14 +64,23 @@ function finger(e, phase) {
   queue(TOUCH, e.pointerId % 0x20000000 * 4 + phase, ...at(e), e.timeStamp / 1000);
   return true;
 }
+// On an Apple system Control and a click is a right click, as in the system's own apps. A browser may still call the
+// button the first one: it is the second here, until it goes up, also when Control was let go before.
+let second = false;
+function button(e, down) {
+  if (down) second = apple && e.ctrlKey && e.button === 0;
+  const which = second && e.button === 0 ? 2 : e.button;
+  if (!down && e.button === 0) second = false;
+  return which;
+}
 canvas.addEventListener('pointermove', (e) => { if (!finger(e, 1)) queue(MOVE, ...at(e)); });
 canvas.addEventListener('pointerdown', (e) => {
   if (!access.contains(document.activeElement)) access.focus({ preventScroll: true });   // the keyboard is the app's
   try { canvas.setPointerCapture(e.pointerId); } catch (error) { /* not a pointer the browser knows: no capture */ }
-  if (!finger(e, 0)) queue(BUTTON, e.button, 1, ...at(e));
+  if (!finger(e, 0)) queue(BUTTON, button(e, true), 1, ...at(e));
 });
-canvas.addEventListener('pointerup', (e) => { if (!finger(e, 2)) queue(BUTTON, e.button, 0, ...at(e)); });
-canvas.addEventListener('pointercancel', (e) => { if (!finger(e, 3)) queue(BUTTON, 0, 0, ...at(e)); });
+canvas.addEventListener('pointerup', (e) => { if (!finger(e, 2)) queue(BUTTON, button(e, false), 0, ...at(e)); });
+canvas.addEventListener('pointercancel', (e) => { if (!finger(e, 3)) queue(BUTTON, second ? 2 : 0, 0, ...at(e)); second = false; });
 // A press on the canvas would take the focus from the app's elements, and from a field's input a phone's keyboard.
 canvas.addEventListener('mousedown', (e) => e.preventDefault());
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());

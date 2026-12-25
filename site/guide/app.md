@@ -449,7 +449,8 @@ public fn filesFrame(ui: borrow mut Ui, app: borrow mut Files) {
 ```
 
 Declare the menu last in the frame, so it floats over everything else. A choice, or a press outside, sets `open`
-to false. On a touch screen a long press is a secondary press, so the same code opens the menu there.
+to false. On a touch screen a long press is a secondary press, so the same code opens the menu there. On macOS, Control and
+a click is one too: `secondaryPressedOn` is true, and the element is not pressed.
 
 | Control | What it adds |
 |---|---|
