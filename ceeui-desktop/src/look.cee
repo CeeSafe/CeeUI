@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: MIT
+// Whether the system is light or dark, and an app that follows it: macOS and Windows tell through c/look.c, and the
+// desktops on Linux through their portal, or GNOME's settings where there is none.
+
+extern "C" {
+    @effects(alloc)
+    fn ceeui_system_look() -> i32;
+}
+
+/// How often a LookWatch looks whether it is to end, and how many of these times lie between two looks at the system:
+/// Linux starts a program for one.
+const LOOK_TICK_MS: u64 = 250;
+const LOOK_TICKS: u32 = 4;
+const LOOK_TICKS_LINUX: u32 = 20;
+
+/// A look as a number: what c/look.c gives, or this.
+const LOOK_UNKNOWN: u32 = 4;
+const LOOK_STOP: u32 = 1;
+
+/// How the system looks.
+@derive(Equal)
+public struct SystemLook {
+    /// Whether it is dark; null where that is not known, as on a phone, or on Linux without a desktop that tells.
+    public dark: bool?;
+    /// Whether the user asked for strong contrasts. Linux does not tell.
+    public strong: bool;
+}
+
+/// How the system looks now. macOS and Windows tell at once. On Linux this starts a program and waits for it, which may
+/// take up to about two seconds where the desktop does not answer: a LookWatch does so on a thread of its own.
+public fn systemLook() -> SystemLook => lookFrom(lookNumber());
+
+/// What c/look.c says.
+/// Safety: the function takes nothing, keeps nothing, and may be called on any thread.
+fn toldLook() -> i32 => unsafe { ceeui_system_look() };
+
+/// Whether this is a desktop's Linux, whose programs are asked.
+fn onLinux() -> bool => toldLook() == -2;
+
+fn lookNumber() -> u32 {
+    let told = toldLook();
+    if (told >= 0) {
+        return truncate<u32>(told);
+    }
+    let dark = if (told == -2) linuxDark() else null;
+    return match (dark) {
+        Some(d) => if (d) 1 else 0,
+        null => LOOK_UNKNOWN,
+    };
+}
+
+fn lookFrom(number: u32) -> SystemLook => SystemLook {
+    dark: if (number == LOOK_UNKNOWN) null else Some(number % 2 == 1),
+    strong: number != LOOK_UNKNOWN && number >= 2,
+};
+
+fn linuxDark() -> bool? {
+    let portal = saidBy("gdbus", [
+        "call", "--session", "--timeout", "1", "--dest", "org.freedesktop.portal.Desktop", "--object-path",
+        "/org/freedesktop/portal/desktop", "--method", "org.freedesktop.portal.Settings.Read",
+        "org.freedesktop.appearance", "color-scheme",
+    ][..]);
+    match (portalDark(portal.view())) {
+        Some(dark) => { return dark; }
+        null => {}
+    }
+    return gnomeDark(saidBy("gsettings", ["get", "org.gnome.desktop.interface", "color-scheme"][..]).view());
+}
+
+/// Whether the portal's answer, as `(<<uint32 1>>,)`, says dark: 1 is dark, 2 light, and 0 neither, which counts as
+/// light. Null when it is no such answer.
+public fn portalDark(answer: StringView) -> bool? {
+    let at = answer.indexOf("uint32 ") ?? { return null; };
+    return Some(answer[at + 7..].startsWith("1"));
+}
+
+/// Whether GNOME's setting, as `'prefer-dark'`, says dark. Null when it is no such answer.
+public fn gnomeDark(answer: StringView) -> bool? {
+    if (!answer.startsWith("'")) {
+        return null;
+    }
+    return Some(answer.startsWith("'prefer-dark'"));
+}
+
+/// The first 256 bytes that a program writes; "" when it is not there, or fails.
+fn saidBy(program: StringView, arguments: Slice<StringView>) -> String {
+    var all = Vector<StringView>.create();
+    all.extend(arguments);
+    let options = ChildOptions.streams(ChildStream.Null, ChildStream.Piped, ChildStream.Null);
+    var child = match (Process.spawn(program, all, options)) {
+        Ok(started) => started,
+        Err(_) => { return String.create(); }
+    };
+    var bytes = [0u8; 256];
+    var count: usize = 0;
+    match (child.takeOutput()) {
+        Some(pipe) => {
+            var end = pipe;
+            while (count < bytes.length) {
+                let n = match (end.read(mut bytes[count..])) {
+                    Ok(k) => k,
+                    Err(_) => 0,
+                };
+                if (n == 0) {
+                    break;
+                }
+                count += n;
+            }
+        }
+        null => {}
+    }
+    return match (child.wait()) {
+        Ok(ChildExit.Status(0)) => String.from(StringView.fromUtf8(bytes[0..count]) ?? ""),
+        _ => String.create(),
+    };
+}
+
+/// Looks at the system now and then on a thread of its own, and wakes the window when its look changed.
+async fn watchLook(look: Arc<AtomicU32>, stop: Arc<AtomicU32>, waker: WindowWaker) -> Result<void, AsyncError> {
+    let linux = onLinux();
+    // On Linux nobody has looked yet.
+    var ticks = if (linux) 0u32 else LOOK_TICKS;
+    loop {
+        for (tick in 0..ticks) {
+            await Timer.sleep(LOOK_TICK_MS)?;
+            if (stop.get().load() == LOOK_STOP) {
+                return Ok();
+            }
+        }
+        let now = await Async.blocking(() => lookNumber());
+        if (now != look.get().load()) {
+            look.get().store(now);
+            waker.wake();
+        }
+        ticks = if (linux) LOOK_TICKS_LINUX else LOOK_TICKS;
+    }
+}
+
+/// The system's look, watched: the window is woken when it changes, at most a second later on macOS and Windows, and
+/// about five on Linux.
+public struct LookWatch {
+    number: Arc<AtomicU32>;
+    stop: Arc<AtomicU32>;
+    watcher: Thread<void>;
+
+    /// Starts watching, and wakes the window of `waker` when the look changes. On macOS and Windows `look` knows it from
+    /// the start. On Linux it is not known until the desktop has answered, as that must not hold the first frame. Null
+    /// when no thread can be started.
+    public fn start(waker: WindowWaker) -> LookWatch? {
+        let number = Arc<AtomicU32>.create(AtomicU32.create(if (onLinux()) LOOK_UNKNOWN else lookNumber()));
+        let stop = Arc<AtomicU32>.create(AtomicU32.create(0));
+        let theirs = number.clone();
+        let asked = stop.clone();
+        let thread = match (Thread.spawn(move () => {
+            let _ = Async.run(watchLook(theirs, asked, waker));
+        })) {
+            Ok(t) => t,
+            Err(_) => { return null; }
+        };
+        return LookWatch { number: number, stop: stop, watcher: thread };
+    }
+
+    /// The system's look when it was last looked at. It takes no time: call it in every frame.
+    public fn look(borrow this) -> SystemLook => lookFrom(this.number.get().load());
+
+    drop {
+        // The watcher ends within LOOK_TICK_MS, and its thread is joined as it is dropped.
+        this.stop.get().store(LOOK_STOP);
+    }
+}

@@ -68,6 +68,7 @@ a frame made of views calls a function that is one, as here.
 | `after(ui, window, raster)` | After each frame is shown | What needs the window or the raster: a file dialog, a new picture. `ui.requestFrame()` shows what it changed |
 | `event(event)` | On a phone, before the next frame | `WindowAppEvent`: the app left the screen, came back, or memory is short |
 | `stop()` | Once, after the last frame | Saving, ending threads |
+| `followsSystemLook()` | Once, before `start` | Whether the theme is the system's, [light or dark](#light-and-dark-mode) |
 | `room()` | Once, before the pane is made | How much a frame may hold, as an `AppRoom` |
 
 A frame has no window, so it notes what was asked, and `after` does it:
@@ -518,6 +519,7 @@ After the first frame has drawn:
                 Ok(menu) => window.setMenu(menu).isOk(),
                 Err(_) => false,
             };
+            let _ = shown && addWindowMenu(window); // macOS's own Window menu, after the demo's
             if (!shown) {
                 app.setDrawsMenuBar(true); // no menu bar from the system: the demo draws its own
                 main.ui.requestFrame();
@@ -527,6 +529,12 @@ After the first frame has drawn:
 
 The menus are set after the first frame because that frame binds the actions' keys, and each item's shortcut is
 its action's key binding. When `setMenu` fails, the app draws its own bar with `Controls.menuBar`.
+
+`addWindowMenu` adds the Window menu that a Mac app is expected to have: Minimize, Zoom, full screen, and the list of the
+app's windows. The system does all of it, to the window that has the keys, so its items are no actions of the app's. Call it
+after each `setMenu`, which makes the bar anew, and name none of the app's own menus "Window". Command+M is Minimize's from then on: a binding of
+the app's to `secondary-m` is not run on a Mac. On other systems it does nothing and gives `false`.
+
 [State, actions and menus](./app.md#menus) covers describing menus and handling their actions.
 
 ## File drops
@@ -598,7 +606,37 @@ The built-in controls draw in the theme by themselves. The host follows it for t
             Color.hex(pane.ui.resolve(Color.page)),
 ```
 
-`runApp` starts dark, and the app's `start` may say otherwise. The demo's host starts dark unless `CEEUI_LIGHT` is set:
+`runApp` starts dark, and the app's `start` may say otherwise. An app that is to look as the system does says so:
+
+```ceesafe skip
+impl WindowApp for App {
+    fn followsSystemLook(borrow this) -> bool => true;
+```
+
+Its first frame is then dark or light as the system is, and it changes when the system does. On Linux the first frames are as
+`start` left them, until the desktop has answered. `ui.setDarkMode` still sets the theme, until the system's next change.
+Where the system does not tell, the app starts dark as before.
+
+A loop of your own starts a `LookWatch`, which wakes the window when the look changes, and asks it in each frame:
+
+```ceesafe skip
+let watch = LookWatch.start(window.waker()) ?? { return 1; }; // null when no thread can be started
+// in the loop, before the frame:
+if (watch.look().dark is Some(dark)) {
+    pane.ui.setDarkMode(dark);
+}
+```
+
+| System | Dark | `strong`: the user asked for strong contrasts |
+|---|---|---|
+| macOS | The system's appearance, also when it changes by the time of day | "Increase contrast" |
+| Windows | The mode for apps | A contrast theme is on |
+| Linux | The desktop's portal, or GNOME's setting, asked through `gdbus` and `gsettings` every five seconds | Not told |
+| iOS, Android, the web | Not told: `dark` is null | Not told |
+
+`systemLook()` asks once. The controls have no strong contrasts of their own: `strong` is for an app that has colours for it.
+
+The demo's host starts dark unless `CEEUI_LIGHT` is set:
 
 ```ceesafe skip
     let dark = match (resumed) {

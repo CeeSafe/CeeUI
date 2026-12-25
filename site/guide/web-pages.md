@@ -131,6 +131,10 @@ While a page has them it is asked first. What it leaves unused, of keys with Con
 Escape, runs the action that is [bound](./app.md#actions-and-key-bindings) to it everywhere. So `secondary-l` works while a
 site is being typed in. Bindings of a key context are not looked at.
 
+On macOS a page uses Control with L, whether or not a field is typed in, and an action bound to `ctrl-l` does not run. It is
+one of the system's keys for editing text, as are Control with A, B, D, E, F, H, K, N, O, P, T, V and Y. Bind `secondary-`
+instead, which is Command there and Control elsewhere.
+
 ## What lies over a page
 
 The page is a window of the system's over CeeUI's, so it covers whatever the frame draws there. Name what is to be seen above
@@ -147,6 +151,8 @@ The element's box is cut out of the page. Under round corners and shadows, the p
 - **A packed Mac app shows no `http://` site.** macOS refuses them to an app whose `Info.plist` does not allow them, with
   `NSAppTransportSecurity` and `NSAllowsArbitraryLoadsInWebContent` in it. `ceeui-pack` does not write that. Sites with
   `https://` are not concerned.
+- **WebKit keeps folders in the user's Library on macOS**, also without `keepIn`: one with the program's name in
+  `~/Library/WebKit` and one in `~/Library/Caches`.
 - **`address` is what is loading**, also before anything of it shows.
 - **On Linux the web view's process has the rights of the app.** WebKitGTK's sandbox is off, as it is by default.
 - **On Linux a port that browsers refuse**, as 1, gives no news at all, not even `Failed`.

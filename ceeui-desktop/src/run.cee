@@ -29,6 +29,11 @@ public interface WindowApp {
     /// Once, after the last frame: to save, and to end threads.
     fn stop(borrow mut this) {}
 
+    /// Whether the theme is to be the system's: dark when the system is dark, and changed when the system changes. That is
+    /// so from the first frame on, but on Linux from when the desktop has answered. What the app sets itself with
+    /// `ui.setDarkMode` stays until the next change. Asked once, before `start`.
+    fn followsSystemLook(borrow this) -> bool => false;
+
     /// How much the window holds at once, for an app that outgrows `AppRoom.standard()`.
     fn room(borrow this) -> AppRoom => AppRoom.standard();
 }
@@ -90,6 +95,9 @@ public fn runApp<A: WindowApp>(title: StringView, width: u32, height: u32, app: 
         WindowHandle.AppKit(_, _) => true,
         _ => false,
     });
+    var lookWatch: LookWatch? = if (app.followsSystemLook()) LookWatch.start(window.waker()) else null;
+    var dark = pane.ui.isDarkMode();
+    followLook(lookWatch, mut dark, mut pane.ui);
     app.start(mut pane.ui, mut window, mut raster);
     loop {
         if (pane.takeEvents(mut window)) {
@@ -99,6 +107,7 @@ public fn runApp<A: WindowApp>(title: StringView, width: u32, height: u32, app: 
             let event = pane.nextAppEvent() ?? { break; };
             app.event(event);
         }
+        followLook(lookWatch, mut dark, mut pane.ui);
         app.update(mut pane.ui);
         pane.begin(mut window);
         app.frame(mut pane.ui, raster);
@@ -125,6 +134,15 @@ public fn runApp<A: WindowApp>(title: StringView, width: u32, height: u32, app: 
     }
     app.stop();
     return 0;
+}
+
+/// Sets the theme when the system's changed from `dark`.
+fn followLook(watch: borrow LookWatch?, dark: borrow mut bool, ui: borrow mut Ui) {
+    let now = (watch ?? { return; }).look().dark ?? { return; };
+    if (now != dark) {
+        dark = now;
+        ui.setDarkMode(now);
+    }
 }
 
 /// Writes why `title` cannot run to the error output, and gives the exit code for it.

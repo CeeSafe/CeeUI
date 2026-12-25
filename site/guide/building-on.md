@@ -15,7 +15,8 @@ ceeui_fonts = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.7.1", di
 ceeui_desktop = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.7.1", dir = "ceeui-desktop" }
 ```
 
-[Web pages in a window](./web-pages.md) came after 0.7.1, so a project that needs them takes `branch = "main"`, whose newest
+[Web pages in a window](./web-pages.md) came after 0.7.1. They show the system's WebKit, and a project that draws pages
+itself has no use for them. One that needs them takes `branch = "main"`, whose newest
 commit `ceesafec fetch` writes into `ceesafe.lock`, until the next release. Commit the lock. Move on with a change of its own,
 run your tests, and read what was merged since.
 
@@ -31,7 +32,8 @@ A project that will change CeeUI too can keep a clone beside its packages, and n
 | Text fields and editors | [Editing text](./editing.md) |
 | Shortcuts | [Actions and key bindings](./app.md#actions-and-key-bindings) |
 | Work on threads | [`ceeui-tasks`](./app.md) |
-| Sites, and pages in HTML | [Web pages in a window](./web-pages.md) |
+| Sites, and pages in HTML, drawn by the system's WebKit | [Web pages in a window](./web-pages.md) |
+| Only drawing and measuring text, for an engine or a layout of your own | `Raster`, `Command` and `TextMetrics` in `ceeui`, and `ceeui-fonts` |
 | A picture of the window for an agent or a test | [For AI agents](./for-agents.md#look-at-the-window) |
 
 [Platforms and status](./status.md) says what runs where.
@@ -53,7 +55,9 @@ Each of these was met in a program with CeeUI 0.6.0, and the code behind it is t
 - **`borderR` then `borderB` leaves only the line below.** Use `borderSides` for both.
 - **A list forgets its place** in the first frame that does not show it.
 - **Every program has the layout inspector on Ctrl+Alt+I**, or Cmd+Option+I.
-- **An app cannot ask whether the system is light or dark**, nor whether its window is the one in use.
+- **In 0.7.1 an app cannot ask whether the system is light or dark.** After it, `followsSystemLook` and
+  [`LookWatch`](./desktop.md#light-and-dark-mode) tell.
+- **An app cannot ask whether its window is the one in use.**
 - **In 0.7.1 a picture shown much smaller than it is looks broken up.** Make it smaller first, or take a later commit, which
   draws the mean of what each pixel covers.
 
