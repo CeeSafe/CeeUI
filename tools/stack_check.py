@@ -22,6 +22,20 @@ SOURCE = """import ceeui;
     count += 1;
 }
 
+@builder fn wide(ui: borrow mut Ui) {
+    VStack {
+        HStack { Text("1"); }
+        HStack { Text("2"); }
+        HStack { Text("3"); }
+        HStack { Text("4"); }
+        HStack { Text("5"); }
+        HStack { Text("6"); }.padding(4.0);
+        HStack { Text("7"); }.leading();
+        HStack { Text("8"); }
+        HStack { Text("9"); }
+    }
+}
+
 @builder fn nested(ui: borrow mut Ui, count: borrow mut u32, name: borrow mut FieldText) {
     VStack {
         Text("one");
@@ -44,14 +58,17 @@ fn main() {
     var count: u32 = 0;
     var name = FieldText.empty();
     nested(mut ui, mut count, mut name);
+    wide(mut ui);
 }
 """
 
 # A function's frame, by the end of its name in the C, and the most it may take in bytes. These are on the stack while what
 # is in a view is drawn, or while an app's action runs.
-BUDGETS = {"5Stack_draw": 512, "_drawHeld": 1024, "10ButtonView_draw": 1024, "13TextFieldView_draw": 1024}
-# A level of nesting: Stack.draw, and the block that makes the next stack.
-LEVEL = 3072
+BUDGETS = {"5Stack_draw": 2560, "5Stack_drawIn": 512, "_drawHeld": 1024, "10ButtonView_draw": 1024, "13TextFieldView_draw": 1024}
+# A level of nesting: Stack.draw and drawIn, and the block that makes the next stack.
+LEVEL = 5120
+# A block with nine stacks beside each other: they are to share their place.
+WIDE = 5120
 
 
 def main():
@@ -84,15 +101,19 @@ def main():
         if not found or max(found) > most:
             problems += 1
             print("stack_check: %s takes %s bytes, more than %d" % (end, max(found) if found else "(not found)", most))
-    draw = max([size for name, size in frames.items() if name.endswith("5Stack_draw")] or [0])
+    draw = sum(size for name, size in frames.items() if name.endswith(("5Stack_draw", "5Stack_drawIn")))
     blocks = [size for name, size in frames.items() if name.startswith("ceeCB_") and "nested" in name]
     level = draw + max(blocks or [LEVEL])
     if level > LEVEL:
         problems += 1
         print("stack_check: a level of nesting takes %d bytes, more than %d" % (level, LEVEL))
+    wide = max([size for name, size in frames.items() if name.startswith("ceeCB_") and "wide" in name] or [WIDE + 1])
+    if wide > WIDE:
+        problems += 1
+        print("stack_check: a block of nine stacks takes %d bytes, more than %d" % (wide, WIDE))
     if problems:
         return 1
-    print("stack_check: a level of nested views takes %d bytes of stack" % level)
+    print("stack_check: a level of nested views takes %d bytes of stack, a block of nine stacks %d" % (level, wide))
     return 0
 
 

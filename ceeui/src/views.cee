@@ -684,9 +684,18 @@ public struct Stack<region r, region u> {
         return s;
     }
 
-    /// Views nest, and each level's `draw` is on the stack while the ones in it are drawn. So this one keeps only the few
+    /// It takes the Stack by value: lent, each of the views beside each other in a block would keep its 2 KiB in the
+    /// block's frame, as the C compiler does not let values whose address it gave away share a place.
+    @outOfLine
+    public fn draw(this, ui: borrow mut Ui<u>) {
+        var view = this;
+        view.drawIn(mut ui);
+    }
+
+    /// Views nest, and each level's `drawIn` is on the stack while the ones in it are drawn. So it keeps only the few
     /// small values of StackNow: what works with a Style is in functions that have returned when the content is drawn.
-    public fn draw(borrow mut this, ui: borrow mut Ui<u>) {
+    @outOfLine
+    fn drawIn(borrow mut this, ui: borrow mut Ui<u>) {
         var now = StackNow.none();
         if (!stackArrives(mut this, mut ui, mut now)) {
             return; // a Tab that is not the open one
