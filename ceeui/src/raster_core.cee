@@ -304,6 +304,7 @@ public struct Raster<region r> {
             gvar: 0,
             axes: 0,
             coords: [0.0f32; 16],
+            slant: 0.0,
         };
         let fonts = memory.allocArray(
             32,
@@ -640,7 +641,8 @@ public struct Raster<region r> {
     // ---- fonts -----------------------------------------------------------------------------------------------------
 
     /// Loads a TrueType font under `id` (FONT_* ids; renderer.h's FONT_18..FONT_MONO), copying its bytes into the
-    /// font pool. False when it does not parse or does not fit. A font id with nothing loaded uses font 0.
+    /// font pool. False when it does not parse or does not fit. A font id with nothing loaded uses the font that
+    /// stands in for it (FONT_MONO for FONT_MONO_BOLD), font 0 in the end.
     public fn loadFont(borrow mut this, id: u32, bytes: Slice<u8>) -> bool => this.loadFontFace(id, bytes, 0);
 
     /// `loadFont` for face `face` of a font collection (.ttc): the whole file is copied, as its faces share tables.
@@ -683,19 +685,46 @@ public struct Raster<region r> {
         return false;
     }
 
-    /// The slot for font `id`, falling back to font 0 (thorvg_backend.c's cw_fontFor).
-    fn fontSlot(borrow this, id: u32) -> FontSlot? {
-        var fallback: FontSlot? = null;
-        for (k in 0..this.fonts.length()) {
-            let slot = this.fonts.get(k);
-            if (slot.id == id) {
-                return slot;
+    /// Loads the font file already loaded as `from` under `id` too, without a second copy of its bytes: the same face
+    /// at the same weight, or face `face` of the file when it is a collection. False when no font is loaded as `from`,
+    /// the file has no such face, or no more fonts fit.
+    public fn shareFont(borrow mut this, id: u32, from: u32, face: u32? = null) -> bool {
+        if (!this.hasFont(from) || this.fonts.length() >= this.fonts.items.length) {
+            return false;
+        }
+        var slot = this.fontSlot(from) ?? { return false; };
+        match (face) {
+            Some(f) => {
+                slot.info = parseFontFace(this.fontPool[slot.offset..slot.offset + slot.size], f) ?? { return false; };
+                slot.strikes = [0u32; 16];
+                slot.strikeCount = 0;
             }
-            if (slot.id == 0) {
-                fallback = slot;
+            null => {}
+        }
+        slot.id = id;
+        this.fontClock += 1;
+        return this.fonts.push(slot);
+    }
+
+    /// Leans the outlines of font `id` to the right by `slant` for each unit of height, for a system with no italic
+    /// face: 0.21 is about as far as Arial's leans. Advances stay as they are. False when no font is loaded as `id`.
+    public fn setFontSlant(borrow mut this, id: u32, slant: f32) -> bool {
+        for (k in 0..this.fonts.length()) {
+            var slot = this.fonts.get(k);
+            if (slot.id == id) {
+                slot.info.slant = slant;
+                this.fontClock += 1;
+                this.fonts.set(k, slot);
+                return true;
             }
         }
-        return fallback;
+        return false;
+    }
+
+    /// The slot for font `id`, or for the one that stands in for it (slotIndex).
+    fn fontSlot(borrow this, id: u32) -> FontSlot? {
+        let k = this.slotIndex(id)?;
+        return this.fonts.get(k);
     }
 
     fn imageIndex(borrow this, handle: u32) -> usize? {

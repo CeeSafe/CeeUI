@@ -1444,6 +1444,24 @@ public const FONT_22: u32 = 2;
 public const FONT_24: u32 = 3;
 public const FONT_BOLD: u32 = 4;
 public const FONT_MONO: u32 = 5;
+/// The slanted faces, and the monospaced font's bold one. Where none is loaded, the nearest one that is stands in:
+/// FONT_BOLD for FONT_BOLD_ITALIC, FONT_MONO for its bold and italic. The ids below these are free for an app's own.
+public const FONT_ITALIC: u32 = 0x10000000;
+public const FONT_BOLD_ITALIC: u32 = 0x10000001;
+public const FONT_MONO_BOLD: u32 = 0x10000002;
+public const FONT_MONO_ITALIC: u32 = 0x10000003;
+public const FONT_MONO_BOLD_ITALIC: u32 = 0x10000004;
+
+/// The font that text in font `id` is drawn with where no font is loaded as `id`; null for font 0, which has none.
+fn standInFont(id: u32) -> u32? => match (id) {
+    0 => null,
+    FONT_BOLD_ITALIC => Some(FONT_BOLD),
+    FONT_MONO_BOLD => Some(FONT_MONO),
+    FONT_MONO_ITALIC => Some(FONT_MONO),
+    FONT_MONO_BOLD_ITALIC => Some(FONT_MONO_BOLD),
+    _ => Some(FONT_18),
+};
+
 /// Tailwind text-* sizes mapped to the font presets.
 public const TEXT_SM: u32 = 0;
 public const TEXT_BASE: u32 = 0;
@@ -1471,6 +1489,7 @@ public struct TextStyle {
     alignment: TextAlign?;
     wrapping: TextWrap?;
     isBold: bool?;
+    isItalic: bool?;
     isMono: bool?;
     linkId: u32;
     /// Whether what this look leaves unset comes from the containers around it (`TextStyle.inherit`), or is the default
@@ -1487,6 +1506,7 @@ public struct TextStyle {
         alignment: null,
         wrapping: null,
         isBold: null,
+        isItalic: null,
         isMono: null,
         linkId: 0,
         inherits: false,
@@ -1513,6 +1533,7 @@ public struct TextStyle {
         alignment: this.alignment ?? base.alignment,
         wrapping: this.wrapping ?? base.wrapping,
         isBold: this.isBold ?? base.isBold,
+        isItalic: this.isItalic ?? base.isItalic,
         isMono: this.isMono ?? base.isMono,
         linkId: this.linkId,
         inherits: base.inherits,
@@ -1595,17 +1616,44 @@ public struct TextStyle {
         t.isBold = false;
         return t;
     }
+    /// In the slanted face; `italic(false)` is upright, inside a container whose look is slanted.
+    public fn italic(this, on: bool = true) -> TextStyle {
+        var t = this;
+        t.isItalic = on;
+        return t;
+    }
     public fn mono(this) -> TextStyle {
         var t = this;
         t.isMono = true;
         return t;
     }
 
+    /// The font id: `font`'s, unless the look is bold, slanted or monospaced.
+    fn face(this) -> u32 {
+        let slanted = this.isItalic ?? false;
+        let heavy = this.isBold ?? false;
+        if (this.isMono ?? false) {
+            return if (heavy && slanted) FONT_MONO_BOLD_ITALIC
+                else if (heavy) FONT_MONO_BOLD
+                else if (slanted) FONT_MONO_ITALIC
+                else FONT_MONO;
+        }
+        if (slanted) {
+            // `font(FONT_MONO).italic()` and `font(FONT_BOLD).italic()` keep to their font.
+            if (this.fontPreset == FONT_MONO && !heavy) {
+                return FONT_MONO_ITALIC;
+            }
+            return if (heavy || this.fontPreset == FONT_BOLD) FONT_BOLD_ITALIC else FONT_ITALIC;
+        }
+        return if (heavy) FONT_BOLD else this.fontPreset;
+    }
+
     /// The engine's text configuration (ParseTextOptions).
     public fn config(this) -> TextConfig {
-        let face = if (this.isMono ?? false) FONT_MONO else if (this.isBold ?? false) FONT_BOLD else this.fontPreset;
-        // Bold and mono faces use the 18px base size, as renderer.h's fontPx[] lookup does.
-        let presetPx: f32 = match (face) {
+        let face = this.face();
+        // Bold and mono faces use the 18px base size, as renderer.h's fontPx[] lookup does; the slanted regular face
+        // has its preset's.
+        let presetPx: f32 = match (if (face == FONT_ITALIC) this.fontPreset else face) {
             1 => 20.0,
             2 => 22.0,
             3 => 24.0,

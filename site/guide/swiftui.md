@@ -130,6 +130,7 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `.frame(minWidth: 60)`, `.frame(minHeight: 40)` | `.minWidth(60.0)`, `.minHeight(40.0)` |
 | `.padding()` | `.padding(16.0)` |
 | `.font(.title2)`, `.font(.caption)` | `.title2()`, `.caption()` |
+| `.bold()`, `.italic()`, `.italic(false)`, `.monospaced()` | The same |
 | `.foregroundStyle(.red)` | `.foregroundColor(Color.red)` |
 | `.background(.blue)` | `.background(Color.blue)` |
 | `Color.primary`, `Color.secondary`, `Color.accentColor` | The same; and `Color.page`, `surface`, `field`, `separator` and `danger` for UIKit's `systemBackground` and the like |
@@ -206,7 +207,7 @@ SwiftUI does, and the rest are the box's. Where they differ:
   edge. When two set one property, the last wins.
 - **Space outside the background** (SwiftUI's padding after a background) is a margin: `.marginTop(10.0)`.
 - **What a view has of its own comes first**: `Text("x").bold().padding(4.0)`. After the box is made, `bold()`,
-  `font` and `foregroundColor` are the box's, which the text inside takes.
+  `italic()`, `font` and `foregroundColor` are the box's, which the text inside takes.
 - **`.styled((s) => …)` reaches everything else** a [Style](./styles.md) has: gradients, rings, blending. Hover, press
   and focus looks and a window's widths have modifiers: `.hover((s) => …)`, `.md((s) => …)`.
 

@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: MIT
+// The slanted faces and the bold monospaced one: which font a look takes, what stands in for one that is not loaded, a
+// font file shared by several ids, a face made to lean, and the system's own faces.
+
+import ceeui;
+import ceeui_desktop;
+
+fn face(look: TextStyle) -> u64 => look.config().fontId as u64;
+
+@test
+fn aLookTakesTheFaceOfItsStyle() -> Result<void, TestFailure> {
+    let plain = TextStyle.of();
+    Check.equalU64(FONT_ITALIC as u64, face(plain.italic()))?;
+    Check.equalU64(FONT_BOLD_ITALIC as u64, face(plain.bold().italic()))?;
+    Check.equalU64(FONT_MONO as u64, face(plain.mono()))?;
+    Check.equalU64(FONT_MONO_BOLD as u64, face(plain.mono().bold()))?;
+    Check.equalU64(FONT_MONO_ITALIC as u64, face(plain.mono().italic()))?;
+    Check.equalU64(FONT_MONO_BOLD_ITALIC as u64, face(plain.italic().bold().mono()))?;
+    // A font named by its id keeps its kind, and a preset its size.
+    Check.equalU64(FONT_MONO_ITALIC as u64, face(plain.font(FONT_MONO).italic()))?;
+    Check.equalU64(FONT_BOLD_ITALIC as u64, face(plain.font(FONT_BOLD).italic()))?;
+    Check.isTrue(plain.font(TEXT_2XL).italic().config().fontSize == 24.0, "slanted at the preset's size")?;
+    // Inside a slanted container, and upright again there.
+    let quote = TextStyle.of().italic();
+    Check.equalU64(FONT_BOLD_ITALIC as u64, face(TextStyle.inherit().bold().over(quote)))?;
+    return Check.equalU64(FONT_18 as u64, face(TextStyle.inherit().italic(false).over(quote)));
+}
+
+@builder fn slantedView(ui: borrow mut Ui) {
+    VStack {
+        Text("a").italic();
+        Text("b").padding(2.0).italic();
+        VStack {
+            Text("c");
+            Text("d").italic(false);
+        }
+            .italic();
+    }
+}
+
+@test
+fn aViewsTextIsSlanted() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    slantedView(mut ui);
+    finish(mut ui, mut platform)?;
+    var slanted = Vector<bool>.create();
+    for (k in 0..ui.commandCount()) {
+        match (ui.commandAt(k)) {
+            Command.Text(_, run) => { slanted.push(run.fontId == FONT_ITALIC); }
+            _ => {}
+        }
+    }
+    Check.equalU64(4, slanted.length as u64)?;
+    return Check.isTrue(slanted[0] && slanted[1] && slanted[2] && !slanted[3], "all but the upright one");
+}
+
+fn smallRaster<region r>(memory: borrow(r) FixedBufferAllocator, fontBytes: usize) -> Raster<r> {
+    var c = RasterCapacity.of(160, 140);
+    c.imagePixels = 4;
+    c.fontBytes = fontBytes;
+    return Raster.create(memory, c);
+}
+
+/// The middle of the inked columns in row `y` of an "I" in font `id`, at 100 pixels to the em from x = 40; 0 with no ink.
+fn middleAt(ras: borrow mut Raster, id: u32, y: usize) -> f32 {
+    ras.begin(rgba(255, 255, 255, 255));
+    let run = TextRun {
+        start: 0,
+        length: 1,
+        color: rgba(0, 0, 0, 255),
+        fontId: id,
+        fontSize: 100.0,
+        letterSpacing: 0.0,
+        lineHeight: 0.0,
+    };
+    ras.draw(Command.Text(box(40.0, 0.0, 100.0, 140.0), run), "I".bytes());
+    ras.finish();
+    var sum: f32 = 0.0;
+    var count: f32 = 0.0;
+    for (x in 0..160usize) {
+        if (ras.pixelAt(x, y).r < 128) {
+            sum += round<f32>(truncate<u32>(x));
+            count += 1.0;
+        }
+    }
+    return if (count > 0.0) sum / count else 0.0;
+}
+
+@test
+fn aSharedFontLeansAloneAndTakesNoRoom() -> Result<void, TestFailure> {
+    let font = readFile("fixtures/fonts/var.ttf");
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    // Room for one copy of the file.
+    var ras = smallRaster(memory, font.length + 8);
+    Check.isTrue(ras.loadFont(FONT_18, font.view()) && !ras.loadFont(FONT_ITALIC, font.view()), "one copy fits")?;
+    Check.isTrue(!ras.shareFont(FONT_ITALIC, FONT_BOLD), "nothing is loaded as the bold font")?;
+    Check.isTrue(!ras.shareFont(FONT_ITALIC, FONT_18, Some(1)), "no second face in it")?;
+    Check.isTrue(ras.shareFont(FONT_ITALIC, FONT_18) && ras.hasFont(FONT_ITALIC), "shared")?;
+    Check.isTrue(!ras.setFontSlant(FONT_BOLD, 0.2) && ras.setFontSlant(FONT_ITALIC, 0.5), "only a loaded font leans")?;
+    // 40 pixels further up, a slant of 0.5 is 20 to the right.
+    let low = middleAt(mut ras, FONT_ITALIC, 70);
+    let high = middleAt(mut ras, FONT_ITALIC, 30);
+    Check.isTrue((high - low - 20.0).abs() <= 1.0, "it leans")?;
+    let upright = middleAt(mut ras, FONT_18, 70);
+    return Check.isTrue(upright > 0.0 && upright == middleAt(mut ras, FONT_18, 30), "the font it shares does not");
+}
+
+@test
+fn theNearestFaceStandsIn() -> Result<void, TestFailure> {
+    let font = readFile("fixtures/fonts/var.ttf");
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = smallRaster(memory, 65536);
+    Check.isTrue(ras.loadFont(FONT_18, font.view()), "loads")?;
+    Check.isTrue(ras.shareFont(FONT_BOLD, FONT_18) && ras.setFontWeight(FONT_BOLD, 900), "bold")?;
+    Check.isTrue(ras.shareFont(FONT_MONO, FONT_18) && ras.setFontWeight(FONT_MONO, 600), "mono")?;
+    Check.equalU64(400, ras.fontWeight(FONT_ITALIC) as u64)?;
+    Check.equalU64(900, ras.fontWeight(FONT_BOLD_ITALIC) as u64)?;
+    Check.equalU64(600, ras.fontWeight(FONT_MONO_ITALIC) as u64)?;
+    Check.equalU64(600, ras.fontWeight(FONT_MONO_BOLD_ITALIC) as u64)?;
+    Check.equalU64(400, ras.fontWeight(77) as u64)?;
+    Check.isTrue(ras.shareFont(FONT_MONO_BOLD, FONT_BOLD), "mono bold")?;
+    return Check.equalU64(900, ras.fontWeight(FONT_MONO_BOLD_ITALIC) as u64);
+}
+
+@test
+fn theSystemsStylesAreLoadedOnce() -> Result<void, TestFailure> {
+    var storage = heap(67108864);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = smallRaster(memory, 33554432);
+    if (!loadSystemFonts(mut ras)) {
+        Console.writeLine("  (no system fonts found: skipped)");
+        return Ok();
+    }
+    let before = ras.fontCount();
+    var styles = SystemStyles.create();
+    for (id in [FONT_18, FONT_BOLD, FONT_MONO, 40u32]) {
+        Check.isTrue(!styles.supply(mut ras, id), "not a style of its own")?;
+    }
+    Check.equalU64(before as u64, ras.fontCount() as u64)?;
+    // A slanted face is always there: the system's, or the upright one leaning.
+    for (id in [FONT_ITALIC, FONT_BOLD_ITALIC, FONT_MONO_ITALIC, FONT_MONO_BOLD_ITALIC]) {
+        Check.isTrue(styles.supply(mut ras, id) && ras.hasFont(id), "loaded")?;
+        Check.isTrue(!styles.supply(mut ras, id), "and only once")?;
+    }
+    Check.equalU64(ras.fontWeight(FONT_BOLD) as u64, ras.fontWeight(FONT_BOLD_ITALIC) as u64)?;
+    // Every face of the monospaced font is as wide.
+    let line = "let x = 1;".bytes();
+    let wide = ras.measure(line, TextStyle.of().mono().config()).w;
+    for (look in [TextStyle.of().mono().bold(), TextStyle.of().mono().italic(), TextStyle.of().mono().bold().italic()]) {
+        Check.isTrue((ras.measure(line, look.config()).w - wide).abs() < 0.01, "as wide")?;
+    }
+    return Ok();
+}

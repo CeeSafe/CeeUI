@@ -45,6 +45,8 @@ public struct FontInfo {
     /// Where it is drawn on its axes (fontAtWeight): `axes` normalized coordinates, all 0 at its default.
     axes: u32;
     coords: [f32; 16];
+    /// How far its glyphs lean to the right for each unit of height (Raster.setFontSlant); 0 as they are made.
+    slant: f32;
 }
 
 /// One glyph's outline in font units (y already flipped, as ThorVG builds it): ops 0 = move, 1 = line,
@@ -66,6 +68,16 @@ fn emptyOutline() -> GlyphOutline => GlyphOutline {
     ptCount: 0,
     overflowed: false,
 };
+
+/// Leans the outline `slant` to the right for each unit above the baseline (y points down).
+fn slantOutline(o: borrow mut GlyphOutline, slant: f32) {
+    if (slant == 0.0) {
+        return;
+    }
+    for (p in 0..o.ptCount) {
+        o.xs[p] -= o.ys[p] * slant;
+    }
+}
 
 /// Makes `o` ready for another glyph.
 fn clearOutline(o: borrow mut GlyphOutline) {
@@ -264,6 +276,7 @@ public fn parseFontFace(d: Slice<u8>, face: u32) -> FontInfo? {
         gvar: if (glyf != 0) tableOffset(d, dir, ['g', 'v', 'a', 'r']) else 0,
         axes: 0,
         coords: [0.0f32; 16],
+        slant: 0.0,
     };
 }
 
