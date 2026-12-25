@@ -659,6 +659,25 @@ The demo's host starts dark unless `CEEUI_LIGHT` is set:
     };
 ```
 
+## The trash
+
+`moveToTrash(path)` moves a file or a folder to the system's trash, from where the user can take it back, as `File.remove` of
+the standard library does not allow. It takes a whole path:
+
+```ceesafe skip
+match (moveToTrash(path)) {
+    Ok(_) => {}
+    Err(TrashError.Missing) => { this.say("It is not there any more."); }
+    Err(TrashError.OtherDisk) => { this.say("It is on another disk than the trash."); }
+    Err(TrashError.Refused) => { this.say("The system refused."); }
+}
+```
+
+macOS and Windows do it themselves. On Linux it is the trash that the desktops share, in the user's home folder. A file on
+another disk stays where it is there, and the error says so: ask the user whether to delete it.
+
+It waits for the disk, so call it on another thread for a large folder.
+
 ## Environment variables
 
 | Variable | Read by | Effect |
