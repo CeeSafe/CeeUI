@@ -71,3 +71,22 @@ fn aPaneFitsItsMemory() -> Result<void, TestFailure> {
     Check.isTrue(made, "PANE_BYTES hold a pane")?;
     return Ok();
 }
+
+@test
+fn theUiKnowsWhetherItsWindowIsInUse() -> Result<void, TestFailure> {
+    var storage = zeros(PANE_BYTES);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    ui.begin(mut platform);
+    Check.isTrue(ui.windowFocused(), "a new window is in use")?;
+    platform.apply(WindowEvent.Focus(false));
+    ui.begin(mut platform);
+    Check.isFalse(ui.windowFocused(), "the user went elsewhere")?;
+    platform.endFrame();
+    ui.begin(mut platform);
+    Check.isFalse(ui.windowFocused(), "and is there in the next frame too")?;
+    platform.apply(WindowEvent.Focus(true));
+    ui.begin(mut platform);
+    return Check.isTrue(ui.windowFocused(), "and came back");
+}
