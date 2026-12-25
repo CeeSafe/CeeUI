@@ -235,7 +235,17 @@ fn editorFrame(
     platform: borrow mut FakePlatform,
     doc: borrow mut EditorDoc,
 ) -> Result<bool, TestFailure> {
-    let metrics = MixedAdvance { unused: 0 };
+    return editorFrameIn(mut ui, mut platform, MixedAdvance { unused: 0 }, ClayMeasure { unused: 0 }, mut doc);
+}
+
+/// editorFrame, its text measured by `metrics` for the editor and by `laid` for the layout.
+fn editorFrameIn<M: TextMetrics, L: TextMetrics>(
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    metrics: borrow M,
+    laid: borrow L,
+    doc: borrow mut EditorDoc,
+) -> Result<bool, TestFailure> {
     ui.begin(mut platform);
     match (doc.command) {
         Some(c) => { ui.editCommand(c); }
@@ -280,7 +290,11 @@ fn editorFrame(
     doc.state = d.undo;
     doc.goal = d.goalX;
     ui.close();
-    finish(mut ui, mut platform)?;
+    let ok = match (ui.endFrame(mut platform, laid)) {
+        Ok() => true,
+        Err(_) => false,
+    };
+    Check.isTrue(ok, "frame fits")?;
     platform.pressed = 0;
     platform.typedCount = 0;
     platform.typedRead = 0;

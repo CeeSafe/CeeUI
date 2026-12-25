@@ -189,7 +189,7 @@ fn styledWidth<M: TextMetrics>(metrics: borrow M, v: borrow ViewLooks, text: Sli
     var a: usize = 0;
     while (a < text.length) {
         let b = markRunEnd(marks, a, text.length);
-        w += metrics.measure(text[a..b], lookOf(v, marks[a])).w;
+        w += measurePart(metrics, text, a, b, lookOf(v, marks[a])).w;
         a = b;
     }
     return w;
@@ -221,7 +221,7 @@ fn cutRow<M: TextMetrics>(
     var cut = cutLine(text, rtl, ends[0..looks])?;
     for (k in 0..cut.count) {
         let p = cut.pieces[k];
-        cut.pieces[k].w = metrics.measure(text[p.from..p.to], lookOf(v, marks[p.from])).w;
+        cut.pieces[k].w = measurePart(metrics, text, p.from, p.to, lookOf(v, marks[p.from])).w;
     }
     cut.place();
     return Some(cut);
@@ -243,7 +243,7 @@ fn styledCaretX<M: TextMetrics>(
     match (cutRow(metrics, v, text, marks, rtl)) {
         Some(cut) => {
             let p = cut.holding(at);
-            let x = metrics.caretX(text[p.from..p.to], lookOf(v, marks[p.from]), at.min(p.to) - p.from);
+            let x = partCaretX(metrics, text, p.from, p.to, lookOf(v, marks[p.from]), at.min(p.to) - p.from);
             return p.x + (if (p.turned) p.w - x else x);
         }
         null => {}
@@ -254,10 +254,10 @@ fn styledCaretX<M: TextMetrics>(
     while (a < text.length) {
         let b = markRunEnd(marks, a, text.length);
         let config = lookOf(v, marks[a]);
-        let w = metrics.measure(text[a..b], config).w;
+        let w = measurePart(metrics, text, a, b, config).w;
         if (at < b || b == text.length) {
             let left = if (rtl) total - x - w else x;
-            return left + metrics.caretX(text[a..b], config, at.max(a) - a);
+            return left + partCaretX(metrics, text, a, b, config, at.max(a) - a);
         }
         x += w;
         a = b;
@@ -291,7 +291,7 @@ fn styledOffsetAt<M: TextMetrics>(
                 }
             }
             let inside = if (near.turned) near.x + near.w - x else x - near.x;
-            return near.from + offsetAtIn(metrics, text[near.from..near.to], lookOf(v, marks[near.from]), inside);
+            return near.from + partOffsetAt(metrics, text, near.from, near.to, lookOf(v, marks[near.from]), inside);
         }
         null => {}
     }
@@ -304,7 +304,7 @@ fn styledOffsetAt<M: TextMetrics>(
     var a: usize = 0;
     while (a < text.length) {
         let b = markRunEnd(marks, a, text.length);
-        let w = metrics.measure(text[a..b], lookOf(v, marks[a])).w;
+        let w = measurePart(metrics, text, a, b, lookOf(v, marks[a])).w;
         let left = if (rtl) total - sum - w else sum;
         let gap = if (x < left) left - x else if (x > left + w) x - (left + w) else 0.0;
         if (bestGap < 0.0 || gap < bestGap) {
@@ -316,7 +316,7 @@ fn styledOffsetAt<M: TextMetrics>(
         sum += w;
         a = b;
     }
-    return best + offsetAtIn(metrics, text[best..bestEnd], lookOf(v, marks[best]), x - bestLeft);
+    return best + partOffsetAt(metrics, text, best, bestEnd, lookOf(v, marks[best]), x - bestLeft);
 }
 
 /// Where bytes [`from`, `to`) of `text` are drawn, as spans (text_field's fieldSpans): a run at a time, merged.
@@ -344,7 +344,7 @@ fn styledSpans<M: TextMetrics>(
                 var local = [TextSpan { left: 0.0, right: 0.0 }; 8];
                 let a = from.max(p.from) - p.from;
                 let b = to.min(p.to) - p.from;
-                let count = metrics.spans(text[p.from..p.to], lookOf(v, marks[p.from]), a, b, mut local[..]);
+                let count = partSpans(metrics, text, p.from, p.to, lookOf(v, marks[p.from]), a, b, mut local[..]);
                 for (i in 0..count) {
                     let left = if (p.turned) p.w - local[i].right else local[i].left;
                     let right = if (p.turned) p.w - local[i].left else local[i].right;
@@ -361,11 +361,11 @@ fn styledSpans<M: TextMetrics>(
     while (a < text.length) {
         let b = markRunEnd(marks, a, text.length);
         let config = lookOf(v, marks[a]);
-        let w = metrics.measure(text[a..b], config).w;
+        let w = measurePart(metrics, text, a, b, config).w;
         let left = if (rtl) total - sum - w else sum;
         if (from < b && to > a) {
             var local = [TextSpan { left: 0.0, right: 0.0 }; 8];
-            let k = metrics.spans(text[a..b], config, from.max(a) - a, to.min(b) - a, mut local[..]);
+            let k = partSpans(metrics, text, a, b, config, from.max(a) - a, to.min(b) - a, mut local[..]);
             for (i in 0..k) {
                 n = addTextSpan(out, n, left + local[i].left, left + local[i].right);
             }

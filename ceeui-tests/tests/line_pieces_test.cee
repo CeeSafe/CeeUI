@@ -181,8 +181,8 @@ fn drawnLine(text: StringView, marked: usize, font: Slice<u8>) -> Result<Vector<
     return Ok(out);
 }
 
-@test
-fn shapedLettersStayWhereTheyAreInMarkedText() -> Result<void, TestFailure> {
+/// A font of the system's with Arabic letters; empty when none is found.
+fn arabicFont() -> Vector<u8> {
     var font = Vector<u8>.create();
     for (path in [
         "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
@@ -193,6 +193,23 @@ fn shapedLettersStayWhereTheyAreInMarkedText() -> Result<void, TestFailure> {
             font = readFile(path);
         }
     }
+    return font;
+}
+
+/// How many pixels of `a` and `b` differ; a piece may start at another part of a pixel.
+fn inkApart(a: Slice<u8>, b: Slice<u8>) -> usize {
+    var differ: usize = 0;
+    for (k in 0..a.length) {
+        if ((a[k] as i32 - b[k] as i32).abs() > 60) {
+            differ += 1;
+        }
+    }
+    return differ;
+}
+
+@test
+fn shapedLettersStayWhereTheyAreInMarkedText() -> Result<void, TestFailure> {
+    let font = arabicFont();
     if (font.length == 0) {
         Console.writeLine("  (no font with Arabic letters found: skipped)");
         return Ok();
@@ -204,15 +221,86 @@ fn shapedLettersStayWhereTheyAreInMarkedText() -> Result<void, TestFailure> {
         loop {
             at += (one[at..].indexOf(" ") ?? { break; }) + 1;
             let marked = drawnLine(one, at, font.view())?;
-            var differ: usize = 0;
-            for (k in 0..plain.length) {
-                // A piece may start at another part of a pixel.
-                if ((plain[k] as i32 - marked[k] as i32).abs() > 60) {
-                    differ += 1;
+            Check.isTrue(inkApart(plain.view(), marked.view()) < 20, one)?;
+        }
+    }
+    return Ok();
+}
+
+@test
+fn lettersJoinAcrossAChangeOfLook() -> Result<void, TestFailure> {
+    let font = arabicFont();
+    if (font.length == 0) {
+        Console.writeLine("  (no font with Arabic letters found: skipped)");
+        return Ok();
+    }
+    // Parted after each letter, also where letters do not join (before and after a dal).
+    for (one in ["محمد", "in محمد now", "بيتنا جديد"]) {
+        let plain = drawnLine(one, 0, font.view())?;
+        for (at in 1..one.length) {
+            if ((one.bytes()[at] & 0xC0) != 0x80) {
+                let marked = drawnLine(one, at, font.view())?;
+                Check.isTrue(inkApart(plain.view(), marked.view()) < 20, one)?;
+            }
+        }
+    }
+    return Ok();
+}
+
+@test
+fn aClickInAPartedWordIsWhereItIsDrawn() -> Result<void, TestFailure> {
+    let font = arabicFont();
+    if (font.length == 0) {
+        Console.writeLine("  (no font with Arabic letters found: skipped)");
+        return Ok();
+    }
+    var room = heap(67108864);
+    let rasterMemory = FixedBufferAllocator.over(mut room.viewMut());
+    var c = RasterCapacity.of(40, 40);
+    c.fontBytes = 33554432;
+    var ras = Raster.create(rasterMemory, c);
+    Check.isTrue(ras.loadFont(FONT_18, font.view()), "the font loads")?;
+    var storage = heap(2097152);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    let word = "محمد";
+    var doc = richEditor(mut ui, mut platform, word)?;
+    doc.edit = TextEdit { caret: 4, anchor: 2 };
+    doc.markWanted = 1;
+    editorFrameIn(mut ui, mut platform, ras, ras, mut doc)?;
+    editorFrameIn(mut ui, mut platform, ras, ras, mut doc)?;
+    // The word's box, over its three pieces.
+    var left: f32 = 1000.0;
+    var right: f32 = 0.0;
+    var y: f32 = 0.0;
+    var pieces: usize = 0;
+    var config = TextConfig.of(14.0);
+    for (k in 0..ui.commandCount()) {
+        match (ui.commandAt(k)) {
+            Command.Text(area, run) => {
+                if (area.x + area.w > 60.0) {
+                    left = left.min(area.x);
+                    right = right.max(area.x + area.w);
+                    y = area.y + 5.0;
+                    pieces += 1;
+                    config.fontId = run.fontId;
                 }
             }
-            Check.isTrue(differ < 20, one)?;
+            _ => {}
         }
+    }
+    Check.equalU64(3, pieces as u64)?;
+    expect("as wide as in one look", right - left, ras.measure(word.bytes(), config).w)?;
+    for (at in [0usize, 2, 4, 6, 8]) {
+        platform.pointerState.position = Vec2 { x: left + ras.caretX(word.bytes(), config, at), y: y };
+        platform.pointerState.pressed = true;
+        platform.pointerState.down = true;
+        editorFrameIn(mut ui, mut platform, ras, ras, mut doc)?;
+        platform.pointerState.down = false;
+        platform.pointerState.released = true;
+        editorFrameIn(mut ui, mut platform, ras, ras, mut doc)?;
+        Check.equalU64(at as u64, doc.edit.caret as u64)?;
     }
     return Ok();
 }
