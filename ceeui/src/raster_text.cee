@@ -346,6 +346,16 @@ impl<region r> Raster<r> {
         }
     }
 
+    /// The loaded upright font of the slanted one `k`: Arial has Arabic letters, and Arial Italic none, so an Arabic word
+    /// in italic text looks as it does in plain text.
+    fn uprightSlot(borrow this, k: usize) -> usize? => match (this.fonts.items[k].id) {
+        FONT_ITALIC => this.slotIndex(FONT_18),
+        FONT_BOLD_ITALIC => this.slotIndex(FONT_BOLD),
+        FONT_MONO_ITALIC => this.slotIndex(FONT_MONO),
+        FONT_MONO_BOLD_ITALIC => this.slotIndex(FONT_MONO_BOLD),
+        _ => null,
+    };
+
     /// The glyph of `cp` in loaded font `k`, or 0 when it has none.
     fn glyphIn(borrow this, k: usize, cp: u32) -> u32 {
         let from = this.fonts.items[k].offset;
@@ -355,8 +365,8 @@ impl<region r> Raster<r> {
     }
 
     /// The font and glyph for `cp` in a run in font `primary`: a mark stays in the font of the glyph before it if
-    /// that font has it; otherwise the run's font, then the fallback chain; the run's missing-glyph box when none
-    /// has it.
+    /// that font has it; otherwise the run's font, the upright one of a slanted one, then the fallback chain; the run's
+    /// missing-glyph box when none has it.
     fn fontFor(borrow this, primary: usize, cur: borrow ShapeCursor, cp: u32) -> [u32; 2] {
         if (combining(cp) && cur.hasPrevious) {
             let g = this.glyphIn(cur.previousSlot, cp);
@@ -367,6 +377,15 @@ impl<region r> Raster<r> {
         let g = this.glyphIn(primary, cp);
         if (g != 0) {
             return [truncate<u32>(primary), g];
+        }
+        match (this.uprightSlot(primary)) {
+            Some(k) => {
+                let upright = this.glyphIn(k, cp);
+                if (upright != 0) {
+                    return [truncate<u32>(k), upright];
+                }
+            }
+            null => {}
         }
         // Of the fallbacks that have it, the one nearest the run's font in weight (a bold run's Arabic from a bold
         // face), the earliest in the chain among equals. A colour font's space, digits and signs are for its emoji

@@ -129,6 +129,35 @@ fn theNearestFaceStandsIn() -> Result<void, TestFailure> {
 }
 
 @test
+fn aLetterTheSlantedFaceLacksComesFromTheUprightOne() -> Result<void, TestFailure> {
+    let slanted = readFile("fixtures/fonts/var.ttf");
+    let upright = readFile("fixtures/fonts/plain.ttf");
+    let other = readFile("fixtures/fonts/morx.ttf");
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = smallRaster(memory, 262144);
+    // The slots are in the order of loading: 0 is the fallback, 1 to 3 the upright fonts, 4 to 6 the slanted ones.
+    Check.isTrue(ras.loadFont(16, other.view()) && ras.addFallback(16), "a fallback")?;
+    for (id in [FONT_18, FONT_BOLD, FONT_MONO]) {
+        Check.isTrue(ras.loadFont(id, upright.view()), "upright")?;
+    }
+    for (id in [FONT_ITALIC, FONT_BOLD_ITALIC, FONT_MONO_ITALIC]) {
+        Check.isTrue(ras.loadFont(id, slanted.view()), "slanted")?;
+    }
+    var out = [ShapedGlyph { font: 0, glyph: 0, x: 0.0, y: 0.0, cluster: 0, advance: 0.0 }; 4];
+    var upSlot: u64 = 1;
+    for (id in [FONT_ITALIC, FONT_BOLD_ITALIC, FONT_MONO_ITALIC]) {
+        // The slanted font has I and no A; all the others have both.
+        let run = ras.shapeRun("IA".bytes(), id, 20.0, 0.0, mut out[..])!;
+        Check.equalU64(2, run.count as u64)?;
+        Check.equalU64(upSlot + 3, out[0].font as u64)?;
+        Check.equalU64(upSlot, out[1].font as u64)?;
+        upSlot += 1;
+    }
+    return Ok();
+}
+
+@test
 fn theSystemsStylesAreLoadedOnce() -> Result<void, TestFailure> {
     var storage = heap(67108864);
     let memory = FixedBufferAllocator.over(mut storage.viewMut());

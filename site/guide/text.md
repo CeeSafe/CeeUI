@@ -52,7 +52,8 @@ ui.label("id 7f3a", body.mono());
 | `clamp(lines)` | The most lines shown; the last ends in `...` when text is left out |
 
 `bold()`, `italic()` and `mono()` go together: `mono().bold().italic()` is the monospaced font's bold slanted face.
-`bold()` and `mono()` win over `font(id)`.
+`bold()` and `mono()` win over `font(id)`. Letters that the slanted face lacks, such as the Arabic ones in macOS's
+Arial, are drawn upright, as they are in plain text.
 
 `TextStyle.inherit()` begins a look that takes what it leaves unset from its containers: see
 [Looks that containers give](#looks-that-containers-give).
