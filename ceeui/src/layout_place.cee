@@ -167,19 +167,17 @@ fn placeText<M: TextMetrics>(l: borrow mut LayoutTree, index: usize, area: Rect,
             y += lineHeight;
             continue;
         }
+        let rtl = paragraphRtl(l, node.textStart, node.textStart + node.textLength, line.origin);
         let offset = match (config.align) {
-            TextAlign.Start => if (paragraphRtl(
-                l,
-                node.textStart,
-                node.textStart + node.textLength,
-                line.origin,
-            )) area.w - line.width else 0.0,
+            TextAlign.Start => if (rtl) area.w - line.width else 0.0,
             TextAlign.Left => 0.0,
             TextAlign.Center => (area.w - line.width) / 2.0,
             TextAlign.Right => area.w - line.width,
         };
-        if (node.stylesCount > 0) {
-            if (!placeStyledLine(mut l, node, line, Vec2 { x: area.x + offset, y: area.y + y }, metrics)) {
+        // A line of one look too, where it starts with a word of the other direction than its paragraph's.
+        let turns = bidiParagraphRtl(l.bytes.items[line.start..line.start + line.length]) != rtl;
+        if (node.stylesCount > 0 || turns) {
+            if (!placeStyledLine(mut l, node, line, Vec2 { x: area.x + offset, y: area.y + y }, rtl, metrics)) {
                 return false;
             }
             y += lineHeight;
@@ -210,66 +208,137 @@ fn placeText<M: TextMetrics>(l: borrow mut LayoutTree, index: usize, area: Rect,
     return true;
 }
 
-/// A line of rich text element `node` at `at` (its left edge and top): a text command for each style run on it,
-/// side by side (from the right in a right-to-left paragraph), their baselines on the line's.
+/// A line of text element `node` at `at` (its left edge and top): a text command for each of its pieces, side by side, their
+/// baselines on the line's. The pieces are its style runs, and in a line with both directions those cut where the
+/// direction changes, in the paragraph's order (`rtl`: it reads from right to left).
 fn placeStyledLine<M: TextMetrics>(
     l: borrow mut LayoutTree,
     node: Node,
     line: TextLine,
     at: Vec2,
+    rtl: bool,
     metrics: borrow M,
 ) -> bool {
     let end = line.start + line.length;
     var lineBase: f32 = 0.0;
+    var ends = [0usize; 96];
+    var looks: usize = 0;
     var from = line.start;
     while (from < end) {
         let to = styleEnd(l, node, from, end);
         lineBase = lineBase.max(metrics.baseline(styleAt(l, node, from)));
+        if (looks < MOST_PIECES) {
+            ends[looks] = to - line.start;
+        }
+        looks += 1;
         from = to;
     }
-    let rtl = paragraphRtl(l, node.textStart, node.textStart + node.textLength, line.origin);
+    // One look in the order it takes by itself is drawn whole, as plain text is.
+    let text = l.bytes.items[line.start..end];
+    let whole = looks == 1 && bidiParagraphRtl(text) == rtl;
+    if (!whole && looks <= MOST_PIECES) {
+        match (cutLine(text, rtl, ends[0..looks])) {
+            Some(found) => {
+                var cut = found;
+                for (k in 0..cut.count) {
+                    let p = cut.pieces[k];
+                    let config = styleAt(l, node, line.start + p.from);
+                    cut.pieces[k].w = metrics.measure(l.bytes.items[line.start + p.from..line.start + p.to], config).w;
+                }
+                cut.place();
+                for (k in 0..cut.count) {
+                    let p = cut.pieces[k];
+                    let drawn = Rect { x: at.x + p.x, y: at.y, w: p.w, h: line.height };
+                    if (!placePiece(
+                        mut l,
+                        node,
+                        line.start + p.from,
+                        line.start + p.to,
+                        p.turned,
+                        drawn,
+                        lineBase,
+                        metrics,
+                    )) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            null => {}
+        }
+    }
     // From the right, the runs end where their own widths do (a one-style line then lands where plain text does,
     // whose words measured apart may add up to a little more than the line drawn whole).
-    var total: f32 = 0.0;
+    var x = at.x;
     if (rtl) {
         from = line.start;
         while (from < end) {
             let to = styleEnd(l, node, from, end);
-            total += metrics.measure(l.bytes.items[from..to], styleAt(l, node, from)).w;
+            x += metrics.measure(l.bytes.items[from..to], styleAt(l, node, from)).w;
             from = to;
         }
     }
-    var x = if (rtl) at.x + total else at.x;
     from = line.start;
     while (from < end) {
         let to = styleEnd(l, node, from, end);
-        let config = styleAt(l, node, from);
-        let w = metrics.measure(l.bytes.items[from..to], config).w;
-        let base = metrics.baseline(config);
-        let dy = if (base >= 0.0) lineBase - base else 0.0;
-        var px = x;
-        if (rtl) {
-            x -= w;
-            px = x;
-        } else {
-            x += w;
-        }
-        let run = TextRun {
-            start: from,
-            length: to - from,
-            color: config.color,
-            fontId: config.fontId,
-            fontSize: config.fontSize,
-            letterSpacing: config.letterSpacing,
-            lineHeight: config.lineHeight,
-        };
-        let drawn = Rect { x: px, y: at.y + dy, w: w, h: line.height };
-        if (!emit(mut l, Command.Text(drawn, run))) {
+        let w = metrics.measure(l.bytes.items[from..to], styleAt(l, node, from)).w;
+        let drawn = Rect { x: if (rtl) x - w else x, y: at.y, w: w, h: line.height };
+        if (!placePiece(mut l, node, from, to, false, drawn, lineBase, metrics)) {
             return false;
         }
-        l.noteLink(config.link, node.id, drawn, node.clipIndex);
+        x += if (rtl) -w else w;
         from = to;
     }
+    return true;
+}
+
+/// The text command of bytes [`from`, `to`) of the frame's text, a piece of one look of `node`, in `area` but for its
+/// baseline, which goes on the line's, `lineBase`. `turned` is LinePiece's.
+fn placePiece<M: TextMetrics>(
+    l: borrow mut LayoutTree,
+    node: Node,
+    from: usize,
+    to: usize,
+    turned: bool,
+    area: Rect,
+    lineBase: f32,
+    metrics: borrow M,
+) -> bool {
+    let config = styleAt(l, node, from);
+    var start = from;
+    var length = to - from;
+    if (turned) {
+        // A copy after the frame's text, behind a mark that turns it.
+        start = l.bytes.length();
+        for (b in RIGHT_TO_LEFT_MARK) {
+            if (!l.bytes.push(b)) {
+                return false;
+            }
+        }
+        for (k in from..to) {
+            let b = l.bytes.items[k];
+            if (!l.bytes.push(b)) {
+                return false;
+            }
+        }
+        length += RIGHT_TO_LEFT_MARK.length;
+    }
+    let base = metrics.baseline(config);
+    var drawn = area;
+    drawn.y += if (base >= 0.0) lineBase - base else 0.0;
+    let run = TextRun {
+        start: start,
+        length: length,
+        color: config.color,
+        fontId: config.fontId,
+        fontSize: config.fontSize,
+        letterSpacing: config.letterSpacing,
+        lineHeight: config.lineHeight,
+    };
+    if (!emit(mut l, Command.Text(drawn, run))) {
+        return false;
+    }
+    l.noteLink(config.link, node.id, drawn, node.clipIndex);
     return true;
 }
 
