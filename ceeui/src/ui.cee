@@ -192,6 +192,8 @@ public struct Ui<region r> {
     wantsText: bool;
     /// The element that gives up the focus when the frame ends (leaveFocus); 0 = none.
     leavingId: u32;
+    /// A control used this frame's Tab (takeTab).
+    tabTaken: bool;
     textKind: TextKind;
     returnKeyFace: ReturnKey;
     // Accessibility (access.cee): this frame's elements for a screen reader and their labels' bytes, the depth of
@@ -367,6 +369,7 @@ public struct Ui<region r> {
             inspected: null,
             wantsText: false,
             leavingId: 0,
+            tabTaken: false,
             textKind: TextKind.Text,
             returnKeyFace: ReturnKey.Done,
             accessNodes: FixedList<AccessNode>.over(accessNodes),
@@ -486,6 +489,7 @@ public struct Ui<region r> {
         // Clicks: an element is clicked when the pointer went down and came back up over it.
         this.clickedIds.clear();
         this.clickTakers = 0;
+        this.tabTaken = false;
         if (this.pressCancelled) {
             this.pressedIds.clear(); // a pan, pinch or long press took the finger: its lift is no click
         }
@@ -903,6 +907,20 @@ public struct Ui<region r> {
     }
     public fn clearFocus(borrow mut this) {
         this.focusedId = 0;
+    }
+
+    /// This frame's Tab is used: it does not move the focus on. A control with the focus calls it when the Tab is its own,
+    /// as a grid's that goes to the next cell, or an editor's that indents. It says so for each Tab: one it lets go, as
+    /// in a grid's last cell, moves the focus as ever, so the keyboard can still leave the control.
+    ///
+    /// ```
+    /// if (ui.hasFocus(h) && ui.keyHit(Key.Tab) && cell + 1 < cells) {
+    ///     cell += 1;
+    ///     ui.takeTab();
+    /// }
+    /// ```
+    public fn takeTab(borrow mut this) {
+        this.tabTaken = true;
     }
     public fn focused(borrow this) -> u32 => this.focusedId;
 
@@ -1468,7 +1486,7 @@ impl<region r> Ui<r> {
             count = this.presenting.trapEnd - first;
         }
         this.keepFocusInside(first, count);
-        if (this.keyPressed(Key.Tab) && count > 0) {
+        if (this.keyPressed(Key.Tab) && !this.tabTaken && count > 0) {
             var index: usize? = null;
             for (i in 0..count) {
                 if (this.focusables.get(first + i) == this.focusedId) {
