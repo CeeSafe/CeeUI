@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: MIT
+// A line of text in several looks, cut into the pieces it is drawn by. Each look is shaped by itself, and shaping puts a
+// text in the order of its own first letter: "1024 للعميل, paid" alone reads from right to left, though in a line that
+// starts with "Invoice" it does not. So a line with both directions is cut where its direction changes too (UAX #9's
+// levels, on the whole line), and the pieces, each of one direction, are put side by side in the line's order.
+
+/// The most characters of a line that is cut, and the most pieces. A longer line's looks each take their own order.
+const MOST_PIECE_LETTERS: usize = 512;
+const MOST_PIECES: usize = 96;
+
+/// U+200F, the right-to-left mark: it is not seen, and a text it starts reads from right to left.
+const RIGHT_TO_LEFT_MARK: [u8; 3] = [0xE2, 0x80, 0x8F];
+
+/// Bytes [`from`, `to`) of a line, of one look and one direction.
+struct LinePiece {
+    from: usize;
+    to: usize;
+    /// Signs from right to left with no letter that says so, such as `), `: by themselves they would be drawn from left
+    /// to right, and face the other way.
+    turned: bool;
+    /// Its left edge from the line's, and its width, once the caller measured it (`LineCut.place`).
+    x: f32;
+    w: f32;
+}
+
+/// The pieces of a line, in the order of its bytes.
+struct LineCut {
+    pieces: [LinePiece; 96];
+    /// Each piece's level.
+    levels: [u8; 96];
+    count: usize;
+    /// The pieces from left to right.
+    order: [u32; 96];
+}
+
+impl LineCut {
+    fn empty() -> LineCut => LineCut {
+        pieces: [LinePiece { from: 0, to: 0, turned: false, x: 0.0, w: 0.0 }; 96],
+        levels: [0u8; 96],
+        count: 0,
+        order: [0u32; 96],
+    };
+
+    /// Puts the pieces side by side from left to right, their widths known.
+    fn place(borrow mut this) {
+        let n = bidiVisualOrder(this.levels[0..this.count], mut this.order[0..this.count]);
+        var x: f32 = 0.0;
+        for (k in 0..n) {
+            let p = this.order[k] as usize;
+            this.pieces[p].x = x;
+            x += this.pieces[p].w;
+        }
+    }
+
+    /// The piece that a caret before byte `at` stands in: the last one at the line's end.
+    fn holding(borrow this, at: usize) -> LinePiece {
+        for (k in 0..this.count) {
+            if (at < this.pieces[k].to) {
+                return this.pieces[k];
+            }
+        }
+        return this.pieces[this.count - 1];
+    }
+}
+
+/// The level of each character of `text`, a line of a paragraph that reads from right to left (`rtl`) or not, into
+/// `levels`; how many, 0 for a line that needs no cutting or is too long for it. A character that UAX #9 leaves out takes
+/// the level of the one before.
+fn lineLevels(text: Slice<u8>, rtl: bool, levels: SliceMut<u8>) -> usize {
+    if (text.length == 0 || (!rtl && !needsBidi(text))) {
+        return 0;
+    }
+    var n: usize = 0;
+    var at: usize = 0;
+    while (at < text.length) {
+        at += (decodeUtf8(text, at)[1] as usize).max(1);
+        n += 1;
+        if (n > levels.length) {
+            return 0;
+        }
+    }
+    var scratch = [0u32; 4096];
+    if (bidiLevels(text, if (rtl) 1 else 0, mut levels[0..n], mut scratch[..]) < 0) {
+        return 0;
+    }
+    var before: u8 = if (rtl) 1 else 0;
+    for (k in 0..n) {
+        if (levels[k] == BIDI_REMOVED) {
+            levels[k] = before;
+        }
+        before = levels[k];
+    }
+    return n;
+}
+
+/// Cuts `text`, a line, where its direction changes and at `ends`, where its looks end: byte offsets that go up, the last
+/// one `text`'s length. Null when it needs no cutting, or has too much to cut.
+fn cutLine(text: Slice<u8>, rtl: bool, ends: Slice<usize>) -> LineCut? {
+    var levels = [0u8; 512];
+    let n = lineLevels(text, rtl, mut levels[..]);
+    if (n == 0) {
+        return null;
+    }
+    var cut = LineCut.empty();
+    var look: usize = 0;
+    var at: usize = 0;
+    var signs: usize = 0;
+    var strong = false;
+    for (k in 0..n) {
+        let c = decodeUtf8(text, at);
+        var fresh = cut.count == 0 || levels[k] != cut.levels[cut.count - 1];
+        while (look < ends.length && at >= ends[look]) {
+            look += 1;
+            fresh = true;
+        }
+        if (fresh) {
+            if (cut.count == MOST_PIECES) {
+                return null;
+            }
+            cut.pieces[cut.count].from = at;
+            cut.levels[cut.count] = levels[k];
+            cut.count += 1;
+            signs = 0;
+            strong = false;
+        }
+        let class = bidiClass(c[0]);
+        strong = strong || class == BIDI_R || class == BIDI_AL;
+        signs += if (bidiMirror(c[0]) != c[0]) 2 else 1;
+        at += (c[1] as usize).max(1);
+        cut.pieces[cut.count - 1].to = at;
+        cut.pieces[cut.count - 1].turned = (levels[k] & 1) == 1 && !strong && signs > 1;
+    }
+    return Some(cut);
+}

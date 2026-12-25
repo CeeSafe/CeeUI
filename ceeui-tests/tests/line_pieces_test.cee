@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: MIT
+// A line with both directions in several looks (line_pieces.cee): it reads in the same order as in one look, wherever the
+// looks change. Uses rich_text_test.cee's SizedMeasure, text_view_test.cee's editor.
+
+import ceeui;
+
+/// Writes the frame's texts into `out`, line by line, from left to right with a bar between: what a reader sees, a
+/// right-to-left piece in the order of its letters.
+fn readLines(t: borrow LayoutTree, out: borrow mut String) {
+    var top: f32 = -1.0;
+    loop {
+        // The next line down, then its pieces from the left.
+        var next: f32 = 1000000.0;
+        for (i in 0..t.commandCount()) {
+            match (t.command(i)) {
+                Command.Text(area, _) => { if (area.y > top) { next = next.min(area.y); } }
+                _ => {}
+            }
+        }
+        if (next == 1000000.0) {
+            return;
+        }
+        if (top >= 0.0) {
+            out.append(" / ");
+        }
+        top = next;
+        var left: f32 = -1000000.0;
+        var first = true;
+        loop {
+            var found: usize? = null;
+            var x: f32 = 1000000.0;
+            for (i in 0..t.commandCount()) {
+                match (t.command(i)) {
+                    Command.Text(area, _) => {
+                        if (area.y == top && area.x > left && area.x < x) {
+                            x = area.x;
+                            found = Some(i);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let k = found ?? { break; };
+            match (t.command(k)) {
+                Command.Text(_, run) => {
+                    if (!first) {
+                        out.append("|");
+                    }
+                    out.append(StringView.fromUtf8(t.textBytes(run)) ?? "?");
+                }
+                _ => {}
+            }
+            first = false;
+            left = x;
+        }
+    }
+}
+
+/// How `text` reads in a box `width` wide, with `marked`, a part of it, in a look of its own (none when empty).
+fn readsAs(text: StringView, marked: StringView, width: f32, wanted: StringView) -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var t = LayoutTree.create(memory, LayoutCapacity.of(64));
+    t.begin(1000.0, 1000.0);
+    t.open(hashId("p"), sized(SizingAxis.fixed(width), SizingAxis.fit()));
+    let look = TextConfig.of(10.0);
+    let at = if (marked.length == 0) 0 else text.indexOf(marked) ?? 0;
+    let spans = [
+        StyleSpan { length: at, config: look },
+        StyleSpan { length: marked.length, config: look },
+        StyleSpan { length: text.length - at - marked.length, config: look },
+    ];
+    if (marked.length == 0) {
+        t.text(text.bytes(), look);
+    } else {
+        t.richText(text.bytes(), look, if (at == 0) spans[1..] else spans[..]);
+    }
+    t.close();
+    layOutRich(mut t)?;
+    var seen = String.create();
+    readLines(t, mut seen);
+    return Check.equalText(wanted, seen.view());
+}
+
+@test
+fn aLookDoesNotChangeALinesOrder() -> Result<void, TestFailure> {
+    // The rest of a left-to-right line after its first word starts with a right-to-left letter.
+    readsAs("Invoice 1024 שלום עולם, paid", "Invoice", 900.0, "Invoice| 1024 |שלום עולם|, paid")?;
+    readsAs("Invoice 1024 שלום עולם, paid", "paid", 900.0, "Invoice 1024 |שלום עולם|, |paid")?;
+    // Two right-to-left words, one of them marked: the first is the right one.
+    readsAs("To שלום עולם now", "עולם", 900.0, "To |עולם|שלום | now")?;
+    // A number after a right-to-left word is at its left.
+    readsAs("To שלום 12, now", "To", 900.0, "To| |12|שלום |, now")?;
+    // Left-to-right words in a right-to-left line keep their order.
+    readsAs("שלום one two עולם", "two", 900.0, " עולם|one |two|שלום ")?;
+    // Signs alone go behind a mark that turns them.
+    return readsAs("שלום (one).", "one", 900.0, "\u{200F}).|one|שלום (");
+}
+
+@test
+fn aWrappedLineKeepsItsParagraphsOrder() -> Result<void, TestFailure> {
+    // The second line of a right-to-left paragraph starts with a left-to-right word; a byte is 5 points wide.
+    readsAs("שלום עולם one שלום", "", 90.0, "שלום עולם /  שלום|one")?;
+    return readsAs("word one שלום two", "", 65.0, "word one / שלום| two");
+}
+
+@test
+fn aClickInMarkedTextIsWhereItIsDrawn() -> Result<void, TestFailure> {
+    var storage = heap(2097152);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    // Hebrew, 9 bytes with its space, then "ab cd", of which "cd" is marked: "ab " is drawn first, "cd" at its right.
+    var doc = richEditor(mut ui, mut platform, "שלום ab cd")?;
+    doc.edit = TextEdit { caret: 14, anchor: 12 };
+    doc.markWanted = 1;
+    editorFrame(mut ui, mut platform, mut doc)?;
+    editorFrame(mut ui, mut platform, mut doc)?;
+    var ab = Rect.zero();
+    var cd = Rect.zero();
+    for (k in 0..ui.commandCount()) {
+        let command = ui.commandAt(k);
+        match (command) {
+            Command.Text(area, _) => {
+                let words = StringView.fromUtf8(ui.textOf(command)) ?? "";
+                if (words == "ab ") {
+                    ab = area;
+                } else if (words == "cd") {
+                    cd = area;
+                }
+            }
+            _ => {}
+        }
+    }
+    Check.isTrue(ab.w > 0.0 && cd.w > 0.0, "a piece of each look")?;
+    expect("cd after ab", cd.x, ab.x + ab.w)?;
+    // A click between c and d, and one between a and b.
+    for (at in [Vec2 { x: cd.x + 10.0, y: 13.0 }, Vec2 { x: ab.x + 10.0, y: 10.0 }]) {
+        platform.pointerState.position = Vec2 { x: at.x, y: cd.y + 5.0 };
+        platform.pointerState.pressed = true;
+        platform.pointerState.down = true;
+        editorFrame(mut ui, mut platform, mut doc)?;
+        platform.pointerState.down = false;
+        platform.pointerState.released = true;
+        editorFrame(mut ui, mut platform, mut doc)?;
+        Check.equalU64(truncate<u64>(at.y), doc.edit.caret as u64)?;
+    }
+    return Ok();
+}
+
+/// Draws `text`, the first `marked` bytes of it apart, and all of it in one look when 0, in font file `font`.
+fn drawnLine(text: StringView, marked: usize, font: Slice<u8>) -> Result<Vector<u8>, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var room = heap(67108864);
+    let rasterMemory = FixedBufferAllocator.over(mut room.viewMut());
+    var c = RasterCapacity.of(500, 40);
+    c.fontBytes = 33554432;
+    var ras = Raster.create(rasterMemory, c);
+    Check.isTrue(ras.loadFont(FONT_18, font), "the font loads")?;
+    var platform = platformAt(500.0, 40.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    let look = TextStyle.of().font(FONT_18).size(20.0).color(WHITE);
+    let looks = [RichRun.of(marked, look), RichRun.of(text.length - marked, look)];
+    ui.richLabel(text.bytes(), look, if (marked == 0) looks[1..] else looks[..]);
+    let ok = match (ui.endFrame(mut platform, ras)) {
+        Ok() => true,
+        Err(_) => false,
+    };
+    Check.isTrue(ok, "the frame fits")?;
+    ras.begin(Color.rgb(0, 0, 0));
+    ui.renderInto(mut ras);
+    ras.finish();
+    var out = Vector<u8>.create();
+    for (y in 0..40) {
+        for (x in 0..500) {
+            out.push(ras.pixelAt(x, y).r);
+        }
+    }
+    return Ok(out);
+}
+
+@test
+fn shapedLettersStayWhereTheyAreInMarkedText() -> Result<void, TestFailure> {
+    var font = Vector<u8>.create();
+    for (path in [
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        "C:/Windows/Fonts/arial.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ]) {
+        if (font.length == 0) {
+            font = readFile(path);
+        }
+    }
+    if (font.length == 0) {
+        Console.writeLine("  (no font with Arabic letters found: skipped)");
+        return Ok();
+    }
+    // Marked up to a space, so that no pair of letters that a font sets closer is parted.
+    for (one in ["Invoice 1024 للعميل محمد, paid in full.", "مرحبا (CeeUI 2) بالعالم، 12."]) {
+        let plain = drawnLine(one, 0, font.view())?;
+        var at: usize = 0;
+        loop {
+            at += (one[at..].indexOf(" ") ?? { break; }) + 1;
+            let marked = drawnLine(one, at, font.view())?;
+            var differ: usize = 0;
+            for (k in 0..plain.length) {
+                // A piece may start at another part of a pixel.
+                if ((plain[k] as i32 - marked[k] as i32).abs() > 60) {
+                    differ += 1;
+                }
+            }
+            Check.isTrue(differ < 20, one)?;
+        }
+    }
+    return Ok();
+}

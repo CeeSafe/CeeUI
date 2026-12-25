@@ -195,6 +195,38 @@ fn styledWidth<M: TextMetrics>(metrics: borrow M, v: borrow ViewLooks, text: Sli
     return w;
 }
 
+/// The pieces that a row in several looks is drawn by (`cutLine`), measured and side by side, as `placeStyledLine` draws
+/// them. Null for a row of one look, and for one whose looks are drawn whole.
+fn cutRow<M: TextMetrics>(
+    metrics: borrow M,
+    v: borrow ViewLooks,
+    text: Slice<u8>,
+    marks: Slice<u8>,
+    rtl: bool,
+) -> LineCut? {
+    var ends = [0usize; 96];
+    var looks: usize = 0;
+    var a: usize = 0;
+    while (a < text.length) {
+        if (looks == ends.length) {
+            return null;
+        }
+        a = markRunEnd(marks, a, text.length);
+        ends[looks] = a;
+        looks += 1;
+    }
+    if (looks < 2) {
+        return null;
+    }
+    var cut = cutLine(text, rtl, ends[0..looks])?;
+    for (k in 0..cut.count) {
+        let p = cut.pieces[k];
+        cut.pieces[k].w = metrics.measure(text[p.from..p.to], lookOf(v, marks[p.from])).w;
+    }
+    cut.place();
+    return Some(cut);
+}
+
 /// Where the caret at byte `at` of `text` is drawn, from its left edge: in a run, as that run draws it, the runs
 /// side by side (from the right in a right-to-left line, `rtl`).
 fn styledCaretX<M: TextMetrics>(
@@ -207,6 +239,14 @@ fn styledCaretX<M: TextMetrics>(
 ) -> f32 {
     if (marks.length == 0) {
         return metrics.caretX(text, v.config, at);
+    }
+    match (cutRow(metrics, v, text, marks, rtl)) {
+        Some(cut) => {
+            let p = cut.holding(at);
+            let x = metrics.caretX(text[p.from..p.to], lookOf(v, marks[p.from]), at.min(p.to) - p.from);
+            return p.x + (if (p.turned) p.w - x else x);
+        }
+        null => {}
     }
     let total = if (rtl) styledWidth(metrics, v, text, marks) else 0.0;
     var x: f32 = 0.0;
@@ -236,6 +276,24 @@ fn styledOffsetAt<M: TextMetrics>(
 ) -> usize {
     if (marks.length == 0 || text.length == 0) {
         return offsetAtIn(metrics, text, v.config, x);
+    }
+    match (cutRow(metrics, v, text, marks, rtl)) {
+        Some(cut) => {
+            // The pieces lie side by side: the one under `x`, or the nearest.
+            var near = cut.pieces[0];
+            var away: f32 = -1.0;
+            for (k in 0..cut.count) {
+                let p = cut.pieces[k];
+                let gap = (p.x - x).max(x - p.x - p.w).max(0.0);
+                if (away < 0.0 || gap < away) {
+                    near = p;
+                    away = gap;
+                }
+            }
+            let inside = if (near.turned) near.x + near.w - x else x - near.x;
+            return near.from + offsetAtIn(metrics, text[near.from..near.to], lookOf(v, marks[near.from]), inside);
+        }
+        null => {}
     }
     let total = if (rtl) styledWidth(metrics, v, text, marks) else 0.0;
     var best: usize = 0;
@@ -275,8 +333,29 @@ fn styledSpans<M: TextMetrics>(
     if (marks.length == 0) {
         return metrics.spans(text, v.config, from, to, out);
     }
-    let total = if (rtl) styledWidth(metrics, v, text, marks) else 0.0;
     var n: usize = 0;
+    match (cutRow(metrics, v, text, marks, rtl)) {
+        Some(cut) => {
+            for (k in 0..cut.count) {
+                let p = cut.pieces[k];
+                if (from >= p.to || to <= p.from) {
+                    continue;
+                }
+                var local = [TextSpan { left: 0.0, right: 0.0 }; 8];
+                let a = from.max(p.from) - p.from;
+                let b = to.min(p.to) - p.from;
+                let count = metrics.spans(text[p.from..p.to], lookOf(v, marks[p.from]), a, b, mut local[..]);
+                for (i in 0..count) {
+                    let left = if (p.turned) p.w - local[i].right else local[i].left;
+                    let right = if (p.turned) p.w - local[i].left else local[i].right;
+                    n = addTextSpan(out, n, p.x + left, p.x + right);
+                }
+            }
+            return n;
+        }
+        null => {}
+    }
+    let total = if (rtl) styledWidth(metrics, v, text, marks) else 0.0;
     var sum: f32 = 0.0;
     var a: usize = 0;
     while (a < text.length) {
