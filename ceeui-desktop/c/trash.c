@@ -61,6 +61,7 @@ int32_t ceeui_trash(const char *path) {
 #include <windows.h>
 #include <shellapi.h>
 #include <stdlib.h>
+#include <stdio.h>
 
 typedef int(WINAPI *file_operation)(LPSHFILEOPSTRUCTW);
 
@@ -88,8 +89,11 @@ int32_t ceeui_trash(const char *path) {
         what.pFrom = names;
         /* Windows asks the user before it deletes for good what the bin cannot hold, and shows nothing else. */
         what.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOF_NOERRORUI | FOF_SILENT;
-        done = operate(&what) == 0 && !what.fAnyOperationsAborted ? 1 : 0;
+        int code = operate(&what);
+        done = code == 0 && !what.fAnyOperationsAborted ? 1 : 0;
+        fprintf(stderr, "code 0x%x aborted %d\n", code, what.fAnyOperationsAborted);
     }
+    fprintf(stderr, "path [%s] length %d plain %d\n", path, length, plain);
     free(names);
     return done;
 }

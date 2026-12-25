@@ -4,12 +4,18 @@ on:
     branches: [try/trash-windows]
 permissions:
   contents: read
+env:
+  CEESAFE_VERSION: v0.95.119
 jobs:
   try:
     runs-on: windows-2025
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
-      - shell: bash
+      - shell: pwsh
         run: |
-          echo "TEMP=$TEMP TMP=$TMP"; gcc -o try.exe try/try.c -lshell32 -lole32 && ./try.exe
+          irm https://ceesafe.github.io/CeeSafe/install.ps1 | iex
+          Add-Content $env:GITHUB_PATH (Join-Path $HOME ".ceesafe\bin")
+      - shell: bash
+        working-directory: ceeui-tests
+        run: ceesafec test --filter theSystemsTrash 2>&1 | grep -v N0406 | tail -15
