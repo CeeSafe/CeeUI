@@ -45,7 +45,7 @@ Each of these was met in a program with CeeUI 0.6.0, and the code behind it is t
 - **A frame with more elements than `AppRoom.elements` is not laid out at all.** Ask for more room at the start.
 - **`absolute()` or `fixed()` together with `clip()`** clips everything declared after it. Put the clip on an inner element.
 - **`keyContext` comes before `registerFocusable`** for the same element. The other way round its keys do nothing.
-- **The space bar reaches no key binding**, so `ctrl-space` cannot be bound.
+- **In 0.7.1 the space bar reaches no key binding.** After it, `ctrl-space` works.
 - **A binding with Alt also types its letter** on Linux.
 - **Tab always moves the focus.** A control cannot keep it.
 - **The wheel's sideways part is dropped.**

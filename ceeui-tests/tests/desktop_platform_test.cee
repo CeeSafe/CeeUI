@@ -39,6 +39,25 @@ fn anEventWithoutModifiersChangesNone() -> Result<void, TestFailure> {
     return Ok();
 }
 
+/// The window has a key of its own for the space bar, not a character.
+@test
+fn theSpaceBarReachesItsBinding() -> Result<void, TestFailure> {
+    var storage = zeros(PANE_BYTES);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    Check.isTrue(ui.bind("ctrl-space", "offer", ""), "ctrl-space binds")?;
+    Check.isTrue(ui.bind("shift-space", "page-up", ""), "shift-space binds")?;
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    platform.apply(WindowEvent.Key(WindowKey.Space, true, false, held(false, true)));
+    ui.begin(mut platform);
+    Check.isTrue(ui.action("offer") && !ui.action("page-up"), "ctrl-space runs its action")?;
+    match (shortcutOf(ui.bindingFor("offer"))) {
+        Some(shortcut) => { Check.isTrue(shortcut.key is WindowKey.Space, "a menu shows it as the space bar")?; }
+        null => { Check.isTrue(false, "a menu can show it")?; }
+    }
+    return Ok();
+}
+
 @test
 fn aPaneFitsItsMemory() -> Result<void, TestFailure> {
     // What a new app (ceeui-pack/template) and the C interface's window ask for.
