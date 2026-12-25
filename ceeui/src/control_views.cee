@@ -57,6 +57,33 @@ public struct FieldText {
 /// The most bytes a `FieldText` holds.
 public const FIELD_TEXT_CAPACITY: usize = 256;
 
+/// What a `TextField` edits: the bytes it may fill, how many of them are the text, and the caret and selection when the
+/// app keeps them itself (null: CeeUI keeps the focused field's).
+public struct FieldBinding<region r> {
+    public bytes: SliceMut<r, u8>;
+    public length: borrow mut(r) usize;
+    public edit: (borrow mut(r) TextEdit)?;
+}
+
+/// Text that a `TextField` or a `SecureField` can edit. `FieldText` is one; a struct of the app's own, with more room or
+/// with the caret it keeps for `Controls.textField`, is one with
+///
+///     impl FieldStorage for Remark {
+///         fn binding(borrow mut this) -> FieldBinding => FieldBinding {
+///             bytes: borrow mut this.buf[..], length: borrow mut this.len, edit: Some(borrow mut this.edit),
+///         };
+///     }
+///
+/// The text is UTF-8. A field edits up to `FIELD_TEXT_MOST` bytes, however many `bytes` has.
+public interface FieldStorage {
+    fn binding(borrow mut this) -> FieldBinding;
+}
+
+impl FieldStorage for FieldText {
+    fn binding(borrow mut this) -> FieldBinding =>
+        FieldBinding { bytes: borrow mut this.store[..], length: borrow mut this.length, edit: null };
+}
+
 /// `TextField("Name", mut app.name)`: a one-line field showing `title` dimmed while it is empty, as SwiftUI's
 /// placeholder; a screen reader calls it `title`. It is text_field.cee's field: the pointer places the caret and a drag
 /// selects, the arrows move it (Shift selects), and typing, Paste, Cut, Copy and an input method work; the Ui keeps
@@ -64,9 +91,12 @@ public const FIELD_TEXT_CAPACITY: usize = 256;
 /// for each character.
 public struct TextFieldView<region r> {
     title: StringView<r>;
-    text: borrow mut(r) FieldText;
+    text: FieldBinding<r>;
+    hint: StringView<r>?;
     secure: bool;
     hash: u32;
+    edited: (borrow mut(r) fn())?;
+    submit: (borrow mut(r) fn())?;
 
     /// Names the field itself, which is else known by its place; give it before the modifiers.
     public fn id(this, name: StringView) -> TextFieldView<r> {
@@ -75,17 +105,60 @@ public struct TextFieldView<region r> {
         return s;
     }
 
+    /// Shows `text` dimmed while the field is empty, in place of the title, which a screen reader still says; "" for
+    /// nothing. SwiftUI's `prompt:`. Give it before the modifiers.
+    public fn prompt(this, text: StringView<r>) -> TextFieldView<r> {
+        var s = this;
+        s.hint = Some(text);
+        return s;
+    }
+
+    /// Runs the block when Enter is pressed in the field, as SwiftUI's `.onSubmit`; the text has everything typed, and
+    /// the focus has left it. Give it before the modifiers.
+    public fn onSubmit(this, action: borrow mut(r) fn()) -> TextFieldView<r> {
+        var s = this;
+        s.submit = Some(action);
+        return s;
+    }
+
+    /// Runs the block in each frame in which the user changed the text: typing, Paste, Cut, a word of an input method. Not
+    /// when the app changed it, which `.onChange(value)` tells too. Give it before the modifiers.
+    public fn onEdit(this, action: borrow mut(r) fn()) -> TextFieldView<r> {
+        var s = this;
+        s.edited = Some(action);
+        return s;
+    }
+
     public fn draw<region u>(this, ui: borrow mut Ui<u>) {
         let h = if (this.hash != 0) this.hash else ui.tree.idFor(0);
-        let _ = Controls.textFieldHash(
+        var s = this;
+        let given: TextEdit? = match (borrow s.text.edit) {
+            Some(e) => Some(TextEdit { caret: e.caret, anchor: e.anchor }),
+            null => null,
+        };
+        let did = Controls.textFieldEvents(
             mut ui,
             h,
-            this.title,
-            this.title,
-            this.secure,
-            mut this.text.store[..],
-            mut this.text.length,
+            s.title,
+            s.hint ?? s.title,
+            s.secure,
+            s.text.bytes,
+            mut s.text.length,
+            given,
         );
+        match (borrow mut s.text.edit) {
+            Some(e) => {
+                e.caret = did.edit.caret;
+                e.anchor = did.edit.anchor;
+            }
+            null => {}
+        }
+        if (did.changed) {
+            match (s.edited) { Some(run) => { run(); } null => {} }
+        }
+        if (did.submitted) {
+            match (s.submit) { Some(run) => { run(); } null => {} }
+        }
     }
 }
 
@@ -94,13 +167,16 @@ impl<region r> Modified<r> for TextFieldView<r> {
 }
 impl<region r> Labelled<r> for TextFieldView<r> {}
 
-/// A text field: `TextField("Name", mut app.name)`.
-public fn TextField<region r>(title: StringView<r>, text: borrow mut(r) FieldText) -> TextFieldView<r> =>
-    TextFieldView { title: title, text: text, secure: false, hash: 0 };
+fn fieldOver<region r>(title: StringView<r>, text: FieldBinding<r>, secure: bool) -> TextFieldView<r> =>
+    TextFieldView { title: title, text: text, hint: null, secure: secure, hash: 0, edited: null, submit: null };
+
+/// A text field: `TextField("Name", mut app.name)`, `name` a `FieldText` or a struct of the app's (`FieldStorage`).
+public fn TextField<region r, T: FieldStorage>(title: StringView<r>, text: borrow mut(r) T) -> TextFieldView<r> =>
+    fieldOver(title, text.binding(), false);
 
 /// A field for a secret, which shows a dot for each character: `SecureField("Password", mut app.password)`.
-public fn SecureField<region r>(title: StringView<r>, text: borrow mut(r) FieldText) -> TextFieldView<r> =>
-    TextFieldView { title: title, text: text, secure: true, hash: 0 };
+public fn SecureField<region r, T: FieldStorage>(title: StringView<r>, text: borrow mut(r) T) -> TextFieldView<r> =>
+    fieldOver(title, text.binding(), true);
 
 /// `Slider("Volume", mut app.volume, 0.0, 1.0)`: a track as wide as its parent lets it be, filled to `value`; a press
 /// or a drag sets it. `title` is what a screen reader calls it; it is not drawn.

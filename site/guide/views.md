@@ -714,7 +714,7 @@ public struct Order {
 
 | View | What it is |
 |---|---|
-| `TextField(title, mut text)` | A one-line field, showing `title` dimmed while it is empty. `text` is a `FieldText` |
+| [`TextField(title, mut text)`](#text-fields) | A one-line field, showing `title` dimmed while it is empty. `text` is a `FieldText`, or a struct of your own |
 | `SecureField(title, mut text)` | The same, showing a dot for each character |
 | [`TextEditor(title, mut text)`](#text-of-many-lines) | A text of many lines, edited in place. `text` is an `EditorText` |
 | `Slider(title, mut value, min, max)` | A track as wide as its parent, filled to `value`; a press or a drag sets it |
@@ -730,6 +730,74 @@ public struct Order {
 - A picker's list stays open until a choice or a press outside closes it. CeeUI keeps that, so the app keeps no flag.
 - A slider's and a stepper's `title` is what a screen reader calls them. A slider does not draw its title.
 - `ProgressView().label("Upload")` is what a reader hears instead of "Loading".
+
+### Text fields
+
+```ceesafe
+import ceeui;
+
+public struct Search {
+    public query: FieldText;
+    public edits: i32;
+    public searches: i32;
+}
+
+@builder public fn searchView(ui: borrow mut Ui, app: borrow mut Search) {
+    TextField("Search", mut app.query)
+        .prompt("A name or a number")
+        .onEdit { app.edits += 1; }
+        .onSubmit { app.searches += 1; }
+        .width(280.0);
+}
+```
+
+| Modifier of a `TextField` or a `SecureField` | What it does |
+|---|---|
+| `prompt(text)` | What is shown dimmed while the field is empty, in place of the title; `""` for nothing. A screen reader still says the title |
+| `onSubmit { … }` | Runs when Enter is pressed in the field, with everything typed in the text. The focus leaves the field |
+| `onEdit { … }` | Runs in each frame in which the user changed the text, for a search as one types. What the app sets does not count |
+
+- Give these before the modifiers that put the field in a box, such as `.width(280.0)`. Without a width the field is as
+  wide as its parent.
+- A block cannot use the text its own field edits, since the field has it (N0241). Note in the block that there is
+  something to do, and do it after the view.
+- It is the text field of [Editing](./editing.md#the-text-field) and looks the same: the pointer places the caret and a
+  drag selects, a double click takes a word, the arrows move the caret (Shift selects, Option or Control by words), and
+  typing, Paste, Cut, Copy, Select All and an input method work.
+- A text longer than its field shows its start, and scrolls to the caret while the field has the focus. The start of a
+  right-to-left text is at the field's right.
+- CeeUI keeps the focused field's caret and selection, as SwiftUI does.
+
+A `FieldText` holds up to `FIELD_TEXT_CAPACITY` (256) bytes: `FieldText.of("Ada")`, `FieldText.empty()`,
+`text.view()`, `text.set("…")`, `text.clear()`.
+
+For more room, or for a caret the app keeps itself, a struct of your own says where its text is. Its `edit` is `null` when
+CeeUI is to keep the caret:
+
+```ceesafe
+import ceeui;
+
+public struct Remark {
+    buf: [u8; 2048];
+    len: usize;
+    edit: TextEdit;
+}
+
+impl FieldStorage for Remark {
+    fn binding(borrow mut this) -> FieldBinding => FieldBinding {
+        bytes: borrow mut this.buf[..],
+        length: borrow mut this.len,
+        edit: Some(borrow mut this.edit),
+    };
+}
+
+@builder public fn remarkView(ui: borrow mut Ui, remark: borrow mut Remark) {
+    TextField("Remark", mut remark);
+}
+```
+
+`Controls.textField` can edit the same struct's fields, so a screen can move to views one field at a time. A field edits
+up to `FIELD_TEXT_MOST` (2,048) bytes.
 
 ### Text of many lines
 
@@ -759,7 +827,7 @@ look of the views around it; `.font(look)` and `.foregroundColor(color)` give it
 The keys, the pointer, the clipboard, Undo and an input method work as in the [editors](./editing.md) you call. CeeUI
 keeps the caret, the selection and the undo history. A text the app changes itself starts a new history.
 
-An `EditorText` holds up to `EDITOR_TEXT_CAPACITY` (8,192) bytes, and is used as a `FieldText` is: `EditorText.of("…")`,
+An `EditorText` holds up to `EDITOR_TEXT_CAPACITY` (8,192) bytes, and is used as a [`FieldText`](#text-fields) is: `EditorText.of("…")`,
 `EditorText.empty()`, `text.view()`, `text.set("…")`, `text.clear()`. For a longer text, or one in several looks, call an
 [editor](./editing.md) with a `TextDocument`. All the editors of a frame hold up to `UiCapacity.editorBytes` together
 ([A frame](./frame.md#capacity)).
@@ -799,15 +867,6 @@ zone. The value is changed as the user chooses, and the panel stays open until E
 - The time is on a 24-hour clock. Up, Down and typed digits set the hour or the minute that has the focus.
 - `ColorPicker(…).supportsOpacity(false)` leaves out the opacity, and what is chosen is opaque.
 - A colour that is only looked at stays as it was, to the last bit.
-
-A `FieldText` holds up to `FIELD_TEXT_CAPACITY` (256) bytes: `FieldText.of("Ada")`, `FieldText.empty()`,
-`text.view()`, `text.set("…")`, `text.clear()`.
-
-A `TextField` is the text field of [Editing](./editing.md#the-text-field), with nothing to pass but the text: the
-pointer places the caret and a drag selects, a double click takes a word, the arrows move the caret (Shift selects,
-Option or Control by words), and typing, Paste, Cut, Copy, Select All and an input method work. CeeUI keeps the
-focused field's caret and selection, as SwiftUI does, and measures its text when the frame ends, where the host
-gives the text metrics. A long text scrolls to show the caret a frame after it moves past the edge.
 
 A view is known by its place, as a button is. `.id(name)` gives a control the ids its call has, so
 `Stepper(…).id("qty")` has the buttons `"qty~dec"` and `"qty~inc"`, which a test can press. Give `.id` before the

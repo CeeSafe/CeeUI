@@ -133,7 +133,8 @@ those and everything else a `Style` has.
 | `ui.labelFormat($"{n} items", TextStyle.inherit())` | `FormatText($"{n} items")` |
 | `if (Controls.button(mut ui, "add", "Add")) { app.add(); }` | `Button("Add") { app.add(); }.id("add")` |
 | `Controls.switchToggle(mut ui, "wifi", "Wi-Fi", mut app.wifi)`, with its label beside it | `Toggle("Wi-Fi", mut app.wifi)` |
-| `Controls.textField(mut ui, metrics, "name", mut buf[..], mut len, mut edit)` | `TextField("Name", mut app.name)`, `name` a `FieldText`, which holds all three |
+| `Controls.textField(mut ui, metrics, "name", mut buf[..], mut len, mut edit)` | `TextField("Name", mut app.name)`, `name` a `FieldText`, which holds all three, or [a struct of your own](./views.md#text-fields) that does |
+| `Controls.textFieldWith(mut ui, metrics, "no", mut buf[..], mut len, mut edit, "Number", -1.0)` | `TextField("Voucher", mut app.no).id("no").prompt("Number")` |
 | `Controls.passwordField(…)` | `SecureField("Password", mut app.password)` |
 | `Controls.slider(mut ui, "volume", mut app.volume, 0.0, 1.0, 200.0)` | `Slider("Volume", mut app.volume, 0.0, 1.0)` |
 | `Controls.dropdown(mut ui, "size", SIZES[..], mut app.size, mut app.open)` | `Picker("Size", mut app.size, SIZES[..])`, which keeps whether it is open |

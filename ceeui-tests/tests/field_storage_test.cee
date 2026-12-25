@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: MIT
+// A TextField over the app's own storage (FieldStorage): more room than a FieldText's, the caret the app keeps; its prompt,
+// `.onSubmit` and `.onEdit`; and the caret of a long right-to-left text. Uses ui_test.cee's FakePlatform and finish,
+// text_field_view_test.cee's hit, controls_test.cee's typeChars.
+
+import ceeui;
+
+struct Remark {
+    buf: [u8; 2048];
+    len: usize;
+    edit: TextEdit;
+
+    fn of(text: StringView) -> Remark {
+        var r = Remark { buf: [0u8; 2048], len: text.length, edit: TextEdit.at(0) };
+        for (k in 0..text.length) {
+            r.buf[k] = text.bytes()[k];
+        }
+        return r;
+    }
+
+    fn view(borrow this) -> StringView => StringView.fromUtf8(this.buf[0..this.len]) ?? "not UTF-8";
+}
+
+impl FieldStorage for Remark {
+    fn binding(borrow mut this) -> FieldBinding => FieldBinding {
+        bytes: borrow mut this.buf[..],
+        length: borrow mut this.len,
+        edit: Some(borrow mut this.edit),
+    };
+}
+
+struct Entry {
+    remark: Remark;
+    edits: u64;
+    submits: u64;
+    /// The text's length when it was submitted.
+    submitted: usize;
+}
+
+fn entryOf(text: StringView) -> Entry => Entry { remark: Remark.of(text), edits: 0, submits: 0, submitted: 0 };
+
+@builder fn entryView(entry: borrow mut Entry, ui: borrow mut Ui) {
+    VStack {
+        TextField("Remark", mut entry.remark)
+            .id("remark")
+            .prompt("Anything to add")
+            .onEdit { entry.edits += 1; }
+            .onSubmit { entry.submits += 1; }
+            .width(200.0);
+    }
+        .leading()
+        .padding(10.0);
+}
+
+/// Ten points a byte, a right-to-left line's carets from its right edge.
+struct EitherWay {
+    unused: i32;
+}
+
+impl TextMetrics for EitherWay {
+    fn measure(borrow this, utf8: Slice<u8>, config: TextConfig) -> Dims => Dims {
+        w: 10.0 * round<f32>(utf8.length),
+        h: config.fontSize,
+    };
+    fn baseline(borrow this, config: TextConfig) -> f32 => 0.8 * config.fontSize;
+    fn caretX(borrow this, utf8: Slice<u8>, config: TextConfig, offset: usize) -> f32 {
+        let x = 10.0 * round<f32>(offset.min(utf8.length));
+        return if (bidiParagraphRtl(utf8)) 10.0 * round<f32>(utf8.length) - x else x;
+    }
+}
+
+fn endEntry(ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<void, TestFailure> {
+    let ok = match (ui.endFrame(mut platform, EitherWay { unused: 0 })) {
+        Ok() => true,
+        Err(_) => false,
+    };
+    platform.pointerState.pressed = false;
+    platform.pointerState.released = false;
+    platform.pressed = 0;
+    platform.typedCount = 0;
+    platform.typedRead = 0;
+    return Check.isTrue(ok, "the frame fits");
+}
+
+fn entryFrame(entry: borrow mut Entry, ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    entryView(mut entry, mut ui);
+    if (entry.submits > 0 && entry.submitted == 0) {
+        entry.submitted = entry.remark.len;
+    }
+    return endEntry(mut ui, mut platform);
+}
+
+/// Focuses the field, as a click does.
+fn focusEntry(entry: borrow mut Entry, ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<Rect, TestFailure> {
+    entryFrame(mut entry, mut ui, mut platform)?;
+    ui.setFocus(hashId("remark"));
+    entryFrame(mut entry, mut ui, mut platform)?;
+    return Ok(ui.boxOf("remark") ?? Rect.zero());
+}
+
+/// The x of the caret drawn, or -1 without one.
+fn caretDrawn(ui: borrow Ui) -> f32 {
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Fill(area, _, _) => {
+                if (area.w == 2.0) {
+                    return area.x;
+                }
+            }
+            _ => {}
+        }
+    }
+    return -1.0;
+}
+
+@test
+fn aFieldEditsTheAppsOwnStorage() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 200.0, -1.0, -1.0);
+    var long = String.create();
+    for (k in 0..190) {
+        long.append("0123456789");
+    }
+    var entry = entryOf(long.view());
+    let field = focusEntry(mut entry, mut ui, mut platform)?;
+    expect("its width is the modifier's", field.w, 200.0)?;
+    // The caret is where the app put it.
+    entry.remark.edit = TextEdit.at(1897);
+    typeChars(mut platform, "abc");
+    entryFrame(mut entry, mut ui, mut platform)?;
+    Check.equalU64(1903, entry.remark.len as u64)?;
+    Check.equalU64(1900, entry.remark.edit.caret as u64)?;
+    Check.isTrue(entry.remark.view().endsWith("6abc789"), "typed past a FieldText's room, at the app's caret")?;
+    // The arrows go by the carets measured, this far in the text too.
+    hit(mut platform, Key.Right);
+    entryFrame(mut entry, mut ui, mut platform)?;
+    Check.equalU64(1901, entry.remark.edit.caret as u64)?;
+    entryFrame(mut entry, mut ui, mut platform)?;
+    let caret = caretDrawn(ui);
+    Check.isTrue(caret >= field.x && caret <= field.x + field.w, "the caret is in view")?;
+    // Its end is the storage's: typing adds nothing more.
+    entry.remark.edit = TextEdit.at(entry.remark.len);
+    for (k in 0..12) {
+        typeChars(mut platform, "0123456789abcdef");
+        entryFrame(mut entry, mut ui, mut platform)?;
+    }
+    return Check.equalU64(2048, entry.remark.len as u64);
+}
+
+@test
+fn aFieldTellsWhatTheUserDid() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 200.0, -1.0, -1.0);
+    var entry = entryOf("");
+    let _ = focusEntry(mut entry, mut ui, mut platform)?;
+    Check.isTrue(entry.edits == 0 && entry.submits == 0, "nothing yet")?;
+    typeChars(mut platform, "ab");
+    entryFrame(mut entry, mut ui, mut platform)?;
+    Check.equalU64(1, entry.edits)?;
+    // An arrow, and a text the app sets, are no edit of the user's.
+    hit(mut platform, Key.Left);
+    entryFrame(mut entry, mut ui, mut platform)?;
+    entry.remark = Remark.of("set by the app");
+    entryFrame(mut entry, mut ui, mut platform)?;
+    Check.equalU64(1, entry.edits)?;
+    Check.isTrue(entry.submits == 0, "not submitted before Enter")?;
+    hit(mut platform, Key.Enter);
+    entryFrame(mut entry, mut ui, mut platform)?;
+    entryFrame(mut entry, mut ui, mut platform)?;
+    Check.isTrue(entry.submits == 1 && !ui.hasFocusNamed("remark"), "Enter submits once and leaves the field")?;
+    // Without the focus, Enter is not the field's.
+    hit(mut platform, Key.Enter);
+    entryFrame(mut entry, mut ui, mut platform)?;
+    return Check.isTrue(entry.submits == 1, "Enter elsewhere submits nothing");
+}
+
+@test
+fn enterSubmitsTheWordStillComposed() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 200.0, -1.0, -1.0);
+    var entry = entryOf("");
+    let _ = focusEntry(mut entry, mut ui, mut platform)?;
+    ui.setComposition("hello".bytes(), 5);
+    entryFrame(mut entry, mut ui, mut platform)?;
+    Check.isTrue(entry.remark.len == 0, "shown, not yet the field's")?;
+    hit(mut platform, Key.Enter);
+    entryFrame(mut entry, mut ui, mut platform)?;
+    Check.isTrue(entry.submits == 0 && ui.needsFrame(), "it waits for the word")?;
+    entryFrame(mut entry, mut ui, mut platform)?;
+    Check.isTrue(entry.submits == 1 && entry.submitted == 5, "submitted with the word")?;
+    entryFrame(mut entry, mut ui, mut platform)?;
+    return Check.isTrue(entry.submits == 1, "once");
+}
+
+@test
+fn aPromptIsShownAndTheTitleRead() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 200.0, -1.0, -1.0);
+    var entry = entryOf("");
+    entryFrame(mut entry, mut ui, mut platform)?;
+    var shown = String.create();
+    for (i in 0..ui.commandCount()) {
+        let command = ui.commandAt(i);
+        match (command) {
+            Command.Text(_, _) => { shown.append(StringView.fromUtf8(ui.textOf(command)) ?? "?"); }
+            _ => {}
+        }
+    }
+    Check.equalText("Anything to add", shown.view())?;
+    for (k in 0..ui.accessCount()) {
+        let node = ui.accessAt(k);
+        if (node.role == AccessRole.TextField) {
+            return Check.equalText("Remark", StringView.fromUtf8(ui.accessLabel(node)) ?? "?");
+        }
+    }
+    return Check.fail("no text field for a screen reader");
+}
+
+@test
+fn aLongRightToLeftTextShowsItsStartAndItsCaret() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 200.0, -1.0, -1.0);
+    // 36 bytes, 360 points, in a field of 200; with spaces, at which it is not to be cut or squeezed.
+    var entry = entryOf("שלום עולם שלום עולם ");
+    entryFrame(mut entry, mut ui, mut platform)?;
+    let field = ui.boxOf("remark") ?? { return Check.fail("the field is laid out"); };
+    let start = textLeft(ui);
+    expect("its start, the right end, is in view", start + 360.0, field.x + field.w - 12.0)?;
+    let _ = focusEntry(mut entry, mut ui, mut platform)?;
+    expect("at its start it does not move", textLeft(ui), start)?;
+    entry.remark.edit = TextEdit.at(entry.remark.len);
+    entryFrame(mut entry, mut ui, mut platform)?;
+    entryFrame(mut entry, mut ui, mut platform)?;
+    expect("the end of the text at the field's left", textLeft(ui), field.x + 12.0)?;
+    expect("and the caret there", caretDrawn(ui), field.x + 12.0)?;
+    // Left without the focus, it shows its start again.
+    ui.clearFocus();
+    entryFrame(mut entry, mut ui, mut platform)?;
+    expect("its start again", textLeft(ui), start)?;
+    // The field that is called scrolls the same.
+    let metrics = EitherWay { unused: 0 };
+    var remark = Remark.of("שלום עולם שלום עולם ");
+    remark.edit = TextEdit.at(remark.len);
+    for (k in 0..3) {
+        ui.begin(mut platform);
+        ui.open(Style.box().w(Size.fixed(200.0)));
+        let _ = Controls.textField(mut ui, metrics, "called", mut remark.buf[..], mut remark.len, mut remark.edit);
+        ui.close();
+        if (k == 0) {
+            ui.setFocus(hashId("called"));
+        }
+        endEntry(mut ui, mut platform)?;
+    }
+    expect("called, its end in view", textLeft(ui), 12.0)?;
+    return expect("and its caret", caretDrawn(ui), 12.0);
+}
+
+@test
+fn theCaretsOfALineAreThoseMeasuredOneByOne() -> Result<void, TestFailure> {
+    var font = Vector<u8>.create();
+    for (path in [
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        "C:/Windows/Fonts/arial.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ]) {
+        if (font.length == 0) {
+            font = readFile(path);
+        }
+    }
+    if (font.length == 0) {
+        Console.writeLine("  (no font with Arabic letters found: skipped)");
+        return Ok();
+    }
+    var storage = heap(67108864);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var c = RasterCapacity.of(64, 64);
+    c.imagePixels = 4;
+    c.fontBytes = 33554432;
+    var ras = Raster.create(memory, c);
+    Check.isTrue(ras.loadFont(0, font.view()), "the font loads")?;
+    let config = TextConfig.of(18.0);
+    for (line in ["", "office", "Invoice 1024 للعميل محمد, paid.", "مرحبا (CeeUI 2) بالعالم", "e\u{301}a لا"]) {
+        let text = line.bytes();
+        var offsets = [0u16; 128];
+        var xs = [0.0f32; 128];
+        // Every byte, those inside a character too.
+        for (k in 0..text.length + 1) {
+            offsets[k] = truncate<u16>(k);
+        }
+        ras.carets(text, config, offsets[0..text.length + 1], mut xs[0..text.length + 1]);
+        for (k in 0..text.length + 1) {
+            expect(line, xs[k], ras.caretX(text, config, k))?;
+        }
+    }
+    return Ok();
+}

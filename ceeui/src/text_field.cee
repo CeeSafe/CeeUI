@@ -194,16 +194,17 @@ fn visualStep<M: TextMetrics>(metrics: borrow M, text: Slice<u8>, masked: bool, 
 }
 
 /// How far right of the field's text area its text starts: for a right-to-left paragraph (UAX #9 P2), the room left
-/// over, so its text sits at the right as it reads; for left-to-right text, 0, or less when the text is longer than
-/// the field: enough to bring `caret` into view. `inner` is the text area's width (last frame's box; 0 before the
+/// over, so its text sits at the right as it reads, or more when the text is longer than the field; for left-to-right
+/// text, 0, or less when it is longer: enough to bring `caret` into view. `inner` is the text area's width (last frame's box; 0 before the
 /// field was laid out).
 fn fieldShift<M: TextMetrics>(metrics: borrow M, text: Slice<u8>, masked: bool, inner: f32, caret: usize) -> f32 {
     if (inner <= 0.0) {
         return 0.0;
     }
     if (!masked && bidiParagraphRtl(text)) {
-        // At the right, and so its start in view when it is longer than the field.
-        return inner - metrics.measure(text, TextConfig.of(FIELD_TEXT)).w;
+        // At the right, and so its start in view when it is longer than the field; a caret past the left edge moves it.
+        let start = inner - metrics.measure(text, TextConfig.of(FIELD_TEXT)).w;
+        return start.max(-fieldCaretX(metrics, text, false, caret));
     }
     // A left-to-right text longer than the field scrolls so that the caret, past its right edge, is in view.
     let x = fieldCaretX(metrics, text, masked, caret);
@@ -426,13 +427,7 @@ impl Controls {
                 changed = replaceSelection(buf, mut len, mut edit, none[0..0]) || changed;
             }
             if (ui.commanded(EditCommand.Paste)) {
-                var pasted = [0u8; 1024];
-                let text = ui.pastedText();
-                let n = text.length.min(1024);
-                for (i in 0..n) {
-                    pasted[i] = text[i];
-                }
-                changed = replaceSelection(buf, mut len, mut edit, pasted[0..n]) || changed;
+                changed = pasteInto(ui, buf, mut len, mut edit) || changed;
             }
             loop {
                 let c = ui.nextChar();
