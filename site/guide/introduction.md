@@ -113,6 +113,7 @@ The repository is a set of CeeSafe packages. An app depends on `ceeui`, and on t
 | `ceeui-fonts/` | System font discovery for hosts: fallback fonts for the characters a frame's fonts lack |
 | `ceeui-desktop/` | What a desktop app needs around CeeUI: `runApp`, `DesktopPlatform` over CeeSafe's `Window`, the system's fonts, `Pane`, the system's menus, file drops, and hot reload's side in the app |
 | `ceeui-tasks/` | Background work for a UI: a `Task` runs jobs on threads, and their results wake the window |
+| `ceeui-svg/` | Icons read from SVG files, as a view |
 | `ceeui-webview/` | Web pages in a window, with the system's web view: macOS, and Linux with X11 |
 | `ceeui-web/` | The web host: a CeeUI app as a WebAssembly module in a browser |
 | `ceeui-capi/` | CeeUI for C: a C header, and bindings built on it |

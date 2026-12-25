@@ -1,0 +1,627 @@
+// SPDX-License-Identifier: MIT
+// SVG icons: `SvgIcon.read` makes CeeUI's paths of a file's text once, and `Svg(icon)` draws them in a frame, sharp at any
+// size. It reads the part of SVG that icons are drawn with; the guide's page on drawing says which, and what is left out.
+
+import ceeui;
+
+/// The most bytes of paths and the most shapes an icon has: a frame's room for paths is limited, and an icon is small.
+const MOST_PATH_BYTES: usize = 32768;
+const MOST_SHAPES: usize = 96;
+/// How deep groups may be, and the most elements read: `<use>` can make a short file a long one.
+const MOST_DEPTH: usize = 32;
+const MOST_ELEMENTS: usize = 4096;
+
+/// What a shape is painted with.
+struct Paint {
+    /// 0xRRGGBBAA.
+    color: u32;
+    /// `currentColor`: the text's colour, of which only the alpha of `color` counts.
+    ink: bool;
+}
+
+/// A path of an icon, filled or drawn along its line.
+struct SvgShape {
+    path: Vector<u8>;
+    paint: Paint;
+    /// The line's width, 0 for a filled shape.
+    width: f32;
+    evenOdd: bool;
+}
+
+/// An icon read from an SVG file, to draw with `Svg(icon)`. Read it once and keep it: a frame only draws it.
+public struct SvgIcon {
+    /// The size the file gives it, in points: its `width` and `height`, else its view box's.
+    public width: f32;
+    public height: f32;
+    /// The view box's size, which the paths are in, from 0, 0.
+    boxWidth: f32;
+    boxHeight: f32;
+    shapes: Vector<SvgShape>;
+}
+
+/// What an element hands down to those in it.
+struct Brush {
+    fill: Paint?;
+    line: Paint?;
+    width: f32;
+    evenOdd: bool;
+    /// `color`, which `currentColor` stands for.
+    own: Paint;
+    fillPart: f32;
+    linePart: f32;
+    /// `opacity`, times that of the groups around.
+    part: f32;
+    /// `display: none`, and `visibility: hidden`, which one inside can undo.
+    gone: bool;
+    unseen: bool;
+    place: Affine2;
+}
+
+/// A gradient by its id, as the middle of its colours.
+struct Gradient {
+    id: String;
+    paint: Paint;
+}
+
+/// A class of a style sheet: `.name { rules }`.
+struct SheetClass {
+    name: String;
+    rules: String;
+}
+
+struct Definitions {
+    gradients: Vector<Gradient>;
+    classes: Vector<SheetClass>;
+}
+
+/// A file being read into an icon.
+struct Drawing<region r> {
+    text: StringView<r>;
+    known: Definitions;
+    icon: SvgIcon;
+    pathBytes: usize;
+    elements: usize;
+}
+
+const BLACK: Paint = Paint { color: 255, ink: false };
+
+fn firstBrush() -> Brush => Brush {
+    fill: Some(BLACK),
+    line: null,
+    width: 1.0,
+    evenOdd: false,
+    own: Paint { color: 255, ink: true },
+    fillPart: 1.0,
+    linePart: 1.0,
+    part: 1.0,
+    gone: false,
+    unseen: false,
+    place: Affine2.identity(),
+};
+
+impl Definitions {
+    fn gradient(borrow this, id: StringView) -> Paint? {
+        for (one in this.gradients) {
+            if (one.id.view() == id) {
+                return Some(one.paint);
+            }
+        }
+        return null;
+    }
+
+    /// The gradients, each as the middle of its stops' colours, and the classes of the style sheets.
+    fn read(text: StringView) -> Definitions {
+        var known = Definitions { gradients: Vector<Gradient>.create(), classes: Vector<SheetClass>.create() };
+        // Gradients that take their stops from another, which may come later: their ids, and the other's.
+        var links = Vector<SheetClass>.create();
+        var reader = SvgReader { text: text, at: 0 };
+        var id = "";
+        var sums = [0.0f32; 4];
+        var count: f32 = 0.0;
+        loop {
+            let tag = reader.next() ?? { break; };
+            if (tag.name == "style" && !tag.closes && !tag.empty) {
+                let rest = text[reader.at..];
+                known.readSheet(rest[..rest.indexOf("</") ?? rest.length]);
+            } else if (tag.name.endsWith("Gradient")) {
+                if (!tag.closes) {
+                    id = tag.value("id");
+                    sums = [0.0f32; 4];
+                    count = 0.0;
+                    if (tag.link().length > 0) {
+                        links.push(SheetClass { name: String.from(id), rules: String.from(tag.link()) });
+                    }
+                }
+                if ((tag.closes || tag.empty) && count > 0.0) {
+                    var color: u32 = 0;
+                    for (sum in sums) {
+                        color = color << 8 | byteOf(sum / count);
+                    }
+                    known.gradients.push(Gradient { id: String.from(id), paint: Paint { color: color, ink: false } });
+                }
+            } else if (tag.name == "stop" && !tag.closes) {
+                let color = stopColor(tag);
+                for (k in 0..4) {
+                    sums[k] += round<f32>((color >> truncate<u32>(24 - k * 8)) & 0xFF);
+                }
+                count += 1.0;
+            }
+        }
+        for (link in links) {
+            match (known.gradient(link.rules.view())) {
+                Some(paint) => { known.gradients.push(Gradient { id: link.name.clone(), paint: paint }); }
+                null => {}
+            }
+        }
+        return known;
+    }
+
+    fn readSheet(borrow mut this, sheet: StringView) {
+        for (rule in sheet.split("}")) {
+            let open = rule.indexOf("{") ?? { continue; };
+            for (each in rule[..open].split(",")) {
+                // The first class follows the opening of a CDATA section.
+                let name = each.trim();
+                let dot = name.lastIndexOf(".") ?? { continue; };
+                this.classes.push(
+                    SheetClass { name: String.from(name[dot + 1..]), rules: String.from(rule[open + 1..]) },
+                );
+            }
+        }
+    }
+}
+
+/// A gradient's `<stop>`'s colour.
+fn stopColor(tag: borrow SvgTag) -> u32 {
+    let none = Definitions { gradients: Vector<Gradient>.create(), classes: Vector<SheetClass>.create() };
+    var brush = firstBrush();
+    brush.take("fill", tag.value("stop-color"), none);
+    brush.take("fill-opacity", tag.value("stop-opacity"), none);
+    for (rule in tag.value("style").split(";")) {
+        let colon = rule.indexOf(":") ?? { continue; };
+        let name = rule[..colon].trim();
+        if (name == "stop-color") {
+            brush.take("fill", rule[colon + 1..], none);
+        } else if (name == "stop-opacity") {
+            brush.take("fill-opacity", rule[colon + 1..], none);
+        }
+    }
+    return thinned(brush.fill ?? Paint { color: 0, ink: false }, brush.fillPart).color;
+}
+
+/// `paint` with its alpha times `part`.
+fn thinned(paint: Paint, part: f32) -> Paint => Paint {
+    color: (paint.color & 0xFFFFFF00) | byteOf(round<f32>(paint.color & 0xFF) * part.max(0.0).min(1.0)),
+    ink: paint.ink,
+};
+
+/// A colour as SVG writes it; null for none.
+fn paintOf(text: StringView, own: Paint, known: borrow Definitions) -> Paint? {
+    let word = text.trim();
+    if (word == "none" || word == "transparent") {
+        return null;
+    }
+    if (word == "currentColor" || word == "currentcolor") {
+        return Some(own);
+    }
+    if (word.startsWith("url(")) {
+        let end = word.indexOf(")") ?? { return null; };
+        let from = word[..end].indexOf("#") ?? { return null; };
+        let id = word[from + 1..end].trimEnd();
+        return known.gradient(if (id.endsWith("\"") || id.endsWith("'")) id[..id.length - 1] else id);
+    }
+    let color = if (word.startsWith("rgb")) rgbColor(word) else if (word.startsWith("#")) hexColor(
+        word,
+    ) else namedColor(word);
+    return Some(Paint { color: color ?? 255, ink: false });
+}
+
+impl Brush {
+    /// Takes one property, of an attribute or a style.
+    fn take(borrow mut this, name: StringView, text: StringView, known: borrow Definitions) {
+        let value = text.trim();
+        if (value.length == 0 || value == "inherit") {
+            return;
+        }
+        if (name == "color") {
+            this.own = paintOf(value, this.own, known) ?? this.own;
+        } else if (name == "fill") {
+            this.fill = paintOf(value, this.own, known);
+        } else if (name == "stroke") {
+            this.line = paintOf(value, this.own, known);
+        } else if (name == "fill-rule") {
+            this.evenOdd = value == "evenodd";
+        } else if (name == "display") {
+            this.gone = this.gone || value == "none";
+        } else if (name == "visibility") {
+            this.unseen = value != "visible";
+        } else {
+            let all = numbersOf(value);
+            if (all.length == 0) {
+                return;
+            }
+            let number = if (value.endsWith("%")) all[0] / 100.0 else all[0];
+            if (name == "stroke-width") {
+                this.width = number;
+            } else if (name == "opacity") {
+                this.part *= number.max(0.0).min(1.0);
+            } else if (name == "fill-opacity") {
+                this.fillPart = number;
+            } else if (name == "stroke-opacity") {
+                this.linePart = number;
+            }
+        }
+    }
+
+    fn takeRules(borrow mut this, rules: StringView, known: borrow Definitions) {
+        // `color` first: `fill: currentColor` may stand before it.
+        for (colors in [true, false]) {
+            for (rule in rules.split(";")) {
+                let colon = rule.indexOf(":") ?? { continue; };
+                let name = rule[..colon].trim();
+                if ((name == "color") == colors) {
+                    this.take(name, rule[colon + 1..], known);
+                }
+            }
+        }
+    }
+
+    /// This brush in the element `tag`: its attributes, over them its classes, and over those its own style.
+    fn inside(this, tag: borrow SvgTag, known: borrow Definitions) -> Brush {
+        var brush = this;
+        for (name in [
+            "color", "fill", "stroke", "fill-rule", "stroke-width", "opacity", "fill-opacity", "stroke-opacity",
+            "display", "visibility",
+        ]) {
+            brush.take(name, tag.value(name), known);
+        }
+        for (name in tag.value("class").split(" ")) {
+            for (one in known.classes) {
+                if (name.length > 0 && one.name.view() == name) {
+                    brush.takeRules(one.rules.view(), known);
+                }
+            }
+        }
+        brush.takeRules(tag.value("style"), known);
+        brush.place = this.place.after(transformOf(tag.value("transform")));
+        return brush;
+    }
+
+    /// This brush inside a view box, shown whole in the middle of `area`.
+    fn fitted(this, box: Rect, area: Rect) -> Brush {
+        let scale = (area.w / box.w).min(area.h / box.h);
+        var brush = this;
+        brush.place = this.place.after(Affine2 {
+            a: scale,
+            b: 0.0,
+            c: 0.0,
+            d: scale,
+            e: area.x + (area.w - box.w * scale) / 2.0 - box.x * scale,
+            f: area.y + (area.h - box.h * scale) / 2.0 - box.y * scale,
+        });
+        return brush;
+    }
+}
+
+/// The view box of `<svg>` or `<symbol>`; null when it has none that is above 0.
+fn viewBoxOf(tag: borrow SvgTag) -> Rect? {
+    let n = numbersOf(tag.value("viewBox"));
+    if (n.length != 4 || !(n[2] > 0.0 && n[3] > 0.0)) {
+        return null;
+    }
+    return Some(Rect { x: n[0], y: n[1], w: n[2], h: n[3] });
+}
+
+/// The path of a shape element, in its own units; empty for one that is no shape.
+fn pathOf(tag: borrow SvgTag) -> Vector<u8> {
+    var room = Vector<u8>.create();
+    room.resize(MOST_PATH_BYTES, 0);
+    var path = PathBuilder.over(mut room.viewMut());
+    if (tag.name == "path") {
+        // What came before something wrong is drawn, as a browser does.
+        let _ = path.svg(tag.value("d"));
+    } else if (tag.name == "rect") {
+        let wide = tag.number("width", 0.0);
+        let high = tag.number("height", 0.0);
+        if (wide > 0.0 && high > 0.0) {
+            let radius = tag.number("rx", tag.number("ry", 0.0));
+            path.roundedRect(tag.number("x", 0.0), tag.number("y", 0.0), wide, high, radius);
+        }
+    } else if (tag.name == "circle" || tag.name == "ellipse") {
+        let r = tag.number("r", 0.0);
+        let rx = tag.number("rx", r);
+        let ry = tag.number("ry", r);
+        if (rx > 0.0 && ry > 0.0) {
+            path.ellipse(tag.number("cx", 0.0), tag.number("cy", 0.0), rx, ry);
+        }
+    } else if (tag.name == "polygon" || tag.name == "polyline") {
+        let points = numbersOf(tag.value("points"));
+        for (k in 0..points.length / 2) {
+            if (k == 0) {
+                path.moveTo(points[0], points[1]);
+            } else {
+                path.lineTo(points[k * 2], points[k * 2 + 1]);
+            }
+        }
+        if (tag.name == "polygon" && points.length > 3) {
+            path.close();
+        }
+    } else if (tag.name == "line") {
+        path.moveTo(tag.number("x1", 0.0), tag.number("y1", 0.0));
+        path.lineTo(tag.number("x2", 0.0), tag.number("y2", 0.0));
+    }
+    var made = Vector<u8>.create();
+    made.extend(path.bytes());
+    return made;
+}
+
+/// Moves a path's points by `place`.
+fn movePath(bytes: borrow mut Vector<u8>, place: Affine2) {
+    var at: usize = 0;
+    while (at < bytes.length) {
+        let points: usize = match (bytes[at]) {
+            PATH_MOVE | PATH_LINE => 1,
+            PATH_QUAD => 2,
+            PATH_CUBIC => 3,
+            _ => 0,
+        };
+        at += 1;
+        for (k in 0..points) {
+            let x = f32.fromBits(bytes[..].readLE<u32>(at));
+            let y = f32.fromBits(bytes[..].readLE<u32>(at + 4));
+            putCoordinate(mut bytes, at, place.a * x + place.c * y + place.e);
+            putCoordinate(mut bytes, at + 4, place.b * x + place.d * y + place.f);
+            at += 8;
+        }
+    }
+}
+
+fn putCoordinate(bytes: borrow mut Vector<u8>, at: usize, value: f32) {
+    let bits = value.bits();
+    for (k in 0..4) {
+        bytes[at + k] = truncate<u8>(bits >> truncate<u32>(k * 8));
+    }
+}
+
+/// Whether an element holds others that are drawn where it stands.
+fn isGroup(name: StringView) -> bool => name == "g" || name == "svg" || name == "a" || name == "switch";
+
+impl<region r> Drawing<r> {
+    /// Draws what is in the element that `reader` just began, to its end. False when it is more than an icon has.
+    fn children(borrow mut this, reader: borrow mut SvgReader<r>, brush: Brush, area: Rect, depth: usize) -> bool {
+        loop {
+            let tag = reader.next() ?? { return true; };
+            if (tag.closes) {
+                return true;
+            }
+            if (!this.element(mut reader, tag, brush, area, depth)) {
+                return false;
+            }
+        }
+    }
+
+    /// Draws the element `tag`, which `reader` just began, and passes its end. `area` is what the `<svg>` around shows.
+    fn element(
+        borrow mut this,
+        reader: borrow mut SvgReader<r>,
+        tag: SvgTag<r>,
+        outer: Brush,
+        area: Rect,
+        depth: usize,
+    ) -> bool {
+        this.elements += 1;
+        if (this.elements > MOST_ELEMENTS || depth > MOST_DEPTH) {
+            return false;
+        }
+        let brush = outer.inside(tag, this.known);
+        if (brush.gone) {
+            reader.skip(tag);
+            return true;
+        }
+        if (tag.name == "use") {
+            reader.skip(tag);
+            return this.used(tag, brush, area, depth);
+        }
+        if (isGroup(tag.name)) {
+            if (tag.empty) {
+                return true;
+            }
+            if (tag.name == "svg") {
+                let shown = Rect {
+                    x: tag.number("x", 0.0),
+                    y: tag.number("y", 0.0),
+                    w: lengthOf(tag.value("width")) ?? area.w,
+                    h: lengthOf(tag.value("height")) ?? area.h,
+                };
+                return this.boxed(mut reader, tag, brush, shown, depth);
+            }
+            return this.children(mut reader, brush, area, depth + 1);
+        }
+        reader.skip(tag);
+        return brush.unseen || this.shape(tag, brush);
+    }
+
+    /// Draws what is in `<svg>` or `<symbol>`, its view box in `shown`.
+    fn boxed(
+        borrow mut this,
+        reader: borrow mut SvgReader<r>,
+        tag: SvgTag<r>,
+        brush: Brush,
+        shown: Rect,
+        depth: usize,
+    ) -> bool {
+        let own = Rect { x: 0.0, y: 0.0, w: shown.w, h: shown.h };
+        let box = viewBoxOf(tag) ?? own;
+        return this.children(mut reader, brush.fitted(box, shown), box, depth + 1);
+    }
+
+    /// Draws the element that `<use>`, `tag`, names.
+    fn used(borrow mut this, tag: SvgTag<r>, outer: Brush, area: Rect, depth: usize) -> bool {
+        let id = tag.link();
+        if (id.length == 0) {
+            return true;
+        }
+        var reader = SvgReader { text: this.text, at: 0 };
+        loop {
+            let named = reader.next() ?? { return true; };
+            if (named.closes || named.value("id") != id) {
+                continue;
+            }
+            var brush = outer;
+            brush.place = outer.place.after(Affine2.translation(tag.number("x", 0.0), tag.number("y", 0.0)));
+            if (named.name != "symbol") {
+                return this.element(mut reader, named, brush, area, depth + 1);
+            }
+            let shown = Rect {
+                x: 0.0,
+                y: 0.0,
+                w: lengthOf(tag.value("width")) ?? area.w,
+                h: lengthOf(tag.value("height")) ?? area.h,
+            };
+            return named.empty || this.boxed(
+                mut reader,
+                named,
+                brush.inside(named, this.known),
+                shown,
+                depth + 1,
+            );
+        }
+    }
+
+    /// Adds the shape of `tag`, filled and then along its line. True too for an element that is no shape.
+    fn shape(borrow mut this, tag: borrow SvgTag, brush: Brush) -> bool {
+        var path = pathOf(tag);
+        if (path.length == 0) {
+            return true;
+        }
+        movePath(mut path, brush.place);
+        let scale = (brush.place.a * brush.place.d - brush.place.b * brush.place.c).abs().sqrt();
+        for (line in [false, true]) {
+            let whole = (if (line) brush.line else brush.fill) ?? { continue; };
+            let paint = thinned(whole, brush.part * (if (line) brush.linePart else brush.fillPart));
+            let width = if (line) brush.width * scale else 0.0;
+            if (paint.color & 0xFF == 0 || (line && width <= 0.0) || (!line && tag.name == "line")) {
+                continue;
+            }
+            this.pathBytes += path.length;
+            if (this.icon.shapes.length == MOST_SHAPES || this.pathBytes > MOST_PATH_BYTES) {
+                return false;
+            }
+            this.icon.shapes.push(
+                SvgShape { path: path.clone(), paint: paint, width: width, evenOdd: brush.evenOdd },
+            );
+        }
+        return true;
+    }
+}
+
+impl SvgIcon {
+    /// The icon in the text of an SVG file. Null when it is no SVG, has nothing in it that is drawn, or has more than
+    /// an icon has: over 96 shapes, 32 KiB of paths or 4096 elements. It allocates, and a frame should not: read an
+    /// icon where the app starts, or when its file changes.
+    public fn read(text: StringView) -> SvgIcon? {
+        var reader = SvgReader { text: text, at: 0 };
+        let root = reader.next()?;
+        if (root.name != "svg" || root.closes || root.empty) {
+            return null;
+        }
+        let wide = lengthOf(root.value("width"));
+        let high = lengthOf(root.value("height"));
+        let box = viewBoxOf(root) ?? Rect { x: 0.0, y: 0.0, w: wide?, h: high? };
+        // A side that is not given goes by the other.
+        let width = wide ?? match (high) {
+            Some(h) => h * box.w / box.h,
+            null => box.w,
+        };
+        var drawing = Drawing {
+            text: text,
+            known: Definitions.read(text),
+            icon: SvgIcon {
+                width: width,
+                height: high ?? width * box.h / box.w,
+                boxWidth: box.w,
+                boxHeight: box.h,
+                shapes: Vector<SvgShape>.create(),
+            },
+            pathBytes: 0,
+            elements: 0,
+        };
+        let shown = Rect { x: 0.0, y: 0.0, w: box.w, h: box.h };
+        let brush = firstBrush().inside(root, drawing.known).fitted(box, shown);
+        if (brush.gone || !drawing.children(mut reader, brush, box, 1) || drawing.icon.shapes.length == 0) {
+            return null;
+        }
+        return Some(drawing.icon);
+    }
+
+    /// How many shapes it is drawn with: each takes an element of the frame, and the icon one more.
+    public fn shapeCount(borrow this) -> usize => this.shapes.length;
+}
+
+/// `Svg(icon)`: an SvgIcon as a view, in the size its file gives it. What the file draws in `currentColor` is in the
+/// text's colour. A screen reader passes over it unless `.accessibilityLabel` names it. For the modifiers that every
+/// view has, put it in a stack: `HStack { Svg(app.logo); }.padding(8.0)`.
+public struct SvgView<region r> {
+    icon: borrow(r) SvgIcon;
+    wide: f32;
+    high: f32;
+    color: u32?;
+    /// `template`: one colour for all of it.
+    alike: bool;
+    name: StringView<r>?;
+
+    /// As large as fits in `points` × `points`, its shape kept, in the middle of that square.
+    public fn size(this, points: f32) -> SvgView<r> => this.frame(points, points);
+    /// As large as fits in `width` × `height`, its shape kept, in the middle of that box.
+    public fn frame(this, width: f32, height: f32) -> SvgView<r> {
+        var s = this;
+        s.wide = width;
+        s.high = height;
+        return s;
+    }
+    /// What it draws `currentColor` in, instead of the text's colour.
+    public fn foregroundColor(this, color: u32) -> SvgView<r> {
+        var s = this;
+        s.color = Some(color);
+        return s;
+    }
+    /// All of it in the one colour, whatever its file says: SwiftUI's `.renderingMode(.template)`.
+    public fn template(this) -> SvgView<r> {
+        var s = this;
+        s.alike = true;
+        return s;
+    }
+    /// What a screen reader calls it; without one it passes over it, as over a decoration.
+    public fn accessibilityLabel(this, name: StringView<r>) -> SvgView<r> {
+        var s = this;
+        s.name = Some(name);
+        return s;
+    }
+
+    public fn draw<region u>(this, ui: borrow mut Ui<u>) {
+        // Without a colour of its own, the text's, and where that sets none, the theme's ink, as a label's.
+        let given = this.color ?? ui.inheritedText().config().color.packed();
+        let ink = Color.hex(ui.resolve(if (this.color == null && given == DEFAULT_INK) Color.primary else given));
+        let scale = (this.wide / this.icon.boxWidth).min(this.high / this.icon.boxHeight);
+        let look = Style.row().overlap().alignXY(AxisAlign.Center, AxisAlign.Center);
+        ui.open(look.w(Size.fixed(this.wide)).h(Size.fixed(this.high)));
+        match (this.name) {
+            Some(name) => { let _ = ui.access(hashId(name), AccessRole.Image, name.bytes()); }
+            null => { ui.accessHide(); }
+        }
+        let shape = Style.box().w(Size.fixed(this.icon.boxWidth * scale)).h(Size.fixed(this.icon.boxHeight * scale));
+        for (one in this.icon.shapes) {
+            var color = Color.hex(one.paint.color);
+            if (this.alike || one.paint.ink) {
+                color = Color.rgba(ink.r, ink.g, ink.b, truncate<u8>((ink.a as u32) * (color.a as u32) / 255));
+            }
+            var drawn = if (one.width > 0.0) PathLook.stroke(color, one.width) else PathLook.fill(color);
+            drawn.evenOdd = one.evenOdd;
+            ui.path(shape, one.path[..], drawn.viewBox(this.icon.boxWidth, this.icon.boxHeight));
+        }
+        ui.close();
+    }
+}
+
+public fn Svg<region r>(icon: borrow(r) SvgIcon) -> SvgView<r> =>
+    SvgView { icon: icon, wide: icon.width, high: icon.height, color: null, alike: false, name: null };

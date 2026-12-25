@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: MIT
+// ceeui-svg: icons read from SVG files, and what a frame draws of them.
+
+import ceeui;
+import ceeui_svg;
+
+@builder fn plainView(icon: borrow SvgIcon, ui: borrow mut Ui) {
+    Svg(icon).foregroundColor(0x01020380);
+}
+
+@builder fn framedView(icon: borrow SvgIcon, ui: borrow mut Ui) {
+    Svg(icon).size(40.0).template().foregroundColor(0x00FF00FF);
+}
+
+/// The paths a frame has of `icon`: each one's colour, width, fill rule, and points in the icon's units.
+fn shownPaths(icon: borrow SvgIcon) -> Result<String, TestFailure> {
+    var out = String.create();
+    var storage = heap(4194304);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    plainView(icon, mut ui);
+    finish(mut ui, mut platform)?;
+    for (k in 0..ui.commandCount()) {
+        let command = ui.commandAt(k);
+        match (command) {
+            Command.Path(_, look) => {
+                let color = look.color.packed();
+                let width = look.width;
+                out.format("{:08x} {}", color, width);
+                if (look.evenOdd) {
+                    out.append(" odd");
+                }
+                points(mut out, ui.textOf(command));
+                out.append("\n");
+            }
+            _ => {}
+        }
+    }
+    return Ok(out);
+}
+
+fn points(out: borrow mut String, bytes: Slice<u8>) {
+    var at: usize = 0;
+    while (at < bytes.length) {
+        let verb = bytes[at];
+        at += 1;
+        out.append(match (verb) {
+            PATH_MOVE => " M",
+            PATH_LINE => " L",
+            PATH_QUAD => " Q",
+            PATH_CUBIC => " C",
+            _ => " Z",
+        });
+        let count: usize = match (verb) {
+            PATH_MOVE | PATH_LINE => 2,
+            PATH_QUAD => 4,
+            PATH_CUBIC => 6,
+            _ => 0,
+        };
+        for (k in 0..count) {
+            let number = (f32.fromBits(bytes.readLE<u32>(at)) * 100.0).round() / 100.0;
+            if (k > 0) {
+                out.append(",");
+            }
+            out.format("{}", number);
+            at += 4;
+        }
+    }
+}
+
+fn icon(text: StringView) -> Result<SvgIcon, TestFailure> {
+    match (SvgIcon.read(text)) {
+        Some(one) => { return Ok(one); }
+        null => {
+            Check.isTrue(false, text)?;
+            panic("not an icon");
+        }
+    }
+}
+
+fn draws(text: StringView, wanted: StringView) -> Result<void, TestFailure> {
+    let one = icon(text)?;
+    return Check.equalText(wanted, shownPaths(one)?.view());
+}
+
+@test
+fn anIconsShapesAreRead() -> Result<void, TestFailure> {
+    return draws(
+        """
+        <?xml version="1.0"?><!-- <path d="M9 9"/> -->
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="10 0 20 10" fill="none">
+        <title>An icon</title>
+        <defs><linearGradient id="g"><stop stop-color="#000"/><stop offset="1" style="stop-color:#fff"/></linearGradient>
+        <path id="u" d="M0 0h1"/><clipPath id="c"><rect width="5" height="5"/></clipPath></defs>
+        <style>.a{fill:#123;opacity:.5}</style>
+        <g transform="translate(10 1) scale(2)" fill="red"><path d="M1 1h1v1z"/><path class="a" d="M0 0h1"/></g>
+        <path style="fill:currentColor" fill="blue" d="M10 0h1"/><path fill="url(#g)" d="M10 0h2"/>
+        <circle cx="1" cy="1" r="0"/><use href="#u" x="13" fill="#0f0"/>
+        <polyline points="1,2 3-4" stroke="rgb(1, 2, 3)" stroke-width="2" transform="rotate(90)"/>
+        <path d="M5 5h5" fill="none"/><rect x="10" width="2" height="2" fill="whitesmoke" fill-rule="evenodd"/>
+        <line x1="10" x2="12" stroke="#000"/>
+        </svg>
+        """,
+        """
+        ff0000ff 0 M2,3 L4,3 L4,5 Z
+        11223380 0 M0,1 L2,1
+        01020380 0 M0,0 L1,0
+        808080ff 0 M0,0 L2,0
+        00ff00ff 0 M3,0 L4,0
+        010203ff 2 M-12,1 L-6,3
+        f5f5f5ff 0 odd M0,0 L2,0 L2,2 L0,2 Z
+        000000ff 1 M0,0 L2,0
+
+        """,
+    );
+}
+
+@test
+fn groupsAndSymbolsAreReused() -> Result<void, TestFailure> {
+    // What follows a `use` of a group keeps its own look, and a symbol's view box fits the room `use` gives.
+    draws(
+        """
+        <svg viewBox="0 0 10 10"><defs><g id="g" fill="#f00"><path d="M0 0h1"/><path d="M0 1h1"/></g></defs>
+        <symbol id="s" viewBox="0 0 2 2"><path d="M0 0h2"/></symbol>
+        <use xlink:href="#g" y="2"/><path d="M5 5h1"/><use href="#s" x="4" width="6" height="8"/><use href="#none"/></svg>
+        """,
+        """
+        ff0000ff 0 M0,2 L1,2
+        ff0000ff 0 M0,3 L1,3
+        000000ff 0 M5,5 L6,5
+        000000ff 0 M4,1 L10,1
+
+        """,
+    )?;
+    // One that uses itself ends.
+    return Check.isTrue(
+        SvgIcon.read("<svg viewBox='0 0 1 1'><g id='a'><use href='#a'/><use href='#a'/></g></svg>") == null,
+        "no end to it",
+    );
+}
+
+@test
+fn whatIsHiddenIsNotDrawn() -> Result<void, TestFailure> {
+    return draws(
+        """
+        <svg viewBox="0 0 10 10"><g style="display:none"><path d="M0 0h1"/></g><g visibility="hidden"><path d="M0 1h1"/>
+        <path visibility="visible" d="M0 2h1"/></g><text><tspan>x</tspan></text><mask><path d="M0 3h1"/></mask>
+        <path fill="transparent" d="M0 4h1"/><path opacity="0" d="M0 5h1"/><path d="M0 6h1"><title>x</title></path></svg>
+        """,
+        """
+        000000ff 0 M0,2 L1,2
+        000000ff 0 M0,6 L1,6
+
+        """,
+    );
+}
+
+@test
+fn coloursAreReadAsCssWritesThem() -> Result<void, TestFailure> {
+    let cases = [
+        ["#abc", "aabbccff"],
+        ["#aabbcc80", "aabbcc80"],
+        ["RebeccaPurple", "000000ff"],
+        ["rebeccapurple", "663399ff"],
+        ["aliceblue", "f0f8ffff"],
+        ["yellowgreen", "9acd32ff"],
+        ["rgb(100%, 0%, 50%)", "ff0080ff"],
+        ["rgba(1,2,3,.5)", "01020380"],
+        ["currentColor", "01020380"],
+        ["url('#g')", "ff000080"],
+    ];
+    for (one in cases) {
+        var whole = String.create();
+        whole.append("<svg viewBox='0 0 9 9'><radialGradient id='g' href='#h'/><path d='M0 0h1' fill=\"");
+        whole.append(one[0]);
+        whole.append("\"/>");
+        whole.append("<linearGradient id='h'><stop stop-color='red' stop-opacity='.5'/></linearGradient></svg>");
+        let found = icon(whole.view())?;
+        Check.equalText(one[1], shownPaths(found)?.view()[..8])?;
+    }
+    return Ok();
+}
+
+@test
+fn anIconHasTheSizeItsFileGives() -> Result<void, TestFailure> {
+    let cases = [
+        ["width='32' height='16' viewBox='0 0 64 32'", "32"],
+        ["height='16' viewBox='0 0 64 32'", "32"],
+        ["width='100%' viewBox='0 0 64 32'", "64"],
+        ["width='2em' height='1em' viewBox='0 0 64 32'", "32"],
+        ["width='20px' height='10px'", "20"],
+    ];
+    for (one in cases) {
+        var text = String.create();
+        text.format("<svg {}><rect width='5' height='5' fill='red'/></svg>", one[0]);
+        let found = icon(text.view())?;
+        var width = String.create();
+        width.format("{}", found.width);
+        Check.equalText(one[1], width.view())?;
+        Check.isTrue(found.width == found.height * 2.0, "twice as wide as high")?;
+    }
+    return Ok();
+}
+
+@test
+fn whatIsNoIconIsRefused() -> Result<void, TestFailure> {
+    for (bad in [
+        "", "<", "<svg", "<svg>", "<svg viewBox=\"0 0 0 0\"><path d=\"M0 0h1\"/></svg>", "\"><path d='M0 0h1'/>",
+        "<html><svg viewBox='0 0 1 1'><path d='M0 0h1'/></svg></html>", "<svg viewBox='0 0 1 1'></svg>",
+    ]) {
+        Check.isTrue(SvgIcon.read(bad) == null, bad)?;
+    }
+    // A file cut anywhere does no harm.
+    let text = "<svg viewBox='0 0 9 9'><style>.a{fill:red}</style><!-- - --><g transform='scale(2)'><path class='a' d='M1 1a2 2 0 013 3z'/></g></svg>";
+    for (cut in 0..text.length) {
+        let _ = SvgIcon.read(text[..cut]);
+    }
+    return Ok();
+}
+
+@test
+fn anIconKeepsItsShapeInItsFrame() -> Result<void, TestFailure> {
+    let wide = icon("<svg viewBox='0 0 20 10'><path d='M0 0h20v10z' fill='red'/></svg>")?;
+    var storage = heap(4194304);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    framedView(wide, mut ui);
+    finish(mut ui, mut platform)?;
+    for (k in 0..ui.commandCount()) {
+        match (ui.commandAt(k)) {
+            Command.Path(area, look) => {
+                Check.isTrue(area.w == 40.0 && area.h == 20.0 && area.y == 10.0, "in the middle of its square")?;
+                return Check.isTrue(look.color.packed() == 0x00FF00FF, "all in one colour");
+            }
+            _ => {}
+        }
+    }
+    return Check.isTrue(false, "it is drawn");
+}

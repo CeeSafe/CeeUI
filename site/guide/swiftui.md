@@ -147,6 +147,7 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `LinearGradient(stops: [.init(color: .red, location: 0.2), …], …)` | `Rectangle().fillStops(stops, dir)`, of `GradientStop { color: Color.hex(RED_500), position: 0.2 }`; `.strokeStops(stops, dir, width)` for an outline; 32 stops at most |
 | `RadialGradient(…)`, `.fill(LinearGradient(…))` | `RadialGradient(from, to)`, `.fillGradient(from, to, dir)`, on an `Ellipse` and a `Path` too |
 | `Image(systemName: "bell.badge").symbolRenderingMode(.multicolor)` | `SystemImage("bell.badge").symbolRenderingMode(SymbolRenderingMode.Multicolor)` |
+| `Image("logo")`, an SVG file, and `.renderingMode(.template)` | `Svg(app.logo)` and `.template()`, from [`ceeui-svg`](./drawing.md#icons-from-svg-files) |
 | `.symbolRenderingMode(.hierarchical)` | `.symbolRenderingMode(SymbolRenderingMode.Hierarchical)` |
 | `Image(systemName: "wifi").foregroundStyle(.blue, .gray)` | `SystemImage("wifi").foregroundColors(BLUE_500, SLATE_400)`; a `Label` has it too |
 | `.strokeBorder(LinearGradient(…), lineWidth: 4)` | `.strokeGradient(from, to, dir, 4.0)`, on a shape or a `Path` |

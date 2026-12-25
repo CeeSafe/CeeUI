@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: MIT
+// What an SVG file is written in: its elements and their attributes, numbers, transforms and colours. A file that is
+// cut short or wrong is read as far as it goes.
+
+import ceeui;
+
+/// An element's beginning or end: its name without a prefix, and what is between that and its `>`.
+struct SvgTag<region r> {
+    name: StringView<r>;
+    attributes: StringView<r>;
+    /// `</g>`.
+    closes: bool;
+    /// `<path/>`, with nothing in it.
+    empty: bool;
+}
+
+/// Reads the elements of `text` from `at` on.
+struct SvgReader<region r> {
+    text: StringView<r>;
+    at: usize;
+}
+
+fn isBlank(b: u8) -> bool => b == ' ' || b == '\n' || b == '\t' || b == '\r';
+
+fn isDigit(b: u8) -> bool => b >= '0' && b <= '9';
+
+impl<region r> SvgReader<r> {
+    /// The next element's beginning or end; null after the last. Comments and declarations are passed over.
+    fn next(borrow mut this) -> SvgTag<r>? {
+        loop {
+            let from = this.at + this.text[this.at..].indexOf("<")?;
+            let all = this.text[from..];
+            if (all.startsWith("<!--")) {
+                this.at = from + all.indexOf("-->")? + 3;
+                continue;
+            }
+            if (all.startsWith("<![CDATA[")) {
+                this.at = from + all.indexOf("]]>")? + 3;
+                continue;
+            }
+            // A `>` in a value ends nothing.
+            var end: usize = 1;
+            var quote: u8 = 0;
+            while (end < all.length && (quote != 0 || all[end] != '>')) {
+                let b = all[end];
+                if (quote != 0) {
+                    if (b == quote) {
+                        quote = 0;
+                    }
+                } else if (b == '"' || b == '\'') {
+                    quote = b;
+                }
+                end += 1;
+            }
+            if (end == all.length) {
+                return null;
+            }
+            this.at = from + end + 1;
+            if (all[1] == '?' || all[1] == '!') {
+                continue;
+            }
+            let closes = all[1] == '/';
+            let empty = end > 1 && all[end - 1] == '/';
+            let first: usize = if (closes) 2 else 1;
+            let last = if (empty) end - 1 else end;
+            let inside = if (first < last) all[first..last] else all[0..0];
+            var cut: usize = 0;
+            while (cut < inside.length && !isBlank(inside[cut])) {
+                cut += 1;
+            }
+            let name = inside[..cut];
+            let start = match (name.lastIndexOf(":")) {
+                Some(colon) => colon + 1,
+                null => 0,
+            };
+            return Some(SvgTag { name: name[start..], attributes: inside[cut..], closes: closes, empty: empty });
+        }
+    }
+
+    /// Passes over what is in the element just begun, and its end.
+    fn skip(borrow mut this, tag: SvgTag<r>) {
+        var depth: usize = if (tag.empty) 0 else 1;
+        while (depth > 0) {
+            let one = this.next() ?? { return; };
+            if (one.closes) {
+                depth -= 1;
+            } else if (!one.empty) {
+                depth += 1;
+            }
+        }
+    }
+}
+
+impl<region r> SvgTag<r> {
+    /// The value of attribute `name`; empty when it has none.
+    fn value(borrow this, name: StringView) -> StringView<r> {
+        var rest = this.attributes;
+        loop {
+            let equal = rest.indexOf("=") ?? { break; };
+            let key = rest[..equal].trim();
+            let after = rest[equal + 1..].trimStart();
+            let quote = if (after.startsWith("'")) "'" else "\"";
+            if (!after.startsWith(quote)) {
+                break;
+            }
+            let end = after[1..].indexOf(quote) ?? { break; };
+            if (key == name) {
+                return after[1..end + 1];
+            }
+            rest = after[end + 2..];
+        }
+        return rest[0..0];
+    }
+
+    /// The first number of attribute `name`, `usual` when it has none.
+    fn number(borrow this, name: StringView, usual: f32) -> f32 {
+        let all = numbersOf(this.value(name));
+        return if (all.length > 0) all[0] else usual;
+    }
+
+    /// The id that `href="#id"` names; empty when it names none in this file.
+    fn link(borrow this) -> StringView<r> {
+        let new = this.value("href");
+        let link = if (new.length > 0) new else this.value("xlink:href");
+        return if (link.startsWith("#")) link[1..] else link[0..0];
+    }
+}
+
+/// The numbers in a text such as "translate(1 -2.5)"; other letters, units among them, are passed over.
+fn numbersOf(text: StringView) -> Vector<f32> {
+    var all = Vector<f32>.create();
+    var at: usize = 0;
+    while (at < text.length) {
+        let from = at;
+        if (text[at] == '-' || text[at] == '+') {
+            at += 1;
+        }
+        let digits = at;
+        var dot = false;
+        while (at < text.length && (isDigit(text[at]) || (text[at] == '.' && !dot))) {
+            dot = dot || text[at] == '.';
+            at += 1;
+        }
+        if (at == digits || (at == digits + 1 && dot)) {
+            at = from + 1;
+            continue;
+        }
+        if (at + 1 < text.length && (text[at] == 'e' || text[at] == 'E')) {
+            var power = at + 1;
+            if (text[power] == '-' || text[power] == '+') {
+                power += 1;
+            }
+            if (power < text.length && isDigit(text[power])) {
+                while (power < text.length && isDigit(text[power])) {
+                    power += 1;
+                }
+                at = power;
+            }
+        }
+        all.push(numberFrom(text[from..at]));
+    }
+    return all;
+}
+
+/// One number as SVG writes it: `parseFloat` wants a digit before the point and after it.
+fn numberFrom(text: StringView) -> f32 {
+    var plain = String.create();
+    var before: u8 = 0;
+    for (b in text.bytes()) {
+        if (b == '.' && !isDigit(before)) {
+            plain.append("0");
+        }
+        if (before == '.' && !isDigit(b)) {
+            plain.append("0");
+        }
+        if (b != '+') {
+            plain.appendChar(b as u32);
+        }
+        before = b;
+    }
+    if (before == '.') {
+        plain.append("0");
+    }
+    let value = plain.view().parseFloat<f32>() ?? 0.0;
+    return if (value.isFinite()) value else 0.0;
+}
+
+/// A length in points; null for none, for one that is not above 0, and for a part of something else (`100%`).
+fn lengthOf(text: StringView) -> f32? {
+    let all = numbersOf(text);
+    if (all.length != 1 || !(all[0] > 0.0) || text.contains("%")) {
+        return null;
+    }
+    return Some(if (text.contains("em")) all[0] * 16.0 else all[0]);
+}
+
+/// What an attribute `transform` says.
+fn transformOf(text: StringView) -> Affine2 {
+    var made = Affine2.identity();
+    var rest = text;
+    loop {
+        let open = rest.indexOf("(") ?? { break; };
+        let end = rest.indexOf(")") ?? { break; };
+        if (end < open) {
+            break;
+        }
+        let name = rest[..open].trim();
+        let n = numbersOf(rest[open + 1..end]);
+        rest = rest[end + 1..];
+        if (n.length == 0) {
+            continue;
+        }
+        if (name.endsWith("translate")) {
+            made = made.after(Affine2.translation(n[0], if (n.length > 1) n[1] else 0.0));
+        } else if (name.endsWith("scale")) {
+            made = made.after(Affine2.scaling(n[0], if (n.length > 1) n[1] else n[0]));
+        } else if (name.endsWith("rotate")) {
+            let turn = Affine2.rotation(n[0]);
+            made = made.after(if (n.length > 2) turn.about(n[1], n[2]) else turn);
+        } else if (name.endsWith("skewX")) {
+            made = made.after(Affine2.skewing(n[0], 0.0));
+        } else if (name.endsWith("skewY")) {
+            made = made.after(Affine2.skewing(0.0, n[0]));
+        } else if (name.endsWith("matrix") && n.length == 6) {
+            made = made.after(Affine2 { a: n[0], b: n[1], c: n[2], d: n[3], e: n[4], f: n[5] });
+        }
+    }
+    return made;
+}
+
+/// `#RGB`, `#RGBA`, `#RRGGBB` or `#RRGGBBAA`, with the `#` or without, as 0xRRGGBBAA; null for anything else.
+fn hexColor(text: StringView) -> u32? {
+    let digits = if (text.startsWith("#")) text[1..] else text;
+    let short = digits.length == 3 || digits.length == 4;
+    if (!short && digits.length != 6 && digits.length != 8) {
+        return null;
+    }
+    var value: u32 = 0;
+    for (b in digits.bytes()) {
+        let low = b | 0x20;
+        let digit: u32 = if (isDigit(b)) (b - '0') as u32 else if (low >= 'a' && low <= 'f') (low - 'a') as u32 +
+            10 else {
+            return null;
+        };
+        value = if (short) value << 8 | digit * 17 else value << 4 | digit;
+    }
+    return Some(if (digits.length == 3 || digits.length == 6) value << 8 | 255 else value);
+}
+
+/// The nearest whole number from 0 to 255.
+fn byteOf(value: f32) -> u32 => saturatingTruncate<u32>(value.round()).min(255);
+
+/// `rgb(1, 2, 3)`, `rgb(10%, 20%, 30%)` or `rgba(1, 2, 3, 0.5)`; null when it has fewer than three numbers.
+fn rgbColor(text: StringView) -> u32? {
+    let n = numbersOf(text);
+    if (n.length < 3) {
+        return null;
+    }
+    let part = text[..text.indexOf(",") ?? text.length].contains("%");
+    var color: u32 = 0;
+    for (k in 0..3) {
+        color = color << 8 | byteOf(if (part) n[k] * 2.55 else n[k]);
+    }
+    let alpha = if (n.length < 4) 1.0 else if (text.trimEnd().endsWith("%)")) n[3] / 100.0 else n[3];
+    return Some(color << 8 | byteOf(alpha * 255.0));
+}

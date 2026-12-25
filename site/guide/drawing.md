@@ -62,6 +62,74 @@ ui.path(
 );
 ```
 
+### Icons from SVG files
+
+The package `ceeui-svg` reads whole SVG files: an icon with several shapes, in colours of their own. `SvgIcon.read` makes an
+icon of the file's text, once, and the view `Svg(icon)` draws it, sharp at any size.
+
+```ceesafe program
+import ceeui;
+import ceeui_desktop;
+import ceeui_svg;
+
+struct App {
+    disc: SvgIcon?;
+}
+
+impl WindowApp for App {
+    fn frame(borrow mut this, ui: borrow mut Ui, _metrics: borrow Raster) {
+        match (borrow this.disc) {
+            Some(disc) => { discs(disc, mut ui); }
+            null => {}
+        }
+    }
+}
+
+@builder fn discs(disc: borrow SvgIcon, ui: borrow mut Ui) {
+    HStack {
+        Svg(disc);
+        Svg(disc).size(48.0).foregroundColor(Color.orange);
+        Svg(disc).size(48.0).template().accessibilityLabel("A disc");
+    }
+        .padding(16.0);
+}
+
+fn main() -> i32 {
+    let file = """
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#0ea5e9"/>
+        <path d="M8 12l3 3 5-6" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+        """;
+    var app = App { disc: SvgIcon.read(file) };
+    return runApp("Icons", 320, 200, mut app);
+}
+```
+
+```toml
+ceeui_svg = { git = "https://github.com/CeeSafe/CeeUI.git", branch = "main", dir = "ceeui-svg" }
+```
+
+| Modifier | What it does |
+|---|---|
+| None | The size the file gives: its `width` and `height`, else its view box's |
+| `size(points)`, `frame(width, height)` | As large as fits there, its shape kept, in the middle |
+| `foregroundColor(color)` | What the file draws in `currentColor`. Without it, the text's colour |
+| `template()` | All of the icon in that one colour |
+| `accessibilityLabel(name)` | What a screen reader calls it. Without it, it is passed over |
+
+For the modifiers that every view has, put the icon in a stack. `icon.width` and `icon.height` are the size the file gives.
+
+It reads `path`, `rect`, `circle`, `ellipse`, `line`, `polyline` and `polygon`, `g`, `use`, `symbol` and nested `svg`,
+transforms, view boxes, `fill`, `stroke` and their opacity, the colours CSS names, and style sheets by class.
+
+- **A gradient is one colour**, the middle of its stops'.
+- **Lines have round ends and joins**, whatever the file says, as every CeeUI path has. Dashes are drawn as a whole line.
+- **Left out:** text, pictures, clips, masks, patterns, markers and filters. A blurred shadow is drawn with a hard edge.
+- **A view box is always shown whole, in the middle**: `preserveAspectRatio` is not read.
+
+`read` gives null for a file that is no SVG or draws nothing, and for one with more than 96 shapes, 32 KiB of paths or
+4096 elements. In a frame each shape takes one element. Its paths share the room for the frame's texts, 32 bytes for each
+of `AppRoom.elements`: 128 KiB in a new app. Many detailed icons at once need more.
+
 ### Fill and stroke
 
 A `PathLook` says how the path is drawn, in one solid color.
