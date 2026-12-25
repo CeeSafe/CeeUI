@@ -79,6 +79,21 @@ public fn systemMenu(model: borrow MenuModel, ui: borrow Ui) -> Result<Menu, All
     return Ok(menu);
 }
 
+extern "C" {
+    @effects(alloc)
+    fn ceeui_window_menu(window: u64) -> i32;
+}
+
+/// Adds macOS's own Window menu after the menus of `window`: Minimize, Zoom, full screen, and the list of windows, which
+/// the system does by itself, with its shortcuts. Call it after each `window.setMenu`, which makes the whole bar anew.
+/// False, and nothing done, on other systems and without a menu bar.
+/// Safety: the handle is that of a window that is open, and its menu bar goes with it. Only the thread that opened the
+/// window has it.
+public fn addWindowMenu(window: borrow Window) -> bool => match (window.nativeHandle()) {
+    WindowHandle.AppKit(own, _) => unsafe { ceeui_window_menu(own) } == 1,
+    _ => false,
+};
+
 /// The items chosen in `window`'s menu since the last call, as their actions, for the next frame.
 public fn takeMenuChoices(window: borrow mut Window, model: borrow MenuModel, platform: borrow mut DesktopPlatform) {
     loop {
