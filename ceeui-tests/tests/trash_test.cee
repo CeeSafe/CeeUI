@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: MIT
+// Moving files to the trash: into the folders that the desktops on Linux share, and with the system's own trash.
+
+import ceeui_desktop;
+
+fn inFolder(folder: StringView, name: StringView) -> String {
+    var all = String.from(folder);
+    all.append("/");
+    all.append(name);
+    return all;
+}
+
+fn there(path: StringView) -> bool => File.linkStatus(path).isOk();
+
+fn make(path: StringView, text: StringView) -> Result<void, TestFailure> {
+    var file = File.create(path)!;
+    return Check.isTrue(file.write(text.bytes()).isOk(), "the test can write its file");
+}
+
+fn trashedText(path: StringView) -> String {
+    var file = File.open(path)!;
+    var bytes = [0u8; 1024];
+    let count = file.read(mut bytes[..])!;
+    return String.from(StringView.fromUtf8(bytes[..count]) ?? "no text");
+}
+
+fn fails(done: Result<void, TrashError>, error: TrashError, what: StringView) -> Result<void, TestFailure> =>
+    match (done) {
+        Ok(_) => Check.isTrue(false, what),
+        Err(e) => Check.isTrue(e == error, what),
+    };
+
+/// The paths here begin with "/", as they do not on Windows.
+fn onWindows() -> bool => Environment.variable("SystemRoot").isSome();
+
+@test
+fn theTrashKeepsWhereAFileWas() -> Result<void, TestFailure> {
+    if (onWindows()) {
+        return Ok();
+    }
+    let root = Directory.temporary()!;
+    let trash = inFolder(root.view(), "data/Trash");
+    let note = inFolder(root.view(), "a note 1é.txt");
+    make(note.view(), "first")?;
+    Check.isTrue(moveIntoTrash(note.view(), trash.view()).isOk(), "it goes")?;
+    Check.isFalse(there(note.view()), "and is gone from its place")?;
+    // Another of the same name does not take the first one's place.
+    make(note.view(), "second")?;
+    Check.isTrue(moveIntoTrash(note.view(), trash.view()).isOk(), "the second goes too")?;
+    let first = trashedText(inFolder(trash.view(), "files/a note 1é.txt").view());
+    let second = trashedText(inFolder(trash.view(), "files/a note 1é.txt.2").view());
+    Check.equalText("first", first.view())?;
+    Check.equalText("second", second.view())?;
+    let info = trashedText(inFolder(trash.view(), "info/a note 1é.txt.trashinfo").view());
+    Check.isTrue(info.view().startsWith("[Trash Info]\nPath=/"), "it tells the path")?;
+    Check.isTrue(info.view().contains("/a%20note%201%C3%A9.txt\nDeletionDate=2"), "escaped, and the time")?;
+    return Ok();
+}
+
+@test
+fn aFolderGoesWithAllInItAndALinkAlone() -> Result<void, TestFailure> {
+    if (onWindows()) {
+        return Ok();
+    }
+    let root = Directory.temporary()!;
+    let trash = inFolder(root.view(), "Trash");
+    let folder = inFolder(root.view(), "folder");
+    Check.isTrue(Directory.create(folder.view()).isOk(), "the test can make its folder")?;
+    make(inFolder(folder.view(), "in it").view(), "kept")?;
+    let link = inFolder(root.view(), "link");
+    Check.isTrue(File.createSymbolicLink(folder.view(), link.view()).isOk(), "and its link")?;
+    Check.isTrue(moveIntoTrash(link.view(), trash.view()).isOk(), "the link goes")?;
+    Check.isTrue(there(inFolder(folder.view(), "in it").view()), "and what it leads to stays")?;
+    Check.isTrue(moveIntoTrash(inFolder(folder.view(), "").view(), trash.view()).isOk(), "the folder goes")?;
+    Check.isTrue(there(inFolder(trash.view(), "files/folder/in it").view()), "with what is in it")?;
+    // What cannot go stays where it is.
+    fails(moveIntoTrash(folder.view(), trash.view()), TrashError.Missing, "it is gone already")?;
+    fails(moveIntoTrash(root.view(), trash.view()), TrashError.Refused, "the trash is in it")?;
+    return Check.isTrue(there(trash.view()), "and stays");
+}
+
+@test
+fn onlyAWholePathThatIsThereGoes() -> Result<void, TestFailure> {
+    fails(moveToTrash(""), TrashError.Missing, "no path")?;
+    fails(moveToTrash("src"), TrashError.Missing, "a path from the program's folder")?;
+    return fails(moveToTrash("/not/there/at-all"), TrashError.Missing, "nothing there");
+}
+
+/// With the system's own trash, and so only on GitHub's machines: a user's is left alone.
+@test
+fn theSystemsTrashTakesAFile() -> Result<void, TestFailure> {
+    if (Environment.variable("GITHUB_ACTIONS").isNull()) {
+        return Ok();
+    }
+    let root = Directory.temporary()!;
+    let note = inFolder(root.view(), "CeeUI trash test é.txt");
+    make(note.view(), "thrown away")?;
+    match (moveToTrash(note.view())) {
+        Ok(_) => {}
+        // Linux has the temporary folder on another disk now and then.
+        Err(TrashError.OtherDisk) => { return Check.isTrue(there(note.view()), "it stays"); }
+        Err(_) => { return Check.isTrue(false, "the system took it"); }
+    }
+    return Check.isFalse(there(note.view()), "it is gone from its place");
+}

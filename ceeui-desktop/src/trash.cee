@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: MIT
+// The system's trash: that of macOS and Windows through c/trash.c, and elsewhere the one that the desktops on Linux share
+// (freedesktop.org's trash specification): a folder with the files, and one that tells where each of them was.
+
+extern "C" {
+    @effects(alloc)
+    fn ceeui_trash(path: *CChar) -> i32;
+}
+
+/// Why something did not go to the trash. It is where it was then.
+@derive(Equal)
+public enum TrashError {
+    /// Nothing has that name, or the path does not begin at the disk's root.
+    Missing,
+    /// It is on another disk than the user's trash. Only Linux tells this.
+    OtherDisk,
+    /// The system refused, as for a file that is in use or a folder that the user may not change.
+    Refused,
+}
+
+/// How many of the same name the trash can hold.
+const MOST_ALIKE: usize = 10000;
+
+/// Moves a file or a folder with all that is in it to the system's trash, from where the user can take it back; of a
+/// link, the link itself. `path` is a whole path. It waits for the disk: call it on another thread for a large folder.
+/// Where Windows' Recycle Bin cannot hold it, as on some network drives, Windows asks the user before it deletes for good.
+/// Safety: the C function reads the path during the call only, and it ends with a zero byte.
+public fn moveToTrash(path: StringView) -> Result<void, TrashError> {
+    // A zero byte would end the path early, and name something else.
+    if (!there(path) || !isWhole(path) || path.contains("\0")) {
+        return Err(TrashError.Missing);
+    }
+    var text = Vector<u8>.create();
+    text.extend(path.bytes());
+    text.push(0);
+    return match (unsafe { ceeui_trash(text[..].ptr as *CChar) }) {
+        1 => Ok(),
+        0 => Err(TrashError.Refused),
+        _ => moveIntoTrash(path, usersTrash().view()),
+    };
+}
+
+/// `moveToTrash` with the trash in the folder `trash`, as the desktops on Linux have it; it is made when it is not there.
+public fn moveIntoTrash(path: StringView, trash: StringView) -> Result<void, TrashError> {
+    // "folder/" is the folder.
+    var end = path.length;
+    while (end > 1 && path[..end].endsWith("/")) {
+        end -= 1;
+    }
+    let from = path[..end];
+    if (!there(from) || from == "/") {
+        return Err(TrashError.Missing);
+    }
+    // The trash cannot go into itself.
+    if (!trash.startsWith("/") || trash == from || trash.startsWith(textOf([from, "/"][..]).view())) {
+        return Err(TrashError.Refused);
+    }
+    let files = textOf([trash, "/files"][..]);
+    let infos = textOf([trash, "/info"][..]);
+    makeAbove(trash);
+    for (folder in [trash, files.view(), infos.view()]) {
+        // It is the user's alone.
+        if (!there(folder) && Directory.createWith(folder, 0o700).isErr()) {
+            return Err(TrashError.Refused);
+        }
+    }
+    let name = match (from.lastIndexOf("/")) {
+        Some(at) => from[at + 1..],
+        null => from,
+    };
+    for (i in 0..MOST_ALIKE) {
+        let number = i + 1;
+        let free = if (i == 0) String.from(name) else String.format($"{name}.{number}");
+        let to = textOf([files.view(), "/", free.view()][..]);
+        let info = textOf([infos.view(), "/", free.view(), ".trashinfo"][..]);
+        if (there(to.view()) || there(info.view())) {
+            continue;
+        }
+        // What tells of it comes first, and only where nothing has that name: so two programs never take the same.
+        let options = OpenOptions.of().write().create(0o600).exclusive().noFollow();
+        var file = match (File.openWith(info.view(), options)) {
+            Ok(opened) => opened,
+            Err(_) => {
+                if (there(info.view())) {
+                    continue;
+                }
+                return Err(TrashError.Refused);
+            }
+        };
+        if (file.write(trashInfo(from).view().bytes()).isOk() && File.rename(from, to.view()).isOk()) {
+            return Ok();
+        }
+        let _ = File.remove(info.view());
+        return Err(if (onOtherDisk(from, files.view())) TrashError.OtherDisk else TrashError.Refused);
+    }
+    return Err(TrashError.Refused);
+}
+
+fn there(path: StringView) -> bool => File.linkStatus(path).isOk();
+
+/// Whether a path begins at the root, or on Windows at a drive's or a server's.
+fn isWhole(path: StringView) -> bool => path.startsWith("/") || path.startsWith("\\\\") ||
+    (path.length > 2 && (path[1..].startsWith(":\\") || path[1..].startsWith(":/")));
+
+/// Where the user's trash is on Linux.
+fn usersTrash() -> String {
+    let data = Environment.variable("XDG_DATA_HOME") ?? "";
+    if (data.startsWith("/")) {
+        return textOf([data, "/Trash"][..]);
+    }
+    return textOf([Environment.variable("HOME") ?? "", "/.local/share/Trash"][..]);
+}
+
+fn textOf(parts: Slice<StringView>) -> String {
+    var all = String.create();
+    for (part in parts) {
+        all.append(part);
+    }
+    return all;
+}
+
+/// Makes the folders above `path` that are not there.
+fn makeAbove(path: StringView) {
+    for (i in 1..path.length) {
+        if (path.bytes()[i] == '/' && !there(path[..i])) {
+            let _ = Directory.createWith(path[..i], 0o700);
+        }
+    }
+}
+
+/// What the trash keeps of a file beside it: where it was, and when it came.
+fn trashInfo(path: StringView) -> String {
+    var out = String.from("[Trash Info]\nPath=");
+    let digits = "0123456789ABCDEF";
+    let bytes = path.bytes();
+    for (i in 0..bytes.length) {
+        let c = bytes[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.' ||
+            c == '_' || c == '~' || c == '/') {
+            out.append(path[i..i + 1]);
+        } else {
+            let high = (c >> 4) as usize;
+            let low = (c & 15) as usize;
+            out.append("%");
+            out.append(digits[high..high + 1]);
+            out.append(digits[low..low + 1]);
+        }
+    }
+    let now = Clock.localNow().formatted("%Y-%m-%dT%H:%M:%S").ok() ?? String.create();
+    out.append("\nDeletionDate=");
+    out.append(now.view());
+    out.append("\n");
+    return out;
+}
+
+fn onOtherDisk(path: StringView, folder: StringView) -> bool {
+    let first = File.linkStatus(path).ok() ?? { return false; };
+    let second = File.status(folder).ok() ?? { return false; };
+    return first.device != second.device;
+}
