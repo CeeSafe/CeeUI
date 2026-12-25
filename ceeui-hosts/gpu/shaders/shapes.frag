@@ -93,9 +93,11 @@ vec4 gradColor(Inst I, float t) {
     return vec4(c.rgb * c.a, c.a);
 }
 
-// raster_fill.cee's sampleImage: four texels, premultiplied, mixed bilinearly with the edges clamped, then ThorVG's
-// tint (raster_effects.cee's tintPixel) and the opacity. params: the image's place in the image atlas (u, v) and its
-// size; c0: the tint; extra.x: tinted; extra.y: the opacity.
+// raster_fill.cee's sampleImage: the mean of the texels in the box that the pixel covers, premultiplied, each by how much
+// of it is covered; a box of less than a texel counts as one, which is the bilinear mix. Then ThorVG's tint
+// (raster_effects.cee's tintPixel) and the opacity. params: the image's place in the image atlas (u, v) and its size; c0:
+// the tint; extra.x: tinted; extra.y: the opacity. `pixel`: how wide and high a pixel is in q. Where one covers more than
+// 32 texels a side, it looks at one of each 2, or more, so that a pixel never reads more than about a thousand.
 vec4 imageTexel(vec4 place, vec2 c) {
     vec4 p = texelFetch(images, ivec2(clamp(c, vec2(0.0), place.zw - 1.0) + place.xy), 0);
     return vec4(p.rgb * p.a, p.a);
@@ -107,13 +109,22 @@ uint lerp8(uint s, uint d, uint a) {
     return uint(clamp(int(d) + st, 0, 255));
 }
 
-vec4 imageColor(Inst I, vec2 q) {
-    vec2 uv = (q - I.rect.xy) / I.rect.zw * I.params.zw - 0.5;
-    vec2 f0 = floor(uv);
-    vec2 f = uv - f0;
-    vec4 top = mix(imageTexel(I.params, f0), imageTexel(I.params, f0 + vec2(1.0, 0.0)), f.x);
-    vec4 bottom = mix(imageTexel(I.params, f0 + vec2(0.0, 1.0)), imageTexel(I.params, f0 + 1.0), f.x);
-    vec4 c = mix(top, bottom, f.y);
+vec4 imageColor(Inst I, vec2 q, vec2 pixel) {
+    vec2 perPoint = I.params.zw / I.rect.zw;
+    vec2 at = clamp((q - I.rect.xy) * perPoint, vec2(0.0), I.params.zw);
+    vec2 wide = max(pixel * perPoint, vec2(1.0));
+    vec2 from = max(at - wide * 0.5, vec2(0.0));
+    vec2 to = min(at + wide * 0.5, I.params.zw);
+    vec2 skip = ceil(wide / 32.0);
+    vec4 c = vec4(0.0);
+    for (float y = floor(from.y / skip.y) * skip.y; y < to.y; y += skip.y) {
+        float high = min(to.y, y + skip.y) - max(from.y, y);
+        for (float x = floor(from.x / skip.x) * skip.x; x < to.x; x += skip.x) {
+            float part = (min(to.x, x + skip.x) - max(from.x, x)) * high;
+            c += imageTexel(I.params, vec2(x, y) + floor(skip * 0.5)) * part;
+        }
+    }
+    c /= (to.x - from.x) * (to.y - from.y);
     if (I.extra.x > 0.0 && c.a > 0.0) {
         uvec4 p = uvec4(clamp(c * 255.0 + 0.5, 0.0, 255.0));
         uint luma = (p.r * 54u + p.g * 182u + p.b * 19u) >> 8;
@@ -165,6 +176,8 @@ float pathCover(vec4 params, float top, vec2 p) {
 
 void main() {
     Inst I = insts[vInst];
+    // How wide and high a pixel is in the shape's own space.
+    vec2 grain = vec2(length(vec2(dFdx(vLocal.x), dFdy(vLocal.x))), length(vec2(dFdx(vLocal.y), dFdy(vLocal.y))));
     vec2 p = gl_FragCoord.xy + pc.target.xy;
     if (p.x < I.clip.x || p.y < I.clip.y || p.x >= I.clip.z || p.y >= I.clip.w) {
         discard;
@@ -191,7 +204,7 @@ void main() {
         float a = s > 0.0 ? 0.5 * (1.0 - erfApprox(d / (s * 1.41421356))) : cover(d * aa);
         color = I.c0 * a;
     } else if (kind == 7) {
-        color = imageColor(I, q) * cover(sdRR(q, I.rect, I.radii) * aa);
+        color = imageColor(I, q, xf ? grain : vec2(1.0)) * cover(sdRR(q, I.rect, I.radii) * aa);
     } else if (kind == 8) {
         color = (I.extra.w > 0.0 ? pathPaint(I, p) : I.c0) * pathCover(I.params, I.rect.y, p);
     } else {

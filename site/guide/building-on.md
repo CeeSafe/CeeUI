@@ -58,7 +58,8 @@ Each of these was met in a program with CeeUI 0.6.0, and the code behind it is t
 - **In 0.7.1 an app cannot ask whether the system is light or dark.** After it, `followsSystemLook` and
   [`LookWatch`](./desktop.md#light-and-dark-mode) tell.
 - **An app cannot ask whether its window is the one in use.**
-- **A picture shown much smaller than it is** looks broken up. Make it smaller first.
+- **In 0.7.1 a picture shown much smaller than it is looks broken up.** Make it smaller first, or take a later commit, which
+  draws the mean of what each pixel covers.
 
 ## Proposing a change
 

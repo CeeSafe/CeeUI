@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// An image scaled to its box against a bilinear filter written out here: opaque, partly transparent, larger and
-// smaller than the image, off the whole pixels, and cut by the frame's edges.
+// An image scaled to its box against a filter written out here, which takes the mean of what a pixel covers: opaque,
+// partly transparent, larger and smaller than the image, off the whole pixels, and cut by the frame's edges.
 
 import ceeui;
 
@@ -14,8 +14,12 @@ fn scaledTexel(x: usize, y: usize, clear: bool) -> u32 {
     return (n % 256) | (((n * 5) % 256) << 8) | (((n * 11) % 256) << 16) | (alpha << 24);
 }
 
-/// A channel of the picture at a place in texels, premultiplied, from 0 to 1.
-fn scaledAt(u: f64, v: f64, shift: u32, clear: bool) -> f64 {
+/// A channel of the picture in a box of `wide` by `high` texels about a place, premultiplied, from 0 to 1. A box of
+/// one texel gives the bilinear mix.
+fn scaledAt(u: f64, v: f64, wide: f64, high: f64, shift: u32, clear: bool) -> f64 {
+    if (wide > 1.0 || high > 1.0) {
+        return meanAt(u + 0.5, v + 0.5, wide.max(1.0), high.max(1.0), shift, clear);
+    }
     var sum: f64 = 0.0;
     for (k in 0..4usize) {
         let x = u.floor() + (if (k % 2 == 1) 1.0 else 0.0);
@@ -30,6 +34,26 @@ fn scaledAt(u: f64, v: f64, shift: u32, clear: bool) -> f64 {
         sum += value * (1.0 - (u - x).abs()) * (1.0 - (v - y).abs());
     }
     return sum;
+}
+
+fn meanAt(u: f64, v: f64, wide: f64, high: f64, shift: u32, clear: bool) -> f64 {
+    var sum: f64 = 0.0;
+    var whole: f64 = 0.0;
+    for (y in 0..SCALED_H) {
+        for (x in 0..SCALED_W) {
+            let across = (u + wide / 2.0).min(round<f64>(x + 1)) - (u - wide / 2.0).max(round<f64>(x));
+            let down = (v + high / 2.0).min(round<f64>(y + 1)) - (v - high / 2.0).max(round<f64>(y));
+            if (across <= 0.0 || down <= 0.0) {
+                continue;
+            }
+            let p = scaledTexel(x, y, clear);
+            let alpha = round<f64>(p >> 24) / 255.0;
+            let value = if (shift == 24) alpha else round<f64>((p >> shift) & 0xFF) / 255.0 * alpha;
+            sum += value * across * down;
+            whole += across * down;
+        }
+    }
+    return sum / whole;
 }
 
 /// The largest difference, in levels of 255, inside a box that the picture is drawn in.
@@ -68,15 +92,17 @@ fn scaledDifference(area: Rect, clear: bool) -> f64 {
             let u = (round<f64>(x) + 0.5 - (area.x as f64)) / (area.w as f64) * round<f64>(SCALED_W) - 0.5;
             let v = (round<f64>(y) + 0.5 - (area.y as f64)) / (area.h as f64) * round<f64>(SCALED_H) - 0.5;
             let got = ras.pixelAt(x, y);
-            let ground = 1.0 - scaledAt(u, v, 24, clear);
+            let wide = round<f64>(SCALED_W) / (area.w as f64);
+            let high = round<f64>(SCALED_H) / (area.h as f64);
+            let ground = 1.0 - scaledAt(u, v, wide, high, 24, clear);
             for (part in [(got.r as u32) | (0u32 << 8), (got.g as u32) | (8u32 << 8), (got.b as u32) | (16u32 << 8)]) {
-                let wanted = (scaledAt(u, v, part >> 8, clear) + ground) * 255.0;
+                let wanted = (scaledAt(u, v, wide, high, part >> 8, clear) + ground) * 255.0;
                 worst = worst.max((round<f64>(part & 0xFF) - wanted).abs());
             }
             seen += 1;
         }
     }
-    return if (seen > 100) worst else 1000.0;
+    return if (seen > 5) worst else 1000.0;
 }
 
 fn scaledBox(x: f32, y: f32, w: f32, h: f32) -> Rect => Rect { x: x, y: y, w: w, h: h };
@@ -88,6 +114,74 @@ fn aScaledImageIsItsTexelsMixed() -> Result<void, TestFailure> {
         Check.isTrue(scaledDifference(scaledBox(2.25, 3.5, 55.5, 47.25), clear) < 1.6, "off the whole pixels")?;
         Check.isTrue(scaledDifference(scaledBox(-30.0, -21.5, 200.0, 170.0), clear) < 1.6, "cut by the frame")?;
         Check.isTrue(scaledDifference(scaledBox(4.0, 4.0, 45.0, 3.0), clear) < 1.6, "lower than the image")?;
+        Check.isTrue(scaledDifference(scaledBox(4.0, 4.0, 6.0, 4.0), clear) < 1.6, "smaller")?;
+        Check.isTrue(scaledDifference(scaledBox(4.25, 4.5, 4.5, 5.25), clear) < 1.6, "smaller, off the pixels")?;
     }
     return Ok();
 }
+
+/// A picture of `size` by `size` drawn in a box of 16 by 16 at (8, 8), turned by `degrees` about its middle.
+fn drawnSmall(
+    ras: borrow mut Raster, size: usize, degrees: f32, tint: Color, radius: f32, texel: fn(usize, usize) -> u32,
+) -> bool {
+    if (!ras.addImage(1, size, size)) {
+        return false;
+    }
+    for (y in 0..size) {
+        for (x in 0..size) {
+            ras.setImagePixel(1, x, y, texel(x, y));
+        }
+    }
+    let nothing = [0u8; 1];
+    ras.begin(Color.rgba(255, 255, 255, 255));
+    let turn = TransformData { scale: 1.0, rotation: degrees, skewX: 0.0, skewY: 0.0, pivot: Vec2 { x: 16.0, y: 16.0 } };
+    ras.draw(Command.TransformStart(Rect.zero(), turn), nothing[0..0]);
+    ras.draw(Command.Picture(scaledBox(8.0, 8.0, 16.0, 16.0), tint, Corners.all(radius), 1), nothing[0..0]);
+    ras.draw(Command.TransformEnd, nothing[0..0]);
+    ras.finish();
+    return true;
+}
+
+/// White and black by turns, a texel each.
+fn stripes(x: usize, _y: usize) -> u32 => if (x % 2 == 0) 0xFFFFFFFF else 0xFF000000;
+
+/// Black under a clear ground whose hidden colour is red.
+fn hidden(x: usize, _y: usize) -> u32 => if (x % 2 == 0) 0x000000FF else 0xFF000000;
+
+fn withSmallRaster(body: fn(borrow mut Raster) -> Result<void, TestFailure>) -> Result<void, TestFailure> {
+    var c = RasterCapacity.of(32, 32);
+    c.imagePixels = 300 * 300;
+    c.images = 2;
+    c.fontBytes = 0;
+    var storage = Vector<u8>.withCapacity(c.bytes());
+    for (i in 0..c.bytes()) {
+        storage.push(0);
+    }
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = Raster.create(memory, c);
+    return body(mut ras);
+}
+
+fn isNear(ras: borrow Raster, x: usize, y: usize, level: i32) -> bool {
+    let got = ras.pixelAt(x, y);
+    return ((got.r as i32) - level).abs() <= 6 && ((got.g as i32) - level).abs() <= 6 &&
+        ((got.b as i32) - level).abs() <= 6;
+}
+
+@test
+fn stripesDrawnSmallAreGrey() -> Result<void, TestFailure> => withSmallRaster((ras) => {
+    let plain = Color.rgba(0, 0, 0, 0);
+    // 300 across 16 is no whole number of stripes: with four texels a pixel some come out white and some black.
+    for (degrees in [0.0f32, 30.0, 90.0]) {
+        for (radius in [0.0f32, 4.0]) {
+            Check.isTrue(drawnSmall(mut ras, 300, degrees, plain, radius, stripes), "fits")?;
+            for (x in 12..20usize) {
+                Check.isTrue(isNear(ras, x, x, 128), "grey")?;
+            }
+        }
+    }
+    // What is hidden under full transparency adds no colour.
+    Check.isTrue(drawnSmall(mut ras, 300, 0.0, plain, 0.0, hidden), "fits")?;
+    Check.isTrue(isNear(ras, 16, 16, 128), "no red")?;
+    return Ok();
+});

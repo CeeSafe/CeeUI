@@ -175,9 +175,12 @@ static const char *const cw_shader_parts[] = {
     "    float4 c = mix(a, b, f);\n"
     "    return float4(c.rgb * c.a, c.a);\n"
     "}\n"
-    /* raster_fill.cee's sampleImage: four texels, premultiplied, mixed bilinearly with the edges clamped, then
-       ThorVG's tint (raster_effects.cee's tintPixel) and the opacity. params: the image's place in the image atlas
-       (u, v) and its size; c0: the tint; extra.x: tinted; extra.y: the opacity. */
+    /* raster_fill.cee's sampleImage: the mean of the texels in the box that the pixel covers, premultiplied, each by
+       how much of it is covered; a box of less than a texel counts as one, which is the bilinear mix. Then ThorVG's
+       tint (raster_effects.cee's tintPixel) and the opacity. params: the image's place in the image atlas (u, v) and
+       its size; c0: the tint; extra.x: tinted; extra.y: the opacity. `pixel`: how wide and high a pixel is in q. Where
+       one covers more than 32 texels a side, it looks at one of each 2, or more, so that a pixel never reads more than
+       about a thousand. */
     "static float4 imageTexel(texture2d<float> images, float4 place, float2 c) {\n"
     "    float4 p = images.read(uint2(clamp(c, float2(0.0), place.zw - 1.0) + place.xy));\n"
     "    return float4(p.rgb * p.a, p.a);\n"
@@ -187,13 +190,22 @@ static const char *const cw_shader_parts[] = {
     "    int st = delta >= 0 ? delta / 256 : -((-delta + 255) / 256);\n"
     "    return uint(clamp(int(d) + st, 0, 255));\n"
     "}\n"
-    "static float4 imageColor(const device Inst &I, texture2d<float> images, float2 q) {\n"
-    "    float2 uv = (q - I.rect.xy) / I.rect.zw * I.params.zw - 0.5;\n"
-    "    float2 f0 = floor(uv);\n"
-    "    float2 f = uv - f0;\n"
-    "    float4 top = mix(imageTexel(images, I.params, f0), imageTexel(images, I.params, f0 + float2(1.0, 0.0)), f.x);\n"
-    "    float4 bottom = mix(imageTexel(images, I.params, f0 + float2(0.0, 1.0)), imageTexel(images, I.params, f0 + 1.0), f.x);\n"
-    "    float4 c = mix(top, bottom, f.y);\n"
+    "static float4 imageColor(const device Inst &I, texture2d<float> images, float2 q, float2 pixel) {\n"
+    "    float2 perPoint = I.params.zw / I.rect.zw;\n"
+    "    float2 at = clamp((q - I.rect.xy) * perPoint, float2(0.0), I.params.zw);\n"
+    "    float2 wide = max(pixel * perPoint, float2(1.0));\n"
+    "    float2 from = max(at - wide * 0.5, float2(0.0));\n"
+    "    float2 to = min(at + wide * 0.5, I.params.zw);\n"
+    "    float2 skip = ceil(wide / 32.0);\n"
+    "    float4 c = float4(0.0);\n"
+    "    for (float y = floor(from.y / skip.y) * skip.y; y < to.y; y += skip.y) {\n"
+    "        float high = min(to.y, y + skip.y) - max(from.y, y);\n"
+    "        for (float x = floor(from.x / skip.x) * skip.x; x < to.x; x += skip.x) {\n"
+    "            float part = (min(to.x, x + skip.x) - max(from.x, x)) * high;\n"
+    "            c += imageTexel(images, I.params, float2(x, y) + floor(skip * 0.5)) * part;\n"
+    "        }\n"
+    "    }\n"
+    "    c /= (to.x - from.x) * (to.y - from.y);\n"
     "    if (I.extra.x > 0.0 && c.a > 0.0) {\n"
     "        uint4 p = uint4(clamp(c * 255.0 + 0.5, 0.0, 255.0));\n"
     "        uint luma = (p.r * 54u + p.g * 182u + p.b * 19u) >> 8;\n"
@@ -238,6 +250,9 @@ static const char *const cw_shader_parts[] = {
     "                      const device float4 *segs [[buffer(3)]],\n"
     "                      texture2d<float> atlas [[texture(0)]], texture2d<float> images [[texture(2)]]) {\n"
     "    const device Inst &I = insts[in.inst];\n"
+    /* How wide and high a pixel is in the shape's own space. */
+    "    float2 grain = float2(length(float2(dfdx(in.local.x), dfdy(in.local.x))),\n"
+    "                          length(float2(dfdx(in.local.y), dfdy(in.local.y))));\n"
     "    float2 p = in.position.xy + target.xy;\n"
     "    if (p.x < I.clip.x || p.y < I.clip.y || p.x >= I.clip.z || p.y >= I.clip.w) { discard_fragment(); }\n"
     "    float k = I.misc.z > 0.0 ? clipCover(clips, I.misc.z, p) : 1.0;\n"
@@ -268,7 +283,7 @@ static const char *const cw_shader_parts[] = {
     "        float a = s > 0.0 ? 0.5 * (1.0 - erfApprox(d / (s * 1.41421356))) : cover(d * aa);\n"
     "        color = I.c0 * a;\n"
     "    } else if (kind == 7) {\n"
-    "        color = imageColor(I, images, q) * cover(sdRR(q, I.rect, I.radii) * aa);\n"
+    "        color = imageColor(I, images, q, xf ? grain : float2(1.0)) * cover(sdRR(q, I.rect, I.radii) * aa);\n"
     "    } else if (kind == 8) {\n"
     "        color = (I.extra.w > 0.0 ? pathPaint(I, segs, p) : I.c0) * pathCover(segs, I.params, I.rect.y, p);\n"
     "    } else {\n"
