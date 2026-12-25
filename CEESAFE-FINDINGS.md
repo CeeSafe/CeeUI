@@ -626,3 +626,14 @@ Found while giving a Button a style (2026-12-24, ceesafec 0.95.121):
 
   It makes `.buttonStyle(ButtonStyle.Custom(if (strong) strongLook else paleLook))` an error; the guide shows a function
   that captures `strong` instead. A function's name could be lent for `static`.
+
+## S. Found while moving files to the trash (2026-12-25, ceesafec 0.95.119)
+
+- **`File.status` and `File.linkStatus` are `IoError.Unsupported` on Windows**, for files and folders that are there. ADR 0299
+  §2.6 has them from `GetFileInformationByHandleEx`, as a later step. Seen on GitHub's windows-2025:
+
+  ```ceesafe
+  fn main() -> i32 => if (File.status("C:\\Windows").isOk()) 0 else 1; // 1
+  ```
+
+  A program that asks `isOk()` whether a file is there takes it for missing. `moveToTrash` asks Windows in C instead.
