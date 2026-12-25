@@ -198,6 +198,23 @@ ui.label("Right", TextStyle.of().color(SLATE_400));
 ui.close();
 ```
 
+### Right to left
+
+An element opened in calls is laid out as it is written, also when the
+[layout direction](./views.md#right-to-left-layouts) is right to left. `directed()` makes it follow, as views do: a row
+begins at its right, and every left and right its Style names are swapped.
+
+```ceesafe frame
+ui.open(Style.row().directed().w(Size.grow()).pl(16.0).gap(8.0));
+ui.label("First: at the right in a right-to-left layout", TextStyle.of());
+ui.label("Second", TextStyle.of());
+ui.close();
+```
+
+It is for that one element: each one inside that is to follow is `directed` too. The controls (`Controls.slider`,
+`Controls.tabs`, `Controls.dataGrid`) follow by themselves, so an app that swaps their parts itself should stop doing so
+when it sets the direction. A row that wraps follows; columns that wrap still go from left to right.
+
 ## Wrapping
 
 `wrap()` makes a row's children go on to a new line when they do not fit. `gapX` is the space between children

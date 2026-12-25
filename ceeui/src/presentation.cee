@@ -437,10 +437,14 @@ impl<region r> Ui<r> {
         };
         this.presenting.currentCard = ids.card;
         let screen = this.screenSize();
-        let scrim = Style.box().idHash(ids.scrim).fixed().z(z).w(Size.grow()).h(Size.grow()).bg(withAlpha(BLACK, 0x99));
+        let scrim = Style.box().directed().idHash(ids.scrim).fixed().z(z).w(Size.grow()).h(Size.grow()).bg(
+            withAlpha(BLACK, 0x99),
+        );
         // A confirmation dialog's card is at the bottom, as an action sheet is.
         this.open(if (bottom) scrim.alignXY(AxisAlign.Center, AxisAlign.End).pb(24.0) else scrim.center());
-        var card = Style.column().idHash(ids.card).bg(this.tone(SLATE_900)).rounded(Radius.Xl).p(20.0).gap(12.0)
+        var card = Style.column().directed().idHash(ids.card).bg(
+            this.tone(SLATE_900),
+        ).rounded(Radius.Xl).p(20.0).gap(12.0)
             .border(1.0, this.line(SLATE_700)).shadow(ShadowSize.Xl).maxW((screen.w - 32.0).max(width))
             .maxH((screen.h - 32.0).max(80.0));
         card = if (fixed) card.w(Size.fixed(width)) else card.minW(width);
@@ -540,11 +544,14 @@ impl<region r> Ui<r> {
         let id = ControlId.hashed(h);
         var chosen: usize = selection;
         this.open(
-            Style.row().w(Size.grow()).justify(Justify.Center).gap(4.0).p(6.0).borderB(1.0, this.line(SLATE_700)),
+            Style.row().directed().w(Size.grow()).justify(Justify.Center).gap(4.0).p(6.0).borderB(
+                1.0,
+                this.line(SLATE_700),
+            ),
         );
         let _ = this.access(id.part("bar", -1), AccessRole.TabList, "".bytes());
         if (n > 0 && selection < n && this.hasFocus(id.part("tab", truncate<i64>(selection)))) {
-            let step = if (this.keyHit(Key.Right)) 1 else if (this.keyHit(Key.Left)) n - 1 else 0;
+            let step = if (this.keyHit(this.keyOnwards())) 1 else if (this.keyHit(this.keyBack())) n - 1 else 0;
             if (step != 0) {
                 chosen = (selection + step) % n;
                 this.setFocus(id.part("tab", truncate<i64>(chosen)));
@@ -556,7 +563,10 @@ impl<region r> Ui<r> {
             if (on) {
                 this.registerFocusable(tab);
             }
-            var look = Style.row().idHash(tab).px(12.0).py(6.0).gap(6.0).alignXY(AxisAlign.Start, AxisAlign.Center)
+            var look = Style.row().directed().idHash(tab).px(12.0).py(6.0).gap(6.0).alignXY(
+                AxisAlign.Start,
+                AxisAlign.Center,
+            )
                 .rounded(Radius.Md).cursor(Cursor.Pointer).isFocused(this.hasFocus(tab)).focus(
                 Style.of().ring(2.0, this.palette().ring, 2.0),
             );
@@ -609,7 +619,10 @@ impl<region r> Ui<r> {
         let id = ControlId.hashed(h);
         let deep = !path.isEmpty();
         this.open(
-            Style.row().w(Size.grow()).h(Size.fixed(44.0)).alignXY(AxisAlign.Start, AxisAlign.Center).gap(8.0).px(8.0)
+            Style.row().directed().w(Size.grow()).h(Size.fixed(44.0)).alignXY(
+                AxisAlign.Start,
+                AxisAlign.Center,
+            ).gap(8.0).px(8.0)
                 .borderB(1.0, this.line(SLATE_700)),
         );
         var pop = this.presenting.navPop;
@@ -617,13 +630,13 @@ impl<region r> Ui<r> {
             let back = id.part("back", -1);
             this.registerFocusable(back);
             this.open(
-                Style.row().idHash(back).gap(4.0).px(6.0).py(4.0).alignXY(AxisAlign.Start, AxisAlign.Center)
+                Style.row().directed().idHash(back).gap(4.0).px(6.0).py(4.0).alignXY(AxisAlign.Start, AxisAlign.Center)
                     .rounded(Radius.Md).cursor(Cursor.Pointer).hover(Style.of().bg(this.tone(SLATE_800)))
                     .isFocused(this.hasFocus(back)).focus(Style.of().ring(2.0, this.palette().ring, 2.0)),
             );
             let _ = this.access(back, AccessRole.Button, "Back".bytes());
             this.open(
-                Style.box().size(Size.fixed(14.0)).icon(ICON_CHEVRON_RIGHT, this.palette().accent, 0.0).rotate(180.0),
+                Style.box().size(Size.fixed(14.0)).icon(systemIcon("chevron.backward"), this.palette().accent, 0.0),
             );
             this.close();
             this.label("Back", TextStyle.of().color(this.palette().accent));
@@ -677,13 +690,14 @@ impl<region r> Ui<r> {
         }
         let pop = ControlId.hashed(h).part("menu", -1);
         var open = true;
-        if (!Controls.popupHash(mut this, pop, mut open, this.presenting.menuX, this.presenting.menuY)) {
+        let leftwards = this.rightToLeft;
+        if (!Controls.popupFrom(mut this, pop, mut open, this.presenting.menuX, this.presenting.menuY, leftwards)) {
             return;
         }
         let saved = this.aroundBegin(true, true);
         let depth = this.presenting.subDepth;
         this.presenting.subDepth = 0;
-        this.open(Style.column().minW(180.0));
+        this.open(Style.column().directed().minW(180.0));
         let _ = this.access(ControlId.hashed(h).part("items", -1), AccessRole.Menu, "".bytes());
         content(mut this);
         this.close();
@@ -732,19 +746,19 @@ impl<region r> Ui<r> {
         this.requestFrame();
     }
 
-    /// A MenuButton `h` in a menu, at the depth drawn now: the pointer over it, a press, or Right with the focus on it
+    /// A MenuButton `h` in a menu, at the depth drawn now: the pointer over it, a press, or Right (Left in a right-to-left layout) with the focus on it
     /// opens its submenu beside it.
     fn openSubmenuFrom(borrow mut this, h: u32, pressed: bool) {
         let depth = this.presenting.subDepth;
         if (depth >= 4 || this.presenting.subOpen[depth] == h) {
             return;
         }
-        if (!pressed && !this.tree.isPointerOver(h) && !(this.hasFocus(h) && this.keyPressed(Key.Right))) {
+        if (!pressed && !this.tree.isPointerOver(h) && !(this.hasFocus(h) && this.keyPressed(this.keyOnwards()))) {
             return;
         }
         let b = this.boxOfHash(h) ?? { return; };
         this.presenting.subOpen[depth] = h;
-        this.presenting.subX[depth] = b.x + b.w;
+        this.presenting.subX[depth] = if (this.rightToLeft) b.x else b.x + b.w;
         this.presenting.subY[depth] = b.y - space(1.0);
         for (d in depth + 1..4) {
             this.presenting.subOpen[d] = 0;
@@ -753,7 +767,7 @@ impl<region r> Ui<r> {
     }
 
     /// The submenu of MenuButton `h` in a menu, while it is open: a popup beside it, whose buttons are menu items;
-    /// one chosen closes every menu, and Left closes it when no submenu in it is open.
+    /// one chosen closes every menu, and the arrow back closes it when no submenu in it is open.
     fn presentSubmenu(borrow mut this, h: u32, content: borrow mut fn(borrow mut Ui<r>)) {
         let depth = this.presenting.subDepth;
         if (depth >= 4 || this.presenting.subOpen[depth] != h) {
@@ -761,7 +775,10 @@ impl<region r> Ui<r> {
         }
         let pop = ControlId.hashed(h).part("menu", -1);
         var open = true;
-        if (!Controls.popupHash(mut this, pop, mut open, this.presenting.subX[depth], this.presenting.subY[depth])) {
+        let x = this.presenting.subX[depth];
+        let y = this.presenting.subY[depth];
+        let leftwards = this.rightToLeft;
+        if (!Controls.popupFrom(mut this, pop, mut open, x, y, leftwards)) {
             return;
         }
         // Whether this is the innermost submenu open, before those in it may close and after they may open: Left
@@ -769,7 +786,7 @@ impl<region r> Ui<r> {
         let innermost = depth + 1 >= 4 || this.presenting.subOpen[depth + 1] == 0;
         let saved = this.aroundBegin(true, true);
         this.presenting.subDepth = depth + 1;
-        this.open(Style.column().minW(180.0));
+        this.open(Style.column().directed().minW(180.0));
         let _ = this.access(ControlId.hashed(h).part("items", -1), AccessRole.Menu, "".bytes());
         content(mut this);
         this.close();
@@ -780,7 +797,7 @@ impl<region r> Ui<r> {
         }
         this.close();
         let stillInnermost = innermost && (depth + 1 >= 4 || this.presenting.subOpen[depth + 1] == 0);
-        if (stillInnermost && this.keyPressed(Key.Left)) {
+        if (stillInnermost && this.keyPressed(this.keyBack())) {
             for (d in depth..4) {
                 this.presenting.subOpen[d] = 0;
             }
@@ -844,7 +861,7 @@ fn drawAlert<region u>(
     if (message.length > 0) {
         ui.label(message, TextStyle.of().color(ui.tone(SLATE_300)));
     }
-    ui.open(Style.row().w(Size.grow()).justify(Justify.End).gap(8.0).mt(8.0));
+    ui.open(Style.row().directed().w(Size.grow()).justify(Justify.End).gap(8.0).mt(8.0));
     let saved = ui.aroundBegin(false, true);
     actions(mut ui);
     let chose = ui.aroundEnd(saved);
@@ -917,11 +934,11 @@ fn drawConfirmation<region u>(
 ) -> bool {
     let ids = ui.openModal(h, ALERT_Z, 320.0, true, title, true);
     if (title.length > 0) {
-        ui.open(Style.box().w(Size.grow()).center());
+        ui.open(Style.box().directed().w(Size.grow()).center());
         ui.label(title, TextStyle.of().size(13.0).color(ui.tone(SLATE_400)));
         ui.close();
     }
-    ui.open(Style.column().w(Size.grow()).items(Items.Stretch).gap(2.0));
+    ui.open(Style.column().directed().w(Size.grow()).items(Items.Stretch).gap(2.0));
     let saved = ui.aroundBegin(true, true);
     actions(mut ui);
     let chose = ui.aroundEnd(saved);
@@ -1027,7 +1044,10 @@ public struct NavigationLinkView<region r> {
         let h = ui.tree.idFor(0);
         ui.registerFocusable(h);
         ui.open(
-            Style.row().idHash(h).w(Size.grow()).px(12.0).py(10.0).gap(8.0).alignXY(AxisAlign.Start, AxisAlign.Center)
+            Style.row().directed().idHash(h).w(Size.grow()).px(12.0).py(10.0).gap(8.0).alignXY(
+                AxisAlign.Start,
+                AxisAlign.Center,
+            )
                 .rounded(Radius.Md).cursor(Cursor.Pointer).hover(Style.of().bg(ui.tone(SLATE_800)))
                 .isFocused(ui.hasFocus(h)).focus(Style.of().ring(2.0, ui.palette().ring, 2.0)),
         );
@@ -1035,7 +1055,7 @@ public struct NavigationLinkView<region r> {
         ui.label(this.title, TextStyle.of().color(ui.tone(SLATE_100)));
         ui.open(Style.separator());
         ui.close();
-        ui.open(Style.box().size(Size.fixed(12.0)).icon(ICON_CHEVRON_RIGHT, ui.tone(SLATE_500), 0.0));
+        ui.open(Style.box().size(Size.fixed(12.0)).icon(systemIcon("chevron.forward"), ui.tone(SLATE_500), 0.0));
         ui.close();
         ui.close();
         if (ui.clickedHash(h) || ui.activatedByKey(h)) {
@@ -1058,9 +1078,9 @@ public fn NavigationLink<region r>(title: StringView<r>, value: u32) -> Navigati
 fn drawMenuLabel<region u>(ui: borrow mut Ui<u>, title: StringView) {
     ui.label(title, TextStyle.of().color(ui.tone(SLATE_100)));
     if (ui.presenting.menuMode) {
-        ui.open(Style.box().w(Size.grow()));
+        ui.open(Style.box().directed().w(Size.grow()));
         ui.close();
-        ui.open(Style.box().size(Size.fixed(12.0)).icon(ICON_CHEVRON_RIGHT, ui.tone(SLATE_400), 0.0));
+        ui.open(Style.box().size(Size.fixed(12.0)).icon(systemIcon("chevron.forward"), ui.tone(SLATE_400), 0.0));
         ui.close();
         return;
     }
@@ -1070,7 +1090,7 @@ fn drawMenuLabel<region u>(ui: borrow mut Ui<u>, title: StringView) {
 
 /// A MenuButton in a menu: a row as wide as the menu, as its items are.
 fn submenuLook<region u>(ui: borrow Ui<u>, h: u32) -> Style =>
-    Style.row().idHash(h).w(Size.grow()).gap(6.0).px(space(3.0)).py(space(2.0)).rounded(Radius.Sm)
+    Style.row().directed().idHash(h).w(Size.grow()).gap(6.0).px(space(3.0)).py(space(2.0)).rounded(Radius.Sm)
         .alignXY(AxisAlign.Start, AxisAlign.Center).cursor(Cursor.Pointer)
         .bg(if (ui.presenting.subOpen[ui.presenting.subDepth.min(3)] == h) ui.palette().chosen else TRANSPARENT)
         .hover(Style.of().bg(ui.palette().chosen));
@@ -1081,7 +1101,7 @@ public fn MenuButton<region r, region u>(
     title: StringView<r>,
     content: borrow mut(r) @builder fn(borrow mut Ui<u>),
 ) -> Stack<r, u> {
-    var s = stackAround(StackBody.One(OneView.MenuLabel(title)), Style.row().gap(6.0).px(16.0).py(8.0));
+    var s = stackAround(StackBody.One(OneView.MenuLabel(title)), Style.row().directed().gap(6.0).px(16.0).py(8.0));
     s.takesFocus = true;
     s.name = title;
     s.role = AccessRole.Button;
@@ -1094,7 +1114,7 @@ public fn MenuButton<region r, region u>(
 /// one's content below, filling it. The Ui keeps which is open, by the TabView's id: `ui.selectedTab(name)` and
 /// `ui.selectTab(name, index)` read and set it.
 public fn TabView<region r, region u>(content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> {
-    var look = Style.column().reverse();
+    var look = Style.column().directed().reverse();
     look.props.width = Size.grow();
     look.props.height = Size.grow();
     var s = stackAround(StackBody.Block(content), look);
@@ -1109,7 +1129,7 @@ public fn Tab<region r, region u>(
     systemImage: StringView,
     content: borrow mut(r) @builder fn(borrow mut Ui<u>),
 ) -> Stack<r, u> {
-    var s = stackOf(content, Style.column());
+    var s = stackOf(content, Style.column().directed());
     s.look.props.width = Size.grow();
     s.look.props.height = Size.grow();
     s.presents.tabTitle = title;
@@ -1121,7 +1141,7 @@ public fn Tab<region r, region u>(
 /// path's top (`ui.navigationTop()`, null at the root). A NavigationLink pushes; Back, the bar's or the system's, pops.
 /// The Ui keeps the path, by the stack's id: `ui.navigationPath(name)` and `ui.setNavigationPath(name, path)`.
 public fn NavigationStack<region r, region u>(content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> {
-    var look = Style.column().reverse();
+    var look = Style.column().directed().reverse();
     look.props.width = Size.grow();
     look.props.height = Size.grow();
     var s = stackAround(StackBody.Block(content), look);

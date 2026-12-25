@@ -1,0 +1,559 @@
+// SPDX-License-Identifier: MIT
+// The layout direction (Ui.setLayoutDirection). The same views are drawn in two Uis, one left to right and one right to
+// left, with the pointer of the one the mirror image of the other's: everything drawn must be too, at rest and while
+// it is used. Then what is no mirror image: what an app opens itself, fields, symbols and arrow keys. Uses ui_test.cee's
+// platformAt, text_field_view_test.cee's hit, controls_test.cee's typeChars.
+
+import ceeui;
+
+const MIRROR_W: f32 = 500.0;
+const MIRROR_SIZES: [StringView; 3] = ["S", "Medium", "L"];
+
+struct Both {
+    on: bool;
+    volume: f32;
+    copies: i32;
+    size: usize;
+    tab: u32;
+    chosen: i32;
+    widths: [f32; 3];
+    sort: GridSort;
+    row: usize?;
+}
+
+fn bothOf() -> Both => Both {
+    on: true, volume: 0.25, copies: 2, size: 1, tab: 0, chosen: 0, widths: [120.0, 90.0, 100.0], sort: GridSort.none(),
+    row: null,
+};
+
+/// A frame of `scene` on both sides.
+fn mirrorFrame(
+    scene: borrow mut fn(borrow mut Both, borrow mut Ui),
+    left: borrow mut Ui,
+    leftState: borrow mut Both,
+    leftPlatform: borrow mut FakePlatform,
+    right: borrow mut Ui,
+    rightState: borrow mut Both,
+    rightPlatform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    left.setLayoutDirection(LayoutDirection.LeftToRight);
+    left.begin(mut leftPlatform);
+    scene(mut leftState, mut left);
+    finish(mut left, mut leftPlatform)?;
+    right.setLayoutDirection(LayoutDirection.RightToLeft);
+    right.begin(mut rightPlatform);
+    scene(mut rightState, mut right);
+    finish(mut right, mut rightPlatform)?;
+    leftPlatform.pointerState.pressed = false;
+    leftPlatform.pointerState.released = false;
+    rightPlatform.pointerState.pressed = false;
+    rightPlatform.pointerState.released = false;
+    return Ok();
+}
+
+/// Where a command is drawn, if it is somewhere.
+fn placeOf(c: Command) -> Rect? => match (c) {
+    Command.Fill(area, _, _) => Some(area),
+    Command.Text(area, _) => Some(area),
+    Command.Stroke(area, _, _, _) => Some(area),
+    Command.IconDraw(area, _) => Some(area),
+    Command.ClipStart(area, _, _, _) => Some(area),
+    Command.DropShadow(area, _, _) => Some(area),
+    _ => null,
+};
+
+/// Whether a border's sides and a fill's corners are swapped.
+fn checkEdges(when: StringView, a: Command, b: Command) -> Result<void, TestFailure> {
+    match (a) {
+        Command.Stroke(_, _, corners, width) => {
+            match (b) {
+                Command.Stroke(_, _, others, sides) => {
+                    expect(when, sides.left, width.right)?;
+                    expect(when, sides.right, width.left)?;
+                    expect(when, others.topLeft, corners.topRight)?;
+                    expect(when, others.bottomRight, corners.bottomLeft)?;
+                }
+                _ => { return Check.fail(when); }
+            }
+        }
+        Command.Fill(_, _, corners) => {
+            match (b) {
+                Command.Fill(_, _, others) => {
+                    expect(when, others.topLeft, corners.topRight)?;
+                    expect(when, others.topRight, corners.topLeft)?;
+                    expect(when, others.bottomLeft, corners.bottomRight)?;
+                }
+                _ => { return Check.fail(when); }
+            }
+        }
+        _ => {}
+    }
+    return Ok();
+}
+
+/// Whether `right` drew the mirror image of what `left` drew; says the first place that is not.
+fn checkMirrored(when: StringView, left: borrow Ui, right: borrow Ui) -> Result<void, TestFailure> {
+    let n = left.commandCount();
+    Check.isTrue(n > 0 && n == right.commandCount(), when)?;
+    for (i in 0..n) {
+        let a = placeOf(left.commandAt(i)) ?? { continue; };
+        let b = placeOf(right.commandAt(i)) ?? { return Check.fail(when); };
+        expect(when, b.x + b.w, MIRROR_W - a.x)?;
+        expect(when, b.x, MIRROR_W - a.x - a.w)?;
+        expect(when, b.y, a.y)?;
+        expect(when, b.h, a.h)?;
+        checkEdges(when, left.commandAt(i), right.commandAt(i))?;
+    }
+    return Ok();
+}
+
+/// What the pointer does in a step: `down` from a press to a release.
+struct Did {
+    x: f32;
+    y: f32;
+    down: bool;
+}
+
+/// Draws `scene` in both, moves the pointer through `steps` and compares after each.
+fn mirror(scene: borrow mut fn(borrow mut Both, borrow mut Ui), steps: Slice<Did>) -> Result<[Both; 2], TestFailure> {
+    var leftStorage = heap(4194304);
+    let leftMemory = FixedBufferAllocator.over(mut leftStorage.viewMut());
+    var left = Ui.create(leftMemory, UiCapacity.of(512));
+    var leftPlatform = platformAt(MIRROR_W, 600.0, -50.0, -50.0);
+    var leftState = bothOf();
+    var rightStorage = heap(4194304);
+    let rightMemory = FixedBufferAllocator.over(mut rightStorage.viewMut());
+    var right = Ui.create(rightMemory, UiCapacity.of(512));
+    var rightPlatform = platformAt(MIRROR_W, 600.0, MIRROR_W + 50.0, -50.0);
+    var rightState = bothOf();
+    for (_ in 0..4) {
+        mirrorFrame(scene, mut left, mut leftState, mut leftPlatform, mut right, mut rightState, mut rightPlatform)?;
+    }
+    checkMirrored("at rest", left, right)?;
+    var down = false;
+    for (s in steps) {
+        leftPlatform.pointerState.position = Vec2 { x: s.x, y: s.y };
+        rightPlatform.pointerState.position = Vec2 { x: MIRROR_W - s.x, y: s.y };
+        leftPlatform.pointerState.pressed = s.down && !down;
+        leftPlatform.pointerState.released = !s.down && down;
+        leftPlatform.pointerState.down = s.down;
+        rightPlatform.pointerState.pressed = s.down && !down;
+        rightPlatform.pointerState.released = !s.down && down;
+        rightPlatform.pointerState.down = s.down;
+        down = s.down;
+        for (_ in 0..3) {
+            mirrorFrame(scene, mut left, mut leftState, mut leftPlatform, mut right, mut rightState, mut rightPlatform)?;
+        }
+        checkMirrored("while it is used", left, right)?;
+    }
+    for (_ in 0..60) {
+        mirrorFrame(scene, mut left, mut leftState, mut leftPlatform, mut right, mut rightState, mut rightPlatform)?;
+    }
+    checkMirrored("come to rest", left, right)?;
+    return Ok([leftState, rightState]);
+}
+
+@builder fn stacksScene(_app: borrow mut Both, ui: borrow mut Ui) {
+    let columns = [
+        GridItem.fixed(60.0).alignment(Alignment.BottomTrailing),
+        GridItem.flexible().alignment(Alignment.TopLeading),
+        GridItem.fixed(110.0),
+    ];
+    VStack {
+        HStack {
+            Text("First").background(BLUE_500);
+            Text("Second one").background(RED_500);
+            Spacer();
+            Rectangle().fill(GREEN_500).frame(20.0, 10.0);
+        }
+            .paddingLeading(30.0)
+            .paddingTrailing(5.0)
+            .marginLeading(12.0)
+            .maxWidth();
+        VStack { Text("a"); Text("longer"); }.trailing().background(SLATE_700).maxWidth();
+        VStack { Text("a text of several words, too long for one line of the column it is in"); }.leading().width(200.0);
+        ZStack { Rectangle().fill(BLUE_500).frame(90.0, 40.0); Text("x"); }.alignment(Alignment.BottomLeading);
+        Text("9").padding(6.0).background(SLATE_700).overlay(Alignment.TopTrailing) {
+            Circle().fill(RED_500).frame(8.0, 8.0);
+        };
+        HStack { Text("a row of children wider than the box it is in"); Text("and so past its end"); }
+            .width(120.0).background(SLATE_800);
+        HStack { Text("a"); Text("bcd"); Text("ef"); }.styled((s) => s.divide(2.0, RED_500).borderL(3.0, BLUE_500));
+        Text("placed").background(RED_500)
+            .cornerRadius(Corners { topLeft: 6.0, topRight: 0.0, bottomRight: 2.0, bottomLeft: 4.0 }).absolute(Alignment.BottomTrailing, 20.0, 30.0);
+        Grid {
+            GridRow { Text("Name"); Text("12.50"); };
+            GridRow { Text("Longer name"); Text("1,200.00"); };
+        };
+        LazyVGrid(5, GridColumns.of(columns[..]), 20.0) {
+            for (k in ui.lazyFirst()..ui.lazyEnd()) {
+                Rectangle().fill(BLUE_500).frame(20.0, 10.0 + round<f32>(k));
+            }
+        };
+    }
+        .leading()
+        .padding(10.0)
+        .maxWidth();
+}
+
+@test
+fn aRightToLeftLayoutIsTheMirrorImage() -> Result<void, TestFailure> {
+    let none = [Did { x: 0.0, y: 0.0, down: false }; 1];
+    let _ = mirror(stacksScene, none[0..0])?;
+    return Ok();
+}
+
+@builder fn formScene(app: borrow mut Both, ui: borrow mut Ui) {
+    let on = app.on;
+    Form {
+        Section("General") {
+            Toggle("Sound", mut app.on).id("sound");
+            Slider("Volume", mut app.volume, 0.0, 1.0).id("volume");
+            Stepper("Copies", mut app.copies, 1, 9);
+            Picker("Size", mut app.size, MIRROR_SIZES[..]).pickerStyle(PickerStyle.Segmented);
+            Picker("Size", mut app.size, MIRROR_SIZES[..]);
+            NavigationLink("Open", 7);
+            Label(if (on) "On" else "Off", "bell");
+        }
+            .footer("Changes reach your other devices.");
+    }
+        .maxHeight();
+}
+
+@test
+fn aFormIsAndIsUsedAsTheMirrorImage() -> Result<void, TestFailure> {
+    // The slider dragged to three quarters, the switch and a segment pressed.
+    let steps = [
+        Did { x: 200.0, y: 115.0, down: false }, Did { x: 200.0, y: 115.0, down: true },
+        Did { x: 350.0, y: 115.0, down: true }, Did { x: 350.0, y: 115.0, down: false },
+        Did { x: 440.0, y: 70.0, down: false }, Did { x: 440.0, y: 70.0, down: true },
+        Did { x: 440.0, y: 70.0, down: false },
+    ];
+    let both = mirror(formScene, steps[..])?;
+    Check.isTrue(both[0].volume > 0.5, "the slider was dragged")?;
+    expect("to the same value", both[1].volume, both[0].volume)?;
+    Check.isFalse(both[0].on, "the switch was pressed")?;
+    return Check.isFalse(both[1].on, "and in the mirror");
+}
+
+@builder fn menuScene(app: borrow mut Both, ui: borrow mut Ui) {
+    var chosen = 0;
+    VStack {
+        MenuButton("Sort") {
+            Button("Name") { chosen = 1; };
+            MenuButton("More") { Button("Size") {}; Button("Date") {}; };
+        }
+            .id("sort");
+        TabView {
+            Tab("Inbox", "tray") { Text("in it"); };
+            Tab("Settings", "gear") { Text("the other"); };
+        }
+            .height(120.0);
+        NavigationStack { NavigationLink("Alice", 7); }.height(120.0);
+    }
+        .leading()
+        .padding(10.0)
+        .maxWidth();
+    if (chosen > 0) {
+        app.chosen = chosen;
+    }
+}
+
+@test
+fn menusOpenAsTheMirrorImage() -> Result<void, TestFailure> {
+    // The menu, its submenu under the pointer, then its first item.
+    let steps = [
+        Did { x: 30.0, y: 25.0, down: false }, Did { x: 30.0, y: 25.0, down: true }, Did { x: 30.0, y: 25.0, down: false },
+        Did { x: 40.0, y: 107.0, down: false }, Did { x: 40.0, y: 72.0, down: false },
+        Did { x: 40.0, y: 72.0, down: true }, Did { x: 40.0, y: 72.0, down: false },
+    ];
+    let both = mirror(menuScene, steps[..])?;
+    return Check.isTrue(both[0].chosen == 1 && both[1].chosen == 1, "the first item was chosen in both");
+}
+
+@builder fn swipeScene(app: borrow mut Both, ui: borrow mut Ui) {
+    var deleted = false;
+    var read = false;
+    List {
+        Text("Alice").idHash(4401)
+            .swipeActions { Button("Delete") { deleted = true; }.role(ButtonRole.Destructive); Button("Flag") {}; }
+            .leadingSwipeActions { Button("Read") { read = true; }; };
+        Text("Bob").idHash(4402);
+    }
+        .height(150.0);
+    if (deleted) {
+        app.chosen = 1;
+    }
+    if (read) {
+        app.chosen = 2;
+    }
+}
+
+@test
+fn aRowIsSwipedAsTheMirrorImage() -> Result<void, TestFailure> {
+    // To its end's buttons, past them, and let go; closed; then all the way across, from its start.
+    let steps = [
+        Did { x: 400.0, y: 30.0, down: false }, Did { x: 400.0, y: 30.0, down: true },
+        Did { x: 340.0, y: 30.0, down: true }, Did { x: 180.0, y: 30.0, down: true },
+        Did { x: 180.0, y: 30.0, down: false }, Did { x: 250.0, y: 400.0, down: true },
+        Did { x: 250.0, y: 400.0, down: false }, Did { x: 60.0, y: 30.0, down: true },
+        Did { x: 120.0, y: 30.0, down: true }, Did { x: 460.0, y: 30.0, down: true },
+        Did { x: 460.0, y: 30.0, down: false },
+    ];
+    let both = mirror(swipeScene, steps[..])?;
+    return Check.isTrue(both[0].chosen == 2 && both[1].chosen == 2, "a full swipe pressed the start's button in both");
+}
+
+@builder fn lazyScene(_app: borrow mut Both, ui: borrow mut Ui) {
+    HStack {
+        LazyHStack(40, 60.0) {
+            for (k in ui.lazyFirst()..ui.lazyEnd()) {
+                Rectangle().fill(BLUE_500).frame(40.0 + round<f32>(k), 30.0);
+            }
+        };
+    }
+        .styled((s) => s.w(Size.grow()).scroll(ScrollAxis.Horizontal))
+        .id("across");
+}
+
+@test
+fn aRowScrollsAsTheMirrorImage() -> Result<void, TestFailure> {
+    // A drag towards the end, held and let go: the flick goes on, over items of other widths than were guessed.
+    let steps = [
+        Did { x: 400.0, y: 15.0, down: false }, Did { x: 400.0, y: 15.0, down: true },
+        Did { x: 300.0, y: 15.0, down: true }, Did { x: 200.0, y: 15.0, down: true },
+        Did { x: 200.0, y: 15.0, down: false },
+    ];
+    let _ = mirror(lazyScene, steps[..])?;
+    return Ok();
+}
+
+fn gridScene(app: borrow mut Both, ui: borrow mut Ui) {
+    let titles: [StringView; 3] = ["Name", "Code", "Amount"];
+    let grid = Controls.dataGrid(
+        mut ui,
+        "table",
+        titles[..],
+        mut app.widths[..],
+        50,
+        20.0,
+        Size.fixed(200.0),
+        mut app.sort,
+        mut app.row,
+    );
+    for (i in grid.first..grid.last) {
+        let _ = Controls.gridRow(mut ui, grid, i, mut app.row, "row");
+        for (c in 0..3) {
+            Controls.gridCell(mut ui, grid, c);
+            ui.label("cell", TextStyle.of());
+            ui.close();
+        }
+        ui.close();
+    }
+    Controls.endDataGrid(mut ui, grid);
+}
+
+@test
+fn aDataGridIsTheMirrorImage() -> Result<void, TestFailure> {
+    // The first column's edge dragged 60 points on.
+    let steps = [
+        Did { x: 116.0, y: 10.0, down: false }, Did { x: 116.0, y: 10.0, down: true },
+        Did { x: 150.0, y: 10.0, down: true }, Did { x: 176.0, y: 10.0, down: true },
+        Did { x: 176.0, y: 10.0, down: false },
+    ];
+    let both = mirror(gridScene, steps[..])?;
+    expect("the column is wider", both[0].widths[0], 180.0)?;
+    return expect("as much in the mirror", both[1].widths[0], 180.0);
+}
+
+@test
+fn whatAnAppOpensStaysAsWritten() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 200.0, -1.0, -1.0);
+    ui.setLayoutDirection(LayoutDirection.RightToLeft);
+    Check.isTrue(ui.isRightToLeft(), "it can be read")?;
+    ui.begin(mut platform);
+    for (follows in [false, true]) {
+        var row = Style.row().w(Size.grow()).h(Size.fixed(20.0)).pl(30.0).id(if (follows) "follows" else "as written");
+        row = if (follows) row.directed() else row;
+        ui.open(row);
+        ui.open(Style.box().id(if (follows) "in it" else "in the other").size(Size.fixed(10.0)));
+        ui.close();
+        ui.close();
+    }
+    finish(mut ui, mut platform)?;
+    let other = ui.boxOf("in the other") ?? { return Check.fail("laid out"); };
+    let first = ui.boxOf("as written") ?? { return Check.fail("laid out"); };
+    let inIt = ui.boxOf("in it") ?? { return Check.fail("laid out"); };
+    let second = ui.boxOf("follows") ?? { return Check.fail("laid out"); };
+    expect("a plain row starts at its left", other.x, first.x + 30.0)?;
+    return expect("a directed one at its right", inIt.x + inIt.w, second.x + second.w - 30.0);
+}
+
+struct Fields {
+    code: Remark;
+    latin: Remark;
+    empty: Remark;
+    tab: usize;
+}
+
+/// A frame of three fields, `calls` through Controls.textFieldWith, 200 wide and one under another.
+fn fieldsFrame(
+    app: borrow mut Fields,
+    calls: bool,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    let metrics = EitherWay { unused: 0 };
+    ui.begin(mut platform);
+    ui.open(Style.column().w(Size.fixed(200.0)));
+    if (calls) {
+        let _ = Controls.textField(mut ui, metrics, "code", mut app.code.buf[..], mut app.code.len, mut app.code.edit);
+        let _ = Controls.textField(mut ui, metrics, "latin", mut app.latin.buf[..], mut app.latin.len, mut app.latin.edit);
+        let _ = Controls.textFieldWith(
+            mut ui,
+            metrics,
+            "empty",
+            mut app.empty.buf[..],
+            mut app.empty.len,
+            mut app.empty.edit,
+            "hint",
+            -1.0,
+        );
+    } else {
+        fieldViews(mut app, mut ui);
+    }
+    ui.close();
+    return endEntry(mut ui, mut platform);
+}
+
+@builder fn fieldViews(app: borrow mut Fields, ui: borrow mut Ui) {
+    TextField("Code", mut app.code).id("code");
+    TextField("Latin", mut app.latin).id("latin");
+    TextField("Empty", mut app.empty).id("empty").prompt("hint");
+}
+
+@test
+fn aFieldsTextSaysItsSide() -> Result<void, TestFailure> {
+    for (calls in [false, true]) {
+        var storage = heap(1048576);
+        let memory = FixedBufferAllocator.over(mut storage.viewMut());
+        var ui = Ui.create(memory, UiCapacity.of(64));
+        var platform = platformAt(400.0, 200.0, -1.0, -1.0);
+        var app = Fields { code: Remark.of("1-3-2/25"), latin: Remark.of("Ada"), empty: Remark.of(""), tab: 0 };
+        ui.setLayoutDirection(LayoutDirection.RightToLeft);
+        for (_ in 0..3) {
+            fieldsFrame(mut app, calls, mut ui, mut platform)?;
+        }
+        // 200 wide with 12 of padding: from 12 to 188.
+        var ends = [0.0f32; 3];
+        var starts = [0.0f32; 3];
+        var n: usize = 0;
+        for (i in 0..ui.commandCount()) {
+            match (ui.commandAt(i)) {
+                Command.Text(area, _) => {
+                    if (n < 3) {
+                        starts[n] = area.x;
+                        ends[n] = area.x + area.w;
+                    }
+                    n += 1;
+                }
+                _ => {}
+            }
+        }
+        Check.equalU64(3, n as u64)?;
+        expect("a code has no direction: at the start, the right", ends[0], 188.0)?;
+        expect("a left-to-right word at the left", starts[1], 12.0)?;
+        expect("the placeholder where the text will be", ends[2], 188.0)?;
+        // The caret of the empty field is at its start, and stays at the end of a number typed there.
+        ui.setFocus(hashId("empty"));
+        for (_ in 0..2) {
+            fieldsFrame(mut app, calls, mut ui, mut platform)?;
+        }
+        expect("the caret at the right", caretDrawn(ui), 188.0)?;
+        typeChars(mut platform, "12");
+        for (_ in 0..3) {
+            fieldsFrame(mut app, calls, mut ui, mut platform)?;
+        }
+        Check.equalU64(2, app.empty.len as u64)?;
+        expect("after the number, which ends there", caretDrawn(ui), 188.0)?;
+        // A press on the number's left half.
+        platform.pointerState.position = Vec2 { x: 171.0, y: (ui.boxOf("empty") ?? Rect.zero()).y + 10.0 };
+        fieldsFrame(mut app, calls, mut ui, mut platform)?;
+        platform.pointerState.pressed = true;
+        platform.pointerState.down = true;
+        fieldsFrame(mut app, calls, mut ui, mut platform)?;
+        Check.equalU64(0, app.empty.edit.caret as u64)?;
+    }
+    return Ok();
+}
+
+@builder fn symbolsScene(_app: borrow mut Both, ui: borrow mut Ui) {
+    SystemImage("chevron.forward");
+    SystemImage("chevron.backward");
+    SystemImage("arrow.forward").fontWeight(SymbolWeight.Bold);
+    SystemImage("chevron.right");
+}
+
+@test
+fn forwardAndBackwardTurnAround() -> Result<void, TestFailure> {
+    Check.isTrue(systemIcon("nothing.forward") == 0, "no such symbol")?;
+    for (rightToLeft in [false, true]) {
+        var storage = heap(1048576);
+        let memory = FixedBufferAllocator.over(mut storage.viewMut());
+        var ui = Ui.create(memory, UiCapacity.of(64));
+        var platform = platformAt(400.0, 200.0, -1.0, -1.0);
+        var app = bothOf();
+        ui.setLayoutDirection(if (rightToLeft) LayoutDirection.RightToLeft else LayoutDirection.LeftToRight);
+        ui.begin(mut platform);
+        symbolsScene(mut app, mut ui);
+        SystemImage(if (rightToLeft) "arrow.left" else "arrow.right").fontWeight(SymbolWeight.Bold).draw(mut ui);
+        finish(mut ui, mut platform)?;
+        var ids = [0u32; 5];
+        var n: usize = 0;
+        for (i in 0..ui.commandCount()) {
+            match (ui.commandAt(i)) {
+                Command.IconDraw(_, icon) => {
+                    if (n < 5) {
+                        ids[n] = icon.id;
+                    }
+                    n += 1;
+                }
+                _ => {}
+            }
+        }
+        Check.equalU64(5, n as u64)?;
+        let left = systemIcon("chevron.left");
+        let right = systemIcon("chevron.right");
+        Check.isTrue(ids[0] == (if (rightToLeft) left else right), "forward")?;
+        Check.isTrue(ids[1] == (if (rightToLeft) right else left), "backward")?;
+        Check.isTrue(ids[2] == ids[4], "an arrow, in its weight")?;
+        Check.isTrue(ids[3] == right, "right is right in both, as in SwiftUI")?;
+    }
+    return Ok();
+}
+
+@test
+fn theArrowsGoAlongTheTabs() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 200.0, -1.0, -1.0);
+    var active: usize = 0;
+    ui.setLayoutDirection(LayoutDirection.RightToLeft);
+    for (k in 0..4) {
+        if (k == 1) {
+            ui.setFocus(ControlId.named("tabs").part("", 0));
+        }
+        platform.pressed = 0;
+        if (k == 2) {
+            hit(mut platform, Key.Left);
+        }
+        ui.begin(mut platform);
+        let _ = Controls.tabs(mut ui, "tabs", MIRROR_SIZES[..], mut active);
+        finish(mut ui, mut platform)?;
+    }
+    return Check.equalU64(1, active as u64); // the second is at the first's left
+}

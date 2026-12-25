@@ -104,13 +104,13 @@ public struct Stack<region r, region u> {
         s.look.props.padBottom = v;
         return s;
     }
-    /// Space inside the left edge.
+    /// Space inside the leading edge: the left one, or the right one in a right-to-left layout (`Ui.setLayoutDirection`).
     public fn paddingLeading(this, v: f32) -> Stack<r, u> {
         var s = this;
         s.look.props.padLeft = v;
         return s;
     }
-    /// Space inside the right edge.
+    /// Space inside the trailing edge.
     public fn paddingTrailing(this, v: f32) -> Stack<r, u> {
         var s = this;
         s.look.props.padRight = v;
@@ -152,19 +152,19 @@ public struct Stack<region r, region u> {
         s.look.props.marBottom = v;
         return s;
     }
-    /// Space outside the left edge.
+    /// Space outside the leading edge.
     public fn marginLeading(this, v: f32) -> Stack<r, u> {
         var s = this;
         s.look.props.marLeft = v;
         return s;
     }
-    /// Space outside the right edge.
+    /// Space outside the trailing edge.
     public fn marginTrailing(this, v: f32) -> Stack<r, u> {
         var s = this;
         s.look.props.marRight = v;
         return s;
     }
-    /// Children at the start of the cross axis: the left of a column.
+    /// Children at the start of the cross axis: the left of a column, or its right in a right-to-left layout.
     public fn leading(this) -> Stack<r, u> {
         var s = this;
         s.look.props.items = Items.Start;
@@ -176,7 +176,7 @@ public struct Stack<region r, region u> {
         s.look.props.items = Items.Center;
         return s;
     }
-    /// Children at the end of the cross axis: the right of a column.
+    /// Children at the end of the cross axis: the right of a column, or its left in a right-to-left layout.
     public fn trailing(this) -> Stack<r, u> {
         var s = this;
         s.look.props.items = Items.End;
@@ -465,7 +465,8 @@ public struct Stack<region r, region u> {
         s.look.props.shadow = size;
         return s;
     }
-    /// Drawn `x` points right and `y` down of where it is laid out; the views around it do not move.
+    /// Drawn `x` points right and `y` down of where it is laid out, in either layout direction, as the pointer's places
+    /// go; the views around it do not move.
     public fn offset(this, x: f32, y: f32) -> Stack<r, u> {
         var s = this;
         s.look.props.tx = x;
@@ -733,7 +734,7 @@ public struct Stack<region r, region u> {
         if (layered) {
             // The view and what is behind and over it lie in one box (Style.overlap), which fits the view; the layers
             // fill it. It fills its parent where the view does.
-            var layers = Style.row().overlap().alignXY(AxisAlign.Center, AxisAlign.Center);
+            var layers = Style.row().directed().overlap().alignXY(AxisAlign.Center, AxisAlign.Center);
             layers.props.width = growingOf(width);
             layers.props.height = growingOf(height);
             ui.open(layers);
@@ -814,7 +815,7 @@ public struct Stack<region r, region u> {
             view.look = selectionLook(ui, view.look, picked);
         }
         let selected = view.selected || picked;
-        ui.open(view.look);
+        ui.open(view.look.directed());
         // Before the content: the text inside is then this element's own, and not read again after it.
         let usual = if (view.tap != null) AccessRole.Button else AccessRole.Group;
         if (view.unread) {
@@ -924,7 +925,10 @@ public struct Stack<region r, region u> {
                     ui.presentSubmenu(h, menu);
                 } else if (presents.menuOnTap && pressed) {
                     match (ui.boxOfHash(h)) {
-                        Some(b) => { ui.openMenuAt(h, b.x, b.y + b.h + 4.0); }
+                        Some(b) => {
+                            let x = if (ui.rightToLeft) b.x + b.w else b.x;
+                            ui.openMenuAt(h, x, b.y + b.h + 4.0);
+                        }
                         null => {}
                     }
                 } else if (!presents.menuOnTap && ui.secondaryPressedOn(h)) {
@@ -1082,7 +1086,7 @@ public interface Identified<region r>: Modified<r> {
 /// The box a modifier puts one view in: it fits the view and centres it, as SwiftUI's `.frame` does; for a view that
 /// fills its row (a toggle, a divider) it is as wide as the parent lets it be.
 fn boxAround<region r, region u>(fills: bool, view: OneView<r>) -> Stack<r, u> {
-    var look = Style.column().items(Items.Center).justify(Justify.Center);
+    var look = Style.column().directed().items(Items.Center).justify(Justify.Center);
     if (fills) {
         look.props.width = Size.grow();
     }
@@ -1117,7 +1121,7 @@ fn drawBody<region r, region u>(ui: borrow mut Ui<u>, body: StackBody<r, u>) {
 
 /// The box a modifier puts a shape or an image in: it takes all the room it is given, as they do.
 fn boxFilling<region r, region u>(view: OneView<r>) -> Stack<r, u> {
-    var look = Style.column().items(Items.Center).justify(Justify.Center);
+    var look = Style.column().directed().items(Items.Center).justify(Justify.Center);
     look.props.width = Size.grow();
     look.props.height = Size.grow();
     return stackAround(StackBody.One(view), look);
@@ -1132,7 +1136,7 @@ fn growingOf(size: SizingAxis?) -> SizingAxis? => match (size) {
 /// A layer behind or over a view (`.backgroundView`, `.overlay`): a box as large as the view, with what `content`
 /// draws placed in it by `a`.
 fn drawLayer<region u>(ui: borrow mut Ui<u>, content: borrow mut fn(borrow mut Ui<u>), a: Alignment) {
-    ui.open(Style.column().w(Size.grow()).h(Size.grow()).alignXY(a.x(), a.y()));
+    ui.open(Style.column().directed().w(Size.grow()).h(Size.grow()).alignXY(a.x(), a.y()));
     content(mut ui);
     ui.close();
 }
@@ -1157,16 +1161,16 @@ fn stackAround<region r, region u>(body: StackBody<r, u>, look: Style) -> Stack<
 
 /// A column: `VStack { … }`.
 public fn VStack<region r, region u>(content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-    stackOf(content, Style.column());
+    stackOf(content, Style.column().directed());
 
 /// A row: `HStack { … }`.
 public fn HStack<region r, region u>(content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-    stackOf(content, Style.row());
+    stackOf(content, Style.row().directed());
 
 /// Views over one another: `ZStack { … }`, the later over the earlier, each centred in a box that fits the largest,
 /// unless `.alignment(a)` places them. A shape in it is as large as the rest.
 public fn ZStack<region r, region u>(content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-    stackAround(StackBody.Block(content), Style.row().overlap().alignXY(AxisAlign.Center, AxisAlign.Center));
+    stackAround(StackBody.Block(content), Style.row().directed().overlap().alignXY(AxisAlign.Center, AxisAlign.Center));
 
 /// A column that fills its parent and scrolls vertically: `ScrollView { … }`. Its children start at its top left with
 /// no space between them, unless `.spacing(v)` and the alignments say otherwise.
@@ -1247,7 +1251,7 @@ public struct TextView<region r> {
         return s;
     }
 
-    /// How its lines sit in its width.
+    /// How its lines sit in its width. `Start` is where the text starts, or the right in a right-to-left layout.
     public fn multilineTextAlignment(this, a: TextAlign) -> TextView<r> {
         var s = this;
         s.look = s.look.align(a);
@@ -1256,8 +1260,8 @@ public struct TextView<region r> {
 
     public fn draw<region u>(this, ui: borrow mut Ui<u>) {
         match (this.shown) {
-            Some(shown) => { ui.labelFormat(shown, this.look); }
-            null => { ui.label(this.text, this.look); }
+            Some(shown) => { ui.labelFormat(shown, ui.facing(this.look)); }
+            null => { ui.label(this.text, ui.facing(this.look)); }
         }
     }
 }
@@ -1459,7 +1463,11 @@ public struct ToggleView<region r> {
                 let _ = Controls.checkboxHash(mut ui, h, this.title, mut this.isOn);
             }
             ToggleStyle.Switch => {
-                ui.open(Style.row().w(Size.grow()).items(Items.Center).justify(Justify.Between).gap(defaultSpacing()));
+                ui.open(
+                    Style.row().directed().w(
+                        Size.grow(),
+                    ).items(Items.Center).justify(Justify.Between).gap(defaultSpacing()),
+                );
                 ui.label(this.title, TextStyle.inherit());
                 let h = if (this.hash != 0) this.hash else ui.tree.idFor(0);
                 let _ = Controls.switchToggleHash(mut ui, h, this.title, mut this.isOn);
@@ -1519,7 +1527,7 @@ public struct DividerView<region r> {
             Controls.menuSeparator(mut ui); // between a menu's items
             return;
         }
-        ui.open(Style.box().w(Size.grow()).h(Size.fixed(1.0)).bg(ui.line(SLATE_700)));
+        ui.open(Style.box().directed().w(Size.grow()).h(Size.fixed(1.0)).bg(ui.line(SLATE_700)));
         ui.close();
     }
 }

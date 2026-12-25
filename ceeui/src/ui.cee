@@ -72,6 +72,14 @@ struct ScrollState {
     toBottom: bool;
     /// This frame asked that it stay at its end while it is there (stickToBottom).
     sticky: bool;
+    /// It follows a right-to-left layout: its start across is its right, and its scroll bar is at its left.
+    mirrored: bool;
+}
+
+/// Which way a line of views goes (SwiftUI's `LayoutDirection`): `Ui.setLayoutDirection`.
+public enum LayoutDirection {
+    LeftToRight,
+    RightToLeft,
 }
 
 /// How much a `Ui` holds.
@@ -118,6 +126,8 @@ public struct Ui<region r> {
     thumbDrag: u32;
     thumbGrab: f32;
     darkMode: bool;
+    /// The layout direction is right to left (setLayoutDirection).
+    rightToLeft: bool;
     /// The controls' colours (Palette; CeeUI's slates and blue unless the app set others).
     colors: Palette;
     screen: Dims;
@@ -273,6 +283,7 @@ public struct Ui<region r> {
             noDrag: false,
             toBottom: false,
             sticky: false,
+            mirrored: false,
         };
         let scrolls = memory.allocArray(capacity.scrollContainers, empty)?;
         let pressed = memory.allocArray(capacity.layout.elements, 0u32)?;
@@ -310,6 +321,7 @@ public struct Ui<region r> {
             thumbDrag: 0,
             thumbGrab: 0.0,
             darkMode: false,
+            rightToLeft: false,
             colors: Palette.slate(),
             screen: Dims { w: 0.0, h: 0.0 },
             safe: Insets.zero(),
@@ -565,6 +577,11 @@ public struct Ui<region r> {
             }
         }
         this.realColors(mut decl);
+        decl.icon.id = iconFacing(decl.icon.id, this.rightToLeft);
+        let mirrored = style.follows && this.rightToLeft;
+        if (mirrored) {
+            mirrorDecl(mut decl);
+        }
         this.takeMotion();
         // While `withAnimation`'s change is drawn, a view with no animation of its own eases its looks too.
         var eases = style.transitionSpec;
@@ -589,7 +606,11 @@ public struct Ui<region r> {
         }
         let scrolls = decl.clip.any() && style.props.scroll != null;
         if (scrolls) {
-            decl.clip.childOffset = this.scrollOffsetFor(id, decl.clip, style.props.noDragScroll);
+            decl.clip.childOffset = this.scrollOffsetFor(id, decl.clip, style.props.noDragScroll, mirrored);
+            if (mirrored && decl.clip.horizontal) {
+                // Its content is laid out from its right edge: how far it is scrolled from there.
+                decl.clip.childOffset.x += this.scrollRange(id);
+            }
         }
         // One that slides is drawn where it goes, off the screen or not: its place is where it ends.
         if (style.elementId != 0 && this.slideMayDraw(id)) {
@@ -676,6 +697,17 @@ public struct Ui<region r> {
     /// The look the containers open now give their text (Style.text); `TextStyle.of()` when none gives one.
     public fn inheritedText(borrow this) -> TextStyle => if (this.textCount > 0) this.textLooks[this.textCount - 1]
         else TextStyle.of();
+
+    /// `look` for a view's text: in a right-to-left layout its lines start at the right, whatever they are written in.
+    fn facing(borrow this, look: TextStyle) -> TextStyle {
+        if (!this.rightToLeft) {
+            return look;
+        }
+        return match (look.over(this.inheritedText()).alignment ?? TextAlign.Start) {
+            TextAlign.Start => look.align(TextAlign.Right),
+            _ => look,
+        };
+    }
 
     /// `look` where the frame is: over the look of the containers around it, if it inherits. A colour that neither gives
     /// is the theme's ink, dark on a light page, as SwiftUI's `.primary`.
@@ -966,6 +998,26 @@ public struct Ui<region r> {
     /// Tailwind's `hidden md:block` shows it (`if (ui.atLeast(Breakpoint.Md)) { sidebar(ui); }`).
     public fn atLeast(borrow this, b: Breakpoint) -> bool => this.screen.w >= screenFrom(b);
 
+    /// The direction views are laid out in from now on, until it is set again: SwiftUI's
+    /// `.environment(\.layoutDirection, .rightToLeft)`. In a right-to-left layout an HStack begins at the right, `leading`
+    /// is the right and `trailing` the left, and CeeUI's own controls follow. An app whose language can change calls it
+    /// each frame, before its views. What an app opens itself (`ui.open(Style.row())`) stays as written, unless its
+    /// Style is `directed`.
+    public fn setLayoutDirection(borrow mut this, direction: LayoutDirection) {
+        this.rightToLeft = match (direction) {
+            LayoutDirection.RightToLeft => true,
+            LayoutDirection.LeftToRight => false,
+        };
+    }
+    /// The direction set last (left to right until one is).
+    public fn layoutDirection(borrow this) -> LayoutDirection => if (this.rightToLeft) LayoutDirection.RightToLeft
+        else LayoutDirection.LeftToRight;
+    /// The arrow that goes on in it, Right, or Left in a right-to-left layout; and the one that goes back.
+    fn keyOnwards(borrow this) -> Key => if (this.rightToLeft) Key.Left else Key.Right;
+    fn keyBack(borrow this) -> Key => if (this.rightToLeft) Key.Right else Key.Left;
+    /// Whether that is right to left.
+    public fn isRightToLeft(borrow this) -> bool => this.rightToLeft;
+
     /// Dark mode (ClayWind_darkMode) and THEME(dark, light).
     public fn setDarkMode(borrow mut this, on: bool) {
         this.darkMode = on;
@@ -1116,7 +1168,7 @@ public struct Ui<region r> {
         }
     }
 
-    /// A scroll panel's vertical scroll bar, while its content is taller than it: a thumb along its right edge, as long
+    /// A scroll panel's vertical scroll bar, while its content is taller than it: a thumb along its right edge (its left in a right-to-left layout), as long
     /// as the share of the content shown and as far down as it is scrolled, from the last frame's layout. Dragging the
     /// thumb scrolls the panel; it floats over the content (z 50: under menus, popups and a title bar).
     fn scrollBar(borrow mut this, id: u32) {
@@ -1153,7 +1205,9 @@ public struct Ui<region r> {
         }
         let active = this.thumbDrag == id || this.tree.isPointerOver(thumb);
         this.open(
-            Style.box().idHash(thumb).fixed().left(s.area.x + s.area.w - 9.0).top(top).z(50).w(Size.fixed(7.0)).h(
+            Style.box().idHash(thumb).fixed().left(
+                if (s.mirrored) s.area.x + 2.0 else s.area.x + s.area.w - 9.0,
+            ).top(top).z(50).w(Size.fixed(7.0)).h(
                 Size.fixed(length),
             ).rounded(Radius.Full).bg(withAlpha(this.tone(SLATE_400), if (active) 200 else 110)),
         );
@@ -1169,14 +1223,26 @@ public struct Ui<region r> {
         return null;
     }
 
+    /// How far container `id` scrolls across, as the last frame measured it.
+    fn scrollRange(borrow this, id: u32) -> f32 => match (this.scrollSlot(id)) {
+        Some(k) => (this.scrolls.items[k].content.w - this.scrolls.items[k].size.w).max(0.0),
+        null => 0.0,
+    };
+
     /// The child offset for a scroll container being declared (Clay_GetScrollOffset), creating its state.
-    fn scrollOffsetFor(borrow mut this, id: u32, clip: Clip, noDrag: bool) -> Vec2 {
+    fn scrollOffsetFor(borrow mut this, id: u32, clip: Clip, noDrag: bool, mirrored: bool) -> Vec2 {
         match (this.scrollSlot(id)) {
             Some(k) => {
                 this.scrolls.items[k].openThisFrame = true;
                 this.scrolls.items[k].noDrag = noDrag;
                 this.scrolls.items[k].horizontal = clip.horizontal;
                 this.scrolls.items[k].vertical = clip.vertical;
+                if (this.scrolls.items[k].mirrored != mirrored) {
+                    // The direction changed: at its start again.
+                    let s = this.scrolls.items[k];
+                    this.scrolls.items[k].mirrored = mirrored;
+                    this.scrolls.items[k].position.x = if (mirrored) -(s.content.w - s.size.w).max(0.0) else 0.0;
+                }
                 return this.scrolls.items[k].position;
             }
             null => {
@@ -1198,6 +1264,7 @@ public struct Ui<region r> {
                     noDrag: noDrag,
                     toBottom: false,
                     sticky: false,
+                    mirrored: mirrored,
                 };
                 this.scrolls.push(fresh);
                 return Vec2.zero();
@@ -1378,6 +1445,13 @@ impl<region r> Ui<r> {
                     }
                 }
                 null => {}
+            }
+            if (state.mirrored && state.horizontal) {
+                // It was drawn as far from its start, its right, as before, also when its content is wider now.
+                let over = (this.scrolls.items[k].content.w - this.scrolls.items[k].size.w).max(0.0);
+                let moved = (state.content.w - state.size.w).max(0.0) - over;
+                this.scrolls.items[k].position.x += moved;
+                this.scrolls.items[k].scrollOrigin.x += moved; // where a drag began, too
             }
             this.scrolls.items[k].toBottom = false;
             this.scrolls.items[k].sticky = false;

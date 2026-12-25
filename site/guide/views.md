@@ -113,7 +113,7 @@ The first four are for stacks only:
 | Modifier | What it sets |
 |---|---|
 | `spacing(v)` | The space between children |
-| `leading()`, `center()`, `trailing()` | Where a column's children sit across it |
+| `leading()`, `center()`, `trailing()` | Where a column's children sit across it. Leading is the left, or the right in a [right-to-left layout](#right-to-left-layouts) |
 | `alignTop()`, `alignBottom()` | The same for a row's |
 | `justify(Justify)` | Where the children go along the stack's own axis when there is room left |
 | `padding(v)`, `paddingX(v)`, `paddingY(v)` | Space inside the edges: all four, left and right, top and bottom |
@@ -142,8 +142,8 @@ The first four are for stacks only:
 | `alignment(Alignment)` | Where a ZStack's children, or a box's view, go when there is room to spare |
 | `contextMenu { … }` | A menu of buttons, on a secondary click or a long press |
 | `navigationTitle(title)` | The title of the NavigationStack around, while the view is drawn |
-| `swipeActions { … }` | Buttons a drag to the left shows at the view's end |
-| `onDelete { … }` | A red Delete button a drag to the left shows |
+| `swipeActions { … }` | Buttons a drag towards the view's start shows at its end |
+| `onDelete { … }` | A red Delete button the same drag shows |
 | `tag(value)` | In a List, a row a click selects, known by `value` |
 | `onMove(mut moved)` | In a List, a handle that a drag moves the row by |
 | `hidden()` | Not drawn, though it keeps its space: no taps, no focus, nothing for a screen reader |
@@ -253,6 +253,57 @@ another each time. So the order does not matter:
 When two modifiers set one property, the last wins: `.padding(16.0).paddingTop(4.0)` has 4 points at the top.
 
 For space outside an edge, SwiftUI's padding after a background, use a margin: `.marginTop(10.0)`.
+
+## Right-to-left layouts
+
+For Arabic, Hebrew and other languages written from the right, set the direction before the views:
+
+```ceesafe
+import ceeui;
+
+@builder fn invoice(ui: borrow mut Ui) {
+    HStack {
+        Text("الاسم");                    // at the right in Arabic
+        Spacer();
+        SystemImage("chevron.forward");   // points left in Arabic
+    }
+        .paddingLeading(16.0)             // the right edge in Arabic
+        .maxWidth();
+}
+
+public fn drawInvoice(ui: borrow mut Ui, arabic: bool) {
+    ui.setLayoutDirection(if (arabic) LayoutDirection.RightToLeft else LayoutDirection.LeftToRight);
+    invoice(mut ui);
+}
+```
+
+The direction stays until it is set again. An app whose language can change sets it in each frame. `ui.isRightToLeft()`
+and `ui.layoutDirection()` tell it.
+
+In a right-to-left layout:
+
+- An `HStack` begins at the right, and so do a `Grid`, a lazy row or grid, a data grid, and a stack that scrolls
+  sideways.
+- `leading` is the right and `trailing` the left, in every modifier and `Alignment` that names one, and so are the left
+  and the right of a [Style](./styles.md) given in `styled`.
+- The controls and menus follow: a slider fills from the right, a submenu opens to the left, a row is swiped the other
+  way, and the arrow keys go the way they point.
+- The lines of a `Text` start at the right, whatever language they are in. `TextAlign.Left` and `Right` stay as written.
+- A text field goes by its own text: a left-to-right word is at the left, a right-to-left one at the right. An empty
+  field, and a text with no letters, such as `1-3-2/25`, begin at the right.
+- A symbol named `.forward` or `.backward` turns around: `chevron.forward`, `arrow.backward`. One named `.left` or
+  `.right` does not, as in SwiftUI, and neither do `arrow.uturn.backward` and `arrow.uturn.forward`.
+
+These stay as they are in both directions:
+
+- `offset(x, y)`, gradients, shadows and what a gesture reports. `x` goes to the right.
+- What is opened in calls (`ui.open(Style.row())`), unless its Style is [`directed`](./layout.md#right-to-left).
+- The hours and minutes of a time picker, the colour panel, charts, the title bar, and the lines and gutter of a
+  `TextEditor`. A paragraph there goes by its own text.
+- A menu opened with `Controls.contextMenu` or `Controls.popup`, which opens to the right of its point.
+
+The words CeeUI writes itself, such as "Back" and "Delete", are in English in both. The direction is the whole
+window's: there is no modifier that sets it for one view, but it can be set before a view is drawn and set back after.
 
 ## Text
 
@@ -765,7 +816,8 @@ public struct Search {
   drag selects, a double click takes a word, the arrows move the caret (Shift selects, Option or Control by words), and
   typing, Paste, Cut, Copy, Select All and an input method work.
 - A text longer than its field shows its start, and scrolls to the caret while the field has the focus. The start of a
-  right-to-left text is at the field's right.
+  right-to-left text is at the field's right. In a [right-to-left layout](#right-to-left-layouts) an empty field begins
+  there too.
 - CeeUI keeps the focused field's caret and selection, as SwiftUI does.
 
 A `FieldText` holds up to `FIELD_TEXT_CAPACITY` (256) bytes: `FieldText.of("Ada")`, `FieldText.empty()`,
@@ -993,7 +1045,8 @@ lines cut out of it, as the mark's of `checkmark.circle.fill`, get thinner at a 
 heavy one. `.imageScale(ImageScale.Large)` or `Small` sizes it beside its size.
 `Label("Done", "checkmark")` is a symbol and a text in a row, SwiftUI's `Label(title, systemImage:)`, and a `Tab` takes the same names. CeeUI draws its own
 symbols, not Apple's, in the same spirit. They are `checkmark`, `chevron.down`, `chevron.right`, `xmark`, `plus`,
-`minus` and `circle.fill`, and these:
+`minus` and `circle.fill`, and the ones below. A name with `.right` or `.left` can be written with `.forward` or
+`.backward`, and then turns around in a [right-to-left layout](#right-to-left-layouts).
 
 `chevron.left`, `chevron.up`, `arrow.left`, `arrow.right`, `arrow.up`, `arrow.down`, `arrow.clockwise`,
 `arrow.uturn.backward`, `arrow.uturn.forward`, `arrow.up.arrow.down`, `repeat`, `circle`, `square`, `square.fill`,
@@ -1510,7 +1563,7 @@ A row dragged to the left shows the buttons of its `.swipeActions { … }` at it
 leaves them open, and a drag across most of the row presses the first. A press anywhere else, or on any of them,
 closes them. `.onDelete { … }` is the same with one red Delete button. `.leadingSwipeActions { … }` puts buttons at
 the row's start, which a drag to the right shows, as SwiftUI's `.swipeActions(edge: .leading)` does. A row may have
-both. A mouse drag swipes as a finger does, and the release of a swipe clicks nothing under it.
+both. In a [right-to-left layout](#right-to-left-layouts) the drags go the other way. A mouse drag swipes as a finger does, and the release of a swipe clicks nothing under it.
 
 The rows are read while the List is drawn, so its block cannot also remove one. Note what a button asks for in a
 variable, as here, and change the rows after the List.

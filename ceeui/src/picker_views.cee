@@ -193,7 +193,7 @@ public struct DatePickerView<region r> {
     fn drawWith(this, ui: borrow mut Ui, id: ControlId, names: borrow CalendarNames) {
         let limits = DayLimits { first: this.first, last: this.last };
         if (this.look == DatePickerStyle.Graphical) {
-            ui.open(Style.column().idHash(id.hash).gap(space(2.0)));
+            ui.open(Style.column().directed().idHash(id.hash).gap(space(2.0)));
             calendarPanel(
                 mut ui,
                 id,
@@ -220,7 +220,9 @@ public struct DatePickerView<region r> {
         if (this.parts != DateParts.Date) {
             writeTime(mut w, this.value.time);
         }
-        ui.open(Style.row().w(Size.grow()).items(Items.Center).justify(Justify.Between).gap(defaultSpacing()));
+        ui.open(
+            Style.row().directed().w(Size.grow()).items(Items.Center).justify(Justify.Between).gap(defaultSpacing()),
+        );
         ui.label(this.title, TextStyle.inherit());
         let opened = panelButton(mut ui, id, this.title, w.written());
         ui.labelBytes(w.written(), TextStyle.of().color(ui.tone(SLATE_100)));
@@ -337,7 +339,7 @@ fn panelButton(ui: borrow mut Ui, id: ControlId, name: StringView, value: Slice<
     ui.registerFocusable(h);
     let focused = ui.hasFocus(h);
     ui.open(
-        Style.row().idHash(h).px(space(3.0)).py(space(2.0)).items(Items.Center).bg(ui.tone(SLATE_800))
+        Style.row().directed().idHash(h).px(space(3.0)).py(space(2.0)).items(Items.Center).bg(ui.tone(SLATE_800))
             .rounded(Radius.Md).cursor(Cursor.Pointer).border(1.0, ui.tone(SLATE_600))
             .hover(Style.of().bg(ui.tone(SLATE_700))).isFocused(focused)
             .focus(Style.of().ring(2.0, ui.palette().ring, 2.0)),
@@ -358,12 +360,13 @@ fn panelButton(ui: borrow mut Ui, id: ControlId, name: StringView, value: Slice<
 fn panelBegin(ui: borrow mut Ui, id: ControlId) -> bool {
     var open = ui.openPicker == id.hash;
     let button = ui.boxOfHash(id.hash);
-    let x = match (button) { Some(b) => b.x, null => 0.0 };
+    let leftwards = ui.isRightToLeft();
+    let x = match (button) { Some(b) => if (leftwards) b.x + b.w else b.x, null => 0.0 };
     let y = match (button) { Some(b) => b.y + b.h + space(1.0), null => 0.0 };
-    if (!Controls.popupHash(mut ui, id.part("panel", -1), mut open, x, y)) {
+    if (!Controls.popupFrom(mut ui, id.part("panel", -1), mut open, x, y, leftwards)) {
         return false;
     }
-    ui.open(Style.column().p(space(2.0)).gap(space(2.0)));
+    ui.open(Style.column().directed().p(space(2.0)).gap(space(2.0)));
     return true;
 }
 
@@ -390,7 +393,7 @@ fn smallIcon(ui: borrow mut Ui, icon: u32, color: u32) {
 fn stepButton(ui: borrow mut Ui, h: u32, symbol: StringView, name: StringView, enabled: bool) -> bool {
     ui.registerFocusable(h);
     let focused = ui.hasFocus(h);
-    let look = Style.box().idHash(h).size(Size.fixed(28.0)).rounded(Radius.Sm).center().isFocused(focused)
+    let look = Style.box().directed().idHash(h).size(Size.fixed(28.0)).rounded(Radius.Sm).center().isFocused(focused)
         .focus(Style.of().ring(2.0, ui.palette().ring, 0.0));
     ui.open(if (enabled) look.cursor(Cursor.Pointer).hover(Style.of().bg(ui.tone(SLATE_700))) else look);
     smallIcon(mut ui, systemIcon(symbol), ui.tone(if (enabled) SLATE_200 else SLATE_600));
@@ -422,7 +425,7 @@ fn calendarPanel(
         calendarDays(mut ui, id, title, mut value.date, limits, marked, weekStart, names, opened);
     }
     if (parts != DateParts.Date) {
-        ui.open(Style.row().w(Size.grow()).items(Items.Center).justify(Justify.Between).gap(space(3.0)));
+        ui.open(Style.row().directed().w(Size.grow()).items(Items.Center).justify(Justify.Between).gap(space(3.0)));
         ui.label(names.time, TextStyle.of().color(ui.tone(SLATE_300)));
         ui.open(Style.row().items(Items.Center).gap(space(1.0)));
         var hour = truncate<i32>(value.time.hour());
@@ -470,7 +473,7 @@ fn clockPart(ui: borrow mut Ui, h: u32, name: StringView, value: borrow mut i32,
     }
     let node = ui.access(h, AccessRole.Slider, name.bytes());
     ui.accessFlag(node, ACCESS_FOCUSED, focused);
-    ui.open(Style.box().idHash(down).size(Size.fixed(24.0)).center().cursor(Cursor.Pointer));
+    ui.open(Style.box().directed().idHash(down).size(Size.fixed(24.0)).center().cursor(Cursor.Pointer));
     smallIcon(mut ui, ICON_MINUS, ui.tone(SLATE_200));
     if (ui.pressedOn(down)) {
         by -= 1;
@@ -482,10 +485,10 @@ fn clockPart(ui: borrow mut Ui, h: u32, name: StringView, value: borrow mut i32,
         value = ((value + by) % count + count) % count;
     }
     writeTwo(mut w, truncate<u32>(value));
-    ui.open(Style.box().minW(24.0).center());
+    ui.open(Style.box().directed().minW(24.0).center());
     ui.labelBytes(w.written(), TextStyle.of().color(ui.tone(SLATE_100)));
     ui.close();
-    ui.open(Style.box().idHash(up).size(Size.fixed(24.0)).center().cursor(Cursor.Pointer));
+    ui.open(Style.box().directed().idHash(up).size(Size.fixed(24.0)).center().cursor(Cursor.Pointer));
     smallIcon(mut ui, ICON_PLUS, ui.tone(SLATE_200));
     if (ui.pressedOn(up)) {
         value = (value + 1) % count; // drawn the next frame
@@ -515,7 +518,7 @@ fn calendarDays(
     let focused = ui.hasFocus(grid);
     // The arrows move the date itself.
     if (focused) {
-        let days: i64 = (if (ui.keyHit(Key.Right)) 1 else 0) - (if (ui.keyHit(Key.Left)) 1 else 0) +
+        let days: i64 = (if (ui.keyHit(ui.keyOnwards())) 1 else 0) - (if (ui.keyHit(ui.keyBack())) 1 else 0) +
             (if (ui.keyHit(Key.Down)) 7 else 0) - (if (ui.keyHit(Key.Up)) 7 else 0);
         let months: i64 = (if (ui.keyHit(Key.PageDown)) 1 else 0) - (if (ui.keyHit(Key.PageUp)) 1 else 0);
         if (days != 0 || months != 0) {
@@ -530,22 +533,22 @@ fn calendarDays(
     }
     var month = ui.pickerPanel.monthOf(id.hash) ?? date.firstOfMonth();
     let shown = month;
-    ui.open(Style.row().w(Size.grow()).items(Items.Center));
+    ui.open(Style.row().directed().w(Size.grow()).items(Items.Center));
     var bytes = [0u8; 64];
     var w = TextWriter.create(mut bytes[..]);
     w.text(names.months[(shown.month() - 1) as usize]);
     w.byte(' ');
     w.signed(shown.year() as i64);
     ui.labelBytes(w.written(), TextStyle.of().bold().color(ui.tone(SLATE_100)));
-    ui.open(Style.box().w(Size.grow()));
+    ui.open(Style.box().directed().w(Size.grow()));
     ui.close();
     let steps: [i64; 4] = [-12, -1, 1, 12];
     for (k in 0..4) {
         let symbol = match (k) {
-            0 => "chevron.left.2",
-            1 => "chevron.left",
-            2 => "chevron.right",
-            _ => "chevron.right.2",
+            0 => "chevron.backward.2",
+            1 => "chevron.backward",
+            2 => "chevron.forward",
+            _ => "chevron.forward.2",
         };
         let to = shown.checkedPlusMonths(steps[k]);
         // Its name is the month it goes to.
@@ -570,13 +573,13 @@ fn calendarDays(
         ui.pickerPanel.browse(id.hash, Some(month));
     }
     // The days, in weeks from `weekStart`: always six, so that the panel keeps its height.
-    ui.open(Style.column().idHash(grid).rounded(Radius.Md).isFocused(focused));
+    ui.open(Style.column().directed().idHash(grid).rounded(Radius.Md).isFocused(focused));
     let days = ui.access(grid, AccessRole.Group, title.bytes());
     ui.accessFlag(days, ACCESS_FOCUSED, focused);
     let start = weekStart.isoNumber() - 1;
-    ui.open(Style.row());
+    ui.open(Style.row().directed());
     for (k in 0..7) {
-        ui.open(Style.box().w(Size.fixed(DAY_CELL)).h(Size.fixed(22.0)).center());
+        ui.open(Style.box().directed().w(Size.fixed(DAY_CELL)).h(Size.fixed(22.0)).center());
         let head = names.heads[(start as usize + k) % 7];
         ui.label(head, TextStyle.of().size(12.0).color(ui.tone(SLATE_400)));
         ui.close();
@@ -586,7 +589,7 @@ fn calendarDays(
     let length = Date.daysInMonth(month.year(), month.month());
     var day = 1 - truncate<i64>(before);
     for (_ in 0..6) {
-        ui.open(Style.row());
+        ui.open(Style.row().directed());
         for (_ in 0..7) {
             if (day < 1 || day > length as i64) {
                 ui.open(Style.box().size(Size.fixed(DAY_CELL)));
@@ -625,7 +628,7 @@ fn calendarDay(
     enabled: bool,
     names: borrow CalendarNames,
 ) -> bool {
-    var look = Style.box().idHash(h).size(Size.fixed(DAY_CELL)).rounded(Radius.Full).center();
+    var look = Style.box().directed().idHash(h).size(Size.fixed(DAY_CELL)).rounded(Radius.Full).center();
     if (chosen) {
         look = look.bg(ui.palette().accent);
         if (focused) {
@@ -682,7 +685,9 @@ public struct ColorPickerView<region r> {
         var bytes = [0u8; 16];
         var w = TextWriter.create(mut bytes[..]);
         writeColor(mut w, this.value, this.opacity);
-        ui.open(Style.row().w(Size.grow()).items(Items.Center).justify(Justify.Between).gap(defaultSpacing()));
+        ui.open(
+            Style.row().directed().w(Size.grow()).items(Items.Center).justify(Justify.Between).gap(defaultSpacing()),
+        );
         ui.label(this.title, TextStyle.inherit());
         let _ = panelButton(mut ui, id, this.title, w.written());
         colorWell(mut ui, 36.0, 20.0, this.value);
@@ -721,12 +726,12 @@ fn writeColor(w: borrow mut TextWriter, color: u32, opacity: bool) {
 /// A patch of `color`: whole at its left half, and over black and white at its right, where its opacity shows.
 fn colorWell(ui: borrow mut Ui, width: f32, height: f32, color: u32) {
     ui.open(
-        Style.row().w(Size.fixed(width)).h(Size.fixed(height)).rounded(Radius.Sm).clip()
+        Style.row().directed().w(Size.fixed(width)).h(Size.fixed(height)).rounded(Radius.Sm).clip()
             .gradient(GradientDir.ToBottomRight, WHITE, BLACK).border(1.0, ui.tone(SLATE_500)),
     );
-    ui.open(Style.box().w(Size.grow()).h(Size.grow()).bg(color | 255));
+    ui.open(Style.box().directed().w(Size.grow()).h(Size.grow()).bg(color | 255));
     ui.close();
-    ui.open(Style.box().w(Size.grow()).h(Size.grow()).bg(color));
+    ui.open(Style.box().directed().w(Size.grow()).h(Size.grow()).bg(color));
     ui.close();
     ui.close();
 }
@@ -972,7 +977,7 @@ fn colorPanel(ui: borrow mut Ui, id: ControlId, value: borrow mut u32, opacity: 
     var next = (base & 0xFFFFFF00) | alpha;
     // The system's colours, two rows of seven, and what the colour is written as.
     for (row in [0usize, 7]) {
-        ui.open(Style.row().w(Size.grow()).justify(Justify.Between));
+        ui.open(Style.row().directed().w(Size.grow()).justify(Justify.Between));
         for (k in row..row + 7) {
             let h = id.part("color", truncate<i64>(k));
             ui.registerFocusable(h);

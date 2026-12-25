@@ -176,6 +176,9 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `.sheet(isPresented: $show) { … }` | `SheetWhile(mut app.show) { … }`, or `Sheet("name") { … }`, shown by `.presents("name")` or `ui.present("name")` |
 | `.alert("Title", isPresented: $show) { … } message: { … }` | `AlertWhile(mut app.show, "Title", "Message") { … }`, or `Alert("name", "Title", "Message") { … }` |
 | `.confirmationDialog("Title", isPresented: $show) { … }` | `ConfirmationDialogWhile(mut app.show, "Title") { … }`, or `ConfirmationDialog("name", "Title") { … }` |
+| `.environment(\.layoutDirection, .rightToLeft)` | `ui.setLayoutDirection(LayoutDirection.RightToLeft)`, before the views: see [Right-to-left layouts](./views.md#right-to-left-layouts) |
+| `@Environment(\.layoutDirection)` | `ui.layoutDirection()`, `ui.isRightToLeft()` |
+| `Image(systemName: "chevron.forward")` | `SystemImage("chevron.forward")`: turns around in a right-to-left layout, as `chevron.backward` does |
 | `@Environment(\.dismiss)` | `.dismisses()` on the button that dismisses |
 | `Menu("Sort") { … }` | `MenuButton("Sort") { … }` |
 | A `Menu` inside a `Menu` | A `MenuButton` inside a `MenuButton`: a submenu |
@@ -208,6 +211,7 @@ SwiftUI does, and the rest are the box's. Where they differ:
 - **The order does not matter.** A modifier sets a property of its stack; it does not wrap the view again. So
   `.padding(16.0).background(SLATE_800)` and `.background(SLATE_800).padding(16.0)` are the same card, filled to its
   edge. When two set one property, the last wins.
+- **`.offset(x, y)` moves to the right** in a right-to-left layout too.
 - **Space outside the background** (SwiftUI's padding after a background) is a margin: `.marginTop(10.0)`.
 - **What a view has of its own comes first**: `Text("x").bold().padding(4.0)`. After the box is made, `bold()`,
   `italic()`, `font` and `foregroundColor` are the box's, which the text inside takes.

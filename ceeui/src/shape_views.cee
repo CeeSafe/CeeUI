@@ -18,7 +18,17 @@ public enum Alignment {
 }
 
 impl Alignment {
-    /// Its part across: the left (leading), the middle or the right.
+    /// The same place seen in a mirror: leading for trailing.
+    fn mirrored(this) -> Alignment => match (this) {
+        Alignment.TopLeading => Alignment.TopTrailing,
+        Alignment.TopTrailing => Alignment.TopLeading,
+        Alignment.Leading => Alignment.Trailing,
+        Alignment.Trailing => Alignment.Leading,
+        Alignment.BottomLeading => Alignment.BottomTrailing,
+        Alignment.BottomTrailing => Alignment.BottomLeading,
+        _ => this,
+    };
+    /// Its part across: the start (leading), the middle or the end; in a right-to-left layout the start is the right.
     public fn x(this) -> AxisAlign => match (this) {
         Alignment.TopLeading => AxisAlign.Start,
         Alignment.Leading => AxisAlign.Start,
@@ -82,7 +92,7 @@ struct ShapeGradient {
 
     /// It as an element has it.
     fn resolved(this) -> Gradient {
-        let look = this.on(Style.box());
+        let look = this.on(Style.box().directed());
         return resolveGradient(look.props.gradient!);
     }
 }
@@ -218,7 +228,7 @@ public struct ShapeView<region r> {
     }
 
     public fn draw<region u>(this, ui: borrow mut Ui<u>) {
-        var look = Style.box();
+        var look = Style.box().directed();
         look.props.width = Size.grow();
         look.props.height = Size.grow();
         if (this.kind == ShapeKind.Ellipse) {
@@ -264,7 +274,7 @@ public struct ShapeView<region r> {
                 ui.tree.fillInGradient(g);
                 if (this.strokePaint.any()) {
                     // One such paint to an element: the outline is its own, over the fill.
-                    var over = Style.box();
+                    var over = Style.box().directed();
                     over.props = look.props;
                     over.props.height = Size.grow();
                     ui.open(over);
@@ -316,7 +326,7 @@ public struct ShapeView<region r> {
                                 (1.0 - 2.0 * this.lineWidth / b.w).max(0.0),
                                 (1.0 - 2.0 * this.lineWidth / b.h).max(0.0),
                             );
-                            let inside = Style.box().w(Size.grow()).h(Size.grow());
+                            let inside = Style.box().directed().w(Size.grow()).h(Size.grow());
                             ui.open(inside);
                             ui.tree.path(ring.bytes(), PathLook.fill(Color.hex(color)).viewBox(2.0, 2.0).withEvenOdd());
                             ui.close();
@@ -520,7 +530,7 @@ public struct PathView<region r> {
     }
 
     public fn draw<region u>(this, ui: borrow mut Ui<u>) {
-        var look = Style.box();
+        var look = Style.box().directed();
         look.props.width = Size.grow();
         look.props.height = Size.grow();
         ui.open(look);
@@ -562,7 +572,7 @@ public struct PathView<region r> {
         }
         if (filled) {
             // One path to an element: the outline is its own, over the fill.
-            ui.open(Style.box().w(Size.grow()).h(Size.grow()));
+            ui.open(Style.box().directed().w(Size.grow()).h(Size.grow()));
         }
         match (this.strokePaint.ofPath()) {
             Some(g) => { ui.tree.pathInGradient(bytes, this.look(WHITE, this.lineWidth), g); }
@@ -637,7 +647,7 @@ public struct ImageView<region r> {
 
     public fn draw<region u>(this, ui: borrow mut Ui<u>) {
         let h = ui.tree.idFor(0);
-        var look = Style.box().image(this.handle);
+        var look = Style.box().directed().image(this.handle);
         look.props.width = Size.grow();
         look.props.height = Size.grow();
         look.elementId = h;
@@ -661,7 +671,8 @@ impl<region r> Identified<r> for ImageView<r> {}
 public fn Image<region r>(handle: u32) -> ImageView<r> => ImageView { handle: handle, ratio: 0.0, name: null };
 
 /// The icon CeeUI draws for SF Symbol `name`, or 0 when it has none. CeeUI's renderer draws seven: "checkmark",
-/// "chevron.down", "chevron.right", "xmark", "plus", "minus" and "circle.fill".
+/// "chevron.down", "chevron.right", "xmark", "plus", "minus" and "circle.fill". A name with `.forward` or `.backward` for
+/// `.right` or `.left` ("chevron.backward") turns around in a right-to-left layout.
 public fn systemIcon(name: StringView) -> u32 {
     if (name == "checkmark") {
         return ICON_CHECK;
@@ -678,8 +689,65 @@ public fn systemIcon(name: StringView) -> u32 {
     } else if (name == "circle.fill") {
         return ICON_DOT;
     }
-    return pathSymbol(name); // symbols.cee's, or 0
+    let own = pathSymbol(name); // symbols.cee's, or 0
+    return if (own != 0) own else directedIcon(name.bytes());
 }
+
+/// Set in the id of a symbol that points onwards or back (`chevron.forward`): beside it, the ids of the symbol for a
+/// left-to-right layout and, below that, for a right-to-left one, 12 bits each. `Ui.open` draws the one of the two.
+const SYMBOL_DIRECTED: u32 = 1 << 30;
+
+/// The id of a symbol named `.forward` or `.backward`, made of the `.right` and the `.left` one; 0 when there are none.
+fn directedIcon(name: Slice<u8>) -> u32 {
+    for (forward in [true, false]) {
+        let part = (if (forward) ".forward" else ".backward").bytes();
+        for (at in 0..name.length) {
+            if (at + part.length <= name.length && sameBytes(name[at..at + part.length], part)) {
+                let right = iconWith(name[0..at], ".right", name[at + part.length..name.length]);
+                let left = iconWith(name[0..at], ".left", name[at + part.length..name.length]);
+                if (right == 0 || left == 0) {
+                    return 0;
+                }
+                return SYMBOL_DIRECTED | (if (forward) (right << 12) | left else (left << 12) | right);
+            }
+        }
+    }
+    return 0;
+}
+
+fn sameBytes(a: Slice<u8>, b: Slice<u8>) -> bool {
+    if (a.length != b.length) {
+        return false;
+    }
+    for (k in 0..a.length) {
+        if (a[k] != b[k]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// The icon named by the three parts one after another.
+fn iconWith(before: Slice<u8>, side: StringView, after: Slice<u8>) -> u32 {
+    var bytes = [0u8; 96];
+    var w = TextWriter.create(mut bytes[..]);
+    for (b in before) {
+        w.byte(b);
+    }
+    w.text(side);
+    for (b in after) {
+        w.byte(b);
+    }
+    return match (StringView.fromUtf8(w.written())) {
+        Some(name) => systemIcon(name),
+        null => 0,
+    };
+}
+
+/// Symbol `id` as it is drawn: a directed one's for the layout's direction.
+fn iconFacing(id: u32, rightToLeft: bool) -> u32 => if ((id & SYMBOL_DIRECTED) == 0) id
+    else if (rightToLeft) id & 4095
+    else (id >> 12) & 4095;
 
 /// `SystemImage("plus")`: SwiftUI's `Image(systemName: "plus")`, for the symbols CeeUI draws (systemIcon); a name it
 /// does not draw leaves an empty square, as large. It is 16 points square in the text's colour, unless
@@ -741,9 +809,10 @@ public struct SymbolView<region r> {
     public fn draw<region u>(this, ui: borrow mut Ui<u>) {
         let color = this.color ?? ui.tone(SLATE_100);
         let code = this.weight.code();
-        let icon = symbolWeighted(this.icon, code);
+        let own = iconFacing(this.icon, ui.isRightToLeft());
+        let icon = symbolWeighted(own, code);
         // The renderer's own icons take the weight as their line's width (2 points regular).
-        let stroke = if (icon == this.icon && code != 0) SYMBOL_STROKES[code as usize] else 0.0;
+        let stroke = if (icon == own && code != 0) SYMBOL_STROKES[code as usize] else 0.0;
         let shown = match (this.rendering) {
             SymbolRenderingMode.Monochrome => icon,
             SymbolRenderingMode.Multicolor => symbolLayered(icon, SYMBOL_IN_COLORS),
@@ -887,7 +956,7 @@ public struct LabelView<region r> {
     public fn italic<region u>(this, on: bool = true) -> Stack<r, u> => this.boxed().italic(on);
 
     public fn draw<region u>(this, ui: borrow mut Ui<u>) {
-        ui.open(Style.row().alignXY(AxisAlign.Start, AxisAlign.Center).gap(6.0));
+        ui.open(Style.row().directed().alignXY(AxisAlign.Start, AxisAlign.Center).gap(6.0));
         this.symbol.draw(mut ui);
         ui.label(this.title, this.look);
         ui.close();

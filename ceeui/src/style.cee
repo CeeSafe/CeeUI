@@ -688,6 +688,49 @@ fn middlePoint(p: borrow Props, right: bool, bottom: bool) -> AttachPoint {
     return if (right) AttachPoint.RightCenter else AttachPoint.LeftCenter;
 }
 
+/// `d` with its sides swapped, for an element that follows a right-to-left layout: its children from the right, what
+/// is at its left at its right. A gradient, a shadow and a translation stay as they are.
+fn mirrorDecl(d: borrow mut Decl) {
+    d.layout.mirrored = true;
+    if (d.layout.isRow() && !d.layout.overlap) {
+        d.layout.reverse = !d.layout.reverse;
+    }
+    d.layout.alignX = match (d.layout.alignX) {
+        AxisAlign.Start => AxisAlign.End,
+        AxisAlign.End => AxisAlign.Start,
+        _ => d.layout.alignX,
+    };
+    let padding = d.layout.padding;
+    d.layout.padding.left = padding.right;
+    d.layout.padding.right = padding.left;
+    let margin = d.layout.margin;
+    d.layout.margin.left = margin.right;
+    d.layout.margin.right = margin.left;
+    let border = d.border.width;
+    d.border.width.left = border.right;
+    d.border.width.right = border.left;
+    let corners = d.cornerRadius;
+    d.cornerRadius.topLeft = corners.topRight;
+    d.cornerRadius.topRight = corners.topLeft;
+    d.cornerRadius.bottomLeft = corners.bottomRight;
+    d.cornerRadius.bottomRight = corners.bottomLeft;
+    if (d.floating.isFloating()) {
+        d.floating.element = mirrorPoint(d.floating.element);
+        d.floating.parent = mirrorPoint(d.floating.parent);
+        d.floating.offset.x = -d.floating.offset.x;
+    }
+}
+
+fn mirrorPoint(p: AttachPoint) -> AttachPoint => match (p) {
+    AttachPoint.LeftTop => AttachPoint.RightTop,
+    AttachPoint.LeftCenter => AttachPoint.RightCenter,
+    AttachPoint.LeftBottom => AttachPoint.RightBottom,
+    AttachPoint.RightTop => AttachPoint.LeftTop,
+    AttachPoint.RightCenter => AttachPoint.LeftCenter,
+    AttachPoint.RightBottom => AttachPoint.LeftBottom,
+    _ => p,
+};
+
 /// The gradient block of ParseComponentOptions.
 fn resolveGradient(spec: GradientSpec) -> Gradient {
     var g = Gradient.none();
@@ -776,6 +819,8 @@ public struct Style {
     groupId: u32;
     focused: bool;
     disabledNow: bool;
+    /// Its sides follow the layout direction (`directed`).
+    follows: bool;
     transitionSpec: TransitionSpec?;
     /// The look the text inside takes where its own look sets nothing (`text`).
     textLook: TextStyle?;
@@ -788,6 +833,7 @@ public struct Style {
         groupId: 0,
         focused: false,
         disabledNow: false,
+        follows: false,
         transitionSpec: null,
         textLook: null,
     };
@@ -802,6 +848,15 @@ public struct Style {
     public fn separator() -> Style => Style.kind(Began.Separator);
     /// A props-only style, for state variants: `hover(Style.of().bg(BLUE_500))`.
     public fn of() -> Style => Style.row();
+
+    /// It follows the layout direction, as a view does (`Ui.setLayoutDirection`): in a right-to-left layout a row begins at
+    /// its right, and every side it names is the other one, so that `pl`, `ml`, `borderL`, `left` and `AxisAlign.Start` are at
+    /// its start. A Style without it is laid out as it is written, in both directions.
+    public fn directed(this) -> Style {
+        var s = this;
+        s.follows = true;
+        return s;
+    }
 
     /// The declaration the base props produce (no variants), e.g. for tests.
     public fn baseDecl(this) -> Decl {

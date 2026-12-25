@@ -74,9 +74,11 @@ impl Controls {
             let title = subId(id, "title", truncate<i64>(c));
             let edge = subId(id, "edge", truncate<i64>(c));
             if (p.pressed && ui.overHash(edge)) {
-                // Held at a distance from the column's right edge, which the drag keeps.
+                // Held at a distance from the column's far edge, which the drag keeps.
                 let grab = match (ui.boxOfHash(title)) {
-                    Some(b) => b.x + widths[c] - p.position.x,
+                    Some(b) =>
+                        if (ui.isRightToLeft()) b.x + b.w - widths[c] - p.position.x
+                            else b.x + widths[c] - p.position.x,
                     null => 0.0,
                 };
                 ui.captureWith(edge, grab);
@@ -92,7 +94,11 @@ impl Controls {
             if (ui.captured() == edge) {
                 if (p.down) {
                     match (ui.boxOfHash(title)) {
-                        Some(b) => { widths[c] = (p.position.x + ui.captureAnchor() - b.x).max(GRID_MIN_WIDTH); }
+                        Some(b) => {
+                            let at = p.position.x + ui.captureAnchor();
+                            let wide = if (ui.isRightToLeft()) b.x + b.w - at else at - b.x;
+                            widths[c] = wide.max(GRID_MIN_WIDTH);
+                        }
                         null => {}
                     }
                 }
@@ -167,7 +173,9 @@ impl Controls {
         let focused = ui.hasFocus(h);
         let tableId = subId(id, "table", 0);
         ui.open(
-            Style.column().idHash(tableId).w(Size.grow()).h(height).bg(ui.tone(SLATE_800)).rounded(Radius.Md).border(
+            Style.column().directed().idHash(tableId).w(Size.grow()).h(height).bg(
+                ui.tone(SLATE_800),
+            ).rounded(Radius.Md).border(
                 1.0,
                 if (focused) ui.palette().accent else ui.tone(SLATE_600),
             ),
@@ -178,7 +186,7 @@ impl Controls {
         // With the focus, the chosen row is what a screen reader is on; with none chosen, the table.
         ui.accessFlag(table, ACCESS_FOCUSED, focused && selected == null);
         ui.open(
-            Style.row().idHash(headId).w(Size.grow()).h(
+            Style.row().directed().idHash(headId).w(Size.grow()).h(
                 Size.fixed(rowH),
             ).scroll(ScrollAxis.Horizontal).bg(ui.tone(SLATE_900)),
         );
@@ -188,7 +196,9 @@ impl Controls {
             let title = subId(id, "title", truncate<i64>(c));
             let edge = subId(id, "edge", truncate<i64>(c));
             ui.open(
-                Style.row().idHash(title).w(Size.fixed(grid.widths[c])).h(Size.grow()).pl(space(3.0)).alignXY(
+                Style.row().directed().idHash(title).w(
+                    Size.fixed(grid.widths[c]),
+                ).h(Size.grow()).pl(space(3.0)).alignXY(
                     AxisAlign.Start,
                     AxisAlign.Center,
                 ).gap(space(1.0)).cursor(Cursor.Pointer).clip().hover(Style.of().bg(ui.tone(SLATE_700))),
@@ -210,15 +220,15 @@ impl Controls {
                 );
                 ui.close();
             }
-            ui.open(Style.box().w(Size.grow()));
+            ui.open(Style.box().directed().w(Size.grow()));
             ui.close();
             ui.open(
-                Style.box().idHash(edge).w(Size.fixed(GRID_EDGE)).h(Size.grow()).alignXY(
+                Style.box().directed().idHash(edge).w(Size.fixed(GRID_EDGE)).h(Size.grow()).alignXY(
                     AxisAlign.Center,
                     AxisAlign.Center,
                 ).bg(if (ui.captured() == edge) ui.palette().accent else NONE).hover(Style.of().bg(ui.tone(SLATE_500))),
             );
-            ui.open(Style.box().w(Size.fixed(1.0)).h(Size.grow()).bg(ui.tone(SLATE_600)));
+            ui.open(Style.box().directed().w(Size.fixed(1.0)).h(Size.grow()).bg(ui.tone(SLATE_600)));
             ui.close();
             ui.close();
             ui.close();
@@ -227,9 +237,9 @@ impl Controls {
         let rows = visibleLines(ui.scrollOffsetHash(h).y, viewH, rowH, count, 4);
         grid.first = rows[0];
         grid.last = rows[1];
-        ui.open(Style.column().id(id).w(Size.grow()).h(Size.grow()).scroll(ScrollAxis.Both));
+        ui.open(Style.column().directed().id(id).w(Size.grow()).h(Size.grow()).scroll(ScrollAxis.Both));
         // The rows above the view, as their height.
-        ui.open(Style.box().w(Size.fixed(grid.total)).h(Size.fixed(round<f32>(grid.first) * rowH)));
+        ui.open(Style.box().directed().w(Size.fixed(grid.total)).h(Size.fixed(round<f32>(grid.first) * rowH)));
         ui.close();
         return grid;
     }
@@ -252,7 +262,9 @@ impl Controls {
             Some(s) => s == i,
             null => false,
         };
-        var style = Style.row().idHash(row).w(Size.fixed(grid.total)).h(Size.fixed(grid.rowH)).cursor(Cursor.Pointer)
+        var style = Style.row().directed().idHash(row).w(
+            Size.fixed(grid.total),
+        ).h(Size.fixed(grid.rowH)).cursor(Cursor.Pointer)
             .bg(if (on) ui.palette().chosen else if (i % 2 == 1) ui.tone(SLATE_900) else NONE);
         if (!on) {
             style = style.hover(Style.of().bg(ui.tone(SLATE_700)));
@@ -274,7 +286,7 @@ impl Controls {
         // Named after its row, the container open around it; outside a row it is only a box.
         let row = ui.accessContainer();
         let cell = virtualRowId(row ^ 0x43454C4C, column);
-        var style = Style.row().w(Size.fixed(w)).h(Size.grow()).px(space(3.0)).alignXY(
+        var style = Style.row().directed().w(Size.fixed(w)).h(Size.grow()).px(space(3.0)).alignXY(
             AxisAlign.Start,
             AxisAlign.Center,
         ).gap(space(1.0)).clip();
@@ -290,7 +302,9 @@ impl Controls {
 
     /// Ends a data grid: the rows below the view, as their height, and the grid itself.
     public fn endDataGrid(ui: borrow mut Ui, grid: borrow DataGrid) {
-        ui.open(Style.box().w(Size.fixed(1.0)).h(Size.fixed(round<f32>(grid.count - grid.last) * grid.rowH)));
+        ui.open(
+            Style.box().directed().w(Size.fixed(1.0)).h(Size.fixed(round<f32>(grid.count - grid.last) * grid.rowH)),
+        );
         ui.close();
         ui.close();
         ui.close();

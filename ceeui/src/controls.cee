@@ -107,7 +107,7 @@ public struct Controls {
         destructive: bool,
         enabled: bool = true,
     ) -> bool {
-        let look = Style.box().px(space(4.0)).py(space(2.0)).bg(ui.tone(SLATE_700)).rounded(Radius.Md)
+        let look = Style.box().directed().px(space(4.0)).py(space(2.0)).bg(ui.tone(SLATE_700)).rounded(Radius.Md)
             .hover(Style.of().bg(ui.tone(SLATE_600))).active(Style.of().bg(ui.tone(SLATE_500)))
             .focus(Style.of().ring(2.0, ui.palette().ring, 2.0));
         let ink = TextStyle.of().color(if (destructive) ui.warning(RED_400) else ui.tone(SLATE_100));
@@ -123,7 +123,7 @@ public struct Controls {
         destructive: bool,
         enabled: bool = true,
     ) -> bool {
-        let look = Style.row().w(Size.grow()).rounded(Radius.Sm).active(Style.of().opacity(0.6))
+        let look = Style.row().directed().w(Size.grow()).rounded(Radius.Sm).active(Style.of().opacity(0.6))
             .focus(Style.of().ring(2.0, ui.palette().ring, 2.0));
         let ink = TextStyle.of().color(if (destructive) ui.warning(RED_500) else ui.palette().accent);
         return pressable(mut ui, h, label, look, ink, enabled);
@@ -150,7 +150,7 @@ public struct Controls {
             ui.presenting.swipeEdge = colour; // the first at the end, the last at the start, is beside the room
         }
         let along = if (!full) AxisAlign.Center else if (ui.presenting.swipeLeading) AxisAlign.End else AxisAlign.Start;
-        var look = Style.row().h(Size.grow()).px(space(4.0)).alignXY(along, AxisAlign.Center).bg(colour)
+        var look = Style.row().directed().h(Size.grow()).px(space(4.0)).alignXY(along, AxisAlign.Center).bg(colour)
             .focus(Style.of().ring(2.0, ui.palette().ring, 0.0));
         if (full) {
             look = look.w(Size.grow());
@@ -171,7 +171,10 @@ public struct Controls {
         ui.registerFocusable(h); // Tab reaches it, and Space or Enter flips it
         let focused = ui.hasFocus(h);
         ui.open(
-            Style.row().idHash(h).gap(space(2.0)).alignXY(AxisAlign.Start, AxisAlign.Center).cursor(Cursor.Pointer)
+            Style.row().directed().idHash(h).gap(space(2.0)).alignXY(
+                AxisAlign.Start,
+                AxisAlign.Center,
+            ).cursor(Cursor.Pointer)
                 .rounded(Radius.Sm).isFocused(focused).focus(Style.of().ring(2.0, ui.palette().ring, 2.0)),
         );
         if (ui.pressedOn(h) || ui.activatedByKey(h)) {
@@ -212,7 +215,9 @@ public struct Controls {
             changed = true;
         }
         ui.open(
-            Style.row().idHash(h).w(Size.fixed(51.0)).h(Size.fixed(31.0)).p(2.0).rounded(Radius.Full).alignXY(
+            Style.row().directed().idHash(h).w(
+                Size.fixed(51.0),
+            ).h(Size.fixed(31.0)).p(2.0).rounded(Radius.Full).alignXY(
                 if (value) AxisAlign.End else AxisAlign.Start,
                 AxisAlign.Center,
             ).bg(if (value) ui.palette().accent else ui.tone(SLATE_600)).cursor(Cursor.Pointer).isFocused(focused)
@@ -239,7 +244,11 @@ public struct Controls {
         let done = Math.clamp(fraction, 0.0, 1.0);
         let trackWidth = match (width) { Some(w) => Size.fixed(w), null => Size.grow() };
         let fillWidth = match (width) { Some(w) => Size.fixed(done * w), null => Size.percent(done) };
-        ui.open(Style.box().idHash(h).w(trackWidth).h(Size.fixed(6.0)).bg(ui.tone(SLATE_700)).rounded(Radius.Full));
+        ui.open(
+            Style.box().directed().idHash(h).w(trackWidth).h(
+                Size.fixed(6.0),
+            ).bg(ui.tone(SLATE_700)).rounded(Radius.Full),
+        );
         // Said as a text, "Upload, 40%": AccessRole has no progress bar for the hosts to tell their readers of.
         var spoken = [0u8; 160];
         var said = TextWriter.create(mut spoken[..]);
@@ -248,7 +257,7 @@ public struct Controls {
         said.signed(truncate<i64>((done * 100.0).round()));
         said.byte('%');
         let _ = ui.access(h, AccessRole.Text, said.written());
-        ui.open(Style.box().w(fillWidth).h(Size.grow()).bg(ui.palette().accent).rounded(Radius.Full));
+        ui.open(Style.box().directed().w(fillWidth).h(Size.grow()).bg(ui.palette().accent).rounded(Radius.Full));
         ui.close();
         ui.close();
     }
@@ -274,7 +283,7 @@ public struct Controls {
                 path.lineTo(x, y);
             }
         }
-        ui.open(Style.box().idHash(h).size(Size.fixed(side)));
+        ui.open(Style.box().directed().idHash(h).size(Size.fixed(side)));
         ui.path(Style.box().size(Size.fixed(side)), path.bytes(), PathLook.stroke(Color.hex(ink), width));
         let _ = ui.access(h, AccessRole.Image, "Loading".bytes());
         ui.close();
@@ -283,7 +292,7 @@ public struct Controls {
 
     /// The text field's shared frame style (minH keeps it one line tall while empty). Clipped: the field takes the
     /// room its parent gives and scrolls its one line of text in it (fieldShift), so a long text widens neither the
-    /// field nor its parent.
+    /// field nor its parent. Not `directed`: a field's text says its side (fieldAtRight).
     fn fieldStyle(ui: borrow Ui, h: u32, focused: bool) -> Style =>
         Style.box().idHash(h).w(Size.grow()).px(space(3.0)).py(space(2.0)).clip()
             .minH(
@@ -309,7 +318,7 @@ public struct Controls {
         ui.registerFocusable(h);
         let focused = ui.hasFocus(h);
         var changed = false;
-        ui.open(Controls.fieldStyle(ui, h, focused));
+        ui.open(Controls.fieldStyle(ui, h, focused).directed());
         if (ui.pressedOn(h)) {
             ui.setFocus(h);
         } else if (ui.hasFocus(h) && ui.releasedOutside(h)) {
@@ -341,7 +350,9 @@ public struct Controls {
         let node = ui.access(h, AccessRole.TextField, name.bytes());
         ui.accessValue(node, shown);
         ui.accessCaret(node, shown.length, shown.length); // it edits at its end
-        ui.open(Style.row().alignXY(AxisAlign.Start, AxisAlign.Center));
+        // The caret is after the text: at the left of a right-to-left one, in a right-to-left layout.
+        let line = Style.row().alignXY(AxisAlign.Start, AxisAlign.Center);
+        ui.open(if (len == 0 || (!masked && bidiParagraphRtl(buf[0..len]))) line.directed() else line);
         if (len > 0) {
             ui.labelBytes(shown, TextStyle.of().color(ui.tone(SLATE_100)));
         } else if (placeholder.length > 0) {
@@ -349,7 +360,7 @@ public struct Controls {
         }
         // A blinking caret at the end (about 2 Hz) while focused.
         if (focused && (truncate<u64>((ui.time() * 2.0).floor()) & 1) == 0) {
-            ui.open(Style.box().w(Size.fixed(2.0)).h(Size.fixed(18.0)).bg(ui.tone(SLATE_200)));
+            ui.open(Style.box().directed().w(Size.fixed(2.0)).h(Size.fixed(18.0)).bg(ui.tone(SLATE_200)));
             ui.close();
         }
         ui.close();
@@ -379,7 +390,9 @@ public struct Controls {
         let pop = id.part("pop", -1);
         var changed = false;
         ui.open(
-            Style.box().idHash(h).w(Size.grow()).px(space(3.0)).py(space(2.0)).bg(ui.tone(SLATE_800)).rounded(Radius.Md)
+            Style.box().directed().idHash(h).w(Size.grow()).px(space(3.0)).py(space(2.0)).bg(
+                ui.tone(SLATE_800),
+            ).rounded(Radius.Md)
                 .cursor(Cursor.Pointer).border(1.0, ui.tone(SLATE_600)).hover(Style.of().bg(ui.tone(SLATE_700))),
         );
         if (ui.pressedOn(h)) {
@@ -390,30 +403,36 @@ public struct Controls {
             ui.accessValue(node, items[selected].bytes());
         }
         ui.accessFlag(node, ACCESS_EXPANDED, open);
-        ui.open(Style.row().w(Size.grow()).alignXY(AxisAlign.Start, AxisAlign.Center));
+        ui.open(Style.row().directed().w(Size.grow()).alignXY(AxisAlign.Start, AxisAlign.Center));
         if (selected < items.length) {
             ui.label(items[selected], TextStyle.of().color(ui.tone(SLATE_100)));
         }
-        ui.open(Style.box().w(Size.grow()));
+        ui.open(Style.box().directed().w(Size.grow()));
         ui.close();
         ui.open(Style.box().size(Size.fixed(14.0)).icon(ICON_CHEVRON_DOWN, ui.tone(SLATE_400), 0.0));
         ui.close();
         ui.close();
         if (open) {
             // A floating list below the trigger, layered above everything.
-            ui.open(Style.box().idHash(pop).absolute().top(38.0).z(200).w(Size.fixed(200.0)).h(Size.fit()).maxH(220.0)
-                .bg(ui.tone(SLATE_900)).rounded(Radius.Md).border(
-                1.0,
-                ui.tone(SLATE_600),
-            ).scroll(ScrollAxis.Vertical).p(space(1.0)));
+            ui.open(
+                Style.box().directed().idHash(pop).absolute().top(38.0).z(200).w(
+                    Size.fixed(200.0),
+                ).h(Size.fit()).maxH(220.0)
+                    .bg(ui.tone(SLATE_900)).rounded(Radius.Md).border(
+                    1.0,
+                    ui.tone(SLATE_600),
+                ).scroll(ScrollAxis.Vertical).p(space(1.0)),
+            );
             // The open list's choices are a menu's items to a screen reader (CeeSafe ADR 0207).
             let menu = id.part("menu", 0);
-            ui.open(Style.column().idHash(menu).w(Size.grow()).gap(space(1.0)));
+            ui.open(Style.column().directed().idHash(menu).w(Size.grow()).gap(space(1.0)));
             let _ = ui.access(menu, AccessRole.Menu, "".bytes());
             for (i in 0..items.length) {
                 let row = id.part("", truncate<i64>(i));
                 let isSelected = i == selected;
-                var style = Style.box().idHash(row).w(Size.grow()).px(space(3.0)).py(space(2.0)).rounded(Radius.Sm)
+                var style = Style.box().directed().idHash(row).w(
+                    Size.grow(),
+                ).px(space(3.0)).py(space(2.0)).rounded(Radius.Sm)
                     .cursor(Cursor.Pointer).bg(if (isSelected) ui.palette().chosen else NONE);
                 if (!isSelected) {
                     style = style.hover(Style.of().bg(ui.tone(SLATE_700)));
@@ -462,20 +481,22 @@ public struct Controls {
             }
         }
         ui.open(
-            Style.box().idHash(h).w(Size.grow()).h(height).bg(
+            Style.box().directed().idHash(h).w(Size.grow()).h(height).bg(
                 ui.tone(SLATE_800),
             ).rounded(Radius.Md).scroll(ScrollAxis.Vertical)
                 .border(1.0, if (focused) ui.palette().accent else ui.tone(SLATE_600)).p(space(1.0)),
         );
         // The rows are a list's items to a screen reader: "3 of 12" (CeeSafe ADR 0207).
         let list = subId(id, "list", 0);
-        ui.open(Style.column().idHash(list).w(Size.grow()).gap(space(1.0)));
+        ui.open(Style.column().directed().idHash(list).w(Size.grow()).gap(space(1.0)));
         let listNode = ui.access(list, AccessRole.List, "".bytes());
         ui.accessFlag(listNode, ACCESS_FOCUSED, focused && selected >= items.length);
         for (i in 0..items.length) {
             let row = subId(id, "", truncate<i64>(i));
             let isSelected = i == selected;
-            var style = Style.box().idHash(row).w(Size.grow()).px(space(3.0)).py(space(2.0)).rounded(Radius.Sm)
+            var style = Style.box().directed().idHash(row).w(
+                Size.grow(),
+            ).px(space(3.0)).py(space(2.0)).rounded(Radius.Sm)
                 .cursor(Cursor.Pointer).bg(if (isSelected) ui.palette().chosen else NONE);
             if (!isSelected) {
                 style = style.hover(Style.of().bg(ui.tone(SLATE_700)));
@@ -508,20 +529,22 @@ public struct Controls {
         let h = hashId(id);
         var changed = false;
         ui.open(
-            Style.box().idHash(h).w(Size.grow()).h(height).bg(
+            Style.box().directed().idHash(h).w(Size.grow()).h(height).bg(
                 ui.tone(SLATE_800),
             ).rounded(Radius.Md).scroll(ScrollAxis.Vertical)
                 .border(1.0, ui.tone(SLATE_600)).p(space(1.0)),
         );
         // The rows are a list's items to a screen reader: "3 of 12" (CeeSafe ADR 0207).
         let list = subId(id, "list", 0);
-        ui.open(Style.column().idHash(list).w(Size.grow()).gap(space(1.0)));
+        ui.open(Style.column().directed().idHash(list).w(Size.grow()).gap(space(1.0)));
         let _ = ui.access(list, AccessRole.List, "".bytes());
         for (i in 0..items.length) {
             let row = subId(id, "", truncate<i64>(i));
             let on = i < selected.length && selected[i];
             ui.registerFocusable(row); // each row a Tab stop, as a checkbox is; Space or Enter flips it
-            var style = Style.box().idHash(row).w(Size.grow()).px(space(3.0)).py(space(2.0)).rounded(Radius.Sm)
+            var style = Style.box().directed().idHash(row).w(
+                Size.grow(),
+            ).px(space(3.0)).py(space(2.0)).rounded(Radius.Sm)
                 .cursor(Cursor.Pointer).bg(if (on) ui.palette().chosen else NONE).isFocused(ui.hasFocus(row)).focus(
                 Style.of().ring(2.0, ui.palette().ring, 2.0),
             );
@@ -578,7 +601,8 @@ public struct Controls {
         match (track) {
             Some(bb) => {
                 if (ui.captured() == h && p.down && bb.w > 0.0) {
-                    let t = Math.clamp((p.position.x - bb.x) / bb.w, 0.0, 1.0);
+                    let along = Math.clamp((p.position.x - bb.x) / bb.w, 0.0, 1.0);
+                    let t = if (ui.rightToLeft) 1.0 - along else along;
                     let next = min + t * (max - min);
                     if (next != value) {
                         value = next;
@@ -601,13 +625,15 @@ public struct Controls {
         let trackWidth = match (width) { Some(w) => Size.fixed(w), null => Size.grow() };
         let fillWidth = match (width) { Some(w) => Size.fixed(frac * w), null => Size.percent(frac) };
         ui.open(
-            Style.box().idHash(h).w(trackWidth).h(Size.fixed(16.0)).bg(ui.tone(SLATE_700)).rounded(Radius.Xl).cursor(
+            Style.box().directed().idHash(h).w(trackWidth).h(
+                Size.fixed(16.0),
+            ).bg(ui.tone(SLATE_700)).rounded(Radius.Xl).cursor(
                 Cursor.Pointer,
             ),
         );
         let node = ui.access(h, AccessRole.Slider, name.bytes());
         ui.accessRange(node, min, max, value);
-        ui.open(Style.box().w(fillWidth).h(Size.grow()).bg(ui.palette().accent).rounded(Radius.Xl));
+        ui.open(Style.box().directed().w(fillWidth).h(Size.grow()).bg(ui.palette().accent).rounded(Radius.Xl));
         ui.close();
         ui.close();
         return changed;
@@ -621,13 +647,13 @@ public struct Controls {
     public fn radioAt(ui: borrow mut Ui, id: ControlId, items: Slice<StringView>, selected: borrow mut usize) -> bool {
         let h = id.hash;
         var changed = false;
-        ui.open(Style.column().idHash(h).gap(space(2.0)));
+        ui.open(Style.column().directed().idHash(h).gap(space(2.0)));
         for (i in 0..items.length) {
             let row = id.part("", truncate<i64>(i));
             ui.registerFocusable(row); // each option a Tab stop; Space or Enter selects it
             let focused = ui.hasFocus(row);
             ui.open(
-                Style.row().idHash(row).gap(space(2.0)).alignXY(
+                Style.row().directed().idHash(row).gap(space(2.0)).alignXY(
                     AxisAlign.Start,
                     AxisAlign.Center,
                 ).cursor(Cursor.Pointer).rounded(Radius.Sm).isFocused(focused)
@@ -660,12 +686,12 @@ public struct Controls {
     public fn tabsAt(ui: borrow mut Ui, id: ControlId, items: Slice<StringView>, active: borrow mut usize) -> bool {
         let h = id.hash;
         var changed = false;
-        ui.open(Style.row().idHash(h).gap(space(1.0)));
+        ui.open(Style.row().directed().idHash(h).gap(space(1.0)));
         let _ = ui.access(h, AccessRole.TabList, "".bytes()); // "tab 2 of 4" (CeeSafe ADR 0207)
-        // The open tab is the bar's Tab stop; with the focus on it, Left and Right open the one beside it.
+        // The open tab is the bar's Tab stop; with the focus on it, Left and Right open the one on that side.
         let n = items.length;
         if (n > 0 && active < n && ui.hasFocus(id.part("", truncate<i64>(active)))) {
-            let step = if (ui.keyHit(Key.Right)) 1 else if (ui.keyHit(Key.Left)) n - 1 else 0;
+            let step = if (ui.keyHit(ui.keyOnwards())) 1 else if (ui.keyHit(ui.keyBack())) n - 1 else 0;
             if (step != 0) {
                 active = (active + step) % n;
                 changed = true;
@@ -678,7 +704,9 @@ public struct Controls {
             if (on) {
                 ui.registerFocusable(tab);
             }
-            var style = Style.box().idHash(tab).px(space(3.0)).py(space(2.0)).roundedT(Radius.Md).cursor(Cursor.Pointer)
+            var style = Style.box().directed().idHash(tab).px(
+                space(3.0),
+            ).py(space(2.0)).roundedT(Radius.Md).cursor(Cursor.Pointer)
                 .bg(if (on) ui.tone(SLATE_700) else NONE).isFocused(ui.hasFocus(tab)).focus(
                 Style.of().ring(2.0, ui.palette().ring, 2.0),
             );
@@ -710,7 +738,11 @@ public struct Controls {
         Controls.popupHash(mut ui, hashId(id), mut open, x, y);
 
     /// `popup` for an id that is made and not written.
-    public fn popupHash(ui: borrow mut Ui, h: u32, open: borrow mut bool, x: f32, y: f32) -> bool {
+    public fn popupHash(ui: borrow mut Ui, h: u32, open: borrow mut bool, x: f32, y: f32) -> bool =>
+        Controls.popupFrom(mut ui, h, mut open, x, y, false);
+
+    /// The same, to the left of `x` with `leftwards`: moved right when it would pass the left edge.
+    fn popupFrom(ui: borrow mut Ui, h: u32, open: borrow mut bool, x: f32, y: f32, leftwards: bool) -> bool {
         if (!open) {
             return false;
         }
@@ -723,6 +755,9 @@ public struct Controls {
             Some(b) => {
                 let right = screen.w - safe.right - margin;
                 let bottom = screen.h - safe.bottom - margin;
+                if (leftwards) {
+                    left = (x - b.w).max(safe.left + margin);
+                }
                 if (left + b.w > right) {
                     left = right - b.w;
                 }
@@ -775,7 +810,7 @@ public struct Controls {
 
     /// `menuItem` for an id that is made and not written: a view's (a Button in a `.contextMenu`).
     public fn menuItemHash(ui: borrow mut Ui, row: u32, label: StringView, enabled: bool, destructive: bool) -> bool {
-        let look = Style.box().idHash(row).w(Size.grow()).px(space(3.0)).py(space(2.0)).rounded(Radius.Sm);
+        let look = Style.box().directed().idHash(row).w(Size.grow()).px(space(3.0)).py(space(2.0)).rounded(Radius.Sm);
         ui.open(
             if (enabled) look.cursor(Cursor.Pointer).hover(
                 Style.of().bg(if (destructive) RED_600 else ui.palette().chosen),
@@ -795,7 +830,7 @@ public struct Controls {
 
     /// A line between groups of a popup's menu items.
     public fn menuSeparator(ui: borrow mut Ui) {
-        ui.open(Style.box().w(Size.grow()).h(Size.fixed(1.0)).my(space(1.0)).bg(ui.line(SLATE_700)));
+        ui.open(Style.box().directed().w(Size.grow()).h(Size.fixed(1.0)).my(space(1.0)).bg(ui.line(SLATE_700)));
         ui.close();
     }
 
@@ -830,7 +865,7 @@ public struct Controls {
         }
         var chosen: usize? = null;
         let menu = subId(id, "menu", 0);
-        ui.open(Style.column().idHash(menu).minW(180.0));
+        ui.open(Style.column().directed().idHash(menu).minW(180.0));
         let _ = ui.access(menu, AccessRole.Menu, "".bytes()); // its items, "2 of 5" (CeeSafe ADR 0207)
         for (i in 0..items.length) {
             if (Controls.menuItem(mut ui, id, i, items[i], i >= enabled.length || enabled[i], false)) {
@@ -910,10 +945,12 @@ public struct Controls {
         var changed = false;
         let dec = id.part("dec", -1);
         let inc = id.part("inc", -1);
-        ui.open(Style.row().idHash(h).gap(space(1.0)).alignXY(AxisAlign.Start, AxisAlign.Center).p(space(1.0))
-            .rounded(Radius.Md).isFocused(focused).border(1.0, ui.tone(SLATE_600)).focus(
-            Style.of().border(2.0, ui.palette().ring),
-        ));
+        ui.open(
+            Style.row().directed().idHash(h).gap(space(1.0)).alignXY(AxisAlign.Start, AxisAlign.Center).p(space(1.0))
+                .rounded(Radius.Md).isFocused(focused).border(1.0, ui.tone(SLATE_600)).focus(
+                Style.of().border(2.0, ui.palette().ring),
+            ),
+        );
         if (ui.pressedOn(h)) {
             ui.setFocus(h);
         }
@@ -930,7 +967,7 @@ public struct Controls {
         said.signed(value as i64);
         ui.accessValue(node, said.written());
         ui.open(
-            Style.box().idHash(dec).size(
+            Style.box().directed().idHash(dec).size(
                 Size.fixed(22.0),
             ).bg(ui.tone(SLATE_700)).rounded(Radius.Sm).cursor(Cursor.Pointer).center()
                 .icon(ICON_MINUS, ui.tone(SLATE_100), 0.0).hover(Style.of().bg(ui.tone(SLATE_600))),
@@ -940,14 +977,14 @@ public struct Controls {
             changed = true;
         }
         ui.close();
-        ui.open(Style.box().w(Size.fixed(44.0)).h(Size.fixed(22.0)).center());
+        ui.open(Style.box().directed().w(Size.fixed(44.0)).h(Size.fixed(22.0)).center());
         var digits = [0u8; 24];
         var w = TextWriter.create(mut digits[..]);
         w.signed(value as i64);
         ui.labelBytes(w.written(), TextStyle.of().color(ui.tone(SLATE_100)));
         ui.close();
         ui.open(
-            Style.box().idHash(inc).size(
+            Style.box().directed().idHash(inc).size(
                 Size.fixed(22.0),
             ).bg(ui.tone(SLATE_700)).rounded(Radius.Sm).cursor(Cursor.Pointer).center()
                 .icon(ICON_PLUS, ui.tone(SLATE_100), 0.0).hover(Style.of().bg(ui.tone(SLATE_600))),
