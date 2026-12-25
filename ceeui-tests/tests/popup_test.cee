@@ -196,3 +196,39 @@ fn aPopupHoldsItsSeparators() -> Result<void, TestFailure> {
     Check.isTrue(last.y + last.h <= column.y + column.h + 0.5, "the column holds its last item")?;
     return Check.isTrue(column.y + column.h <= popup.y + popup.h + 0.5, "the popup holds its column");
 }
+
+@test
+fn thePressThatOpensAPopupLeavesItOpen() -> Result<void, TestFailure> {
+    var storage = [0u8; 524288];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, 100.0, 60.0);
+    var open = false;
+    let _ = menuFrame(mut ui, mut platform, mut open, 100.0, 60.0)?;
+    // As a button's press or a click with Control opens it: in the frame of the first button's press.
+    for (_round in 0..2) {
+        platform.pointerState.down = true;
+        platform.pointerState.pressed = true;
+        open = true;
+        let _ = menuFrame(mut ui, mut platform, mut open, 100.0, 60.0)?;
+        Check.isTrue(open, "open after the press that opened it")?;
+        platform.pointerState.pressed = false;
+        platform.pointerState.down = false;
+        platform.pointerState.released = true;
+        let chosen = menuFrame(mut ui, mut platform, mut open, 100.0, 60.0)?;
+        platform.pointerState.released = false;
+        Check.isTrue(open && chosen == null, "and after the button came up")?;
+        // The next press outside closes it.
+        platform.pointerState.position = Vec2 { x: 20.0, y: 20.0 };
+        let _ = menuFrame(mut ui, mut platform, mut open, 100.0, 60.0)?;
+        platform.pointerState.down = true;
+        platform.pointerState.pressed = true;
+        let _ = menuFrame(mut ui, mut platform, mut open, 100.0, 60.0)?;
+        Check.isTrue(!open, "closed by a press outside")?;
+        platform.pointerState.down = false;
+        platform.pointerState.pressed = false;
+        let _ = menuFrame(mut ui, mut platform, mut open, 100.0, 60.0)?;
+        platform.pointerState.position = Vec2 { x: 100.0, y: 60.0 };
+    }
+    return Ok();
+}
