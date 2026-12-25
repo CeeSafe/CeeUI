@@ -62,10 +62,13 @@ jobs:
         run: ceesafec --version
 
       # wasm-ld (lld) for the web host; a screen in memory (xvfb) to open windows on; Vulkan's headers for the GPU
-      # host; Liberation fonts, which have Arial's and Courier New's metrics, for the headless and browser hosts.
+      # host; Liberation fonts, which have Arial's and Courier New's metrics, for the headless and browser hosts;
+      # WebKitGTK, which ceeui-webview shows web pages with.
       - name: Libraries (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libvulkan-dev fonts-liberation lld xvfb
+        run: >-
+          sudo apt-get update && sudo apt-get install -y libvulkan-dev fonts-liberation lld xvfb
+          libwebkit2gtk-4.1-0
 
       # The GPU host's Vulkan backend includes <vulkan/vulkan.h> from $VULKAN_SDK/Include; the headers alone do.
       - name: Vulkan headers (Windows)
@@ -78,7 +81,8 @@ jobs:
         run: |
           set -e
           for p in ceeui ceeui-capi ceeui-demo ceeui-demo-tasks ceeui-desktop ceeui-dev ceeui-fonts \
-                   ceeui-tasks ceeui-web ceeui-pack ceeui-tests ceeui-hosts/headless \
+                   ceeui-tasks ceeui-web ceeui-webview ceeui-pack ceeui-tests ceeui-tests/web-pages \
+                   ceeui-hosts/headless \
                    ceeui-hosts/desktop ceeui-hosts/gpu ceeui-hosts/terminal ceeui-hosts/browser \
                    ceeui-hosts/web; do
             echo "== $p"
@@ -176,6 +180,13 @@ jobs:
       - name: runApp, call by call
         run: |
           if [ "$RUNNER_OS" = Windows ]; then python tools/run_app_check.py; else python3 tools/run_app_check.py; fi
+
+      # ceeui-webview with the system's own web view, over sites that the script serves. Windows has none yet.
+      - name: Web pages in a window
+        if: runner.os != 'Windows'
+        run: |
+          if [ "$(uname -s)" = Linux ]; then xvfb-run -a python3 tools/web_pages_check.py
+          else python3 tools/web_pages_check.py; fi
 
       - name: A new app from the template
         if: runner.os != 'Windows' # ceeui-pack needs a Unix

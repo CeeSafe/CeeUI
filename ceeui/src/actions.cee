@@ -333,6 +333,24 @@ impl<region r> Ui<r> {
         this.dispatchNext(hashId(name));
     }
 
+    /// Runs the action that `stroke` is bound to everywhere, on the next frame, for a key that did not come with the
+    /// window's input: a web page's, which has the keys itself. False when no action is, or one that CeeUI does itself, as
+    /// copying: that was for the page.
+    public fn dispatchKeystroke(borrow mut this, stroke: Keystroke) -> bool {
+        var action: u32 = 0;
+        for (k in 0..this.bindings.length()) {
+            let b = this.bindings.get(k);
+            if (b.context == 0 && this.bindingMatches(b, stroke)) {
+                action = b.action;
+            }
+        }
+        if (action == 0 || builtinCommand(action).isSome()) {
+            return false;
+        }
+        this.dispatchNext(action);
+        return true;
+    }
+
     fn dispatchNext(borrow mut this, action: u32) {
         if (this.queuedCount < 8) {
             this.queuedActions[this.queuedCount] = action;

@@ -1,0 +1,675 @@
+// SPDX-License-Identifier: MIT
+// Web pages in a CeeUI window, shown by the system's own web view: WebKit on macOS, and WebKitGTK on Linux with X11. The
+// frame gives a page a place with `show`, and `tend` puts the page there once the frame is laid out:
+//
+//     var pages = WebPages.create();
+//     if (!pages.start(window)) { /* this system has no web view */ }
+//     let page = pages.open(WebKind.Site, window);
+//     let _ = pages.go(page, "https://example.org/");
+//     … each frame, where the page is to be: pages.show(mut ui, page);
+//     … after each frame: pages.tend(mut ui, window);
+//     loop { let news = pages.next() ?? { break; }; … }
+//
+// The page lies over what CeeUI draws. What is to be seen above it, as a menu, is named with `cover`.
+
+import ceeui;
+
+// c/webview.c, whose first comment says what each does and who owns what.
+extern "C" {
+    fn ceeui_page_start() -> i32;
+    @effects(sleep)
+    fn ceeui_page_wait(waiter: i32, known: u64) -> u64;
+    fn ceeui_page_wake(waiter: i32);
+    fn ceeui_page_keep(folder: *CChar);
+    fn ceeui_page_plain();
+    fn ceeui_page_open(window: u64, view: u64, script: *CChar, flags: u32) -> u32;
+    fn ceeui_page_place(page: u32, box: *f64, scale: f64, shown: i32, holes: *f64, count: usize);
+    fn ceeui_page_go(page: u32, address: *CChar);
+    fn ceeui_page_do(page: u32, what: i32);
+    fn ceeui_page_run(page: u32, script: *CChar);
+    fn ceeui_page_give(request: u64, status: i32, kind: *CChar, headers: *CChar, bytes: *u8, length: usize);
+    fn ceeui_page_focus(page: u32, on: i32);
+    fn ceeui_page_undoes(page: u32);
+    fn ceeui_page_undo(page: u32, again: i32) -> i32;
+    fn ceeui_page_stands(page: u32) -> u32;
+    fn ceeui_page_close(page: u32);
+    fn ceeui_page_next(page: *mut u32, request: *mut u64, length: *mut usize) -> i32;
+    fn ceeui_page_take(into: *mut u8, room: usize);
+}
+
+/// The scheme of the addresses that an app's own pages load from the app: "ceeui-page://anything/you/like". Give pages
+/// that are to be kept apart different hosts.
+public const OWN_SCHEME: StringView<static> = "ceeui-page";
+/// The longest message that a page may send, in bytes; a longer one is dropped.
+const MOST_SAID: usize = 67108864;
+
+/// What a page is for.
+public enum WebKind {
+    /// Shows what is on the web, as a browser's tab does. It has no way to talk with the app. What it stores, as cookies,
+    /// is kept in the folder that `keepIn` named, or without one until the program ends.
+    Site,
+    /// As `Site`, but nothing it stores is kept after the program ends.
+    PrivateSite,
+    /// Shows the app's own documents, which it asks the app for (`WebNews.Request`), and talks with the app. The script
+    /// runs first in each document; `window.webkit.messageHandlers.ceeui.postMessage(text)` sends `WebNews.Message`. A
+    /// link to anywhere else is only told.
+    Own(String),
+}
+
+/// What a page tells the app.
+public enum WebNews {
+    /// Its title, address, progress or history changed; `title`, `address` and the others have them.
+    Changed,
+    /// It could not be loaded: the address, and the system's words for why. The page shows what it did before, or nothing.
+    Failed(String, String),
+    /// It would open this address in a new window. None was opened: open a page for it, or do nothing.
+    Window(String),
+    /// It would save a file, or cannot show what is at this address. Nothing was saved.
+    File(String),
+    /// It would go to an address that is not for it: of another program, as `mailto:`, or for an own page any on the web.
+    /// The page chose this address, so ask before anything opens it.
+    Link(String),
+    /// It has the keys now, or has not any more.
+    Keys(bool),
+    /// A key with Control, Alt or Command, a function key or Escape, that the page did not use and no action is bound to.
+    Key(Keystroke),
+    /// Its process ended, and it is blank. `reload` starts it again.
+    Gone,
+    /// Text that an own page's script sent. Frames of others within the page can send too: have the script put a secret
+    /// before what it sends if it shows any.
+    Message(String),
+    /// An own page wants what is at this address; `answer` takes the number.
+    Request(u64, String),
+}
+
+/// News, and the page that it is of.
+public struct WebHeard {
+    public page: u32;
+    public news: WebNews;
+}
+
+struct WebPage {
+    number: u32;
+    own: bool;
+    title: String;
+    address: String;
+    /// As the C code tells it: how far it is loaded, 256 while it loads, 512 and 1024 when it can go back and forward.
+    state: u32;
+    /// This frame has a place for it.
+    wanted: bool;
+    shown: bool;
+    keys: bool;
+
+    /// Safety: only numbers are passed. The page is known no more after this.
+    drop { unsafe { ceeui_page_close(this.number); } }
+}
+
+/// The web pages of one window. Use it on the window's thread, and call `end`, or drop it, before the window closes.
+public struct WebPages {
+    pages: Vector<WebPage>;
+    /// What the pages wait for news with; 0 without a web view.
+    waiter: i32;
+    /// The page that is to have the keys, or 0.
+    wanted: u32;
+    covers: Vector<u32>;
+    news: Vector<WebHeard>;
+    keeps: bool;
+
+    public fn create() -> WebPages => WebPages {
+        pages: Vector<WebPage>.create(),
+        waiter: 0,
+        wanted: 0,
+        covers: Vector<u32>.create(),
+        news: Vector<WebHeard>.create(),
+        keeps: false,
+    };
+
+    /// Gets the system's web view ready, and has it wake `window` when a page has news. False when there is none: on
+    /// Windows and phones, under Wayland, and on a Linux without `libwebkit2gtk-4.1`. Then no page can be opened.
+    /// Safety: only numbers are passed, and the thread only waits.
+    public fn start(borrow mut this, window: borrow Window) -> bool {
+        if (this.waiter > 0) {
+            return true;
+        }
+        let (first, second) = placeOf(window);
+        if (first == 0 || second == 0) {
+            return false;
+        }
+        this.waiter = unsafe { ceeui_page_start() };
+        if (this.waiter <= 0) {
+            return false;
+        }
+        let waiter = this.waiter;
+        let waker = window.waker();
+        let _ = Thread.service("web pages", move () => {
+            var known: u64 = 0;
+            loop {
+                known = unsafe { ceeui_page_wait(waiter, known) };
+                if (known == 0) {
+                    break;
+                }
+                waker.wake();
+            }
+        });
+        return true;
+    }
+
+    /// Has the `Site` pages that are opened from now on keep cookies and the like in `folder`, which must be there. macOS
+    /// has a folder of its own for each app, and uses that. Call it once, after `start`.
+    /// Safety: the text ends with a zero byte, and is copied.
+    public fn keepIn(borrow mut this, folder: StringView) {
+        if (this.waiter <= 0) {
+            return;
+        }
+        this.keeps = true;
+        let text = ended(folder);
+        unsafe { ceeui_page_keep(text[..].ptr as *CChar); }
+    }
+
+    /// Keeps macOS from correcting what is typed in pages, and from putting other quotes and dashes in it: for pages in
+    /// which code is typed. It is for the whole program; call it after `start` and before the first `open`.
+    /// Safety: nothing is passed.
+    public fn typePlainly(borrow this) {
+        if (this.waiter > 0) {
+            unsafe { ceeui_page_plain(); }
+        }
+    }
+
+    /// Opens a page, which stays hidden until a frame shows it. It gives the page's number, which is never used twice, or
+    /// 0 when there is no web view.
+    /// Safety: the window is open, as it is borrowed; the script ends with a zero byte, and is copied.
+    public fn open(borrow mut this, kind: WebKind, window: borrow Window) -> u32 {
+        if (this.waiter <= 0) {
+            return 0;
+        }
+        let (first, second) = placeOf(window);
+        var flags: u32 = 0;
+        var own = false;
+        var script = ended("");
+        match (kind) {
+            WebKind.Site => { flags = if (this.keeps) 3 else 1; }
+            WebKind.PrivateSite => { flags = 1; }
+            WebKind.Own(text) => {
+                own = true;
+                script = ended(text.view());
+            }
+        }
+        let number = unsafe { ceeui_page_open(first, second, script[..].ptr as *CChar, flags) };
+        if (number != 0) {
+            this.pages.push(WebPage {
+                number: number,
+                own: own,
+                title: String.create(),
+                address: String.create(),
+                state: 0,
+                wanted: false,
+                shown: false,
+                keys: false,
+            });
+        }
+        return number;
+    }
+
+    /// Closes a page.
+    public fn close(borrow mut this, page: u32) {
+        if (this.wanted == page) {
+            this.wanted = 0;
+        }
+        this.pages.retain((one) => one.number != page);
+    }
+
+    fn find(borrow this, page: u32) -> usize? {
+        for (i in 0..this.pages.length) {
+            if (this.pages[i].number == page) {
+                return Some(i);
+            }
+        }
+        return null;
+    }
+
+    /// Loads an address. A site's page takes only "https://", "http://" and "about:blank", and an own page only
+    /// OWN_SCHEME's; for others this is false, and nothing happens. An address from the user may lack its scheme: add it
+    /// first.
+    /// Safety: the text ends with a zero byte, and is copied.
+    public fn go(borrow mut this, page: u32, address: StringView) -> bool {
+        let at = this.find(page) ?? { return false; };
+        let fits = if (this.pages[at].own) startsAs(address, "ceeui-page://")
+            else startsAs(address, "https://") || startsAs(address, "http://") || address == "about:blank";
+        // A zero byte would end the address early.
+        if (!fits || address.contains("\0")) {
+            return false;
+        }
+        let text = ended(address);
+        unsafe { ceeui_page_go(page, text[..].ptr as *CChar); }
+        return true;
+    }
+
+    /// Safety: only numbers are passed.
+    fn act(borrow this, page: u32, what: i32) {
+        if (this.find(page).isSome()) {
+            unsafe { ceeui_page_do(page, what); }
+        }
+    }
+
+    /// Goes back to the document before this one.
+    public fn back(borrow mut this, page: u32) {
+        this.act(page, 1);
+    }
+
+    /// Goes forward again.
+    public fn forward(borrow mut this, page: u32) {
+        this.act(page, 2);
+    }
+
+    /// Loads the document again.
+    public fn reload(borrow mut this, page: u32) {
+        this.act(page, 3);
+    }
+
+    /// Stops loading.
+    public fn stop(borrow mut this, page: u32) {
+        this.act(page, 4);
+    }
+
+    /// The title of a site's page, or "" while it has none.
+    public fn title(borrow this, page: u32) -> StringView {
+        let at = this.find(page) ?? { return ""; };
+        return this.pages[at].title.view();
+    }
+
+    /// The address of a site's page, as the web view has it: while an address that `go` was given loads, that one.
+    public fn address(borrow this, page: u32) -> StringView {
+        let at = this.find(page) ?? { return ""; };
+        return this.pages[at].address.view();
+    }
+
+    fn state(borrow this, page: u32) -> u32 {
+        let at = this.find(page) ?? { return 0; };
+        return this.pages[at].state;
+    }
+
+    /// Whether a site's page is loading.
+    public fn loading(borrow this, page: u32) -> bool => (this.state(page) & 256) != 0;
+
+    /// How far a site's page is loaded, from 0 to 1.
+    public fn progress(borrow this, page: u32) -> f32 => round<f32>(this.state(page) & 255) / 100.0;
+
+    /// Whether a site's page can go back.
+    public fn canGoBack(borrow this, page: u32) -> bool => (this.state(page) & 512) != 0;
+
+    /// Whether a site's page can go forward.
+    public fn canGoForward(borrow this, page: u32) -> bool => (this.state(page) & 1024) != 0;
+
+    /// Whether a page has the keys.
+    public fn hasKeys(borrow this, page: u32) -> bool {
+        let at = this.find(page) ?? { return false; };
+        return this.pages[at].keys;
+    }
+
+    /// Runs a script in the page's document.
+    /// Safety: the text ends with a zero byte, and is copied.
+    public fn run(borrow mut this, page: u32, script: StringView) {
+        if (this.find(page).isSome()) {
+            let text = ended(script);
+            unsafe { ceeui_page_run(page, text[..].ptr as *CChar); }
+        }
+    }
+
+    /// Answers a `WebNews.Request`, once: `status` as in HTTP, `kind` as "text/html; charset=utf-8", and `headers` as
+    /// lines of "Name: value", or "".
+    /// Safety: the texts end with a zero byte, `bytes` is as long as it is said to be, and all are copied.
+    public fn answer(
+        borrow mut this,
+        request: u64,
+        status: i32,
+        kind: StringView,
+        headers: StringView,
+        bytes: Slice<u8>,
+    ) {
+        if (this.waiter <= 0) {
+            return;
+        }
+        let named = ended(kind);
+        let lines = ended(headers);
+        unsafe {
+            ceeui_page_give(
+                request, status, named[..].ptr as *CChar, lines[..].ptr as *CChar, bytes.ptr, bytes.length,
+            );
+        }
+    }
+
+    /// Gives a page the keys, once it is shown and no key is held. It has them until something in the window is pressed
+    /// or takes the focus. A press on the page gives it the keys by itself.
+    public fn focus(borrow mut this, page: u32) {
+        this.wanted = page;
+    }
+
+    /// In a frame: gives the page this place, which grows to fill what is around it. A page that a frame does not show is
+    /// hidden, and goes on running.
+    public fn show(borrow mut this, ui: borrow mut Ui, page: u32) {
+        ui.open(Style.column().idHash(placeId(page)).w(Size.grow()).h(Size.grow()));
+        ui.close();
+        match (this.find(page)) {
+            Some(at) => { this.pages[at].wanted = true; }
+            null => {}
+        }
+    }
+
+    /// In a frame: the element with this id, as a menu or a dialog, is to be seen above the pages. Its box is cut out of
+    /// them, so a shadow around it or a round corner shows the page. Name it in each frame that it may be there.
+    public fn cover(borrow mut this, id: StringView) {
+        this.covers.push(hashId(id));
+    }
+
+    /// After each frame: hears what the pages tell, and puts them where the frame has them. With `runApp`, call it in
+    /// `after`; in a loop of your own, after `pane.draw`. Keys that a page left unused run the actions that are bound to
+    /// them everywhere.
+    /// Safety: the numbers of a place are four, and four for each hole; all are copied.
+    public fn tend(borrow mut this, ui: borrow mut Ui, window: borrow Window) {
+        if (this.waiter <= 0) {
+            return;
+        }
+        this.hear(mut ui);
+        for (i in 0..this.pages.length) {
+            let page = borrow mut this.pages[i];
+            let at = ui.boxOfHash(placeId(page.number)) ?? Rect.zero();
+            let shows = page.wanted && at.w >= 1.0 && at.h >= 1.0;
+            page.wanted = false;
+            if (!shows && !page.shown) {
+                continue;
+            }
+            var holes = Vector<f64>.create();
+            if (shows) {
+                for (id in this.covers.view()) {
+                    let over = ui.boxOfHash(id) ?? { continue; };
+                    if (over.x < at.x + at.w &&
+                        over.x + over.w > at.x && over.y < at.y + at.h && over.y + over.h > at.y) {
+                        addHole(mut holes, over);
+                    }
+                }
+            }
+            let box = [at.x as f64, at.y as f64, at.w as f64, at.h as f64];
+            unsafe {
+                ceeui_page_place(
+                    page.number, box[..].ptr, window.scale() as f64, if (shows) 1 else 0, holes[..].ptr,
+                    holes.length / 4,
+                );
+            }
+            page.shown = shows;
+            if (!shows) {
+                page.keys = false;
+            }
+        }
+        this.covers.clear();
+        this.giveKeys(mut ui);
+    }
+
+    /// The next news, or null when there is no more. Take all of it after each `tend`.
+    public fn next(borrow mut this) -> WebHeard? {
+        if (this.news.length == 0) {
+            return null;
+        }
+        return Some(this.news.remove(0));
+    }
+
+    /// Safety: only numbers are passed.
+    fn giveKeys(borrow mut this, ui: borrow mut Ui) {
+        // A key that is let go in the page would stay held in the window.
+        var held = false;
+        for (k in 0u32..KEY_COUNT) {
+            held = held || ui.keyDown(keyAt(k));
+        }
+        let busy = ui.focused() != 0 || ui.pointer().pressed;
+        for (i in 0..this.pages.length) {
+            let page = borrow mut this.pages[i];
+            if (page.keys && busy && this.wanted != page.number) {
+                unsafe { ceeui_page_focus(page.number, 0); }
+                page.keys = false;
+            }
+            if (this.wanted == page.number && page.shown && !held && !ui.pointer().down) {
+                this.wanted = 0;
+                ui.clearFocus();
+                if (!page.keys) {
+                    unsafe { ceeui_page_focus(page.number, 1); }
+                }
+            }
+        }
+    }
+
+    fn hear(borrow mut this, ui: borrow mut Ui) {
+        loop {
+            let told = nextTold() ?? { break; };
+            // It may be closed already.
+            let at = this.find(told.page) ?? { continue; };
+            let page = borrow mut this.pages[at];
+            let news = match (told.kind) {
+                1 => WebNews.Message(told.text),
+                2 => WebNews.Request(told.request, told.text),
+                3 => WebNews.Link(told.text),
+                4 => {
+                    page.keys = told.text.view() == "1";
+                    if (page.keys) {
+                        ui.clearFocus();
+                    }
+                    WebNews.Keys(page.keys)
+                }
+                5 => WebNews.Gone,
+                6 => {
+                    page.title = told.text;
+                    WebNews.Changed
+                }
+                7 => {
+                    page.address = told.text;
+                    WebNews.Changed
+                }
+                8 => {
+                    page.state = truncate<u32>(told.request);
+                    WebNews.Changed
+                }
+                9 => failure(told.text.view()),
+                10 => WebNews.Window(told.text),
+                11 => WebNews.File(told.text),
+                12 => {
+                    let stroke = strokeOf(told.text.view(), told.request) ?? { continue; };
+                    if (ui.dispatchKeystroke(stroke)) {
+                        continue;
+                    }
+                    WebNews.Key(stroke)
+                }
+                _ => { continue; }
+            };
+            this.news.push(WebHeard { page: told.page, news: news });
+            ui.requestFrame();
+        }
+    }
+
+    /// From now on an own page's scripts get the keys to undo before the page's fields do, for a page that draws.
+    /// Safety: only numbers are passed.
+    public fn undoesItself(borrow mut this, page: u32) {
+        if (this.find(page).isSome()) {
+            unsafe { ceeui_page_undoes(page); }
+        }
+    }
+
+    /// Presses the keys to undo in a page, or with `again` those to do it again, for an app whose menu has them. False
+    /// where that cannot be done: only macOS does it.
+    /// Safety: only numbers are passed.
+    public fn undo(borrow mut this, page: u32, again: bool) -> bool =>
+        this.find(page).isSome() && unsafe { ceeui_page_undo(page, if (again) 1 else 0) } != 0;
+
+    /// How the system has a page's window: 1 when that or the app's has the keys, 2 when it is taken to be in sight, 4
+    /// when the app's is; 0 where that is not known.
+    /// Safety: only numbers are passed.
+    public fn stands(borrow this, page: u32) -> u32 {
+        if (this.find(page).isNull()) {
+            return 0;
+        }
+        return unsafe { ceeui_page_stands(page) };
+    }
+
+    /// Closes all pages, for good. Call it while the window is still there: with `runApp`, in `stop`.
+    /// Safety: only numbers are passed.
+    public fn end(borrow mut this) {
+        this.pages.clear();
+        this.wanted = 0;
+        if (this.waiter > 0) {
+            unsafe { ceeui_page_wake(this.waiter); }
+        }
+        this.waiter = 0;
+    }
+
+    drop { this.end(); }
+}
+
+struct Told {
+    kind: i32;
+    page: u32;
+    request: u64;
+    text: String;
+}
+
+/// Safety: the numbers are this function's own, and `bytes` has room for as many as are said to be there.
+fn nextTold() -> Told? {
+    loop {
+        var page: u32 = 0;
+        var request: u64 = 0;
+        var length: usize = 0;
+        let kind = unsafe { ceeui_page_next(
+            borrow mut page as *mut u32, borrow mut request as *mut u64, borrow mut length as *mut usize,
+        ) };
+        if (kind == 0) {
+            return null;
+        }
+        var bytes = Vector<u8>.create();
+        if (length <= MOST_SAID) {
+            bytes.resize(length, 0);
+        }
+        unsafe { ceeui_page_take(bytes.viewMut().ptr, bytes.length); }
+        if (bytes.length != length) {
+            continue;
+        }
+        let text = String.fromUtf8(bytes).ok() ?? { continue; };
+        return Some(Told { kind: kind, page: page, request: request, text: text });
+    }
+}
+
+/// The two numbers that c/webview.c wants of a window; zeros for a system without web views.
+fn placeOf(window: borrow Window) -> (u64, u64) {
+    match (window.nativeHandle()) {
+        WindowHandle.AppKit(first, second) => { return (first, second); }
+        WindowHandle.Xlib(first, second) => { return (first, second); }
+        _ => { return (0, 0); }
+    }
+}
+
+/// `text` as C has it.
+fn ended(text: StringView) -> Vector<u8> {
+    var bytes = Vector<u8>.create();
+    bytes.extend(text.bytes());
+    bytes.push(0);
+    return bytes;
+}
+
+/// Whether `text` begins with `start`, which is in small letters, in letters of any size.
+fn startsAs(text: StringView, start: StringView) -> bool {
+    let bytes = text.bytes();
+    let wanted = start.bytes();
+    if (bytes.length < wanted.length) {
+        return false;
+    }
+    for (i in 0..wanted.length) {
+        let b = bytes[i];
+        if ((if (b >= 'A' && b <= 'Z') b + 32 else b) != wanted[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn failure(text: StringView) -> WebNews {
+    let end = text.indexOf("\n") ?? text.length;
+    return WebNews.Failed(String.from(text[..end]), String.from(text[(end + 1).min(text.length)..]));
+}
+
+/// The id of the element that a page is put over.
+fn placeId(page: u32) -> u32 => hashId("ceeui-web-page") ^ page;
+
+/// A key as c/webview.c names it.
+fn strokeOf(name: StringView, held: u64) -> Keystroke? {
+    let modifiers = Modifiers {
+        shift: (held & 1) != 0,
+        control: (held & 2) != 0,
+        alt: (held & 4) != 0,
+        command: (held & 8) != 0,
+    };
+    let key: Key? = match (name) {
+        "escape" => Key.Escape,
+        "enter" => Key.Enter,
+        "tab" => Key.Tab,
+        "backspace" => Key.Backspace,
+        "delete" => Key.Delete,
+        "left" => Key.Left,
+        "right" => Key.Right,
+        "up" => Key.Up,
+        "down" => Key.Down,
+        "home" => Key.Home,
+        "end" => Key.End,
+        "pageup" => Key.PageUp,
+        "pagedown" => Key.PageDown,
+        "f1" => Key.F1,
+        "f2" => Key.F2,
+        "f3" => Key.F3,
+        "f4" => Key.F4,
+        "f5" => Key.F5,
+        "f6" => Key.F6,
+        "f7" => Key.F7,
+        "f8" => Key.F8,
+        "f9" => Key.F9,
+        "f10" => Key.F10,
+        "f11" => Key.F11,
+        "f12" => Key.F12,
+        _ => null,
+    };
+    if (key.isSome()) {
+        return Some(Keystroke { key: key, character: 0, modifiers: modifiers });
+    }
+    for (c in name.chars()) {
+        return Some(Keystroke { key: null, character: c.value, modifiers: modifiers });
+    }
+    return null;
+}
+
+/// Adds what the holes do not have yet of `box`: on macOS a place that two of them had would be none.
+fn addHole(holes: borrow mut Vector<f64>, box: Rect) {
+    var rest = Vector<Rect>.create();
+    rest.push(box);
+    for (i in 0..holes.length / 4) {
+        let left = round<f32>(holes[4 * i]);
+        let top = round<f32>(holes[4 * i + 1]);
+        let right = left + round<f32>(holes[4 * i + 2]);
+        let end = top + round<f32>(holes[4 * i + 3]);
+        var next = Vector<Rect>.create();
+        for (one in rest.view()) {
+            let far = one.x + one.w;
+            let low = one.y + one.h;
+            let l = one.x.max(left).min(far);
+            let r = far.min(right).max(l);
+            let t = one.y.max(top).min(low);
+            let b = low.min(end).max(t);
+            if (l == r || t == b) {
+                next.push(one);
+                continue;
+            }
+            // Above it, below it, and on both sides.
+            for (part in [
+                Rect { x: one.x, y: one.y, w: one.w, h: t - one.y }, Rect { x: one.x, y: b, w: one.w, h: low - b },
+                Rect { x: one.x, y: t, w: l - one.x, h: b - t }, Rect { x: r, y: t, w: far - r, h: b - t },
+            ]) { if (part.w > 0.0 && part.h > 0.0) { next.push(part); } }
+        }
+        rest = next;
+    }
+    for (one in rest.view()) {
+        if (one.w <= 0.0 || one.h <= 0.0) { continue; }
+        for (n in [one.x, one.y, one.w, one.h]) { holes.push(n as f64); }
+    }
+}
