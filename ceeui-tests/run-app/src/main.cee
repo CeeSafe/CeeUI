@@ -9,6 +9,9 @@ struct Calls {
     /// Set by a frame, and done after it, where the window is.
     asked: bool;
     room: AppRoom;
+    /// It follows the system's look, and says each theme it comes to.
+    follows: bool;
+    dark: bool?;
 }
 
 /// Writes one call.
@@ -34,12 +37,20 @@ impl WindowApp for Calls {
     }
 
     fn start(borrow mut this, ui: borrow mut Ui, window: borrow mut Window, raster: borrow mut Raster) {
-        ui.setDarkMode(false);
+        if (this.follows) {
+            Thread.sleep(1500); // a desktop on Linux answers a while after the start
+        } else {
+            ui.setDarkMode(false);
+        }
         let _ = window.waker();
         say(if (raster.addImage(1, 4, 4)) "start, with room for a picture" else "start, no room for a picture");
     }
 
-    fn update(borrow mut this, _ui: borrow mut Ui) {
+    fn update(borrow mut this, ui: borrow mut Ui) {
+        if (this.follows && this.dark != Some(ui.isDarkMode())) {
+            this.dark = ui.isDarkMode();
+            say(if (ui.isDarkMode()) "update, now dark" else "update, now light");
+        }
         if (this.frames == 0) {
             say("update");
         }
@@ -68,12 +79,20 @@ impl WindowApp for Calls {
         say("stop");
     }
 
+    fn followsSystemLook(borrow this) -> bool => this.follows;
+
     fn room(borrow this) -> AppRoom => this.room;
 }
 
 fn main() -> i32 {
     var room = AppRoom.standard();
     room.elements = if (Environment.variable("FEW_ELEMENTS") == null) 256 else 1;
-    var app = Calls { frames: 0, asked: false, room: room };
+    var app = Calls {
+        frames: 0,
+        asked: false,
+        room: room,
+        follows: Environment.variable("FOLLOWS") != null,
+        dark: null,
+    };
     return runApp("run-app", 320, 200, mut app);
 }

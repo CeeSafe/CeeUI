@@ -55,7 +55,9 @@ Each of these was met in a program with CeeUI 0.6.0, and the code behind it is t
 - **`borderR` then `borderB` leaves only the line below.** Use `borderSides` for both.
 - **A list forgets its place** in the first frame that does not show it.
 - **Every program has the layout inspector on Ctrl+Alt+I**, or Cmd+Option+I.
-- **An app cannot ask whether the system is light or dark**, nor whether its window is the one in use.
+- **In 0.7.1 an app cannot ask whether the system is light or dark.** After it, `followsSystemLook` and
+  [`LookWatch`](./desktop.md#light-and-dark-mode) tell.
+- **An app cannot ask whether its window is the one in use.**
 - **A picture shown much smaller than it is** looks broken up. Make it smaller first.
 
 ## Proposing a change
