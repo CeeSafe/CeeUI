@@ -178,9 +178,12 @@ static const char *const cw_hlsl_parts[] = {
     "    float4 c = lerp(a, b, f);\n"
     "    return float4(c.rgb * c.a, c.a);\n"
     "}\n"
-    /* raster_fill.cee's sampleImage: four texels, premultiplied, mixed bilinearly with the edges clamped, then
-       ThorVG's tint (raster_effects.cee's tintPixel) and the opacity. params: the image's place in the image atlas
-       (u, v) and its size; c0: the tint; extra.x: tinted; extra.y: the opacity. */
+    /* raster_fill.cee's sampleImage: the mean of the texels in the box that the pixel covers, premultiplied, each by
+       how much of it is covered; a box of less than a texel counts as one, which is the bilinear mix. Then ThorVG's
+       tint (raster_effects.cee's tintPixel) and the opacity. params: the image's place in the image atlas (u, v) and
+       its size; c0: the tint; extra.x: tinted; extra.y: the opacity. `pixel`: how wide and high a pixel is in q. Where
+       one covers more than 32 texels a side, it looks at one of each 2, or more, so that a pixel never reads more than
+       about a thousand. */
     "float4 imageTexel(float4 place, float2 c) {\n"
     "    float4 p = images.Load(int3(int2(clamp(c, float2(0.0, 0.0), place.zw - 1.0) + place.xy), 0));\n"
     "    return float4(p.rgb * p.a, p.a);\n"
@@ -190,13 +193,22 @@ static const char *const cw_hlsl_parts[] = {
     "    int st = delta >= 0 ? delta / 256 : -((-delta + 255) / 256);\n"
     "    return uint(clamp(int(d) + st, 0, 255));\n"
     "}\n"
-    "float4 imageColor(Inst I, float2 q) {\n"
-    "    float2 uv = (q - I.rect.xy) / I.rect.zw * I.params.zw - 0.5;\n"
-    "    float2 f0 = floor(uv);\n"
-    "    float2 f = uv - f0;\n"
-    "    float4 top = lerp(imageTexel(I.params, f0), imageTexel(I.params, f0 + float2(1.0, 0.0)), f.x);\n"
-    "    float4 bottom = lerp(imageTexel(I.params, f0 + float2(0.0, 1.0)), imageTexel(I.params, f0 + 1.0), f.x);\n"
-    "    float4 c = lerp(top, bottom, f.y);\n"
+    "float4 imageColor(Inst I, float2 q, float2 pixel) {\n"
+    "    float2 perPoint = I.params.zw / I.rect.zw;\n"
+    "    float2 at = clamp((q - I.rect.xy) * perPoint, float2(0.0, 0.0), I.params.zw);\n"
+    "    float2 wide = max(pixel * perPoint, float2(1.0, 1.0));\n"
+    "    float2 from = max(at - wide * 0.5, float2(0.0, 0.0));\n"
+    "    float2 to = min(at + wide * 0.5, I.params.zw);\n"
+    "    float2 skip = ceil(wide / 32.0);\n"
+    "    float4 c = float4(0.0, 0.0, 0.0, 0.0);\n"
+    "    [loop] for (float y = floor(from.y / skip.y) * skip.y; y < to.y; y += skip.y) {\n"
+    "        float high = min(to.y, y + skip.y) - max(from.y, y);\n"
+    "        [loop] for (float x = floor(from.x / skip.x) * skip.x; x < to.x; x += skip.x) {\n"
+    "            float part = (min(to.x, x + skip.x) - max(from.x, x)) * high;\n"
+    "            c += imageTexel(I.params, float2(x, y) + floor(skip * 0.5)) * part;\n"
+    "        }\n"
+    "    }\n"
+    "    c /= (to.x - from.x) * (to.y - from.y);\n"
     "    if (I.extra.x > 0.0 && c.a > 0.0) {\n"
     "        uint4 p = (uint4)clamp(c * 255.0 + 0.5, 0.0, 255.0);\n"
     "        uint luma = (p.r * 54u + p.g * 182u + p.b * 19u) >> 8;\n"
@@ -238,6 +250,9 @@ static const char *const cw_hlsl_parts[] = {
     "}\n"
     "float4 fmain(VOut v) : SV_Target {\n"
     "    Inst I = insts[v.inst];\n"
+    /* How wide and high a pixel is in the shape's own space. */
+    "    float2 grain = float2(length(float2(ddx(v.local.x), ddy(v.local.x))),\n"
+    "                          length(float2(ddx(v.local.y), ddy(v.local.y))));\n"
     "    float2 p = v.position.xy + target.xy;\n"
     "    if (p.x < I.clip.x || p.y < I.clip.y || p.x >= I.clip.z || p.y >= I.clip.w) { discard; }\n"
     "    float k = 1.0;\n"
@@ -265,7 +280,7 @@ static const char *const cw_hlsl_parts[] = {
     "        float a = s > 0.0 ? 0.5 * (1.0 - erfApprox(d / (s * 1.41421356))) : cover(d * aa);\n"
     "        color = I.c0 * a;\n"
     "    } else if (kind == 7) {\n"
-    "        color = imageColor(I, q) * cover(sdRR(q, I.rect, I.radii) * aa);\n"
+    "        color = imageColor(I, q, xf ? grain : float2(1.0, 1.0)) * cover(sdRR(q, I.rect, I.radii) * aa);\n"
     "    } else if (kind == 8) {\n"
     /* `?:` runs both sides in HLSL, and a root buffer checks no index: only a gradient may look for its stops. */
     "        color = I.c0;\n"

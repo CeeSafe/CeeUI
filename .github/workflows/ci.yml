@@ -285,8 +285,19 @@ jobs:
           grep -q "using Direct3D 12" gpu.log # not Vulkan, which it falls back to
           exit $status
 
+      # The same through Metal, whose shaders too are only compiled when the program starts.
+      - name: GPU host against the software renderer (Metal)
+        if: runner.os == 'macOS'
+        working-directory: ceeui-hosts/gpu
+        run: |
+          mkdir -p "$RUNNER_TEMP/gpu-frames"
+          status=0
+          CEEUI_COMPARE="$RUNNER_TEMP/gpu-frames" ./out/gpu > gpu.log 2>&1 || status=$?
+          cat gpu.log
+          exit $status
+
       - name: Keep the GPU host's frames
-        if: failure() && runner.os == 'Windows'
+        if: failure() && runner.os != 'Linux'
         uses: actions/upload-artifact@v4
         with:
           name: gpu-frames-${{ matrix.os }}

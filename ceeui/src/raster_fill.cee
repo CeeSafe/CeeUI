@@ -694,27 +694,15 @@ fn gradientColor(paint: borrow Paint, t: f32) -> RGBAf {
     return RGBAf { r: red * alpha, g: green * alpha, b: blue * alpha, a: alpha };
 }
 
-/// Bilinear sample of a registered image over `paint.box`, with the Tailwind-style tint and opacity.
+/// A registered image over `paint.box` at a local point, with the Tailwind-style tint and opacity: bilinear, or the
+/// mean of what the pixel covers where the image is drawn smaller than it is.
 fn sampleImage(r: borrow Raster, paint: borrow Paint, lx: f32, ly: f32) -> RGBAf {
     let rec = r.images.get(paint.image);
-    let wf = round<f32>(rec.w);
-    let hf = round<f32>(rec.h);
-    let u = (lx - paint.box.x) / paint.box.w * wf - 0.5;
-    let v = (ly - paint.box.y) / paint.box.h * hf - 0.5;
-    let u0 = u.floor();
-    let v0 = v.floor();
-    let fu = u - u0;
-    let fv = v - v0;
-    let c00 = texel(r, rec, u0, v0);
-    let c10 = texel(r, rec, u0 + 1.0, v0);
-    let c01 = texel(r, rec, u0, v0 + 1.0);
-    let c11 = texel(r, rec, u0 + 1.0, v0 + 1.0);
-    var c = RGBAf {
-        r: Math.lerp(Math.lerp(c00.r, c10.r, fu), Math.lerp(c01.r, c11.r, fu), fv),
-        g: Math.lerp(Math.lerp(c00.g, c10.g, fu), Math.lerp(c01.g, c11.g, fu), fv),
-        b: Math.lerp(Math.lerp(c00.b, c10.b, fu), Math.lerp(c01.b, c11.b, fu), fv),
-        a: Math.lerp(Math.lerp(c00.a, c10.a, fu), Math.lerp(c01.a, c11.a, fu), fv),
-    };
+    let u = (lx - paint.box.x) / paint.box.w * round<f32>(rec.w);
+    let v = (ly - paint.box.y) / paint.box.h * round<f32>(rec.h);
+    let span = pixelSpan(paint, rec);
+    var c = if (span.x > 1.0 || span.y > 1.0) meanTexels(r.imagePool, rec, u, v, span)
+        else mixedTexels(r, rec, u - 0.5, v - 0.5);
     if (paint.tinted && c.a > 0.0) {
         // ThorVG's tint effect (black -> tint), as thorvg_backend.c applies it to images.
         let t = tintPixel(
@@ -727,8 +715,120 @@ fn sampleImage(r: borrow Raster, paint: borrow Paint, lx: f32, ly: f32) -> RGBAf
     return RGBAf { r: c.r * paint.opacity, g: c.g * paint.opacity, b: c.b * paint.opacity, a: c.a * paint.opacity };
 }
 
+/// How many texels a pixel is wide and high, and 1 where it is less than one: the mean of what so large a box covers
+/// is then the bilinear mix, so a picture that shrinks goes from one to the other without a step.
+fn pixelSpan(paint: borrow Paint, rec: ImageRecord) -> Vec2 {
+    let m = paint.inverse;
+    let across = round<f32>(rec.w) / paint.box.w;
+    let down = round<f32>(rec.h) / paint.box.h;
+    let x = (m.a * m.a + m.c * m.c) * across * across;
+    let y = (m.b * m.b + m.d * m.d) * down * down;
+    // A picture in its own size stays bilinear, whatever the division left.
+    return Vec2 { x: if (x > 1.0001) x.sqrt() else 1.0, y: if (y > 1.0001) y.sqrt() else 1.0 };
+}
+
+/// Four texels mixed by how near (u, v) is to each, premultiplied.
+fn mixedTexels(r: borrow Raster, rec: ImageRecord, u: f32, v: f32) -> RGBAf {
+    let u0 = u.floor();
+    let v0 = v.floor();
+    let fu = u - u0;
+    let fv = v - v0;
+    let c00 = texel(r, rec, u0, v0);
+    let c10 = texel(r, rec, u0 + 1.0, v0);
+    let c01 = texel(r, rec, u0, v0 + 1.0);
+    let c11 = texel(r, rec, u0 + 1.0, v0 + 1.0);
+    return RGBAf {
+        r: Math.lerp(Math.lerp(c00.r, c10.r, fu), Math.lerp(c01.r, c11.r, fu), fv),
+        g: Math.lerp(Math.lerp(c00.g, c10.g, fu), Math.lerp(c01.g, c11.g, fu), fv),
+        b: Math.lerp(Math.lerp(c00.b, c10.b, fu), Math.lerp(c01.b, c11.b, fu), fv),
+        a: Math.lerp(Math.lerp(c00.a, c10.a, fu), Math.lerp(c01.a, c11.a, fu), fv),
+    };
+}
+
+/// The mean of the texels in a box of `span` about (u, v), premultiplied: each counts by how much of it the box
+/// covers, and what lies beyond the image does not count.
+fn meanTexels(pixels: Slice<u32>, rec: ImageRecord, u: f32, v: f32, span: Vec2) -> RGBAf {
+    let across = coveredTexels(u, span.x, rec.w);
+    let down = coveredTexels(v, span.y, rec.h);
+    var red: f32 = 0.0;
+    var green: f32 = 0.0;
+    var blue: f32 = 0.0;
+    var alpha: f32 = 0.0;
+    let count = across.last - across.first + 1;
+    for (y in down.first..down.last + 1) {
+        let start = rec.offset + y * rec.w + across.first;
+        let row = pixels[start..start + count];
+        // 32 bits for each of a row's sums, in parts of 256.
+        let first = solidLanes(row[0]);
+        var even = (first & 0x0000FFFF0000FFFF).wrappingMul(across.firstPart);
+        var odd = ((first >> 16) & 0x0000FFFF0000FFFF).wrappingMul(across.firstPart);
+        if (count > 1) {
+            let last = solidLanes(row[count - 1]);
+            even = even.wrappingAdd((last & 0x0000FFFF0000FFFF).wrappingMul(across.lastPart));
+            odd = odd.wrappingAdd(((last >> 16) & 0x0000FFFF0000FFFF).wrappingMul(across.lastPart));
+            // Those between count in full, and 256 of them fit in 16 bits.
+            var at: usize = 1;
+            while (at < count - 1) {
+                let next = (at + 256).min(count - 1);
+                var sum: u64 = 0;
+                for (p in row[at..next]) {
+                    sum = sum.wrappingAdd(solidLanes(p));
+                }
+                at = next;
+                even = even.wrappingAdd((sum & 0x0000FFFF0000FFFF) << 8);
+                odd = odd.wrappingAdd(((sum >> 16) & 0x0000FFFF0000FFFF) << 8);
+            }
+        }
+        let part = if (y == down.first) down.firstPart else if (y == down.last) down.lastPart else 256;
+        let weight = round<f32>(part);
+        red += round<f32>(even & 0xFFFFFFFF) * weight;
+        green += round<f32>(even >> 32) * weight;
+        blue += round<f32>(odd & 0xFFFFFFFF) * weight;
+        alpha += round<f32>(odd >> 32) * weight;
+    }
+    let whole = 1.0 / (round<f32>(across.whole) * round<f32>(down.whole) * 255.0);
+    return RGBAf { r: red * whole, g: green * whole, b: blue * whole, a: alpha * whole };
+}
+
+/// The texels that a pixel covers along one side of an image: the first and the last, how much of 256 of each, and
+/// all of them together in the same parts.
+struct CoveredTexels {
+    first: usize;
+    last: usize;
+    firstPart: u64;
+    lastPart: u64;
+    whole: u64;
+}
+
+fn coveredTexels(centre: f32, span: f32, size: usize) -> CoveredTexels {
+    let end = truncate<u64>(size) * 256;
+    let half = span * 128.0;
+    let middle = Math.clamp(centre * 256.0, 0.0, round<f32>(end));
+    let from = truncate<u64>((middle - half).max(0.0) + 0.5).min(end - 1);
+    let to = truncate<u64>((middle + half + 0.5).min(round<f32>(end))).max(from + 1);
+    let first = from / 256;
+    let last = (to - 1) / 256;
+    return CoveredTexels {
+        first: truncate<usize>(first),
+        last: truncate<usize>(last),
+        firstPart: to.min((first + 1) * 256) - from,
+        lastPart: to - last * 256,
+        whole: to - from,
+    };
+}
+
+/// A texel's channels, premultiplied, as `lanes` has them.
+fn solidLanes(p: u32) -> u64 {
+    let alpha = p >> 24;
+    if (alpha == 255) {
+        return lanes(p);
+    }
+    return mixLanes(0, lanes(p | 0xFF000000), (alpha + (alpha >> 7)) as u64);
+}
+
 /// `count` pixels of a row that an image without a tint covers fully, from device pixel (x, y) and the pool's `at`:
-/// what `sampleImage` gives, but in whole numbers, less than two levels of 255 from it. Where all four texels are opaque, the pixel is stored.
+/// what `sampleImage` gives, but in whole numbers, less than two levels of 255 from it. Where all four texels are
+/// opaque, the pixel is stored.
 fn imageRow(r: borrow mut Raster, paint: borrow Paint, at: usize, count: usize, x: i32, y: i32) {
     let rec = r.images.get(paint.image);
     let m = paint.inverse;
@@ -739,6 +839,25 @@ fn imageRow(r: borrow mut Raster, paint: borrow Paint, at: usize, count: usize, 
     let ly = (m.d as f64) * (round<f64>(y) + 0.5) + (m.f as f64);
     // Places in the image, in parts of IMAGE_ONE.
     let v = imagePlace((ly - (paint.box.y as f64)) * perY - 0.5, rec.h - 1);
+    let span = pixelSpan(paint, rec);
+    if ((span.x > 1.0 || span.y > 1.0) && span.x <= SMALLER_SPAN) {
+        let down = coveredTexels(round<f32>((ly - (paint.box.y as f64)) * perY), span.y, rec.h);
+        let one = round<f64>(IMAGE_ONE);
+        let step = truncate<i64>(((m.a as f64) * perX * one).floor());
+        let row = SmallerRow {
+            first: truncate<i64>(((lx - (paint.box.x as f64)) * perX * one).floor()) + (x as i64) * step,
+            step: step,
+            half: truncate<i64>((span.x as f64) * one / 2.0),
+        };
+        smallerPixels(
+            mut r.pool[at..at + count],
+            r.imagePool[rec.offset..rec.offset + rec.w * rec.h],
+            rec.w,
+            row,
+            down,
+        );
+        return;
+    }
     let step = truncate<i64>(((m.a as f64) * perX * round<f64>(IMAGE_ONE)).floor());
     let u = truncate<i64>((((lx - (paint.box.x as f64)) * perX - 0.5) * round<f64>(IMAGE_ONE)).floor()) +
         (x as i64) * step;
@@ -748,7 +867,7 @@ fn imageRow(r: borrow mut Raster, paint: borrow Paint, at: usize, count: usize, 
     let below = rec.offset + (v0 + 1).min(rec.h - 1) * rec.w;
     var i: usize = 0;
     while (i < count) {
-        let done = opaqueRow(
+        let done = if (span.x > SMALLER_SPAN) 0usize else opaqueRow(
             mut r.pool[at + i..at + count], r.imagePool[from..from + rec.w], r.imagePool[below..below + rec.w],
             u + truncate<i64>(i) * step, step, fv,
         );
@@ -760,6 +879,115 @@ fn imageRow(r: borrow mut Raster, paint: borrow Paint, at: usize, count: usize, 
             i += 1;
         }
     }
+}
+
+/// Where a row's pixels lie along an image that is drawn smaller, in parts of IMAGE_ONE: the middle of the first, the
+/// way to the next, and half of what a pixel covers.
+struct SmallerRow {
+    first: i64;
+    step: i64;
+    half: i64;
+}
+
+/// The most texels that a pixel of `smallerPixels` may be wide: the sums of more would not fit.
+const SMALLER_SPAN: f32 = 200.0;
+
+/// The texels that `smallerPixels` adds up at a time.
+const SMALLER_TEXELS: usize = 512;
+
+/// A row's pixels, each `meanTexels` of an image `wide` texels wide, in whole numbers. The rows that they cover are
+/// added up first, a stretch at a time, so that a texel under two pixels is read once.
+fn smallerPixels(out: SliceMut<u32>, pixels: Slice<u32>, wide: usize, row: SmallerRow, down: CoveredTexels) {
+    // The mean down each column, its four channels with 16 bits for each, in parts of 256.
+    var columns = [0u64; SMALLER_TEXELS];
+    // The columns that are added up, from `left` to before `right`.
+    var left: usize = 0;
+    var right: usize = 0;
+    let end = truncate<i64>(wide) * IMAGE_ONE;
+    var place = row.first;
+    var whole: u64 = 0;
+    var scale: u64 = 0;
+    for (i in 0..out.length) {
+        // What the pixel covers, in parts of 256 of a texel.
+        let middle = place.max(0).min(end);
+        place = place.wrappingAdd(row.step);
+        let from = truncate<u64>((middle - row.half).max(0) + 0x8000) >> 16;
+        let to = truncate<u64>((middle + row.half).min(end) + 0x8000) >> 16;
+        let first = truncate<usize>(from >> 8);
+        let last = truncate<usize>((to - 1) >> 8);
+        if (first < left || last >= right) {
+            // The way along the row may lead to the left, in a picture that is mirrored.
+            left = if (row.step < 0) last.saturatingSub(SMALLER_TEXELS - 1) else first;
+            right = (left + SMALLER_TEXELS).min(wide);
+            addRows(mut columns[0..right - left], pixels, wide, left, down);
+        }
+        if (to - from != whole) {
+            whole = to - from;
+            scale = 0x100000000 / whole;
+        }
+        let c = meanColumns(columns[first - left..last + 1 - left], from & 255, to - (truncate<u64>(last) << 8), scale);
+        out[i] = if (c >= 0xFF000000) c else overWhole(out[i], c);
+    }
+}
+
+/// The mean of the rows in `down`, texel by texel from column `left` on, in parts of 256.
+fn addRows(columns: SliceMut<u64>, pixels: Slice<u32>, wide: usize, left: usize, down: CoveredTexels) {
+    columns.fill(0);
+    var before: u64 = 0;
+    var given: u64 = 0;
+    for (y in down.first..down.last + 1) {
+        // Each row's part is rounded with those before it, so that they come to 256.
+        before += if (y == down.first) down.firstPart else if (y == down.last) down.lastPart else 256;
+        let upTo = (before * 256 + down.whole / 2) / down.whole;
+        let part = upTo - given;
+        given = upTo;
+        if (part == 0) {
+            continue;
+        }
+        let row = pixels[y * wide + left..y * wide + left + columns.length];
+        // As if every texel were opaque, and then what the others have too much taken off again.
+        var all: u32 = 0xFFFFFFFF;
+        for (x in 0..columns.length) {
+            let p = row[x];
+            all = all & p;
+            columns[x] = columns[x].wrappingAdd(lanes(p).wrappingMul(part));
+        }
+        if (all < 0xFF000000) {
+            for (x in 0..columns.length) {
+                let p = row[x];
+                columns[x] = columns[x].wrappingAdd(solidLanes(p).wrappingSub(lanes(p)).wrappingMul(part));
+            }
+        }
+    }
+}
+
+/// The mean of the columns that a pixel covers, as a premultiplied pixel: the first without `before` parts of 256, and
+/// `lastPart` of the last. `scale` is 1 << 32 divided by all the parts.
+fn meanColumns(columns: Slice<u64>, before: u64, lastPart: u64, scale: u64) -> u32 {
+    let low: u64 = 0x0000FFFF0000FFFF;
+    let end = columns.length - 1;
+    // All but the end of the last in full, less what is before the first.
+    let first = columns[0];
+    let last = columns[end];
+    var even = (last & low).wrappingMul(lastPart).wrappingSub((first & low).wrappingMul(before));
+    var odd = ((last >> 16) & low).wrappingMul(lastPart).wrappingSub(((first >> 16) & low).wrappingMul(before));
+    for (c in columns[0..end]) {
+        even = even.wrappingAdd((c & low) << 8);
+        odd = odd.wrappingAdd(((c >> 16) & low) << 8);
+    }
+    let half: u64 = 0x8000000000;
+    let red = ((even & 0xFFFFFFFF) * scale + half) >> 40;
+    let green = ((even >> 32) * scale + half) >> 40;
+    let blue = ((odd & 0xFFFFFFFF) * scale + half) >> 40;
+    let alpha = ((odd >> 32) * scale + half) >> 40;
+    return truncate<u32>(red | (green << 8) | (blue << 16) | (alpha << 24));
+}
+
+/// `over` in whole numbers, for a premultiplied pixel.
+fn overWhole(dst: u32, src: u32) -> u32 {
+    let alpha = src >> 24;
+    let c = mixLanes(0, lanes(dst), 256 - ((alpha + (alpha >> 7)) as u64));
+    return src.wrappingAdd(truncate<u32>(c | (c >> 24)));
 }
 
 /// Pixels of a row, each mixed from two texels of each of two rows of an image, up to the first with a texel that is
