@@ -36,6 +36,7 @@ const guide = [
     items: [
       { text: "State, actions and menus", link: "/guide/app" },
       { text: "A desktop host", link: "/guide/desktop" },
+      { text: "Web pages in a window", link: "/guide/web-pages" },
       { text: "Phones", link: "/guide/phones" },
       { text: "The web", link: "/guide/web" },
       { text: "Accessibility", link: "/guide/accessibility" },
@@ -48,6 +49,7 @@ const guide = [
       { text: "Packing, hot reload, the inspector", link: "/guide/tools" },
       { text: "Testing an app", link: "/guide/testing" },
       { text: "Platforms and status", link: "/guide/status" },
+      { text: "Building on CeeUI", link: "/guide/building-on" },
     ],
   },
 ];

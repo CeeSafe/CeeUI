@@ -84,6 +84,11 @@ The web host:
 - A second window.
 - Safari, which does not yet run 64-bit WebAssembly.
 
+Web pages in a window ([`ceeui-webview`](./web-pages.md)):
+
+- Windows, Wayland, iOS and Android.
+- Saving files, finding text in a page, zoom, and the questions that sites ask.
+
 Packing:
 
 - macOS: no Developer ID, notarization or icon.

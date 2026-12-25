@@ -13,7 +13,8 @@ checked:
   ```ceesafe state      a whole source file that declares `App`, the state of the page's `app` examples after it
   ```ceesafe app        views with that state at hand: statements checked inside
                             @builder public fn example(ui: borrow mut Ui, app: borrow mut App) { ... }
-  ```ceesafe program    a whole program with its window: it is checked as it stands, with ceeui-desktop and ceeui-fonts too
+  ```ceesafe program    a whole program with its window: it is checked as it stands, with ceeui-desktop, ceeui-fonts and
+                        ceeui-webview too
   ```ceesafe skip       not checked (a fragment that cannot stand alone); the count of these is reported
 
 A wrong example ends its fence line with what the compiler must answer, `fails N0241` or `warns N0410`, and is a problem
@@ -122,7 +123,7 @@ def check(ceesafec, work, page, start, kind, code, state):
     with open(os.path.join(package, "ceesafe.toml"), "w", encoding="utf-8") as f:
         f.write('[package]\nname = "example"\nversion = "0.1.0"\n'
                 f'kind = "{"executable" if program else "library"}"\n\n[dependencies]\n')
-        for name in ("ceeui", "ceeui-fonts", "ceeui-desktop") if program else ("ceeui",):
+        for name in ("ceeui", "ceeui-fonts", "ceeui-desktop", "ceeui-webview") if program else ("ceeui",):
             f.write(f'{name.replace("-", "_")} = {{ path = "{os.path.join(ROOT, name)}" }}\n')
     head_lines = 0
     source = code

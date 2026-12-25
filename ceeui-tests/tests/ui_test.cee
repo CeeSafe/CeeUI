@@ -1076,6 +1076,30 @@ fn keystrokesTriggerTheirActionsInContext() -> Result<void, TestFailure> {
     return Check.isTrue(ui.action("kill"), "ctrl-k");
 }
 
+/// A key that a web page left unused (ceeui-webview) runs the app's action on the next frame, but none of CeeUI's own.
+@test
+fn aKeyFromElsewhereRunsItsAction() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, 10.0, 10.0);
+    ui.setSecondaryIsCommand(true);
+    Check.isTrue(ui.bind("secondary-l", "first", ""), "binds")?;
+    Check.isTrue(ui.bind("secondary-l", "address", ""), "binds the same keys again")?;
+    Check.isTrue(ui.bind("ctrl-k", "kill", "editor"), "binds in a context")?;
+    let none = [stroke(0, false, false, false); 1];
+    keymapFrame(mut ui, mut platform, none[0..0], false)?;
+    Check.isTrue(ui.dispatchKeystroke(stroke('l', true, false, false)), "an action is bound to it")?;
+    Check.isTrue(!ui.action("address"), "not in this frame")?;
+    keymapFrame(mut ui, mut platform, none[0..0], false)?;
+    Check.isTrue(ui.action("address") && !ui.action("first"), "in the next one, the later binding's")?;
+    Check.isTrue(!ui.dispatchKeystroke(stroke('l', false, true, false)), "nothing is bound to ctrl-l")?;
+    Check.isTrue(!ui.dispatchKeystroke(stroke('k', false, true, false)), "a context's binding is not for it")?;
+    Check.isTrue(!ui.dispatchKeystroke(stroke('c', true, false, false)), "copying was for the page")?;
+    keymapFrame(mut ui, mut platform, none[0..0], false)?;
+    return Check.isTrue(!ui.action("copy") && !ui.action("kill") && !ui.action("address"), "nothing runs");
+}
+
 fn passwordFrame(
     ui: borrow mut Ui,
     platform: borrow mut FakePlatform,

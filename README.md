@@ -170,7 +170,7 @@ library.
 | Learn the basics | [Getting started](site/guide/getting-started.md), [A frame](site/guide/frame.md), [Views](site/guide/views.md), [Coming from SwiftUI](site/guide/swiftui.md) |
 | Build a window | [Layout](site/guide/layout.md), [Styles](site/guide/styles.md), [Controls](site/guide/controls.md), [Input](site/guide/input.md), [Drawing](site/guide/drawing.md) |
 | Write with an agent | [CeeUI for AI agents](site/guide/for-agents.md) |
-| Structure an app | [An app](site/guide/app.md), [A desktop host](site/guide/desktop.md), [Testing](site/guide/testing.md) |
+| Structure an app | [An app](site/guide/app.md), [A desktop host](site/guide/desktop.md), [Testing](site/guide/testing.md), [Web pages](site/guide/web-pages.md), [Building on CeeUI](site/guide/building-on.md) |
 | Ship it | [Packing](site/guide/tools.md#packing), [Phones](site/guide/phones.md), [The web](site/guide/web.md) |
 
 ## Working on CeeUI
@@ -179,6 +179,7 @@ library.
 |---|---|
 | `ceeui/` | The library: layout, drawing, text, controls. No C code and no dependencies |
 | `ceeui-desktop/`, `ceeui-fonts/`, `ceeui-tasks/` | What an app adds to it: a window, the system's fonts, background work |
+| `ceeui-webview/` | Web pages in a window, with the system's web view |
 | `ceeui-web/`, `ceeui-capi/` | The web host, and the C API |
 | `ceeui-pack/`, `ceeui-dev/` | The tools: new apps and packing, and hot reload |
 | `ceeui-demo/`, `ceeui-demo-tasks/`, `ceeui-hosts/` | The demo, and the programs that show it in a window, on the GPU, on the web, in a terminal or in files |

@@ -18,6 +18,7 @@ The root is no package. Each directory with a `ceesafe.toml` is one, and command
 | Drawing in software | `ceeui/src/raster_*.cee` |
 | Drawing on the GPU | `ceeui-hosts/gpu/` |
 | The window, the clipboard, a screen reader | `ceeui-desktop/` |
+| Web pages in a window | `ceeui-webview/` |
 | A new app's files | `ceeui-pack/template/` |
 | The guide | `site/guide/*.md` |
 
@@ -38,6 +39,7 @@ Change the source and run the script. CI fails when `templates.cee` is not what 
 (cd ceeui-tests && ceesafec test)
 python3 tools/guide_check.py                             # the README's, the guide's and a new app's examples
 python3 tools/run_app_check.py                           # after changing runApp or the Pane
+python3 tools/web_pages_check.py                         # after changing ceeui-webview; on Linux with xvfb-run -a
 (cd site && pnpm install && pnpm run build)              # after changing the guide; fails on a dead link
 ```
 
@@ -52,7 +54,8 @@ python3 tools/window_png.py --size 1024x640 ceeui-hosts/desktop/out/desktop demo
 
 - **Fix a bug where it is.** Give it a test in `ceeui-tests/tests` that fails without the fix. A bug of the compiler
   goes into [CEESAFE-FINDINGS.md](CEESAFE-FINDINGS.md), with the smallest program that shows it.
-- **`ceeui/` has no C code and no dependencies.** What needs the system belongs in `ceeui-desktop` or a host.
+- **`ceeui/` has no C code and no dependencies.** What needs the system belongs in `ceeui-desktop`,
+  `ceeui-webview` or a host.
 - **A view keeps SwiftUI's name and meaning** when SwiftUI has it. Add it to the table in `site/guide/swiftui.md`, and
   describe it in `site/guide/views.md`.
 - **A public name has a doc comment** (`///`) that says what it does and what it takes. Agents and people find names by

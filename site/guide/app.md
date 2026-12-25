@@ -242,6 +242,10 @@ if (Controls.button(mut ui, "copyButton", "Copy")) {
 
 Up to 8 actions can be dispatched in a frame.
 
+`ui.dispatchKeystroke(stroke)` does the same for a key that did not come with the window's input, as one that a
+[web page](./web-pages.md) left unused. It runs the action that is bound to the key everywhere, and gives false when
+there is none.
+
 ### Showing a shortcut
 
 `ui.bindingFor(name)` gives the keystroke bound to an action everywhere, or null. Bindings in a key context are

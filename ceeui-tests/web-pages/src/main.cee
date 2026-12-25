@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: MIT
+// A small browser that goes through what WebPages does and writes down what it is told, for tools/web_pages_check.py,
+// which serves the sites. With "stay" for a second argument it stays open on the first site instead, for a look at it.
+
+import ceeui;
+import ceeui_desktop;
+import ceeui_webview;
+
+/// How long a step may take, in milliseconds.
+const STEP_MS: u64 = 20000;
+
+struct Browser {
+    pages: WebPages;
+    site: u32;
+    own: u32;
+    /// Where the sites are, as "http://127.0.0.1:8000".
+    base: String;
+    folder: String;
+    stay: bool;
+    step: u32;
+    since: u64;
+    menu: bool;
+    /// What the page told since the step began, and what came of it.
+    link: String;
+    window: String;
+    file: String;
+    failed: String;
+    message: String;
+    pressed: u32;
+}
+
+fn say(what: StringView) {
+    Console.writeLine(what);
+}
+
+impl Browser {
+    /// Goes on to the next step, once `done` is so.
+    fn pass(borrow mut this, done: bool, what: StringView) -> bool {
+        if (!done) {
+            if (Timer.now() - this.since > STEP_MS) {
+                Console.writeError("this did not come: ");
+                Console.writeErrorLine(what);
+                Process.exit(1);
+            }
+            return false;
+        }
+        say(what);
+        this.step += 1;
+        this.since = Timer.now();
+        return true;
+    }
+
+    fn visit(borrow mut this, path: StringView) {
+        var address = String.from(this.base.view());
+        address.append(path);
+        if (!this.pages.go(this.site, address.view())) {
+            say("the address was refused");
+        }
+    }
+
+    /// Whether the site's page shows the document with this title, whole.
+    fn shows(borrow this, title: StringView) -> bool =>
+        this.pages.title(this.site) == title && !this.pages.loading(this.site);
+
+    fn walk(borrow mut this) {
+        match (this.step) {
+            0 => {
+                let ready = this.shows("One") && !this.pages.canGoBack(this.site);
+                if (this.pass(ready, "a site's page has a title, and nothing to go back to")) {
+                    this.visit("/two");
+                }
+            }
+            1 => {
+                let ready = this.shows("Two") && this.pages.address(this.site).endsWith("/two") &&
+                    this.pages.canGoBack(this.site);
+                if (this.pass(ready, "a second one can go back")) {
+                    this.pages.back(this.site);
+                }
+            }
+            2 => {
+                if (this.pass(this.shows("One") && this.pages.canGoForward(this.site), "back, it can go forward")) {
+                    this.pages.run(this.site, "document.title = String(!!window.webkit?.messageHandlers?.ceeui)");
+                }
+            }
+            3 => {
+                if (this.pass(this.shows("false"), "a site has no way to talk with the app")) {
+                    this.pages.reload(this.site);
+                }
+            }
+            4 => {
+                if (this.pass(this.shows("One"), "loaded again, it has its own title")) {
+                    this.pages.run(this.site, "location.href = 'mailto:someone@example.org'");
+                }
+            }
+            5 => {
+                if (this.pass(this.link.view() == "mailto:someone@example.org", "a mail address is only told")) {
+                    this.visit("/file");
+                }
+            }
+            6 => {
+                if (this.pass(this.file.view().endsWith("/file"), "a file is only told")) {
+                    this.file.clear();
+                    this.visit("/attached");
+                }
+            }
+            7 => {
+                if (this.pass(this.file.view().endsWith("/attached"), "so is a document to be saved")) {
+                    this.pages.run(this.site, "document.querySelector('a[target]').click()");
+                }
+            }
+            8 => {
+                let ready = this.window.view().endsWith("/two") && this.shows("One");
+                if (this.pass(ready, "a new window is only told")) {
+                    let _ = this.pages.go(this.site, "http://127.0.0.1:59999/");
+                }
+            }
+            9 => {
+                if (this.pass(this.failed.view() == "http://127.0.0.1:59999/", "a failure is told with its address")) {
+                    let refused = !this.pages.go(this.site, "javascript:alert(1)") &&
+                        !this.pages.go(this.site, "file:///etc/passwd") &&
+                        !this.pages.go(this.own, "https://example.org/");
+                    say(if (refused) "addresses that are not for a page are refused" else "WRONG: one was taken");
+                    let _ = this.pages.go(this.own, "ceeui-page://app/start");
+                }
+            }
+            10 => {
+                if (this.pass(this.message.view() == "hello from /start", "an own page got its document and talks")) {
+                    this.pages.run(this.own, "location.href = 'https://example.org/'");
+                }
+            }
+            11 => {
+                if (this.pass(this.link.view() == "https://example.org/", "an own page's link is only told")) {
+                    this.pages.close(this.own);
+                    this.pages.close(this.site);
+                    this.pages.end();
+                    say("closed");
+                    Process.exit(0);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn hear(borrow mut this) {
+        loop {
+            let heard = this.pages.next() ?? { break; };
+            match (heard.news) {
+                WebNews.Failed(address, _) => { this.failed = address; }
+                WebNews.Window(address) => { this.window = address; }
+                WebNews.File(address) => { this.file = address; }
+                WebNews.Link(address) => { this.link = address; }
+                WebNews.Message(text) => { this.message = text; }
+                WebNews.Request(request, _) => {
+                    this.pages.answer(
+                        request, 200, "text/html; charset=utf-8", "Cache-Control: no-store",
+                        "<title>Own</title><p>The app's own page".bytes(),
+                    );
+                }
+                WebNews.Keys(on) => {
+                    if (this.stay) { say(if (on) "the page has the keys" else "the window has the keys"); }
+                }
+                WebNews.Key(_) => { if (this.stay) { say("a key was left"); } }
+                WebNews.Gone => { say("WRONG: a page's process ended"); }
+                WebNews.Changed => {}
+            }
+        }
+    }
+}
+
+impl WindowApp for Browser {
+    fn start(borrow mut this, ui: borrow mut Ui, window: borrow mut Window, _raster: borrow mut Raster) {
+        if (!this.pages.start(window)) {
+            say("no web view");
+            Process.exit(3);
+        }
+        if (this.folder.view().length > 0) {
+            this.pages.keepIn(this.folder.view());
+        }
+        this.site = this.pages.open(WebKind.Site, window);
+        this.own = this.pages.open(
+            WebKind.Own(String.from(
+                "addEventListener('load', () => webkit.messageHandlers.ceeui.postMessage('hello from ' + location.pathname))",
+            )),
+            window,
+        );
+        let _ = ui.bind("ctrl-l", "address", "");
+        let _ = ui.bind("ctrl-m", "menu", "");
+        this.visit("/one");
+        this.since = Timer.now();
+    }
+
+    fn stop(borrow mut this) {
+        this.pages.end();
+    }
+
+    fn frame(borrow mut this, ui: borrow mut Ui, _metrics: borrow Raster) {
+        if (ui.action("address")) {
+            this.pressed += 1;
+            say("the address key ran its action");
+        }
+        if (ui.action("menu")) {
+            this.menu = !this.menu;
+            say("the menu key ran its action");
+        }
+        ui.open(Style.column().w(Size.grow()).h(Size.grow()).bg(Color.page));
+        ui.open(Style.row().w(Size.grow()).p(space(2.0)).gap(space(2.0)));
+        if (Controls.button(mut ui, "back", "Back")) {
+            this.pages.back(this.site);
+        }
+        if (Controls.button(mut ui, "menu-button", "Menu")) {
+            this.menu = !this.menu;
+        }
+        ui.text(this.pages.address(this.site));
+        ui.close();
+        ui.open(Style.row().w(Size.grow()).h(Size.grow()));
+        this.pages.show(mut ui, if (this.step < 10) this.site else this.own);
+        ui.close();
+        if (this.menu) {
+            ui.open(Style.column().id("menu").absolute().top(40.0).left(80.0).w(Size.fixed(160.0)).h(Size.fixed(90.0))
+                .bg(BLUE_600));
+            ui.close();
+            this.pages.cover("menu");
+        }
+        ui.close();
+        ui.requestFrameAfter(1.0);
+    }
+
+    fn after(borrow mut this, ui: borrow mut Ui, window: borrow mut Window, _raster: borrow mut Raster) {
+        this.pages.tend(mut ui, window);
+        this.hear();
+        if (!this.stay) {
+            this.walk();
+        }
+    }
+}
+
+fn main() -> i32 {
+    let base = Process.argument(1) ?? "http://127.0.0.1:8000";
+    var app = Browser {
+        pages: WebPages.create(),
+        site: 0,
+        own: 0,
+        base: String.from(base),
+        folder: String.from(Process.argument(3) ?? ""),
+        stay: Process.argument(2) == Some("stay"),
+        step: 0,
+        since: 0,
+        menu: false,
+        link: String.create(),
+        window: String.create(),
+        file: String.create(),
+        failed: String.create(),
+        message: String.create(),
+        pressed: 0,
+    };
+    return runApp("Web pages", 720, 480, mut app);
+}
