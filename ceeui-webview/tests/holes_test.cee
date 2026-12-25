@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: MIT
+// What is cut out of a page: each point is seen in the page, or is in one hole and no more, as on macOS a place in two
+// holes would be none.
+
+import ceeui;
+
+const PAGE: Rect = Rect { x: 10.0, y: 20.0, w: 100.0, h: 200.0 };
+
+fn holds(box: Rect, x: f32, y: f32) -> bool => x > box.x && x < box.x + box.w && y > box.y && y < box.y + box.h;
+
+fn held(boxes: Slice<Rect>, x: f32, y: f32) -> bool {
+    for (one in boxes) {
+        if (holds(one, x, y)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Checks the points of PAGE: in no hole where only `boxes` has them and not `covers`, and in one elsewhere.
+fn apart(boxes: Slice<Rect>, covers: Slice<Rect>) -> Result<void, TestFailure> {
+    var holes = Vector<f64>.create();
+    let any = holesAround(mut holes, PAGE, boxes);
+    for (one in covers) {
+        addHole(mut holes, one);
+    }
+    var seen = false;
+    for (i in 0usize..100) {
+        for (j in 0usize..200) {
+            let x = PAGE.x + round<f32>(i) + 0.5;
+            let y = PAGE.y + round<f32>(j) + 0.5;
+            var count: u64 = 0;
+            for (k in 0..holes.length / 4) {
+                let hole = Rect {
+                    x: round<f32>(holes[4 * k]),
+                    y: round<f32>(holes[4 * k + 1]),
+                    w: round<f32>(holes[4 * k + 2]),
+                    h: round<f32>(holes[4 * k + 3]),
+                };
+                count += if (holds(hole, x, y)) 1 else 0;
+            }
+            seen = seen || held(boxes, x, y);
+            Check.equalU64(if (held(boxes, x, y) && !held(covers, x, y)) 0 else 1, count)?;
+        }
+    }
+    return Check.isTrue(any == seen, "it tells whether a box is in the page");
+}
+
+@test
+fn onlyTheBoxesAreSeen() -> Result<void, TestFailure> {
+    let outputs = [
+        Rect { x: 15.0, y: 100.0, w: 90.0, h: 140.0 }, // reaches below the page
+        Rect { x: 15.0, y: 10.0, w: 90.0, h: 40.0 }, // and above it
+        Rect { x: 20.0, y: 60.0, w: 30.0, h: 20.0 }, // two beside each other
+        Rect { x: 60.0, y: 55.0, w: 30.0, h: 40.0 },
+        Rect { x: 80.0, y: 90.0, w: 30.0, h: 30.0 }, // over two others
+    ];
+    apart(outputs[..], outputs[..0])?;
+    // A menu over an output and what is around it, and a note over the page's edge.
+    let covers = [Rect { x: 40.0, y: 30.0, w: 65.0, h: 90.0 }, Rect { x: 90.0, y: 110.0, w: 40.0, h: 20.0 }];
+    apart(outputs[..], covers[..])?;
+    // None, and one that is elsewhere: nothing is seen.
+    apart(outputs[..0], outputs[..0])?;
+    return apart([Rect { x: 200.0, y: 20.0, w: 10.0, h: 10.0 }][..], outputs[..0]);
+}

@@ -99,6 +99,8 @@ struct WebPage {
     wanted: bool;
     shown: bool;
     keys: bool;
+    /// The boxes that this frame shows of it, or null for all of it.
+    only: Vector<Rect>?;
 
     /// Safety: only numbers are passed. The page is known no more after this.
     drop { unsafe { ceeui_page_close(this.number); } }
@@ -205,6 +207,7 @@ public struct WebPages {
                 wanted: false,
                 shown: false,
                 keys: false,
+                only: null,
             });
         }
         return number;
@@ -361,6 +364,19 @@ public struct WebPages {
         this.covers.push(hashId(id));
     }
 
+    /// After the frame's layout and before `tend`: this frame shows only these boxes of the page, which are places in the
+    /// window as `ui.boxOf` gives them. Around them the window is seen, and gets the pointer. So one page can hold many
+    /// parts of a document that the app draws itself, as the outputs of a notebook. With none of them in the page's place
+    /// the page is hidden. Call it in each frame that shows the page; without it, all of the page is seen.
+    public fn showOnly(borrow mut this, page: u32, boxes: Slice<Rect>) {
+        let at = this.find(page) ?? { return; };
+        var only = Vector<Rect>.create();
+        for (one in boxes) {
+            only.push(one);
+        }
+        this.pages[at].only = Some(only);
+    }
+
     /// After each frame: hears what the pages tell, and puts them where the frame has them. With `runApp`, call it in
     /// `after`; in a loop of your own, after `pane.draw`. Keys that a page left unused run the actions that are bound to
     /// them everywhere.
@@ -373,12 +389,17 @@ public struct WebPages {
         for (i in 0..this.pages.length) {
             let page = borrow mut this.pages[i];
             let at = ui.boxOfHash(placeId(page.number)) ?? Rect.zero();
-            let shows = page.wanted && at.w >= 1.0 && at.h >= 1.0;
+            var shows = page.wanted && at.w >= 1.0 && at.h >= 1.0;
             page.wanted = false;
+            var holes = Vector<f64>.create();
+            match (borrow page.only) {
+                Some(boxes) => { shows = shows && holesAround(mut holes, at, boxes.view()); }
+                null => {}
+            }
+            page.only = null;
             if (!shows && !page.shown) {
                 continue;
             }
-            var holes = Vector<f64>.create();
             if (shows) {
                 for (id in this.covers.view()) {
                     let over = ui.boxOfHash(id) ?? { continue; };
@@ -639,37 +660,61 @@ fn strokeOf(name: StringView, held: u64) -> Keystroke? {
     return null;
 }
 
+/// Adds the holes that leave only `boxes` of a page, whatever their order and also where they lie over each other. False
+/// when none of them is in the page.
+fn holesAround(holes: borrow mut Vector<f64>, page: Rect, boxes: Slice<Rect>) -> bool {
+    var rest = Vector<Rect>.create();
+    rest.push(page);
+    var any = false;
+    for (box in boxes) {
+        any = any || (box.w > 0.0 && box.h > 0.0 && box.x < page.x + page.w && box.x + box.w > page.x &&
+            box.y < page.y + page.h && box.y + box.h > page.y);
+        rest = without(rest.view(), box);
+    }
+    for (one in rest.view()) {
+        addHole(mut holes, one);
+    }
+    return any;
+}
+
 /// Adds what the holes do not have yet of `box`: on macOS a place that two of them had would be none.
 fn addHole(holes: borrow mut Vector<f64>, box: Rect) {
     var rest = Vector<Rect>.create();
     rest.push(box);
     for (i in 0..holes.length / 4) {
-        let left = round<f32>(holes[4 * i]);
-        let top = round<f32>(holes[4 * i + 1]);
-        let right = left + round<f32>(holes[4 * i + 2]);
-        let end = top + round<f32>(holes[4 * i + 3]);
-        var next = Vector<Rect>.create();
-        for (one in rest.view()) {
-            let far = one.x + one.w;
-            let low = one.y + one.h;
-            let l = one.x.max(left).min(far);
-            let r = far.min(right).max(l);
-            let t = one.y.max(top).min(low);
-            let b = low.min(end).max(t);
-            if (l == r || t == b) {
-                next.push(one);
-                continue;
-            }
-            // Above it, below it, and on both sides.
-            for (part in [
-                Rect { x: one.x, y: one.y, w: one.w, h: t - one.y }, Rect { x: one.x, y: b, w: one.w, h: low - b },
-                Rect { x: one.x, y: t, w: l - one.x, h: b - t }, Rect { x: r, y: t, w: far - r, h: b - t },
-            ]) { if (part.w > 0.0 && part.h > 0.0) { next.push(part); } }
-        }
-        rest = next;
+        let hole = Rect {
+            x: round<f32>(holes[4 * i]),
+            y: round<f32>(holes[4 * i + 1]),
+            w: round<f32>(holes[4 * i + 2]),
+            h: round<f32>(holes[4 * i + 3]),
+        };
+        rest = without(rest.view(), hole);
     }
     for (one in rest.view()) {
         if (one.w <= 0.0 || one.h <= 0.0) { continue; }
         for (n in [one.x, one.y, one.w, one.h]) { holes.push(n as f64); }
     }
+}
+
+/// What is left of `boxes` without `cut`, in boxes that do not lie over each other if those did not.
+fn without(boxes: Slice<Rect>, cut: Rect) -> Vector<Rect> {
+    var next = Vector<Rect>.create();
+    for (one in boxes) {
+        let far = one.x + one.w;
+        let low = one.y + one.h;
+        let l = one.x.max(cut.x).min(far);
+        let r = far.min(cut.x + cut.w).max(l);
+        let t = one.y.max(cut.y).min(low);
+        let b = low.min(cut.y + cut.h).max(t);
+        if (l == r || t == b) {
+            next.push(one);
+            continue;
+        }
+        // Above it, below it, and on both sides.
+        for (part in [
+            Rect { x: one.x, y: one.y, w: one.w, h: t - one.y }, Rect { x: one.x, y: b, w: one.w, h: low - b },
+            Rect { x: one.x, y: t, w: l - one.x, h: b - t }, Rect { x: r, y: t, w: far - r, h: b - t },
+        ]) { if (part.w > 0.0 && part.h > 0.0) { next.push(part); } }
+    }
+    return next;
 }
