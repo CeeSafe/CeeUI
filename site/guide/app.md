@@ -164,7 +164,7 @@ A keystroke is modifiers and a key, joined with `-`.
 | `alt` or `option` | Alt, or Option on macOS |
 | `shift` | Shift |
 | A character | The key that types it without modifiers: `s`, `1`, `/` |
-| A named key | `escape`, `enter`, `tab`, `backspace`, `delete`, `left`, `right`, `up`, `down`, `home`, `end`, `pageup`, `pagedown`, `f1` to `f12` |
+| A named key | `space`, `escape`, `enter`, `tab`, `backspace`, `delete`, `left`, `right`, `up`, `down`, `home`, `end`, `pageup`, `pagedown`, `f1` to `f12` |
 
 Examples: `"secondary-shift-p"`, `"ctrl-alt-left"`, `"f5"`, `"escape"`.
 
