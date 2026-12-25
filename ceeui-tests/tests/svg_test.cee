@@ -32,13 +32,38 @@ fn shownPaths(icon: borrow SvgIcon) -> Result<String, TestFailure> {
                 if (look.evenOdd) {
                     out.append(" odd");
                 }
-                points(mut out, ui.textOf(command));
+                points(mut out, pathVerbs(ui.textOf(command), look));
+                match (pathGradient(ui.textOf(command), look)) {
+                    Some(g) => { gradient(mut out, g); }
+                    null => {}
+                }
                 out.append("\n");
             }
             _ => {}
         }
     }
     return Ok(out);
+}
+
+/// Its stops, and where its two ends and the point beside its start are in the icon's units.
+fn gradient(out: borrow mut String, g: PathGradient) {
+    out.append(if (g.kind is GradientKind.Radial) " round" else " straight");
+    out.append(match (g.spread) {
+        GradientSpread.Pad => "",
+        GradientSpread.Reflect => " reflected",
+        GradientSpread.Repeat => " repeated",
+    });
+    for (stop in g.stops[0..g.stopCount]) {
+        let color = stop.color.packed();
+        out.format(" {:08x}@{}", color, stop.position);
+    }
+    let place = g.place ?? Affine2.identity();
+    for (p in [Vec2 { x: 0.0, y: 0.0 }, Vec2 { x: 1.0, y: 0.0 }, Vec2 { x: 0.0, y: 1.0 }]) {
+        let at = place.apply(p);
+        let x = (at.x * 100.0).round() / 100.0;
+        let y = (at.y * 100.0).round() / 100.0;
+        out.format(" {},{}", x, y);
+    }
 }
 
 fn points(out: borrow mut String, bytes: Slice<u8>) {
@@ -96,7 +121,7 @@ fn anIconsShapesAreRead() -> Result<void, TestFailure> {
         <path id="u" d="M0 0h1"/><clipPath id="c"><rect width="5" height="5"/></clipPath></defs>
         <style>.a{fill:#123;opacity:.5}</style>
         <g transform="translate(10 1) scale(2)" fill="red"><path d="M1 1h1v1z"/><path class="a" d="M0 0h1"/></g>
-        <path style="fill:currentColor" fill="blue" d="M10 0h1"/><path fill="url(#g)" d="M10 0h2"/>
+        <path style="fill:currentColor" fill="blue" d="M10 0h1"/><path fill="url(#g)" d="M10 0h2v2"/>
         <circle cx="1" cy="1" r="0"/><use href="#u" x="13" fill="#0f0"/>
         <polyline points="1,2 3-4" stroke="rgb(1, 2, 3)" stroke-width="2" transform="rotate(90)"/>
         <path d="M5 5h5" fill="none"/><rect x="10" width="2" height="2" fill="whitesmoke" fill-rule="evenodd"/>
@@ -107,7 +132,7 @@ fn anIconsShapesAreRead() -> Result<void, TestFailure> {
         ff0000ff 0 M2,3 L4,3 L4,5 Z
         11223380 0 M0,1 L2,1
         01020380 0 M0,0 L1,0
-        808080ff 0 M0,0 L2,0
+        000000ff 0 M0,0 L2,0 L2,2 straight 000000ff@0 ffffffff@1 0,0 2,0 0,2
         00ff00ff 0 M3,0 L4,0
         010203ff 2 M-12,1 L-6,3
         f5f5f5ff 0 odd M0,0 L2,0 L2,2 L0,2 Z
@@ -173,7 +198,7 @@ fn coloursAreReadAsCssWritesThem() -> Result<void, TestFailure> {
     ];
     for (one in cases) {
         var whole = String.create();
-        whole.append("<svg viewBox='0 0 9 9'><radialGradient id='g' href='#h'/><path d='M0 0h1' fill=\"");
+        whole.append("<svg viewBox='0 0 9 9'><radialGradient id='g' href='#h'/><path d='M0 0h1v1' fill=\"");
         whole.append(one[0]);
         whole.append("\"/>");
         whole.append("<linearGradient id='h'><stop stop-color='red' stop-opacity='.5'/></linearGradient></svg>");
@@ -181,6 +206,57 @@ fn coloursAreReadAsCssWritesThem() -> Result<void, TestFailure> {
         Check.equalText(one[1], shownPaths(found)?.view()[..8])?;
     }
     return Ok();
+}
+
+@test
+fn gradientsLieWhereTheFilePutsThem() -> Result<void, TestFailure> {
+    let stops = "<stop offset='10%' stop-color='red'/><stop offset='1' stop-color='#00f' stop-opacity='.5'/>";
+    let cases = [
+        // In parts of the shape's box, curves and all: it is 8 wide and 6 high, though its points reach 8.
+        ["<linearGradient id='g' x2='50%' y2='1'>", "straight ff0000ff@0.1 0000ff80@1 1,1 5,7 -7,4"],
+        ["<radialGradient id='g' cy='0'>", "round ff0000ff@0.1 0000ff80@1 5,1 9,1 5,4"],
+        // In the shape's own units, and moved.
+        [
+            "<linearGradient id='g' gradientUnits='userSpaceOnUse' x1='1' x2='3' gradientTransform='translate(0 2)'>",
+            "straight ff0000ff@0.1 0000ff80@1 1,2 3,2 1,4",
+        ],
+        [
+            "<radialGradient id='g' gradientUnits='userSpaceOnUse' cx='50%' r='2' spreadMethod='repeat'>",
+            "round repeated ff0000ff@0.1 0000ff80@1 10,5 12,5 10,7",
+        ],
+        // What it does not say, the one it links to says, and the one that links to.
+        [
+            "<linearGradient id='g' href='#a' x1='.5'/><linearGradient id='a' href='#b' spreadMethod='reflect' x1='.7'/><linearGradient id='b' x2='1' y2='0'>",
+            "straight reflected ff0000ff@0.1 0000ff80@1 5,1 9,1 5,4",
+        ],
+        // With no way to go, the last colour.
+        ["<linearGradient id='g' x2='0'>", ""],
+        ["<radialGradient id='g' r='0'>", ""],
+    ];
+    for (one in cases) {
+        var whole = String.create();
+        whole.append("<svg viewBox='0 0 20 10'><path d='M1 1C1 9 9 9 9 1z' fill='url(#g)'/>");
+        whole.append(one[0]);
+        whole.append(stops);
+        whole.append("</linearGradient></svg>");
+        let found = shownPaths(icon(whole.view())?)?;
+        let shown = found.view().trim();
+        let line = shown[(shown.indexOf(" Z") ?? 0) + 2..].trim();
+        Check.equalText(one[1], line)?;
+        Check.isTrue(one[1].length > 0 || shown.startsWith("0000ff80"), "the last colour")?;
+    }
+    // A box with no height has no parts to lie in; the shape's own units do.
+    return draws(
+        """
+        <svg viewBox="0 0 10 10"><linearGradient id="g"><stop/><stop offset="1" stop-color="#fff"/></linearGradient>
+        <linearGradient id="h" href="#g" gradientUnits="userSpaceOnUse"/><g fill="none" stroke="url(#g)" opacity=".5"><path d="M0 1h4"/>
+        <path d="M0 2h4" stroke="url(#h)" transform="translate(1)"/></g></svg>
+        """,
+        """
+        00000080 1 M1,2 L5,2 straight 00000080@0 ffffff80@1 1,0 11,0 1,10
+
+        """,
+    );
 }
 
 @test
@@ -240,4 +316,26 @@ fn anIconKeepsItsShapeInItsFrame() -> Result<void, TestFailure> {
         }
     }
     return Check.isTrue(false, "it is drawn");
+}
+
+@test
+fn aProgramMayDrawAnIconItself() -> Result<void, TestFailure> {
+    let text = """
+        <svg viewBox="0 0 20 10"><linearGradient id="g"><stop/><stop offset="1"/></linearGradient>
+        <path d="M0 0h1v1z" fill="#123456" stroke="currentColor" stroke-width="2"/><path d="M0 0h4v4" fill="url(#g)"/></svg>
+        """;
+    let one = icon(text)?;
+    Check.isTrue(one.shapeCount() == 3, "a fill, its outline, and a gradient")?;
+    let fill = one.shapeAt(0);
+    Check.isTrue(fill.look.color.packed() == 0x123456FF && fill.look.width == 0.0 && !fill.ink, "the fill")?;
+    Check.isTrue(fill.look.viewWidth == 20.0 && fill.look.viewHeight == 10.0, "in the icon's units")?;
+    let line = one.shapeAt(1);
+    Check.isTrue(line.look.width == 2.0 && line.ink && line.gradient.isNull(), "the outline, in the current colour")?;
+    let last = one.shapeAt(2);
+    Check.isTrue(last.gradient.isSome() && !last.ink, "the gradient")?;
+    // Its size is what the frame's room holds of it.
+    let taken = fill.path.length + line.path.length + last.path.length + 2 * 8 + 32;
+    Check.isTrue(one.byteCount() == taken, "its paths, and the gradient's stops and place")?;
+    Check.isTrue(SvgIcon.readWithin(text, taken).isSome(), "as much as it may be")?;
+    return Check.isTrue(SvgIcon.readWithin(text, taken - 1).isNull(), "and no more");
 }

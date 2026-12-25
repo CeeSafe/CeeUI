@@ -1067,7 +1067,7 @@ impl<region r> GpuBackend<r> {
     }
 
     /// raster_backend.cee's gradientPaint for a path's tiles: the gradient's line or circle over `area`, in points
-    /// (c1), and the way to the points from the frame's pixels (c2: a b c d; c3: e f, then the line's length squared,
+    /// (c1), or where it is placed, and the way there from the frame's pixels (c2: a b c d; c3: e f, then the line's length squared,
     /// 0 for a circle).
     fn paintPath(borrow mut this, v: borrow mut [f32; 52], area: Rect, g: PathGradient, stops: f32, back: Affine2) {
         let cx = area.x + area.w * 0.5;
@@ -1092,6 +1092,15 @@ impl<region r> GpuBackend<r> {
                 let len2 = v[C1 + 2] * v[C1 + 2] + v[C1 + 3] * v[C1 + 3];
                 v[C1 + 10] = if (len2 > 0.0) len2 else 1.0;
             }
+        }
+        if (g.place.isSome()) {
+            // From (0, 0) to (1, 0), or around (0, 0) to 1: `back` ends there.
+            let round = g.kind is GradientKind.Radial;
+            v[C1] = 0.0;
+            v[C1 + 1] = 0.0;
+            v[C1 + 2] = 1.0;
+            v[C1 + 3] = 0.0;
+            v[C1 + 10] = if (round) 0.0 else 1.0;
         }
         v[C1 + 4] = back.a;
         v[C1 + 5] = back.b;
@@ -1404,12 +1413,33 @@ impl<region r> GpuBackend<r> {
             maxY = maxY.max(this.flat[k + 1]).max(this.flat[k + 3]);
         }
         this.clipStart(area, Corners.all(0.0));
-        let gradient = pathGradient(data, look);
+        var gradient = pathGradient(data, look);
+        var back = device.inverse() ?? Affine2.identity();
+        var plain = look.color;
+        let place: Affine2? = match (gradient) {
+            Some(g) => g.place,
+            null => null,
+        };
+        match (place) {
+            Some(own) => {
+                match (device.after(look.placement(area)).after(own).inverse()) {
+                    Some(m) => { back = m; }
+                    null => {
+                        // As raster_backend.cee's placedPaint: no area to run over, its last colour.
+                        match (gradient) {
+                            Some(g) => { plain = g.stops[g.stopCount - 1].color; }
+                            null => {}
+                        }
+                        gradient = null;
+                    }
+                }
+            }
+            null => {}
+        }
         let stops: f32 = match (gradient) {
             Some(g) => this.stopsAt(g.stops[0..g.stopCount]),
             null => 0.0,
         };
-        let back = device.inverse() ?? Affine2.identity();
         let left = minX.floor();
         let right = maxX.ceil();
         let columns = whole((right - left) / TILE).max(1);
@@ -1502,7 +1532,7 @@ impl<region r> GpuBackend<r> {
                 v[MISC + 3] = -1.0; // exactly the tile's pixels: no anti-aliasing margin
                 match (gradient) {
                     Some(g) => { this.paintPath(mut v, area, g, stops, back); }
-                    null => { putPremultiplied(mut v, C0, look.color); }
+                    null => { putPremultiplied(mut v, C0, plain); }
                 }
                 this.emit(v);
             }

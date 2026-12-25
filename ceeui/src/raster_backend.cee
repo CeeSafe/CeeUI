@@ -234,6 +234,23 @@ fn gradientPaint(r: borrow Raster, b: Rect, g: PathGradient) -> Paint {
     return paint;
 }
 
+/// The paint of `gradient` from (0, 0) to (1, 0), or around (0, 0) to 1, moved by `place`; its last colour where `place`
+/// leaves it no area.
+fn placedPaint(r: borrow Raster, place: Affine2, g: PathGradient) -> Paint {
+    var paint = gradientPaint(r, Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, g);
+    paint.startX = 0.0;
+    paint.startY = 0.0;
+    paint.dirX = 1.0;
+    paint.dirY = 0.0;
+    paint.len2 = 1.0;
+    paint.radius = 1.0;
+    match (r.currentTransform().after(place).inverse()) {
+        Some(back) => { paint.inverse = back; }
+        null => { return solidPaint(g.stops[g.stopCount - 1].color); }
+    }
+    return paint;
+}
+
 /// tvgb_icon: line/shape primitives in the centred square, stroked with round caps (default 2px), or filled.
 fn drawIcon(r: borrow mut Raster, b: Rect, icon: Icon) {
     let sz = b.w.min(b.h);
