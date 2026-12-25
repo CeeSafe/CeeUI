@@ -639,7 +639,7 @@ impl<region r> Ui<r> {
                 }
                 null => {}
             }
-            let start = lazyStart(b, screen, horizontal, this.rightToLeft) + n.lead;
+            let start = this.lazyStart(n.id, b, horizontal) + n.lead;
             let extent = if (horizontal) screen.w else screen.h;
             let perRow = lazyPerRow(n.lazy, (if (horizontal) b.h else b.w) - n.across, n.gap);
             let rows = (n.lazy.count + perRow - 1) / perRow;
@@ -659,6 +659,20 @@ impl<region r> Ui<r> {
         }
         this.presenting.lazyNotes.count = 0;
         this.presenting.lazySizes.frame = this.presenting.lazySizes.clock;
+    }
+
+    /// Where the content of lazy stack `id`, laid out in `b`, begins along it, from where the window does: a row's in a
+    /// right-to-left layout from the right. A stack that scrolls itself keeps its box, and its content moves in it.
+    fn lazyStart(borrow this, id: u32, b: Rect, horizontal: bool) -> f32 {
+        let moved = this.scrollOffsetHash(id);
+        if (!horizontal) {
+            return b.y + moved.y;
+        }
+        if (this.rightToLeft) {
+            // Its offset is the content's left edge: at the start, all it scrolls by is off to the left.
+            return this.screenSize().w - (b.x + b.w) - (this.scrollRange(id) + moved.x);
+        }
+        return b.x + moved.x;
     }
 
     /// Keeps the sizes along it of the rows stack `n` drew, into its slot; whether one changed. A stack whose rows
@@ -740,10 +754,6 @@ fn lazySpacer<region u>(ui: borrow mut Ui<u>, horizontal: bool, length: f32) {
     ui.close();
 }
 
-/// Where a lazy stack's box begins along it, from where the window does: a row in a right-to-left layout from the right.
-fn lazyStart(b: Rect, screen: Dims, horizontal: bool, rightToLeft: bool) -> f32 =>
-    if (!horizontal) b.y else if (rightToLeft) screen.w - (b.x + b.w) else b.x;
-
 /// A lazy stack's content: the rows in view, by where the stack was the frame before, between spacers for the rest.
 /// Told its rows' sizes by `sizeOf`, if there is one (`.rowSize`), it neither measures nor guesses them.
 fn drawLazy<region r, region u>(
@@ -790,7 +800,7 @@ fn lazyOpens<region u>(
     let perRow = lazyPerRow(lazy, wide - across, gap);
     let rows = (lazy.count + perRow - 1) / perRow;
     let start = match (ui.tree.boxOf(h)) {
-        Some(b) => lazyStart(b, screen, lazy.horizontal, ui.rightToLeft) + lead,
+        Some(b) => ui.lazyStart(h, b, lazy.horizontal) + lead,
         null => 0.0,
     };
     var slot: usize? = null;

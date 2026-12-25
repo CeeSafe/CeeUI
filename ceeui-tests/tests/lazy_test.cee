@@ -685,3 +685,59 @@ fn aGridItemAlignsItsColumnsItems() -> Result<void, TestFailure> {
     Check.isTrue((filling.w - 110.0).abs() < 0.1, "a shape fills it")?;
     return Check.isFalse(ui.needsFrame(), "settled");
 }
+
+/// Two lazy stacks that are scroll containers themselves: a column, and a row with the layout's direction.
+@builder fn ownScrollView(down: borrow mut LazyDrawn, across: borrow mut LazyDrawn, ui: borrow mut Ui) {
+    VStack {
+        LazyVStack(ROWS, 20.0) {
+            for (k in ui.lazyFirst()..ui.lazyEnd()) {
+                noteRow(mut down, k);
+                Text("row").frame(100.0, 20.0);
+            }
+        }
+            .styled((s) => s.h(Size.fixed(200.0)).scroll(ScrollAxis.Vertical))
+            .spacing(0.0)
+            .id("down");
+        LazyHStack(ROWS, 50.0) {
+            for (k in ui.lazyFirst()..ui.lazyEnd()) {
+                noteRow(mut across, k);
+                Text("item").frame(50.0, 20.0);
+            }
+        }
+            .styled((s) => s.w(Size.fixed(400.0)).scroll(ScrollAxis.Horizontal))
+            .spacing(0.0)
+            .id("across");
+    }
+        .leading();
+}
+
+@test
+fn aLazyStackThatScrollsItselfDrawsTheRowsInView() -> Result<void, TestFailure> {
+    for (direction in [LayoutDirection.LeftToRight, LayoutDirection.RightToLeft]) {
+        var storage = heap(1310720);
+        let memory = FixedBufferAllocator.over(mut storage.viewMut());
+        var ui = Ui.create(memory, UiCapacity.of(256));
+        ui.setLayoutDirection(direction);
+        var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+        var down = LazyDrawn { first: 0, last: 0, count: 0 };
+        var across = LazyDrawn { first: 0, last: 0, count: 0 };
+        for (frame in 0..6) {
+            if (frame == 3) {
+                // 10000 points on, whichever way the row goes.
+                ui.scrollBy("down", 0.0, -10000.0);
+                ui.scrollBy("across", if (direction == LayoutDirection.RightToLeft) 10000.0 else -10000.0, 0.0);
+            }
+            down.count = 0;
+            across.count = 0;
+            ui.begin(mut platform);
+            ownScrollView(mut down, mut across, mut ui);
+            finish(mut ui, mut platform)?;
+            if (frame == 2) {
+                Check.isTrue(down.first == 0 && across.first == 0, "from the first")?;
+            }
+        }
+        Check.isTrue(down.first <= 500 && down.last >= 509 && down.count < 40, "the column's rows in view")?;
+        Check.isTrue(across.first <= 200 && across.last >= 207 && across.count < 30, "the row's items in view")?;
+    }
+    return Ok();
+}
