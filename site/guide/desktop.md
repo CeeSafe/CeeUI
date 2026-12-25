@@ -606,8 +606,9 @@ impl WindowApp for App {
     fn followsSystemLook(borrow this) -> bool => true;
 ```
 
-Its first frame is then dark or light as the system is, and it changes when the system does. `ui.setDarkMode` still sets the
-theme, until the system's next change. Where the system does not tell, the app starts dark as before.
+Its first frame is then dark or light as the system is, and it changes when the system does. On Linux the first frames are as
+`start` left them, until the desktop has answered. `ui.setDarkMode` still sets the theme, until the system's next change.
+Where the system does not tell, the app starts dark as before.
 
 A loop of your own starts a `LookWatch`, which wakes the window when the look changes, and asks it in each frame:
 

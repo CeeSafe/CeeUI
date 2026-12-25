@@ -117,7 +117,9 @@ fn saidBy(program: StringView, arguments: Slice<StringView>) -> String {
 
 /// Looks at the system now and then on a thread of its own, and wakes the window when its look changed.
 async fn watchLook(look: Arc<AtomicU32>, stop: Arc<AtomicU32>, waker: WindowWaker) -> Result<void, AsyncError> {
-    let ticks = if (onLinux()) LOOK_TICKS_LINUX else LOOK_TICKS;
+    let linux = onLinux();
+    // On Linux nobody has looked yet.
+    var ticks = if (linux) 0u32 else LOOK_TICKS;
     loop {
         for (tick in 0..ticks) {
             await Timer.sleep(LOOK_TICK_MS)?;
@@ -130,6 +132,7 @@ async fn watchLook(look: Arc<AtomicU32>, stop: Arc<AtomicU32>, waker: WindowWake
             look.get().store(now);
             waker.wake();
         }
+        ticks = if (linux) LOOK_TICKS_LINUX else LOOK_TICKS;
     }
 }
 
@@ -140,9 +143,11 @@ public struct LookWatch {
     stop: Arc<AtomicU32>;
     watcher: Thread<void>;
 
-    /// Looks once, as systemLook, and starts watching. It wakes the window of `waker`. Null when no thread can be started.
+    /// Starts watching, and wakes the window of `waker` when the look changes. On macOS and Windows `look` knows it from
+    /// the start. On Linux it is not known until the desktop has answered, as that must not hold the first frame. Null
+    /// when no thread can be started.
     public fn start(waker: WindowWaker) -> LookWatch? {
-        let number = Arc<AtomicU32>.create(AtomicU32.create(lookNumber()));
+        let number = Arc<AtomicU32>.create(AtomicU32.create(if (onLinux()) LOOK_UNKNOWN else lookNumber()));
         let stop = Arc<AtomicU32>.create(AtomicU32.create(0));
         let theirs = number.clone();
         let asked = stop.clone();
