@@ -146,6 +146,22 @@ this.pages.cover("menu");
 
 The element's box is cut out of the page. Under round corners and shadows, the page is cut too.
 
+## Only parts of a page
+
+One page can hold many parts of a document that the app draws itself, as the outputs of a notebook. Give the page the whole
+place with `show`, and tell after the layout which boxes of it are to be seen. With `runApp`, that is in `after`, before
+`tend`:
+
+```ceesafe skip
+let first = ui.boxOf("output-1") ?? Rect.zero();
+let second = ui.boxOf("output-2") ?? Rect.zero();
+this.pages.showOnly(this.page, [first, second][..]);
+this.pages.tend(mut ui, window);
+```
+
+Around the boxes the window is seen, and gets the pointer. Call `showOnly` in each frame: without it, all of the page is seen.
+With none of the boxes in the page's place, the page is hidden. What `cover` names is cut out of the boxes too.
+
 ## Traps
 
 - **A packed Mac app shows no `http://` site.** macOS refuses them to an app whose `Info.plist` does not allow them, with

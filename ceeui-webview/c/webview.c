@@ -1589,7 +1589,8 @@ static int hold(void *unused) {
     held = 1;
     pthread_cond_signal(&end_known);
     pthread_mutex_unlock(&end_lock);
-    for (;;) pause();
+    for (;;) (void)pause();
+    return 0;
 }
 
 static void hold_gtk(void) {
