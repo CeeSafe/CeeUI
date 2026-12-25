@@ -633,7 +633,12 @@ if (Controls.button(mut ui, "theme", if (dark) "Light" else "Dark")) {
 ui.close();
 ```
 
-The built-in controls draw in the theme by themselves. The host follows it for the clear color:
+The built-in controls draw in the theme by themselves. On Android, the pane passes the theme on to the system:
+the clock, the battery and the navigation buttons are light over a dark app and dark over a light one (Android 7 keeps its
+navigation buttons white). So an app that draws a light page calls `setDarkMode(false)`, even if it takes no colour from
+the theme. An iPhone chooses its status bar's colour by what is under it.
+
+The host follows the theme for the clear color:
 
 ```ceesafe skip
             Color.hex(pane.ui.resolve(Color.page)),

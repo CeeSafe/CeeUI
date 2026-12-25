@@ -74,7 +74,7 @@ State is where it differs: a control takes `mut app.online`, not `$online`, and 
 
 ## Make an app
 
-1. Install the compiler, **ceesafec 0.95.119 or later**:
+1. Install the compiler, **ceesafec 0.95.124 or later**:
 
    ```sh
    curl -fsSL https://ceesafe.github.io/CeeSafe/install.sh | sh     # macOS and Linux

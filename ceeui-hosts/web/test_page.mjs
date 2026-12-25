@@ -101,8 +101,8 @@ const HELPERS = `
     },
     values() { return this.fields().map((e) => e.value); },
     middle(e) { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; },
-    pointer(type, [x, y]) {
-      this.canvas.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, bubbles: true }));
+    pointer(type, [x, y], ctrlKey = false) {
+      this.canvas.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, ctrlKey, bubbles: true }));
     },
     finger: 100,
     tap(at) {
@@ -140,14 +140,19 @@ async function check(what, script, ask, wanted) {
   console.log(`ok: ${what}`);
 }
 
-try {
-  page = await connect();
-  await until('the server', () => fetch(`http://127.0.0.1:${port}/`).then((r) => r.ok, () => false));
-  await page.call('Page.enable');
+/** Opens the demo, and waits until it has drawn. */
+async function open() {
   await page.call('Page.navigate', { url: `http://127.0.0.1:${port}/` });
   await until('the page', () => page.run(`document.getElementById('access') !== null`));
   await page.run(HELPERS);
   await until('the demo', () => page.run(`t.named('Controls') !== undefined`), 30);
+}
+
+try {
+  page = await connect();
+  await until('the server', () => fetch(`http://127.0.0.1:${port}/`).then((r) => r.ok, () => false));
+  await page.call('Page.enable');
+  await open();
 
   // A click, and the mouse gone from there within the same frame: it opens what it was on.
   await check('a click, then the mouse moved away', `t.click(t.middle(t.named('Controls'))); t.pointer('pointermove', [600, 600]);`,
@@ -188,6 +193,18 @@ try {
   await until('a wheel turn, then the mouse moved away: the list scrolled', async () =>
     (await page.run(`t.row()?.getBoundingClientRect().y ?? -1000`)) < top - 10, 5);
   console.log('ok: a wheel turn, then the mouse moved away');
+
+  // Control and a click is a click, but on an Apple system a right click, also when Control is let go before the button:
+  // the demo's menu opens, and what is under the mouse is not pressed.
+  const controlClick = `{ const at = t.middle(t.named('Controls')); t.pointer('pointermove', at);
+    t.pointer('pointerdown', at, true); t.pointer('pointerup', at); }`;
+  const shown = `[t.named('Cut') !== undefined, t.fields().length]`;
+  await page.call('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(navigator, 'platform', { get: () => window.system })` });
+  for (const [system, wanted] of [['Linux x86_64', [false, 2]], ['MacIntel', [true, 0]]]) {
+    await page.call('Page.addScriptToEvaluateOnNewDocument', { source: `window.system = '${system}'` });
+    await open();
+    await check(`Control and a click on ${system}`, controlClick, shown, wanted);
+  }
   console.log('ok');
 } catch (error) {
   console.error('test_page: ' + error.message);

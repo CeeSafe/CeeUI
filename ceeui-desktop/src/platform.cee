@@ -41,6 +41,11 @@ public struct DesktopPlatform {
     /// Whether the window has the focus, as its events tell: a new one has it.
     focused: bool;
     pointerState: Pointer;
+    /// Whether Control and the primary button are the secondary one, as everywhere on macOS, whose mice and trackpads
+    /// may have one button only. `takeWindow` sets it by the window's system.
+    public controlClicks: bool;
+    /// Whether the primary button is down as the secondary one: it goes up as that, also when Control was let go first.
+    asSecondary: bool;
     /// Keys held, went down this frame, and OS-repeated this frame, by `keyIndex`.
     down: u64;
     pressed: u64;
@@ -80,6 +85,8 @@ public struct DesktopPlatform {
         keyboard: 0.0,
         focused: true,
         pointerState: Pointer.at(Vec2 { x: -100.0, y: -100.0 }),
+        controlClicks: false,
+        asSecondary: false,
         down: 0,
         pressed: 0,
         repeated: 0,
@@ -129,6 +136,10 @@ public struct DesktopPlatform {
     /// both from one count), so a tap between two typed letters stays between them. True when the window asks to
     /// close; what was queued after that is left.
     public fn takeWindow(borrow mut this, window: borrow mut Window) -> bool {
+        this.controlClicks = match (window.nativeHandle()) {
+            WindowHandle.AppKit(_, _) => true,
+            _ => false,
+        };
         var event: HeldEvent? = null;
         var eventAt: u64 = 0;
         var touch: WindowTouch? = null;
@@ -357,7 +368,7 @@ public struct DesktopPlatform {
             WindowEvent.PointerMoved(x, y) => { this.pointerState.position = Vec2 { x: x, y: y }; }
             WindowEvent.PointerButton(button, down, x, y) => {
                 this.pointerState.position = Vec2 { x: x, y: y };
-                match (button) {
+                match (this.meant(button, down, held)) {
                     WindowButton.Secondary => {
                         this.pointerState.secondaryDown = down;
                         if (down) {
@@ -432,6 +443,7 @@ public struct DesktopPlatform {
                     this.down = 0;
                     this.pointerState.down = false;
                     this.pointerState.secondaryDown = false;
+                    this.asSecondary = false;
                 }
             }
             WindowEvent.Closed => {}
@@ -440,6 +452,20 @@ public struct DesktopPlatform {
             // CeeUI never turns raw keys on (ADR 0296), so none come.
             WindowEvent.RawKey(_, _) => {}
         }
+    }
+
+    /// The button that `button` stands for (`controlClicks`).
+    fn meant(borrow mut this, button: WindowButton, down: bool, held: WindowModifiers?) -> WindowButton {
+        if (!(button is WindowButton.Primary)) {
+            return button;
+        }
+        let control = match (held) {
+            Some(m) => m.control,
+            null => false,
+        };
+        let secondary = if (down) this.controlClicks && control else this.asSecondary;
+        this.asSecondary = down && secondary;
+        return if (secondary) WindowButton.Secondary else WindowButton.Primary;
     }
 
     fn hold(borrow mut this, key: Key, held: bool) {
