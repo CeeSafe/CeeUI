@@ -579,6 +579,20 @@ The frame sees a drag of kind `DRAG_FILES`, and a drop target takes it; see
 `app.takeFileDrop`, `filesDropped` and `fileDropped` are the demo app's own functions. `drops.pathsOf(number)` is
 null when `number` is not the last drop.
 
+## The window in use
+
+`ui.windowFocused()` says whether the window is the one that gets the keys. It turns false when the user goes to another app
+or another window, and a frame runs when it changes. An app may save its files then:
+
+```ceesafe frame
+let front = ui.windowFocused();
+ui.label(if (front) "In use" else "Another window is in use", TextStyle.of());
+```
+
+It is about one window. An app with several is in use when one of them has the keys, and a web page of `ceeui-webview` that has
+them (`pages.hasKeys`) takes them from its window. In a browser it is about the page. A window counts as the one in use from
+the start, until the system says otherwise.
+
 ## Light and dark mode
 
 The theme is a flag on the `Ui`. The host sets it at startup, and the app may change it in a frame.
