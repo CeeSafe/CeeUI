@@ -195,8 +195,24 @@ try {
   if (picture) writeFileSync(join(dir, '..', 'failed.png'), Buffer.from(picture.data, 'base64'));
   process.exitCode = 1;
 } finally {
+  // Chrome writes to its profile until it has quit, which takes a slow machine more than a moment.
+  const quit = new Promise((resolve) => browser.once('exit', resolve));
+  const running = browser.exitCode === null && browser.signalCode === null;
   stop();
-  await sleep(300);
-  rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+  if (running && await Promise.race([quit.then(() => false), sleep(10000).then(() => true)])) {
+    browser.kill('SIGKILL');
+    await quit;
+  }
+  // Its other processes may outlive it for a moment and write one more file, which rmSync's own retries do not look for.
+  // What is left in the temporary folder after that says nothing of the page.
+  for (let left = 10; left > 0; left -= 1) {
+    try {
+      rmSync(profile, { recursive: true, force: true });
+      break;
+    } catch (error) {
+      if (left === 1) console.error('test_page: left ' + profile + ': ' + error.message);
+      await sleep(200);
+    }
+  }
 }
 process.exit();
