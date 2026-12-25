@@ -206,6 +206,194 @@ fn anAlertOverASheetTakesTabAndEscape() -> Result<void, TestFailure> {
     return Check.isFalse(ui.isPresented("settings"), "the next Escape closes the sheet");
 }
 
+@builder fn askView(app: borrow mut PresentState, ui: borrow mut Ui, alone: bool, note: borrow mut FieldText) {
+    Button("Ask") { app.behind += 1; }.id("ask").presents("save");
+    Alert("save", "Save?", "") {
+        TextField("Note", mut note).id("note");
+        if (!alone) {
+            Button("Discard") { app.deleted += 1; }.id("discard").role(ButtonRole.Destructive);
+            Button("Save") { app.done += 1; }.id("save");
+            Button("Save a copy") { app.copies += 1; }.id("copyIt");
+        }
+        Button("Cancel") { app.canceled += 1; }.id("cancel").role(ButtonRole.Cancel);
+    }
+}
+
+fn askFrame(
+    app: borrow mut PresentState,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    alone: bool,
+    key: Key?,
+) -> Result<void, TestFailure> {
+    platform.pressed = 0;
+    match (key) {
+        Some(k) => { sheetKey(mut platform, k); }
+        null => {}
+    }
+    var note = FieldText.of("why");
+    ui.begin(mut platform);
+    askView(mut app, mut ui, alone, mut note);
+    return finish(mut ui, mut platform);
+}
+
+@test
+fn enterPressesAnAlertsDefaultButton() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(600.0, 300.0, -1.0, -1.0);
+    var app = presentState();
+    askFrame(mut app, mut ui, mut platform, false, null)?;
+    // Enter on the button that asks: that key, in whose frame the alert is drawn already, does not answer it.
+    ui.setFocus(hashId("ask"));
+    askFrame(mut app, mut ui, mut platform, false, Key.Enter)?;
+    Check.isTrue(app.behind == 1 && ui.isPresented("save"), "asked")?;
+    Check.isTrue(app.done == 0, "and not answered by the key that asked")?;
+    askFrame(mut app, mut ui, mut platform, false, null)?;
+    let accent = Color.hex(ui.palette().accent);
+    let save = ui.boxOf("save") ?? { return Check.fail("Save"); };
+    let copy = ui.boxOf("copyIt") ?? { return Check.fail("the copy"); };
+    Check.isTrue((fillAt(ui, save.x, save.y) ?? Color.hex(BLACK)).same(accent), "Enter's button is shown")?;
+    Check.isFalse((fillAt(ui, copy.x, copy.y) ?? Color.hex(BLACK)).same(accent), "and only that one")?;
+    askFrame(mut app, mut ui, mut platform, false, Key.Enter)?;
+    Check.isTrue(app.done == 1 && !ui.isPresented("save"), "the first that neither cancels nor destroys")?;
+    // From its text field too; and a button with the focus keeps its Enter.
+    for (focused in ["note", "discard", "cancel"]) {
+        ui.present("save");
+        for (_ in 0..2) {
+            askFrame(mut app, mut ui, mut platform, false, null)?;
+        }
+        ui.setFocus(hashId(focused));
+        askFrame(mut app, mut ui, mut platform, false, null)?;
+        askFrame(mut app, mut ui, mut platform, false, Key.Enter)?;
+        Check.isFalse(ui.isPresented("save"), focused)?;
+    }
+    Check.isTrue(app.done == 2 && app.deleted == 1 && app.canceled == 1 && app.copies == 0, "one press each")?;
+    // One button: Enter and Escape both press it, also when it cancels.
+    for (key in [Key.Enter, Key.Escape]) {
+        ui.present("save");
+        for (_ in 0..3) {
+            askFrame(mut app, mut ui, mut platform, true, null)?;
+        }
+        askFrame(mut app, mut ui, mut platform, true, Some(key))?;
+        Check.isFalse(ui.isPresented("save"), "closed")?;
+    }
+    return Check.isTrue(app.canceled == 3 && app.behind == 1, "by its one button, and the page got no key");
+}
+
+struct Asked { yes: i32; no: i32; name: FieldText; }
+
+@builder fn deleteView(app: borrow mut Asked, ui: borrow mut Ui) {
+    TextField("Name", mut app.name).id("name");
+    Button("Other") {}.id("other");
+    Alert("erase", "Delete it?", "") {
+        Button("Yes") { app.yes += 1; }.id("yes");
+        Button("No") { app.no += 1; }.id("no").role(ButtonRole.Cancel).keyboardShortcut(KeyboardShortcut.DefaultAction);
+    }
+}
+
+fn deleteFrame(
+    app: borrow mut Asked,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    key: Key?,
+) -> Result<void, TestFailure> {
+    platform.pressed = 0;
+    match (key) {
+        Some(k) => { sheetKey(mut platform, k); }
+        null => {}
+    }
+    ui.begin(mut platform);
+    deleteView(mut app, mut ui);
+    return finish(mut ui, mut platform);
+}
+
+@test
+fn anAlertsDefaultButtonCanBeMarked() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(600.0, 300.0, -1.0, -1.0);
+    var app = Asked { yes: 0, no: 0, name: FieldText.of("Ada") };
+    deleteFrame(mut app, mut ui, mut platform, null)?;
+    // The focus on the page goes while the alert is up, and is back when it has closed.
+    ui.setFocus(hashId("name"));
+    deleteFrame(mut app, mut ui, mut platform, null)?;
+    ui.present("erase");
+    for (_ in 0..3) {
+        deleteFrame(mut app, mut ui, mut platform, null)?;
+    }
+    Check.isFalse(ui.hasFocusNamed("name"), "the page under it has no focus")?;
+    deleteFrame(mut app, mut ui, mut platform, Key.Enter)?;
+    Check.isTrue(app.no == 1 && app.yes == 0 && !ui.isPresented("erase"), "Enter is No")?;
+    deleteFrame(mut app, mut ui, mut platform, null)?;
+    Check.isTrue(ui.hasFocusNamed("name"), "the field has the focus again")?;
+    // The arrows go along the buttons, round, the way they point; the focused one has Enter.
+    for (rightToLeft in [false, true]) {
+        ui.setLayoutDirection(if (rightToLeft) LayoutDirection.RightToLeft else LayoutDirection.LeftToRight);
+        ui.present("erase");
+        for (_ in 0..3) {
+            deleteFrame(mut app, mut ui, mut platform, null)?;
+        }
+        let toYes = if (rightToLeft) Key.Right else Key.Left;
+        deleteFrame(mut app, mut ui, mut platform, toYes)?;
+        Check.isTrue(ui.hasFocusNamed("yes"), "from the default one back to the first")?;
+        deleteFrame(mut app, mut ui, mut platform, toYes)?;
+        Check.isTrue(ui.hasFocusNamed("no"), "and round")?;
+        deleteFrame(mut app, mut ui, mut platform, toYes)?;
+        deleteFrame(mut app, mut ui, mut platform, Key.Enter)?;
+        deleteFrame(mut app, mut ui, mut platform, null)?;
+        Check.isTrue(ui.hasFocusNamed("name"), "given back from a button of the alert too")?;
+    }
+    return Check.isTrue(app.yes == 2 && app.no == 1, "Yes by the focus");
+}
+
+@builder fn shortcutView(app: borrow mut Asked, ui: borrow mut Ui) {
+    Button("Save") { app.yes += 1; }.id("saveIt").keyboardShortcut(KeyboardShortcut.DefaultAction);
+    Button("Leave") { app.no += 1; }.id("leave").keyboardShortcut(KeyboardShortcut.CancelAction);
+    Button("Other") {}.id("other");
+    Sheet("over") { Text("Over it"); }
+}
+
+@test
+fn enterAndEscapePressAPagesButtons() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(600.0, 300.0, -1.0, -1.0);
+    var app = Asked { yes: 0, no: 0, name: FieldText.empty() };
+    let keys: [Key?; 8] = [null, Key.Enter, Key.Escape, null, null, null, Key.Enter, Key.Escape];
+    for (k in 0..8) {
+        if (k == 3) {
+            Check.isTrue(app.yes == 1 && app.no == 1, "each by its key")?;
+            ui.present("over"); // over the page: its keys are the sheet's
+        }
+        platform.pressed = 0;
+        match (keys[k]) {
+            Some(key) => { sheetKey(mut platform, key); }
+            null => {}
+        }
+        ui.begin(mut platform);
+        shortcutView(mut app, mut ui);
+        finish(mut ui, mut platform)?;
+    }
+    Check.isTrue(app.yes == 1 && app.no == 1, "not under a sheet")?;
+    Check.isFalse(ui.isPresented("over"), "Escape closed that")?;
+    // Another button has the focus: Enter is its own.
+    for (k in 0..3) {
+        ui.setFocus(hashId("other"));
+        platform.pressed = 0;
+        if (k == 2) {
+            sheetKey(mut platform, Key.Enter);
+        }
+        ui.begin(mut platform);
+        shortcutView(mut app, mut ui);
+        finish(mut ui, mut platform)?;
+    }
+    return Check.isTrue(app.yes == 1, "not the default one's");
+}
+
 @test
 fn anAlertsButtonsActAndCloseIt() -> Result<void, TestFailure> {
     var storage = [0u8; 1048576];
