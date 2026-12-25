@@ -15,7 +15,8 @@ ceeui_fonts = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.7.1", di
 ceeui_desktop = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.7.1", dir = "ceeui-desktop" }
 ```
 
-[Web pages in a window](./web-pages.md) came after 0.7.1, so a project that needs them takes `branch = "main"`, whose newest
+[Web pages in a window](./web-pages.md) came after 0.7.1. They show the system's WebKit, and a project that draws pages
+itself has no use for them. One that needs them takes `branch = "main"`, whose newest
 commit `ceesafec fetch` writes into `ceesafe.lock`, until the next release. Commit the lock. Move on with a change of its own,
 run your tests, and read what was merged since.
 
@@ -31,7 +32,8 @@ A project that will change CeeUI too can keep a clone beside its packages, and n
 | Text fields and editors | [Editing text](./editing.md) |
 | Shortcuts | [Actions and key bindings](./app.md#actions-and-key-bindings) |
 | Work on threads | [`ceeui-tasks`](./app.md) |
-| Sites, and pages in HTML | [Web pages in a window](./web-pages.md) |
+| Sites, and pages in HTML, drawn by the system's WebKit | [Web pages in a window](./web-pages.md) |
+| Only drawing and measuring text, for an engine or a layout of your own | `Raster`, `Command` and `TextMetrics` in `ceeui`, and `ceeui-fonts` |
 | A picture of the window for an agent or a test | [For AI agents](./for-agents.md#look-at-the-window) |
 
 [Platforms and status](./status.md) says what runs where.
