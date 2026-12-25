@@ -532,7 +532,8 @@ its action's key binding. When `setMenu` fails, the app draws its own bar with `
 
 `addWindowMenu` adds the Window menu that a Mac app is expected to have: Minimize, Zoom, full screen, and the list of the
 app's windows. The system does all of it, to the window that has the keys, so its items are no actions of the app's. Call it
-after each `setMenu`, which makes the bar anew, and name none of the app's own menus "Window". On other systems it does nothing and gives `false`.
+after each `setMenu`, which makes the bar anew, and name none of the app's own menus "Window". Command+M is Minimize's from then on: a binding of
+the app's to `secondary-m` is not run on a Mac. On other systems it does nothing and gives `false`.
 
 [State, actions and menus](./app.md#menus) covers describing menus and handling their actions.
 
