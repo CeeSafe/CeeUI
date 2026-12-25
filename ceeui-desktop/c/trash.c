@@ -70,6 +70,7 @@ int32_t ceeui_trash(const char *path) {
     HMODULE shell = LoadLibraryW(L"shell32.dll");
     file_operation operate =
         shell != NULL ? (file_operation)(void *)GetProcAddress(shell, "SHFileOperationW") : NULL;
+    fprintf(stderr, "shell %p operate %p\n", (void *)shell, (void *)operate);
     if (path == NULL || operate == NULL) return 0;
     int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
     if (length <= 1) return 0;

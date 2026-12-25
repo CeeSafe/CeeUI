@@ -95,11 +95,17 @@ fn theSystemsTrashTakesAFile() -> Result<void, TestFailure> {
     let root = Directory.temporary()!;
     let note = inFolder(root.view(), "CeeUI trash test é.txt");
     make(note.view(), "thrown away")?;
+    let at = note.view();
+    let isThere = there(at);
+    Console.writeLine($"path [{at}] there {isThere}");
     match (moveToTrash(note.view())) {
         Ok(_) => {}
         // Linux has the temporary folder on another disk now and then.
         Err(TrashError.OtherDisk) => { return Check.isTrue(there(note.view()), "it stays"); }
-        Err(_) => { return Check.isTrue(false, "the system took it"); }
+        Err(e) => {
+            Console.writeLine(if (e == TrashError.Missing) "missing" else "refused");
+            return Check.isTrue(false, "the system took it");
+        }
     }
     return Check.isFalse(there(note.view()), "it is gone from its place");
 }
