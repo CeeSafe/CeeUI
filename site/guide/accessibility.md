@@ -286,9 +286,12 @@ write, and the next frame's field does it as an edit by the user: `.onEdit` runs
     ui.accessInsert(hashId("remark"), "Dear".bytes()); // in their place
 ```
 
-**Not done yet:** a window does not pass these on. CeeSafe's `Window` tells a program a reader's four actions and
-no write, so VoiceOver's or UI Automation's "set value" on a real window still changes nothing. The calls work
-where the program makes them itself: in a test, or in a host of its own.
+`runApp` passes a window's writes on (`takeAccessActions` of `ceeui_desktop`, for a loop of your own), with a CeeSafe
+that has `Window.takeAccessWrite`. On macOS a "set value", a selected range and a selected text from VoiceOver,
+System Events or another accessibility client arrive so.
+
+**Not done yet:** Windows, Linux and Android. UI Automation's and AT-SPI's "set value" on a real window there
+still changes nothing. iOS gives an element no way to be written.
 
 ## Keyboard access
 
