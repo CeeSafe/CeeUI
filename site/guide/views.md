@@ -94,8 +94,8 @@ empty, look for a missing `@builder`.
 `VStack` and `HStack` centre their children across their axis and put 8 points between them, as SwiftUI's do.
 `ScrollView` starts its children at the top left with no space between them.
 
-The controls are views too: `TextField`, `SecureField`, `TextEditor`, `Slider`, `Stepper`, `Picker`, `DatePicker`,
-`ColorPicker` and `ProgressView`. See
+The controls are views too: `TextField`, `SecureField`, `TextEditor`, `Slider`, `Stepper`, `Picker`,
+`SearchPicker`, `DatePicker`, `ColorPicker` and `ProgressView`. See
 [Controls](#controls). Shapes, images and layers are in [Layers, shapes and images](#layers-shapes-and-images), and sheets, menus, tabs and
 navigation in [Sheets, menus, tabs and navigation](#sheets-menus-tabs-and-navigation).
 
@@ -772,6 +772,7 @@ public struct Order {
 | `Slider(title, mut value, min, max)` | A track as wide as its parent, filled to `value`; a press or a drag sets it |
 | `Stepper(title, mut value, min, max)` | Its title, and a value with - and +; `.step(n)` steps by `n` |
 | `Picker(title, mut selection, items)` | One of `items`, its index in `selection`: a button that opens a list of them |
+| [`SearchPicker(title, mut selection, items)`](#one-of-many-items) | One of thousands of items, found by typing. `selection` is a `usize?`, `null` for none |
 | [`DatePicker(title, mut value)`](#dates-and-colours) | A date and a time, a `DateTime`: a button that opens a calendar |
 | [`ColorPicker(title, mut value)`](#dates-and-colours) | A colour, `0xRRGGBBAA`: a button that opens a panel of colours |
 | `Toggle(…).toggleStyle(ToggleStyle.Checkbox)` | A checkbox instead of a switch |
@@ -779,8 +780,8 @@ public struct Order {
 
 - `.pickerStyle(PickerStyle.Segmented)` shows a picker's choices in a row, and `PickerStyle.Radio` in a column with
   a round mark at the chosen one.
-- `.labelsHidden()` draws a Toggle, a Stepper, a Picker, a DatePicker or a ColorPicker without its title, for a form that
-  writes the title above the control. Give the title all the same: a screen reader says it, except for
+- `.labelsHidden()` draws a Toggle, a Stepper, a Picker, a SearchPicker, a DatePicker or a ColorPicker without its
+  title, for a form that writes the title above the control. Give the title all the same: a screen reader says it, except for
   `PickerStyle.Radio`, whose choices are said by their own names. A menu Picker's button is then as wide as its place,
   and the other controls fit what they hold. It comes before the modifiers.
 - A picker's list stays open until a choice, Escape or a press outside closes it. CeeUI keeps that, so the app keeps no
@@ -790,6 +791,73 @@ public struct Order {
   press the page's buttons.
 - A slider's and a stepper's `title` is what a screen reader calls them. A slider does not draw its title.
 - `ProgressView().label("Upload")` is what a reader hears instead of "Loading".
+
+### One of many items
+
+`SearchPicker` is for a choice among many items: an account, a customer, a product. It is a text field that shows the
+choice, with a button for its list. The items stay the app's own: a type says how to read them, and nothing is copied.
+
+```ceesafe
+import ceeui;
+
+public struct Account {
+    public number: String;
+    public name: String;
+}
+
+public struct Accounts {
+    public rows: Vector<Account>;
+}
+
+impl PickerItems for Accounts {
+    fn count(borrow this) -> usize => this.rows.length;
+    fn text(borrow this, index: usize) -> StringView => this.rows[index].name.view();
+    fn code(borrow this, index: usize) -> StringView => this.rows[index].number.view();
+}
+
+public struct Receipt {
+    public accounts: Accounts;
+    public account: usize?;
+}
+
+@builder public fn receiptView(ui: borrow mut Ui, app: borrow mut Receipt) {
+    SearchPicker("Account", mut app.account, app.accounts).prompt("A name or a number");
+}
+```
+
+The selection is the item's index in the app's items. When the app sorts them or takes one away, it changes the selection
+too. `code` may be left out.
+
+Typing finds the items that have every word typed in their code or their text, in any order. Those that begin with the
+first word come first, and the others after them, each in the app's order. These are taken as equal:
+
+- Capital and small letters, in the Latin, Greek and Cyrillic scripts. An accent counts: `e` does not find `é`.
+- The forms of alef (أ إ آ ا), ة and ه, ى and ي, ؤ and و, ئ and ي, and the Persian ک and ی with the Arabic ones. Vowel marks
+  and tatweel do not count.
+- Arabic, Persian and Latin digits.
+
+| Key in the field | What it does |
+|---|---|
+| Down, Up | Opens the list at the choice, with all items; in it, moves by a row |
+| Page Down, Page Up | Moves by a page |
+| F4 | Opens or closes the list |
+| Enter | Chooses the row the arrows are on, and stays in the field |
+| Tab | Chooses it, and goes on to the next control |
+| Escape | Closes the list, with the choice as it was before the typing |
+
+| Modifier of a `SearchPicker` | What it does |
+|---|---|
+| `prompt(text)` | Shown dimmed while nothing is chosen |
+| `emptyText(text)` | What the list says when nothing is found, `No results` unless this says |
+| `required()` | Emptying the field does not clear the choice |
+| `onChoose { … }` | Runs the block when the user chose another item, or cleared the choice |
+| `labelsHidden()` | The field and its button, without the title |
+
+- The choice changes when an item is taken, and not while the user types. A field left empty clears it, unless it is
+  `required()`, and a text that is no item's goes when the field is left.
+- The items are searched when the text changes and when the list opens, not in each frame. Only the rows in view are drawn.
+- It searches the first `SEARCH_ITEMS_MOST` items, 65,536, and the first 512 letters of each, its code and its text
+  together. A longer list belongs in a database, which is asked for a part of it.
 
 ### Text fields
 

@@ -160,7 +160,8 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `Slider(value: $v, in: 0...1)` | `Slider("Volume", mut app.v, 0.0, 1.0)` |
 | `Stepper("Copies", value: $n, in: 1...99)` | `Stepper("Copies", mut app.n, 1, 99)` |
 | `Picker("Size", selection: $s) { ForEach … }` | `Picker("Size", mut app.s, SIZES[..])` |
-| `.labelsHidden()` | `.labelsHidden()` on a Toggle, Stepper, Picker, DatePicker or ColorPicker itself, before the modifiers. A stack does not pass it on |
+| A `Picker` in a `.searchable` list | `SearchPicker("Account", mut app.account, app.accounts)`, a field that finds one of many items; SwiftUI has none |
+| `.labelsHidden()` | `.labelsHidden()` on a Toggle, Stepper, Picker, SearchPicker, DatePicker or ColorPicker itself, before the modifiers. A stack does not pass it on |
 | `TextEditor(text: $notes)` | `TextEditor("Notes", mut app.notes)`, `notes` an `EditorText` |
 | `DatePicker("Due", selection: $due)` | `DatePicker("Due", mut app.due)`, `due` a `DateTime` |
 | `DatePicker("Due", selection: $due, in: now..., displayedComponents: .date)` | `DatePicker("Due", mut app.due).range(Some(today), null).displayedComponents(DateParts.Date)` |

@@ -1,0 +1,696 @@
+// SPDX-License-Identifier: MIT
+// `SearchPicker`: a choice of one of many items, found by typing: an account, a customer, a product.
+//
+// The items stay the app's: a type of its own says how to read them (`PickerItems`), so nothing is copied, and thousands
+// of them cost a frame what the few in view do. They are searched when the text changes. What was found is kept as a bit
+// for each item, in memory that is set aside when the window opens.
+//
+// One is worked at a time, the one with the focus, and the Ui keeps what is typed in it (SearchState). Whether its list
+// is open, and which row the arrows are on, is kept with the dropdown's (`presenting.openList`).
+
+/// The items of a `SearchPicker`, read from the app's own records:
+///
+///     impl PickerItems for Accounts {
+///         fn count(borrow this) -> usize => this.rows.length;
+///         fn text(borrow this, index: usize) -> StringView => this.rows[index].name.view();
+///         fn code(borrow this, index: usize) -> StringView => this.rows[index].number.view();
+///     }
+public interface PickerItems {
+    /// How many there are. The first `SEARCH_ITEMS_MOST` of them can be chosen.
+    fn count(borrow this) -> usize;
+    /// What item `index` is called. It is read while items are searched, so it must be at hand.
+    fn text(borrow this, index: usize) -> StringView;
+    /// A number or a code that finds it too, shown before its text; "" for none.
+    fn code(borrow this, index: usize) -> StringView => "";
+}
+
+/// The most items that a `SearchPicker` shows.
+public const SEARCH_ITEMS_MOST: usize = 65536;
+
+/// Words of 64 bits, one bit for each item.
+const SEARCH_WORDS: usize = 1024;
+const SEARCH_TEXT: usize = 256;
+/// The letters of an item, its code and its text, that are searched.
+const SEARCH_LETTERS: usize = 512;
+const SEARCH_ROW: f32 = 34.0;
+const SEARCH_ROWS: usize = 8;
+/// The least width of the list, whose field may be as narrow as a code.
+const SEARCH_LIST: f32 = 280.0;
+/// `openListAt` when the arrows are on no row.
+const SEARCH_NONE: usize = 0xFFFFFFFF;
+
+/// What is typed in the search picker that has the focus, and what it found.
+struct SearchState<region r> {
+    /// The picker, 0 for none.
+    owner: u32;
+    text: [u8; 256];
+    length: usize;
+    /// The text is being typed; else it is the choice's.
+    typing: bool;
+    /// The picker that lost the focus to another one with its text emptied: its choice is to be cleared.
+    emptied: u32;
+    /// The text is to be selected, once the pointer that came to the field is up.
+    selectAll: bool;
+    /// The items whose code or text begins with the first word typed, and the others found: they come after.
+    starts: SliceMut<r, u64>;
+    rest: SliceMut<r, u64>;
+    startCount: usize;
+    restCount: usize;
+    /// How many items there were when they were searched.
+    items: usize;
+
+    fn create(memory: borrow(r) FixedBufferAllocator) -> Result<SearchState<r>, AllocError> => Ok(SearchState {
+        owner: 0,
+        text: [0u8; 256],
+        length: 0,
+        typing: false,
+        emptied: 0,
+        selectAll: false,
+        starts: memory.allocArray(SEARCH_WORDS, 0u64)?,
+        rest: memory.allocArray(SEARCH_WORDS, 0u64)?,
+        startCount: 0,
+        restCount: 0,
+        items: 0,
+    });
+
+    /// Whether all of its text was taken out.
+    fn isEmptied(borrow this) -> bool => this.typing && this.length == 0;
+
+    fn found(borrow this) -> usize => this.startCount + this.restCount;
+
+    /// The item in row `k` of what was found.
+    fn itemAt(borrow this, k: usize) -> usize {
+        let first = k < this.startCount;
+        var left = if (first) k else k - this.startCount;
+        for (w in 0..SEARCH_WORDS) {
+            let word = if (first) this.starts[w] else this.rest[w];
+            let here = bitsIn(word);
+            if (left >= here) {
+                left -= here;
+                continue;
+            }
+            for (b in 0usize..64) {
+                if ((word >> (b as u64)) & 1 == 1) {
+                    if (left == 0) {
+                        return w * 64 + b;
+                    }
+                    left -= 1;
+                }
+            }
+        }
+        return 0;
+    }
+
+    /// The row of item `index`, or SEARCH_NONE when it was not found.
+    fn rowOf(borrow this, index: usize) -> usize {
+        let word = index / 64;
+        if (word >= SEARCH_WORDS) {
+            return SEARCH_NONE;
+        }
+        let bit = 1u64 << ((index % 64) as u64);
+        let first = (this.starts[word] & bit) != 0;
+        if (!first && (this.rest[word] & bit) == 0) {
+            return SEARCH_NONE;
+        }
+        var row = if (first) 0 else this.startCount;
+        for (w in 0..word) {
+            row += bitsIn(if (first) this.starts[w] else this.rest[w]);
+        }
+        return row + bitsIn((if (first) this.starts[word] else this.rest[word]) & (bit - 1));
+    }
+
+    /// Searches `items` for the text typed; all of them are found while none is.
+    @outOfLine
+    fn search(borrow mut this, items: borrow dyn PickerItems) {
+        let count = items.count().min(SEARCH_ITEMS_MOST);
+        this.items = count;
+        this.startCount = 0;
+        this.restCount = 0;
+        for (w in 0..SEARCH_WORDS) {
+            this.starts[w] = 0;
+            this.rest[w] = 0;
+        }
+        var wanted = [0u32; SEARCH_TEXT];
+        let typed = if (this.typing) foldInto(this.text[0..this.length], mut wanted[..], 0) else 0;
+        var letters = [0u32; SEARCH_LETTERS];
+        for (i in 0..count) {
+            var first = true;
+            if (typed > 0) {
+                var n = foldInto(items.code(i).bytes(), mut letters[..], 0);
+                if (n > 0 && n < SEARCH_LETTERS) {
+                    letters[n] = 32;
+                    n += 1;
+                }
+                let end = foldInto(items.text(i).bytes(), mut letters[..], n);
+                if (!hasWords(letters[0..end], wanted[0..typed])) {
+                    continue;
+                }
+                let word = lettersEnd(wanted[0..typed], 0);
+                first = isAt(letters[0..end], wanted[0..word], 0) || isAt(letters[0..end], wanted[0..word], n);
+            }
+            let bit = 1u64 << ((i % 64) as u64);
+            if (first) {
+                this.starts[i / 64] |= bit;
+                this.startCount += 1;
+            } else {
+                this.rest[i / 64] |= bit;
+                this.restCount += 1;
+            }
+        }
+    }
+}
+
+/// How many bits of `v` are set.
+fn bitsIn(v: u64) -> usize {
+    var x = v - ((v >> 1) & 0x5555555555555555);
+    x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333);
+    x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F;
+    return truncate<usize>(x.wrappingMul(0x0101010101010101) >> 56);
+}
+
+/// A letter as it is searched, 0 for one that is passed over: capital letters (Latin, Greek and Cyrillic) as small ones;
+/// alef with a hamza or a madda as a bare one, taa marbuta as haa, alef maqsura as yaa, a hamza's seat as the letter,
+/// and the Persian kaf and yaa as the Arabic; Arabic and Persian digits as 0 to 9; no Arabic vowel marks or tatweel.
+fn foldLetter(c: u32) -> u32 {
+    if (c < 0x80) {
+        return if (c >= 65 && c <= 90) c + 32 else if (c == 9 || c == 10 || c == 13) 32 else c;
+    }
+    if (c < 0x0600) {
+        return if (c == 0xA0) 32
+            else if (c >= 0xC0 && c <= 0xDE && c != 0xD7) c + 32
+            else if (c >= 0x0391 && c <= 0x03A9) c + 32
+            else if (c >= 0x0400 && c <= 0x040F) c + 80
+            else if (c >= 0x0410 && c <= 0x042F) c + 32
+            else c;
+    }
+    if (c > 0x06FF) {
+        return c;
+    }
+    if ((c >= 0x064B && c <= 0x065F) || c == 0x0670 || c == 0x0640) {
+        return 0;
+    }
+    return if (c == 0x0622 || c == 0x0623 || c == 0x0625 || c == 0x0671) 0x0627
+        else if (c == 0x0629) 0x0647
+        else if (c == 0x0649 || c == 0x0626 || c == 0x06CC) 0x064A
+        else if (c == 0x0624) 0x0648
+        else if (c == 0x06A9) 0x0643
+        else if (c >= 0x0660 && c <= 0x0669) c - 0x0660 + 48
+        else if (c >= 0x06F0 && c <= 0x06F9) c - 0x06F0 + 48
+        else c;
+}
+
+/// Writes the folded letters of `text` into `out` from `from` on, runs of spaces as one and none at its start; where
+/// they end.
+fn foldInto(text: Slice<u8>, out: SliceMut<u32>, from: usize) -> usize {
+    var n = from;
+    var i: usize = 0;
+    while (i < text.length && n < out.length) {
+        let d = decodeUtf8(text, i);
+        i += d[1] as usize;
+        let c = foldLetter(d[0]);
+        if (c == 0 || (c == 32 && (n == from || out[n - 1] == 32))) {
+            continue;
+        }
+        out[n] = c;
+        n += 1;
+    }
+    return n;
+}
+
+/// Where the word that begins at `from` ends.
+fn lettersEnd(text: Slice<u32>, from: usize) -> usize {
+    var i = from;
+    while (i < text.length && text[i] != 32) {
+        i += 1;
+    }
+    return i;
+}
+
+/// Whether `word` is in `text` at `at`.
+fn isAt(text: Slice<u32>, word: Slice<u32>, at: usize) -> bool {
+    if (at + word.length > text.length) {
+        return false;
+    }
+    for (j in 0..word.length) {
+        if (text[at + j] != word[j]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Whether each word of `wanted` is somewhere in `text`.
+fn hasWords(text: Slice<u32>, wanted: Slice<u32>) -> bool {
+    var from: usize = 0;
+    while (from < wanted.length) {
+        let end = lettersEnd(wanted, from);
+        if (end > from) {
+            let word = wanted[from..end];
+            var at: usize = 0;
+            while (at + word.length <= text.length && !isAt(text, word, at)) {
+                at += 1;
+            }
+            if (at + word.length > text.length) {
+                return false;
+            }
+        }
+        from = end + 1;
+    }
+    return true;
+}
+
+/// `SearchPicker("Account", mut app.account, app.accounts)`: one of many items, its index in `selection`, null for none.
+/// It is a text field that shows the choice, with a button for its list. Typing finds the items with every word typed in
+/// their code or their text, in any order and whatever the case or the form of an Arabic letter; those that begin with
+/// the first word come first.
+public struct SearchPickerView<region r> {
+    title: StringView<r>;
+    selection: borrow mut(r) (usize?);
+    items: borrow(r) dyn PickerItems;
+    name: StringView<r>?;
+    hint: StringView<r>;
+    nothing: StringView<r>;
+    must: bool;
+    untitled: bool;
+    chosen: (borrow mut(r) fn())?;
+
+    /// Shows `text` dimmed while nothing is chosen, in place of the title; "" for nothing. Give it before the modifiers.
+    public fn prompt(this, text: StringView<r>) -> SearchPickerView<r> {
+        var s = this;
+        s.hint = text;
+        return s;
+    }
+
+    /// What its list says when no item has the words typed: "No results" unless this says, as for another language.
+    /// Give it before the modifiers.
+    public fn emptyText(this, text: StringView<r>) -> SearchPickerView<r> {
+        var s = this;
+        s.nothing = text;
+        return s;
+    }
+
+    /// Emptying the field gives the choice back when it is left, and does not clear it. Give it before the modifiers.
+    public fn required(this) -> SearchPickerView<r> {
+        var s = this;
+        s.must = true;
+        return s;
+    }
+
+    /// The field and its button alone, and a screen reader still says the title: SwiftUI's `.labelsHidden()`. For a title
+    /// that is written elsewhere, as above it in a form. Give it before the modifiers.
+    public fn labelsHidden(this) -> SearchPickerView<r> {
+        var s = this;
+        s.untitled = true;
+        return s;
+    }
+
+    /// Runs the block in the frame in which the user chose another item, or cleared the choice; not while they type, and
+    /// not when the app changed it. Give it before the modifiers.
+    public fn onChoose(this, action: borrow mut(r) fn()) -> SearchPickerView<r> {
+        var s = this;
+        s.chosen = Some(action);
+        return s;
+    }
+
+    /// Names its field ("account": the rows of its list are "account~0", "account~1", …, from the first one found); give
+    /// it before the modifiers.
+    public fn id(this, name: StringView<r>) -> SearchPickerView<r> {
+        var s = this;
+        s.name = Some(name);
+        return s;
+    }
+
+    public fn draw<region u>(this, ui: borrow mut Ui<u>) {
+        openTitled(mut ui, this.title, this.untitled, true, Items.Center, Justify.Start);
+        let id = match (this.name) { Some(n) => ControlId.named(n), null => ControlId.hashed(ui.tree.idFor(0)) };
+        ui.open(
+            Style.row().directed().idHash(id.part("whole", -1)).w(Size.grow()).items(Items.Center).gap(space(1.0)),
+        );
+        if (ui.presenting.openList == id.hash) {
+            ui.presenting.openListDrawn = true;
+        }
+        let before: usize? = this.selection;
+        searchField(mut ui, id, this.title, this.hint, this.must, mut this.selection, this.items);
+        searchButton(mut ui, id, this.title, this.selection, this.items);
+        if (ui.presenting.openList == id.hash) {
+            searchList(mut ui, id, this.nothing, mut this.selection, this.items);
+        }
+        searchLeft(mut ui, id, this.must, mut this.selection);
+        ui.close();
+        ui.close();
+        if (this.selection != before) {
+            match (this.chosen) { Some(run) => { run(); } null => {} }
+        }
+    }
+}
+
+impl<region r> Modified<r> for SearchPickerView<r> {
+    fn boxed<region u>(this) -> Stack<r, u> => boxAround(true, OneView.SearchPicker(this));
+}
+impl<region r> Labelled<r> for SearchPickerView<r> {}
+
+/// A picker of one of many items by typing: `SearchPicker("Account", mut app.account, app.accounts)`, `account` a
+/// `usize?` and `accounts` a type of the app's that says how its items are read (`PickerItems`).
+public fn SearchPicker<region r>(
+    title: StringView<r>,
+    selection: borrow mut(r) (usize?),
+    items: borrow(r) dyn PickerItems,
+) -> SearchPickerView<r> =>
+    SearchPickerView {
+        title: title,
+        selection: selection,
+        items: items,
+        name: null,
+        hint: "",
+        nothing: "No results",
+        must: false,
+        untitled: false,
+        chosen: null,
+    };
+
+/// The picker `h` has the focus now: what is typed goes to it.
+fn searchOwn(ui: borrow mut Ui, h: u32) {
+    if (ui.search.owner != h && ui.search.isEmptied()) {
+        ui.search.emptied = ui.search.owner;
+    }
+    ui.search.owner = h;
+    ui.search.typing = false;
+    ui.search.selectAll = true;
+}
+
+/// Opens the list of `h`, of all items or of those the text typed finds, the arrows on the choice.
+fn searchOpen(ui: borrow mut Ui, h: u32, selection: usize?, items: borrow dyn PickerItems) {
+    ui.search.search(items);
+    ui.presenting.openList = h;
+    ui.presenting.openListDrawn = true;
+    ui.presenting.openListShow = true;
+    ui.presenting.openListAt = match (selection) {
+        Some(i) => ui.search.rowOf(i),
+        null => SEARCH_NONE,
+    };
+    ui.requestFrame();
+}
+
+fn searchClose(ui: borrow mut Ui, h: u32) {
+    if (ui.presenting.openList == h) {
+        ui.presenting.openList = 0;
+        ui.presenting.openListDrawn = false;
+        ui.requestFrame();
+    }
+}
+
+/// Takes row `k` of what was found, if there is one, or no item when the text was emptied, and closes the list.
+fn searchTake(
+    ui: borrow mut Ui,
+    h: u32,
+    k: usize,
+    must: bool,
+    selection: borrow mut (usize?),
+    items: borrow dyn PickerItems,
+) {
+    if (k < ui.search.found()) {
+        let item = ui.search.itemAt(k);
+        if (item < items.count()) {
+            selection = Some(item);
+        }
+    } else if (ui.search.isEmptied() && !must) {
+        selection = null;
+    }
+    searchClose(mut ui, h);
+    searchOwn(mut ui, h);
+}
+
+/// The keys of the list, with the focus in the field `h`: whether one of them chose.
+@outOfLine
+fn searchKeys(
+    ui: borrow mut Ui,
+    h: u32,
+    must: bool,
+    selection: borrow mut (usize?),
+    items: borrow dyn PickerItems,
+) -> bool {
+    if (ui.composition().length > 0) {
+        return false; // the input method's
+    }
+    let open = ui.presenting.openList == h;
+    if (open && ui.search.items != items.count().min(SEARCH_ITEMS_MOST)) {
+        ui.search.search(items); // there are more, or fewer, than were searched
+    }
+    let count = ui.search.found();
+    let down = ui.keyHit(Key.Down) || ui.keyHit(Key.PageDown);
+    let up = ui.keyHit(Key.Up) || ui.keyHit(Key.PageUp);
+    let alt = ui.keyDown(Key.LeftAlt) || ui.keyDown(Key.RightAlt);
+    if (ui.keyPressed(Key.F4) || (alt && ui.keyPressed(Key.Down))) {
+        if (open) {
+            searchClose(mut ui, h);
+        } else {
+            searchOpen(mut ui, h, selection, items);
+        }
+        return false;
+    }
+    if (!open) {
+        if (down || up) {
+            searchOpen(mut ui, h, selection, items);
+        }
+        return false;
+    }
+    if ((down || up) && count > 0) {
+        let at = ui.presenting.openListAt;
+        let by = if (ui.keyHit(Key.PageDown) || ui.keyHit(Key.PageUp)) SEARCH_ROWS - 1 else 1;
+        ui.presenting.openListAt = if (at >= count) 0
+            else if (down) (at + by).min(count - 1)
+            else if (at > by) at - by
+            else 0;
+        ui.presenting.openListShow = true;
+        ui.requestFrame();
+    }
+    if (ui.keyPressed(Key.Escape)) {
+        searchClose(mut ui, h);
+        searchOwn(mut ui, h);
+        return false;
+    }
+    if (!ui.keyPressed(Key.Enter) && !ui.keyPressed(Key.Tab)) {
+        return false;
+    }
+    searchTake(mut ui, h, ui.presenting.openListAt, must, mut selection, items);
+    return ui.keyPressed(Key.Enter);
+}
+
+/// The text field of a search picker: the choice's text, or what is typed.
+@outOfLine
+fn searchField(
+    ui: borrow mut Ui,
+    id: ControlId,
+    title: StringView,
+    hint: StringView,
+    must: bool,
+    selection: borrow mut (usize?),
+    items: borrow dyn PickerItems,
+) {
+    let h = id.hash;
+    if (ui.hasFocus(h) && ui.search.owner != h) {
+        searchOwn(mut ui, h);
+    }
+    let chose = ui.hasFocus(h) && searchKeys(mut ui, h, must, mut selection, items);
+    let owned = ui.search.owner == h;
+    var text = [0u8; SEARCH_TEXT];
+    var length: usize = 0;
+    if (owned && ui.search.typing) {
+        length = copyInto(mut text[..], ui.search.text[0..ui.search.length]);
+    } else {
+        match (selection) {
+            Some(i) => {
+                if (i < items.count()) {
+                    let whole = items.text(i).bytes();
+                    // Cut at a character's end where it is longer than the field keeps.
+                    let most = if (whole.length > SEARCH_TEXT) utf8Start(whole, SEARCH_TEXT) else whole.length;
+                    length = copyInto(mut text[..], whole[0..most]);
+                }
+            }
+            null => {}
+        }
+    }
+    // Come to the field, its text is selected: typing replaces it. Not while the pointer that came may still drag.
+    let all = owned && ui.hasFocus(h) && ui.search.selectAll && !ui.pointer().down;
+    if (all) {
+        ui.search.selectAll = false;
+    }
+    let given = if (all) Some(TextEdit { caret: length, anchor: 0 }) else null;
+    let did = Controls.textFieldEvents(
+        mut ui,
+        h,
+        title,
+        hint,
+        false,
+        Some(TextAlign.Start),
+        mut text[..],
+        mut length,
+        given,
+    );
+    if (chose) {
+        ui.setFocus(h); // Enter took an item, and the field is not left
+    }
+    if (did.changed) {
+        ui.search.owner = h;
+        ui.search.typing = true;
+        ui.search.selectAll = false;
+        ui.search.length = copyInto(mut ui.search.text[..], text[0..length]);
+        searchOpen(mut ui, h, null, items);
+        if (length > 0) {
+            ui.presenting.openListAt = 0;
+        }
+    }
+}
+
+/// The button beside the field, which opens and closes the list.
+@outOfLine
+fn searchButton(ui: borrow mut Ui, id: ControlId, title: StringView, selection: usize?, items: borrow dyn PickerItems) {
+    let h = id.hash;
+    let button = id.part("drop", -1);
+    let open = ui.presenting.openList == h;
+    ui.open(
+        Style.box().directed().idHash(button).px(space(2.0)).py(space(2.5)).rounded(Radius.Md).cursor(Cursor.Pointer)
+            .bg(ui.tone(SLATE_800)).border(1.0, ui.tone(SLATE_600)).hover(Style.of().bg(ui.tone(SLATE_700))),
+    );
+    if (ui.pressedOn(button)) {
+        if (open) {
+            searchClose(mut ui, h);
+        } else {
+            searchOwn(mut ui, h);
+            searchOpen(mut ui, h, selection, items);
+        }
+        ui.setFocus(h);
+    }
+    let node = ui.access(button, AccessRole.Button, title.bytes());
+    ui.accessFlag(node, ACCESS_EXPANDED, open);
+    ui.open(Style.box().size(Size.fixed(14.0)).icon(ICON_CHEVRON_DOWN, ui.tone(SLATE_400), 0.0));
+    ui.close();
+    ui.close();
+}
+
+/// The open list under the field: the rows in view of what was found.
+@outOfLine
+fn searchList(
+    ui: borrow mut Ui,
+    id: ControlId,
+    nothing: StringView,
+    selection: borrow mut (usize?),
+    items: borrow dyn PickerItems,
+) {
+    let h = id.hash;
+    let whole = ui.boxOfHash(id.part("whole", -1)) ?? { return; };
+    let leftwards = ui.isRightToLeft();
+    var open = true;
+    let x = if (leftwards) whole.x + whole.w else whole.x;
+    if (!Controls.popupFrom(mut ui, id.part("pop", -1), mut open, x, whole.y + whole.h + 4.0, leftwards)) {
+        return;
+    }
+    let list = id.part("list", -1);
+    let count = ui.search.found();
+    let height = SEARCH_ROW * round<f32>(count.min(SEARCH_ROWS).max(1));
+    if (ui.presenting.openListShow && ui.scrollSlot(list) != null) {
+        ui.presenting.openListShow = false;
+        let at = ui.presenting.openListAt;
+        let top = if (at < count) SEARCH_ROW * round<f32>(at) else 0.0;
+        ui.scrollIntoViewHash(list, top, top + SEARCH_ROW);
+    }
+    ui.open(
+        Style.column().directed().idHash(list).w(
+            Size.fixed(whole.w.max(SEARCH_LIST).min(ui.screenSize().w - 16.0) - 10.0),
+        ).h(Size.fixed(height))
+            .scroll(ScrollAxis.Vertical),
+    );
+    let _ = ui.access(list, AccessRole.Menu, "".bytes());
+    if (count == 0) {
+        ui.open(Style.row().directed().w(Size.grow()).h(Size.fixed(SEARCH_ROW)).px(space(3.0)).items(Items.Center));
+        ui.label(nothing, TextStyle.of().color(ui.tone(SLATE_400)).wrap(TextWrap.None));
+        ui.close();
+    }
+    let above = (-ui.scrollOffsetHash(list).y).max(0.0);
+    let first = truncate<usize>((above / SEARCH_ROW).floor()).min(count);
+    let last = (first + SEARCH_ROWS + 1).min(count);
+    searchGap(mut ui, first);
+    var picked = SEARCH_NONE;
+    for (k in first..last) {
+        let item = ui.search.itemAt(k);
+        if (item >= items.count()) {
+            continue;
+        }
+        let row = id.part("", truncate<i64>(k));
+        let chosen = selection == Some(item);
+        if (searchRow(mut ui, row, items.code(item), items.text(item), k == ui.presenting.openListAt, chosen)) {
+            picked = k;
+        }
+    }
+    searchGap(mut ui, count - last);
+    ui.close();
+    ui.close();
+    if (picked != SEARCH_NONE) {
+        searchTake(mut ui, h, picked, true, mut selection, items);
+        ui.setFocus(h);
+    }
+}
+
+/// The room of `rows` rows that are out of view.
+@outOfLine
+fn searchGap(ui: borrow mut Ui, rows: usize) {
+    if (rows > 0) {
+        ui.open(Style.box().directed().w(Size.grow()).h(Size.fixed(SEARCH_ROW * round<f32>(rows))).shrink0());
+        ui.close();
+    }
+}
+
+/// A row of the list: the item's code, dimmed, and its text. Whether it was clicked.
+@outOfLine
+fn searchRow(ui: borrow mut Ui, row: u32, code: StringView, text: StringView, on: bool, chosen: bool) -> bool {
+    var look = Style.row().directed().idHash(row).w(Size.grow()).h(Size.fixed(SEARCH_ROW)).shrink0().px(space(3.0))
+        .gap(space(2.0)).items(Items.Center).rounded(Radius.Sm).cursor(Cursor.Pointer).clip()
+        .bg(if (on) ui.palette().chosen else if (chosen) ui.tone(SLATE_800) else NONE);
+    if (!on) {
+        look = look.hover(Style.of().bg(ui.tone(SLATE_700)));
+    }
+    ui.open(look);
+    let node = ui.access(row, AccessRole.MenuItem, text.bytes());
+    ui.accessValue(node, code.bytes());
+    ui.accessFlag(node, ACCESS_SELECTED, chosen);
+    ui.accessFlag(node, ACCESS_FOCUSED, on);
+    if (code.length > 0) {
+        ui.label(
+            code,
+            TextStyle.of().size(12.0).color(if (on) WHITE else ui.tone(SLATE_400)).wrap(TextWrap.None),
+        );
+    }
+    ui.label(text, TextStyle.of().color(if (on) WHITE else ui.tone(SLATE_100)).wrap(TextWrap.None));
+    ui.close();
+    return ui.clickedHash(row);
+}
+
+/// After picker `id` was drawn: a click in its list or on its button leaves the focus in its field. A click elsewhere
+/// takes it: then the list closes, and the field shows its choice again, or has none when it was emptied.
+@outOfLine
+fn searchLeft(ui: borrow mut Ui, id: ControlId, must: bool, selection: borrow mut (usize?)) {
+    let h = id.hash;
+    let pop = id.part("pop", -1);
+    if (ui.search.owner != h) {
+        searchClose(mut ui, h); // another picker has the focus
+        if (ui.search.emptied == h) {
+            ui.search.emptied = 0;
+            if (!must) {
+                selection = null;
+            }
+        }
+        return;
+    }
+    if (ui.hasFocus(h)) {
+        if (ui.pointer().released && (ui.overHash(pop) || ui.overHash(id.part("drop", -1)))) {
+            ui.setFocus(h);
+        }
+        return;
+    }
+    if (ui.search.isEmptied() && !must) {
+        selection = null;
+    }
+    searchClose(mut ui, h);
+    ui.search.owner = 0;
+    ui.search.typing = false;
+}
