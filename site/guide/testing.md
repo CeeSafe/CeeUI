@@ -235,6 +235,10 @@ After a frame, the `Ui` has the list a screen reader is given. A test reads it, 
 | `ui.accessBox(node)` | Its box in the window, or null |
 | `node.has(ACCESS_CHECKED)` | Whether it has a state flag |
 | `ui.accessAct(id, action)` | Asks an action of an element; the next frame's controls see it |
+| `ui.accessSetValue(id, utf8)` | Writes a text field's whole text, as a reader does; the next frame's field takes it |
+| `ui.accessSelect(id, caret, anchor)` | Sets a field's caret and selection, and gives it the focus |
+| `ui.accessInsert(id, utf8)` | Replaces a field's selection |
+| `ui.accessWriteRoom()` | How many more writes may wait: eight less those that do. A frame does one field's |
 
 These lines are from `ceeui-tests/tests/access_test.cee`. `nodeNamed` is the test's own helper, which finds a
 node by its label:

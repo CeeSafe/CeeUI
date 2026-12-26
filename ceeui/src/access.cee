@@ -147,6 +147,34 @@ fn emptyAccessNode() -> AccessNode => AccessNode {
 
 fn emptyPendingAccess() -> PendingAccess => PendingAccess { id: 0, action: AccessAction.Press };
 
+/// What a screen reader, a voice control or an automation tool writes into a text field.
+public enum AccessWrite {
+    /// The field's whole text is replaced.
+    Value,
+    /// The caret and the other end of the selection are set.
+    Selection,
+    /// The selection is replaced by a text: an empty one deletes it.
+    Insert,
+}
+
+/// A write waiting for the next frame, or done in this one: its text is `length` bytes from `start` of the writes'
+/// bytes, and `caret` and `anchor` are byte offsets into the value that the reader was told.
+struct PendingWrite {
+    id: u32;
+    kind: AccessWrite;
+    caret: usize;
+    anchor: usize;
+    start: usize;
+    length: usize;
+}
+
+fn emptyPendingWrite() -> PendingWrite =>
+    PendingWrite { id: 0, kind: AccessWrite.Value, caret: 0, anchor: 0, start: 0, length: 0 };
+
+/// How many writes of a reader wait for a frame at most, and the bytes of their texts together.
+const ACCESS_WRITES: usize = 8;
+const ACCESS_WRITE_BYTES: usize = 4096;
+
 /// A role as a number: the order of AccessRole, which hosts that pass roles as numbers share.
 public fn accessRoleNumber(role: AccessRole) -> u64 => match (role) {
     AccessRole.Text => 0,
@@ -393,7 +421,83 @@ impl<region r> Ui<r> {
         this.accessWaiting.push(PendingAccess { id: id, action: action });
 
     /// Whether a screen reader did something this frame.
-    fn accessActed(borrow this) -> bool => this.accessNow.length() > 0;
+    fn accessActed(borrow this) -> bool => this.accessNow.length() > 0 || this.writesNow.length() > 0;
+
+    /// The screen reader, a voice control or an automation tool replaces the whole text of text field `id` with
+    /// `utf8`. The next frame's field takes it as an edit by the user: characters that cannot be typed are left out,
+    /// and what does not fit in the field's text is too. The focus stays where it is. False when eight writes are
+    /// waiting, or the texts waiting are longer together than 4096 bytes. A frame does the writes of one field, in
+    /// their order; those of another field wait for the frame after it.
+    public fn accessSetValue(borrow mut this, id: u32, utf8: Slice<u8>) -> bool =>
+        this.accessWrite(id, AccessWrite.Value, 0, 0, utf8);
+
+    /// The screen reader sets the caret of text field `id` to byte `caret` of the value it was told, and the other
+    /// end of the selection to `anchor` (the same for none). An offset past the end is the end, and one inside a
+    /// character is that character's start. The field gets the keyboard focus. False as `accessSetValue`.
+    public fn accessSelect(borrow mut this, id: u32, caret: usize, anchor: usize) -> bool {
+        let none = [0u8; 1];
+        return this.accessWrite(id, AccessWrite.Selection, caret, anchor, none[0..0]);
+    }
+
+    /// The screen reader replaces the selection of text field `id` with `utf8`, or puts it at the caret: an empty
+    /// text deletes the selection. A field that has no focus takes it at its end. False as `accessSetValue`.
+    /// A `TextEditor` undoes a write as it undoes typing, when it had the focus: its history is the focused editor's.
+    public fn accessInsert(borrow mut this, id: u32, utf8: Slice<u8>) -> bool =>
+        this.accessWrite(id, AccessWrite.Insert, 0, 0, utf8);
+
+    fn accessWrite(borrow mut this, id: u32, kind: AccessWrite, caret: usize, anchor: usize, utf8: Slice<u8>) -> bool {
+        let start = this.writeBytesUsed;
+        if (id == 0 || utf8.length > this.writeBytes.length - start) {
+            return false;
+        }
+        let write = PendingWrite {
+            id: id,
+            kind: kind,
+            caret: caret,
+            anchor: anchor,
+            start: start,
+            length: utf8.length,
+        };
+        if (!this.writesWaiting.push(write)) {
+            return false; // eight are waiting
+        }
+        for (i in 0..utf8.length) {
+            this.writeBytes[start + i] = utf8[i];
+        }
+        this.writeBytesUsed = start + utf8.length;
+        return true;
+    }
+
+    /// The writes that the frame has done go, with their texts, and the texts of those that wait move to their place:
+    /// at a frame's end, so that the next writes have the room.
+    fn dropWrites(borrow mut this) {
+        this.writesNow.clear();
+        let done = this.writeBytesDone;
+        if (done == 0) {
+            return;
+        }
+        for (i in done..this.writeBytesUsed) {
+            this.writeBytes[i - done] = this.writeBytes[i];
+        }
+        this.writeBytesUsed -= done;
+        this.writeBytesDone = 0;
+        for (i in 0..this.writesWaiting.length()) {
+            this.writesWaiting.items[i].start -= done;
+        }
+    }
+
+    /// How many more writes may wait (`accessSetValue`, `accessSelect`, `accessInsert`): eight less those that do. What
+    /// passes a reader's writes on asks first, and leaves with the reader what has no room yet.
+    public fn accessWriteRoom(borrow this) -> usize => ACCESS_WRITES - this.writesWaiting.length();
+
+    /// For text controls: how many writes a reader made this frame, all into one field.
+    fn accessWriteCount(borrow this) -> usize => this.writesNow.length();
+
+    /// For text controls: this frame's write `i`.
+    fn accessWriteAt(borrow this, i: usize) -> PendingWrite => this.writesNow.get(i);
+
+    /// For text controls: the text of write `w`.
+    fn accessWriteText(borrow this, w: PendingWrite) -> Slice<u8> => this.writeBytes[w.start..w.start + w.length];
 
     /// Whether the screen reader activated element `id` this frame.
     public fn accessPressed(borrow this, id: u32) -> bool {
@@ -444,9 +548,34 @@ impl<region r> Ui<r> {
             }
         }
         this.accessWaiting.clear();
+        this.dropWrites(); // if the last frame did not reach its end
+        // A frame takes the writes of one field, and those of another wait for the next: a tool that selects in
+        // one field, writes there and selects in the next, all before a frame, finds the first field with the focus
+        // and its selection while its text is written.
+        var taken: usize = 0;
+        while (taken < this.writesWaiting.length()) {
+            let w = this.writesWaiting.get(taken);
+            if (w.id != this.writesWaiting.get(0).id) {
+                break;
+            }
+            let _ = this.writesNow.push(w);
+            // The focus comes with a selection, and before the field is built: an editor records what is written in
+            // the same frame in its history, which is the focused editor's.
+            if (w.kind == AccessWrite.Selection) {
+                this.setFocus(w.id);
+            }
+            this.writeBytesDone = w.start + w.length;
+            taken += 1;
+        }
+        for (i in taken..this.writesWaiting.length()) {
+            this.writesWaiting.items[i - taken] = this.writesWaiting.items[i];
+        }
+        for (i in 0..taken) {
+            this.writesWaiting.pop();
+        }
         // A reader's action is input: the frame after this one runs at once, so the list the window is given says
         // what the action did (a control built before the one that was pressed says its old state in this frame).
-        if (this.accessNow.length() > 0) {
+        if (this.accessNow.length() > 0 || this.writesNow.length() > 0) {
             this.inputSeen = true;
         }
     }

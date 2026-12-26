@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: MIT
+// What a screen reader, a voice control or an automation tool writes into a text field (access.cee: accessSetValue,
+// accessSelect, accessInsert): the whole text, the selection, and a text in place of the selection, as each kind of
+// field takes it. Uses field_storage_test.cee's Remark, EitherWay and endEntry, access_test.cee's nodeNamed and
+// labelIs, controls_test.cee's typeChars.
+
+import ceeui;
+
+struct Written {
+    remark: Remark;
+    secret: Remark;
+    notes: EditorText;
+    old: Remark;
+    plain: Remark;
+    placed: Remark;
+    /// The caret of `placed`, which the app keeps.
+    caret: usize;
+    /// How often the first field said that the user changed it.
+    edits: u64;
+    /// The first field is not drawn.
+    gone: bool;
+    command: EditCommand?;
+    /// A reader writes "during" into `old` while the next frame is built.
+    during: bool;
+}
+
+fn aWritten(remark: StringView) -> Written => Written {
+    remark: Remark.of(remark),
+    secret: Remark.of("abc"),
+    notes: EditorText.of("one"),
+    old: Remark.of("old"),
+    plain: Remark.of("plain"),
+    placed: Remark.of("placed"),
+    caret: 0,
+    edits: 0,
+    gone: false,
+    command: null,
+    during: false,
+};
+
+@builder fn writtenView(app: borrow mut Written, ui: borrow mut Ui) {
+    VStack {
+        if (!app.gone) {
+            TextField("Remark", mut app.remark).id("remark").onEdit { app.edits += 1; }.width(300.0);
+        }
+        SecureField("Secret", mut app.secret).id("secret").width(300.0);
+        TextEditor("Notes", mut app.notes).id("notes").frame(304.0, 60.0);
+    }
+        .leading();
+}
+
+fn writtenFrame(app: borrow mut Written, ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    match (app.command) {
+        Some(c) => { ui.editCommand(c); }
+        null => {}
+    }
+    app.command = null;
+    if (app.during) {
+        let _ = ui.accessSetValue(hashId("old"), "during".bytes());
+        app.during = false;
+    }
+    ui.open(Style.column().id("page").w(Size.grow()).h(Size.grow()));
+    writtenView(mut app, mut ui);
+    let metrics = EitherWay { unused: 0 };
+    let _ = Controls.textField(mut ui, metrics, "old", mut app.old.buf[..], mut app.old.len, mut app.old.edit);
+    let _ = Controls.textInput(mut ui, "plain", mut app.plain.buf[..], mut app.plain.len);
+    let _ = Controls.textInputEx(mut ui, metrics, "placed", mut app.placed.buf[..], mut app.placed.len, mut app.caret);
+    ui.close();
+    return endEntry(mut ui, mut platform);
+}
+
+/// The node of the field with id `name`.
+fn writtenNode(ui: borrow Ui, name: StringView) -> Result<AccessNode, TestFailure> {
+    for (i in 0..ui.accessCount()) {
+        let node = ui.accessAt(i);
+        if (node.id == hashId(name)) {
+            return Ok(node);
+        }
+    }
+    Check.isTrue(false, name)?;
+    return Ok(ui.accessAt(0));
+}
+
+/// A reader's "set value" is the field's whole text, as an edit by the user, and takes no focus.
+@test
+fn aReaderSetsAFieldsText() -> Result<void, TestFailure> {
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(800.0, 600.0, -1.0, -1.0);
+    var app = aWritten("before");
+    writtenFrame(mut app, mut ui, mut platform)?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(!ui.needsFrame(), "at rest")?;
+    Check.isTrue(ui.accessSetValue(hashId("remark"), "Hello".bytes()), "taken")?;
+    Check.isTrue(app.remark.view() == "before", "by the next frame")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.remark.view() == "Hello" && app.edits == 1, "the whole text, as one edit")?;
+    Check.isTrue(ui.focused() == 0, "the focus stays where it was")?;
+    Check.isTrue(ui.needsFrame(), "and one more frame tells the reader")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(labelIs(ui.accessValueOf(writtenNode(ui, "remark")?), "Hello"), "the reader hears it")?;
+    Check.isTrue(app.edits == 1, "once")?;
+    // The same text again is no edit.
+    Check.isTrue(ui.accessSetValue(hashId("remark"), "Hello".bytes()), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.remark.view() == "Hello" && app.edits == 1, "no edit")?;
+    // What cannot be typed into a field of one line is left out, and an empty text empties it.
+    Check.isTrue(ui.accessSetValue(hashId("remark"), "a\nb\tc".bytes()), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.remark.view() == "abc" && app.edits == 2, "no line break")?;
+    Check.isTrue(ui.accessSetValue(hashId("remark"), "".bytes()), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.remark.len == 0 && app.edits == 3, "emptied")?;
+    // A field that has the focus has its caret after the text.
+    ui.setFocus(hashId("remark"));
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.accessSetValue(hashId("remark"), "Hi there".bytes()), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    let node = writtenNode(ui, "remark")?;
+    Check.isTrue(node.caret == 8 && node.anchor == 8 && ui.hasFocus(hashId("remark")), "the caret at its end")?;
+    typeChars(mut platform, "!");
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.remark.view() == "Hi there!", "typed after it")?;
+    // The other fields are untouched by a write into one.
+    return Check.isTrue(app.secret.view() == "abc" && app.notes.view() == "one" && app.old.view() == "old", "only it");
+}
+
+/// A reader's selection gives the field the focus and its caret; a text put in its place replaces it.
+@test
+fn aReaderSelectsAndReplaces() -> Result<void, TestFailure> {
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(800.0, 600.0, -1.0, -1.0);
+    var app = aWritten("Hello world");
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.accessSelect(hashId("remark"), 11, 6), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    var node = writtenNode(ui, "remark")?;
+    Check.isTrue(ui.hasFocus(hashId("remark")), "the field has the focus")?;
+    Check.isTrue(node.caret == 11 && node.anchor == 6 && app.edits == 0, "and the selection, which is no edit")?;
+    // The reader's backspace: nothing in place of the selection.
+    Check.isTrue(ui.accessInsert(hashId("remark"), "".bytes()), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.remark.view() == "Hello " && app.edits == 1, "deleted")?;
+    // Typing replaces what a reader selected.
+    Check.isTrue(ui.accessSelect(hashId("remark"), 0, 5), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    typeChars(mut platform, "J");
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.remark.view() == "J ", "typed over")?;
+    // Two writes before one frame are done in their order: everything selected, then replaced.
+    Check.isTrue(ui.accessSelect(hashId("remark"), 0, 99), "past the end is the end")?;
+    Check.isTrue(ui.accessInsert(hashId("remark"), "aéb".bytes()), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    node = writtenNode(ui, "remark")?;
+    Check.isTrue(app.remark.view() == "aéb" && node.caret == 4 && node.anchor == 4, "in order, the caret after it")?;
+    // An offset inside a character is that character's start.
+    Check.isTrue(ui.accessSelect(hashId("remark"), 2, 2), "taken")?;
+    Check.isTrue(ui.accessInsert(hashId("remark"), "-".bytes()), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.remark.view() == "a-éb", "before the letter")?;
+    // A field without the focus takes a text at its end.
+    Check.isTrue(ui.accessInsert(hashId("old"), "er".bytes()), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    return Check.isTrue(app.old.view() == "older" && ui.hasFocus(hashId("remark")), "at the end, with no focus");
+}
+
+/// A field of dots is told to a reader as dots: its offsets are theirs.
+@test
+fn aReaderWritesASecretField() -> Result<void, TestFailure> {
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(800.0, 600.0, -1.0, -1.0);
+    var app = aWritten("");
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.accessValueOf(writtenNode(ui, "secret")?).length == 9, "three dots of three bytes")?;
+    // The second dot, selected.
+    Check.isTrue(ui.accessSelect(hashId("secret"), 6, 3), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    let node = writtenNode(ui, "secret")?;
+    Check.isTrue(node.caret == 6 && node.anchor == 3 && ui.hasFocus(hashId("secret")), "as the reader said it")?;
+    Check.isTrue(ui.accessInsert(hashId("secret"), "".bytes()), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.secret.view() == "ac", "the second letter is gone")?;
+    Check.isTrue(ui.accessSetValue(hashId("secret"), "pw".bytes()), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.secret.view() == "pw", "a password, set")?;
+    return Check.isTrue(ui.accessValueOf(writtenNode(ui, "secret")?).length == 6, "and told as two dots");
+}
+
+/// An editor of many lines keeps a line break, and a reader's write is a step of its history.
+@test
+fn aReaderWritesAnEditor() -> Result<void, TestFailure> {
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(800.0, 600.0, -1.0, -1.0);
+    var app = aWritten("");
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.accessSetValue(hashId("notes"), "first\nsecond".bytes()), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.notes.view() == "first\nsecond" && ui.focused() == 0, "two lines, and no focus")?;
+    Check.isTrue(ui.accessSelect(hashId("notes"), 5, 0), "taken")?;
+    Check.isTrue(ui.accessInsert(hashId("notes"), "1st".bytes()), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    let node = writtenNode(ui, "notes")?;
+    Check.isTrue(app.notes.view() == "1st\nsecond" && ui.hasFocus(hashId("notes")), "the first word replaced")?;
+    Check.isTrue(node.caret == 3 && node.anchor == 3, "the caret after it")?;
+    app.command = Some(EditCommand.Undo);
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.notes.view() == "first\nsecond", "undone")?;
+    // What was written while the editor had no focus is not in its history, as a text the app changed is not.
+    app.command = Some(EditCommand.Undo);
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.notes.view() == "first\nsecond", "no further")?;
+    // A whole text set while it has the focus is.
+    Check.isTrue(ui.accessSetValue(hashId("notes"), "all new".bytes()), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.notes.view() == "all new", "set")?;
+    app.command = Some(EditCommand.Undo);
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.notes.view() == "first\nsecond", "and undone")?;
+    // An editor without the focus takes a text at its end.
+    ui.setFocus(hashId("remark"));
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.accessInsert(hashId("notes"), "!".bytes()), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    return Check.isTrue(app.notes.view() == "first\nsecond!" && ui.hasFocus(hashId("remark")), "at its end");
+}
+
+/// The fields that a program draws without views take a reader's writes too.
+@test
+fn aReaderWritesThePlainFields() -> Result<void, TestFailure> {
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(800.0, 600.0, -1.0, -1.0);
+    var app = aWritten("");
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.accessSetValue(hashId("old"), "new".bytes()), "taken")?;
+    Check.isTrue(ui.accessSetValue(hashId("plain"), "simple".bytes()), "taken")?;
+    Check.isTrue(ui.accessSetValue(hashId("placed"), "put".bytes()), "taken")?;
+    // Three fields: three frames.
+    writtenFrame(mut app, mut ui, mut platform)?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.old.view() == "new" && app.plain.view() == "simple", "the two of the controls")?;
+    Check.isTrue(app.placed.view() == "put" && app.caret == 3, "and the one whose caret the app keeps")?;
+    // A selection in a field with a selection, a caret in the one that has only a caret.
+    Check.isTrue(ui.accessSelect(hashId("old"), 1, 3), "taken")?;
+    Check.isTrue(ui.accessInsert(hashId("old"), "o".bytes()), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.accessSelect(hashId("placed"), 1, 3), "taken")?;
+    Check.isTrue(ui.accessInsert(hashId("placed"), "o".bytes()), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.old.view() == "no", "replaced")?;
+    Check.isTrue(app.placed.view() == "po" && app.caret == 2, "in the one that keeps a caret only, too")?;
+    // Its selection does not last to the next frame: the caret does.
+    Check.isTrue(ui.accessSelect(hashId("placed"), 0, 2), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.accessInsert(hashId("placed"), "s".bytes()), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.placed.view() == "spo" && app.caret == 1, "put at the caret")?;
+    // The field that edits at its end takes a text there.
+    Check.isTrue(ui.accessInsert(hashId("plain"), "r".bytes()), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    return Check.isTrue(app.plain.view() == "simpler", "at its end");
+}
+
+/// A tool writes into two fields before one frame: each field's writes are done in a frame of its own, so that the
+/// first has the focus and its selection while its text is written.
+@test
+fn aReaderWritesTwoFieldsAtOnce() -> Result<void, TestFailure> {
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(800.0, 600.0, -1.0, -1.0);
+    var app = aWritten("Hello world");
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.accessWriteRoom() == 8, "eight may wait")?;
+    Check.isTrue(ui.accessSelect(hashId("remark"), 5, 0), "taken")?;
+    Check.isTrue(ui.accessInsert(hashId("remark"), "Howdy".bytes()), "taken")?;
+    Check.isTrue(ui.accessSelect(hashId("notes"), 3, 3), "taken")?;
+    Check.isTrue(ui.accessInsert(hashId("notes"), "!".bytes()), "taken")?;
+    Check.isTrue(ui.accessInsert(hashId("remark"), "?".bytes()), "taken")?;
+    Check.isTrue(ui.accessWriteRoom() == 3, "five wait")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.remark.view() == "Howdy world" && app.notes.view() == "one", "the first field's, in its place")?;
+    Check.isTrue(ui.hasFocus(hashId("remark")) && ui.accessWriteRoom() == 5, "with the focus; three wait")?;
+    // What is written while the others wait keeps its place behind them, and its text.
+    Check.isTrue(ui.accessSetValue(hashId("old"), "new".bytes()), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.remark.view() == "Howdy world" && app.notes.view() == "one!", "the second's, a frame later")?;
+    Check.isTrue(ui.hasFocus(hashId("notes")) && ui.accessWriteRoom() == 6, "the focus is the second's")?;
+    // The first field again: it has no focus now, so the text is put at its end.
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.remark.view() == "Howdy world?" && app.old.view() == "old", "in the order they were written")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    return Check.isTrue(app.old.view() == "new" && ui.accessWriteRoom() == 8, "the last, and all the room");
+}
+
+/// What a reader may leave waiting, and what becomes of a write that no field takes.
+@test
+fn aReadersWritesHaveTheirLimits() -> Result<void, TestFailure> {
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(800.0, 600.0, -1.0, -1.0);
+    var app = aWritten("kept");
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(!ui.accessSetValue(0, "x".bytes()), "no field")?;
+    let long = [0x61u8; 4097];
+    Check.isTrue(!ui.accessSetValue(hashId("remark"), long[..]), "longer than 4096 bytes")?;
+    Check.isTrue(ui.accessSetValue(hashId("remark"), long[0..40]), "what fits")?;
+    Check.isTrue(!ui.accessInsert(hashId("remark"), long[0..4057]), "not with what waits already")?;
+    Check.isTrue(ui.accessInsert(hashId("remark"), long[0..4056]), "to the last byte")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.remark.len == 2048 && app.edits == 1, "both done, as far as the field has room")?;
+    // The room is there again in the next frame, also for a text written while a frame with writes is built.
+    Check.isTrue(ui.accessSetValue(hashId("remark"), long[0..4000]), "room again")?;
+    app.during = true;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.old.view() == "old", "by the frame after")?;
+    Check.isTrue(ui.accessSetValue(hashId("plain"), long[0..4000]), "beside the one that waits")?;
+    Check.isTrue(!ui.accessSetValue(hashId("plain"), long[0..91]), "and no more")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.old.view() == "during" && app.plain.view() == "plain", "one field's in a frame")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.old.view() == "during" && app.plain.len == 2048, "each its own text")?;
+    // Eight wait at most, and the room is there again after a frame.
+    for (i in 0..8) {
+        Check.isTrue(ui.accessSelect(hashId("remark"), i, i), "one of eight")?;
+    }
+    Check.isTrue(!ui.accessSelect(hashId("remark"), 0, 0), "the ninth")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.remark.edit.caret == 7 && ui.hasFocus(hashId("remark")), "the last of them")?;
+    Check.isTrue(ui.accessSelect(hashId("remark"), 0, 0), "room again")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    // A frame that is begun and not ended has its writes too: they are not done again by the next.
+    Check.isTrue(ui.accessInsert(hashId("placed"), "x".bytes()), "taken")?;
+    ui.begin(mut platform);
+    Check.isTrue(ui.accessInsert(hashId("placed"), "y".bytes()), "one for the next frame")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.placed.view() == "placedy", "the one that waited, and not the lost frame's")?;
+    // A write into a field that is not drawn is dropped: it is not done when the field comes back.
+    app.gone = true;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.accessSetValue(hashId("remark"), "late".bytes()), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    app.gone = false;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    return Check.isTrue(app.remark.len == 2048 && app.edits == 1, "dropped");
+}

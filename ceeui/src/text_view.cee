@@ -1744,6 +1744,9 @@ fn takeEdits(ui: borrow mut Ui, h: u32, doc: borrow mut TextDocument) -> bool {
         }
         changed = replaceIn(mut doc, bytes[0..n], true) || changed;
     }
+    if (ui.accessWriteCount() > 0 && doc.count > 0) {
+        changed = readerWritesIn(ui, h, mut doc) || changed;
+    }
     if (ui.hasFocus(h) && doc.count > 0) {
         if (ui.commanded(EditCommand.Undo)) {
             changed = undoIn(mut doc) || changed;
@@ -1831,6 +1834,37 @@ fn showCaretLine(
     let k = lineAt(starts, count, edit.caret);
     let top = round<f32>(rowsBefore(rows, k)) * lineH;
     ui.scrollIntoViewHash(h, top, top + round<f32>(cachedRows(rows, k)) * lineH);
+}
+
+/// What a screen reader wrote into the editor `h` this frame, done to `doc` in the order it came, as `readerWrites`
+/// does it to a field: each change is one step of the history. Whether the text changed.
+fn readerWritesIn(ui: borrow Ui, h: u32, doc: borrow mut TextDocument) -> bool {
+    var changed = false;
+    for (i in 0..ui.accessWriteCount()) {
+        let w = ui.accessWriteAt(i);
+        if (w.id != h) {
+            continue;
+        }
+        match (w.kind) {
+            AccessWrite.Value => {
+                doc.edit.anchor = 0;
+                doc.edit.caret = doc.len;
+                changed = replaceIn(mut doc, ui.accessWriteText(w), false) || changed;
+            }
+            AccessWrite.Selection => {
+                doc.edit.caret = readerOffset(doc.buf[0..doc.len], w.caret, false);
+                doc.edit.anchor = readerOffset(doc.buf[0..doc.len], w.anchor, false);
+            }
+            AccessWrite.Insert => {
+                if (!ui.hasFocus(h)) {
+                    doc.edit.caret = doc.len;
+                    doc.edit.anchor = doc.len;
+                }
+                changed = replaceIn(mut doc, ui.accessWriteText(w), false) || changed;
+            }
+        }
+    }
+    return changed;
 }
 
 /// The selection of `doc` replaced by `insert` (in the document's typing mark, if it has marks), the caret after
