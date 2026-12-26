@@ -72,6 +72,10 @@ struct Contract {
     saved: i32;
     canceled: i32;
     chosen: i32;
+    /// What Save found, and whether it empties `due`, as a New does.
+    seen: Date?;
+    seenWrong: bool;
+    empties: bool;
 }
 
 fn moonNames() -> CalendarNames<static> {
@@ -99,10 +103,21 @@ fn contract() -> Contract => Contract {
     saved: 0,
     canceled: 0,
     chosen: 0,
+    seen: null,
+    seenWrong: false,
+    empties: false,
 };
 
 @builder fn contractButtons(app: borrow mut Contract, ui: borrow mut Ui) {
-    Button("Save") { app.saved += 1; }.id("save").keyboardShortcut(KeyboardShortcut.DefaultAction);
+    Button("Save") {
+        app.saved += 1;
+        app.seen = app.due;
+        app.seenWrong = app.wrong;
+        if (app.empties) {
+            app.due = null;
+            app.paid = null;
+        }
+    }.id("save").keyboardShortcut(KeyboardShortcut.DefaultAction);
     Button("Cancel") { app.canceled += 1; }.id("cancel").keyboardShortcut(KeyboardShortcut.CancelAction);
 }
 
@@ -510,4 +525,67 @@ fn aCalendarOfTheApps() -> Result<void, TestFailure> {
     contractFrame(mut app, mut ui, mut platform, "", null)?;
     Check.isTrue(shownIn(ui, "due") == "2040-02-03" && shownIn(ui, "when") == "2040-02-03", "out of its reach")?;
     return Check.isTrue(textDrawn(ui, "Rajab 1448"), "and its calendar is at today's month");
+}
+
+@test
+fn aButtonAboveFindsWhatWasTypedInADateField() -> Result<void, TestFailure> {
+    var storage = heap(4194304);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(512));
+    var platform = platformAt(600.0, 700.0, -1.0, -1.0);
+    var app = contract();
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    let save = voucherPlace(ui, hashId("save"));
+    // The button is drawn first, and its click comes in the frame after the press.
+    contractType(mut app, mut ui, mut platform, "due", "5")?;
+    contractClick(mut app, mut ui, mut platform, save)?;
+    Check.isTrue(app.saved == 1 && app.seen == Some(calendarDate(2026, 12, 5)) && app.chosen == 1, "the date typed")?;
+    contractType(mut app, mut ui, mut platform, "due", "77")?;
+    contractClick(mut app, mut ui, mut platform, save)?;
+    Check.isTrue(app.seenWrong && app.wrong && textDrawn(ui, "77"), "or that it is none")?;
+    contractType(mut app, mut ui, mut platform, "due", " ")?;
+    contractClick(mut app, mut ui, mut platform, save)?;
+    Check.isTrue(app.seen == null && !app.seenWrong && app.due == null, "or that it was emptied")?;
+    // One that empties the form: what was typed does not come back.
+    app.empties = true;
+    contractType(mut app, mut ui, mut platform, "due", "6")?;
+    contractClick(mut app, mut ui, mut platform, save)?;
+    Check.isTrue(app.seen == Some(calendarDate(2026, 12, 6)) && app.due == null, "a New")?;
+    Check.isFalse(textDrawn(ui, "06/12/2026"), "and it is not shown")?;
+    app.empties = false;
+
+    // A press on the field takes nothing. One elsewhere does, and the typing goes on: a finger that moves the page
+    // begins with one.
+    contractType(mut app, mut ui, mut platform, "due", "7")?;
+    platform.pointerState.position = voucherPlace(ui, hashId("due"));
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    platform.pointerState.pressed = true;
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    platform.pointerState.pressed = false;
+    Check.isTrue(app.due == null, "its own")?;
+    platform.pointerState.position = Vec2 { x: 590.0, y: 690.0 };
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    platform.pointerState.pressed = true;
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    platform.pointerState.pressed = false;
+    Check.isTrue(app.due == Some(calendarDate(2026, 12, 7)) && shownIn(ui, "due") == "7", "elsewhere")?;
+    contractFrame(mut app, mut ui, mut platform, "/3", null)?;
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    Check.isTrue(shownIn(ui, "due") == "7/3" && ui.hasFocusNamed("due"), "and it goes on")?;
+    contractClick(mut app, mut ui, mut platform, save)?;
+    Check.isTrue(app.seen == Some(calendarDate(2026, 3, 7)), "what was typed since")?;
+
+    // Taken at a press, then changed by the app: going to another field does not take it again.
+    contractType(mut app, mut ui, mut platform, "paid", "8")?;
+    platform.pointerState.position = Vec2 { x: 590.0, y: 690.0 };
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    platform.pointerState.pressed = true;
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    platform.pointerState.pressed = false;
+    Check.isTrue(app.paid == Some(calendarDate(2026, 12, 8)), "the other one")?;
+    app.paid = null;
+    ui.setFocus(hashId("due"));
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    return Check.isTrue(app.paid == null, "the app's");
 }

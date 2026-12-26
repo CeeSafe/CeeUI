@@ -1081,7 +1081,9 @@ of `today` when it is empty. With 26 December 2026 in it:
 - A text that is no date stays in the field, with a red border, and the date is the one from before. **Ask `wrong` before
   saving.** A screen reader does not say the border, so write what is wrong beside the field too.
 - When the app gives the field another date, or sets `wrong` to false, the text goes.
-- A shortcut such as Ctrl-S comes while the field still has the focus, before the text is read. A click on a button does not.
+- A press elsewhere, as on a Save above the field, reads the text at the press, so the button's block finds the date.
+- A shortcut such as Ctrl-S comes while the field still has the focus, before the text is read. Take the focus with
+  `ui.setFocus(0)` and save in the next frame.
 - The order is always day, month, year.
 
 ### Another calendar
