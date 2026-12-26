@@ -689,3 +689,57 @@ fn aLongTitleWrapsBesideItsIcon() -> Result<void, TestFailure> {
     Check.isTrue(at[0].w == 28.0, "the symbol keeps its size")?;
     return Check.isTrue(at[1].x >= at[0].x + 38.0 && at[1].x + at[1].w <= 564.5, "and the title its lines, in the card");
 }
+
+const LONG_MESSAGE: StringView =
+    "The voucher could not be saved, as the period it belongs to has been closed. Ask the head of accounts to open the period again, or change the date of the voucher to one that is in an open period. What you have written is kept until you close the screen.";
+
+@test
+fn anAlertsTextWrapsInAWideWindow() -> Result<void, TestFailure> {
+    for (kind in [0, 1]) {
+        for (width in [300.0f32, 420.0, 1600.0]) {
+            var storage = heap(1048576);
+            let memory = FixedBufferAllocator.over(mut storage.viewMut());
+            var ui = Ui.create(memory, UiCapacity.of(64));
+            var platform = platformAt(width, 700.0, -1.0, -1.0);
+            ui.present("long");
+            for (_ in 0..2) {
+                ui.begin(mut platform);
+                if (kind == 0) {
+                    Alert("long", "Not saved", LONG_MESSAGE) { Button("OK") {}.role(ButtonRole.Cancel); }.draw(mut ui);
+                } else {
+                    ConfirmationDialog("long", LONG_MESSAGE) { Button("OK") {}.role(ButtonRole.Cancel); }.draw(mut ui);
+                }
+                finish(mut ui, mut platform)?;
+            }
+            let card = ui.boxOfHash(ControlId.hashed(hashId("long")).part("card", -1)) ?? { return Check.fail("the card"); };
+            // 16 points from the window's edges, never narrower than it was made for, and never wider than 560.
+            let least: f32 = if (kind == 0) 300.0 else 320.0;
+            expect("the card's width", card.w, (width - 32.0).min(560.0).max(least))?;
+            for (i in 0..ui.commandCount()) {
+                match (ui.commandAt(i)) {
+                    Command.Text(area, _) => {
+                        Check.isTrue(area.x >= card.x + 19.5 && area.x + area.w <= card.x + card.w - 19.5, "its lines in it")?;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    return Ok();
+}
+
+@test
+fn aShortAlertIsAsNarrowAsItWas() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(1600.0, 700.0, -1.0, -1.0);
+    ui.present("short");
+    for (_ in 0..2) {
+        ui.begin(mut platform);
+        Alert("short", "Saved", "") { Button("OK") {}.role(ButtonRole.Cancel); }.draw(mut ui);
+        finish(mut ui, mut platform)?;
+    }
+    let card = ui.boxOfHash(ControlId.hashed(hashId("short")).part("card", -1)) ?? { return Check.fail("the card"); };
+    return expect("300 points", card.w, 300.0);
+}

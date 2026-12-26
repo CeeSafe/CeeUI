@@ -1629,6 +1629,9 @@ page under it takes no presses, and Tab goes only through what is in it.
 `.role(ButtonRole.Destructive)` makes a button's title red, and Escape presses a `ButtonRole.Cancel` button in a sheet
 or an alert.
 
+An alert or a `ConfirmationDialog` grows with its text up to 560 points, or to the window's width less 32, and a longer
+text wraps.
+
 The keys of an alert:
 
 - Enter presses its default button, drawn in the accent colour: the first that has neither role. With only a Cancel
