@@ -47,6 +47,8 @@ struct SearchState<region r> {
     length: usize;
     /// The text is being typed; else it is the choice's.
     typing: bool;
+    /// What it means was taken already, by a press outside of the picker.
+    taken: bool;
     /// The item that the text typed means, taken when the field is left: the one item whose code or text is the whole of
     /// it, or the only one found. SEARCH_NONE for neither.
     meant: usize;
@@ -69,6 +71,7 @@ struct SearchState<region r> {
         text: [0u8; 256],
         length: 0,
         typing: false,
+        taken: false,
         meant: SEARCH_NONE,
         left: 0,
         leftMeant: SEARCH_NONE,
@@ -397,12 +400,14 @@ public fn SearchPicker<region r>(
 
 /// The picker `h` has the focus now: what is typed goes to it.
 fn searchOwn(ui: borrow mut Ui, h: u32) {
-    if (ui.search.owner != h && ui.search.typing && (ui.search.length == 0 || ui.search.meant != SEARCH_NONE)) {
+    let unread = ui.search.typing && !ui.search.taken;
+    if (ui.search.owner != h && unread && (ui.search.length == 0 || ui.search.meant != SEARCH_NONE)) {
         ui.search.left = ui.search.owner;
         ui.search.leftMeant = if (ui.search.length == 0) SEARCH_NONE else ui.search.meant;
     }
     ui.search.owner = h;
     ui.search.typing = false;
+    ui.search.taken = false;
     ui.search.selectAll = true;
 }
 
@@ -561,6 +566,7 @@ fn searchField(
     if (did.changed) {
         ui.search.owner = h;
         ui.search.typing = true;
+        ui.search.taken = false;
         ui.search.selectAll = false;
         ui.search.length = copyInto(mut ui.search.text[..], text[0..length]);
         searchOpen(mut ui, h, null, items);
@@ -712,16 +718,30 @@ fn searchLeft(ui: borrow mut Ui, id: ControlId, must: bool, selection: borrow mu
         if (ui.pointer().released && (ui.overHash(pop) || ui.overHash(id.part("drop", -1)))) {
             ui.setFocus(h);
         }
+        // The field is left when the pointer comes up, and a button drawn before it has had its click by then: so what
+        // was typed is taken at the press. The typing goes on, as the press may be a finger's that moves the page.
+        if (ui.pressedOutside(id.part("whole", -1), pop)) {
+            searchTyped(mut ui, must, mut selection, count);
+        }
         return;
     }
-    if (ui.search.isEmptied()) {
-        searchLeave(SEARCH_NONE, must, mut selection, count);
-    } else if (ui.search.typing && ui.search.meant != SEARCH_NONE) {
-        searchLeave(ui.search.meant, must, mut selection, count);
-    }
+    searchTyped(mut ui, must, mut selection, count);
     searchClose(mut ui, h);
     ui.search.owner = 0;
     ui.search.typing = false;
+}
+
+/// Takes what the text typed means, once.
+fn searchTyped(ui: borrow mut Ui, must: bool, selection: borrow mut (usize?), count: usize) {
+    if (!ui.search.typing || ui.search.taken) {
+        return;
+    }
+    ui.search.taken = true;
+    if (ui.search.length == 0) {
+        searchLeave(SEARCH_NONE, must, mut selection, count);
+    } else if (ui.search.meant != SEARCH_NONE) {
+        searchLeave(ui.search.meant, must, mut selection, count);
+    }
 }
 
 /// A picker was left with a text that means item `meant`, or, for SEARCH_NONE, with none.
