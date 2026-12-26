@@ -1323,6 +1323,7 @@ impl<region r> Ui<r> {{
     /// icon the backend draws, whose path is built there: it takes none of the frame's bytes.
     /// `stroke`: the line's width of one of the renderer's own icons (0: its own).
     /// `second`, `third`: a palette's other colours.
+    @outOfLine
     fn symbolBox(
         borrow mut this,
         icon: u32,

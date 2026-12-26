@@ -30,7 +30,8 @@ public fn defaultSpacing() -> f32 => 8.0;
 /// A Style is large, so the modifiers set its fields in place: calling Style's own methods copies it again each time.
 public struct Stack<region r, region u> {
     /// Its block, or the one view a modifier put it around.
-    body: StackBody<r, u>;
+    block: (borrow mut(r) fn(borrow mut Ui<u>))?;
+    one: OneView<r>?;
     look: Style;
     hash: u32;
     tap: (borrow mut(r) fn())?;
@@ -683,265 +684,371 @@ public struct Stack<region r, region u> {
         return s;
     }
 
+    /// It takes the Stack by value: lent, each of the views beside each other in a block would keep its 2 KiB in the
+    /// block's frame, as the C compiler does not let values whose address it gave away share a place.
+    @outOfLine
     public fn draw(this, ui: borrow mut Ui<u>) {
         var view = this;
-        let width = view.look.props.width;
-        let height = view.look.props.height;
-        // What is taken out of the view first: its layers and what it presents.
-        let under = view.under;
-        let over = view.over;
-        let underAlign = view.underAlign;
-        let overAlign = view.overAlign;
-        let presents = view.presents;
-        // A Tab of a TabView reports to it, and is drawn only while it is the open one.
-        match (presents.tabTitle) {
-            Some(title) => {
-                if (!ui.tabArrived(title.bytes(), presents.tabSymbol)) {
-                    return;
-                }
-            }
-            null => {}
+        view.drawIn(mut ui);
+    }
+
+    /// Views nest, and each level's `drawIn` is on the stack while the ones in it are drawn. So it keeps only the few
+    /// small values of StackNow: what works with a Style is in functions that have returned when the content is drawn.
+    @outOfLine
+    fn drawIn(borrow mut this, ui: borrow mut Ui<u>) {
+        var now = StackNow.none();
+        if (!stackArrives(mut this, mut ui, mut now)) {
+            return; // a Tab that is not the open one
         }
-        match (presents.title) {
-            Some(title) => { ui.giveNavigationTitle(title.bytes()); }
-            null => {}
-        }
-        if (presents.section) {
-            ui.tree.breakGroup(); // a Section is not one of a List's loose rows: it has its own card
-        }
-        // A row with .onMove in a List: in a box a drag on its handle carries, the handle at its end.
-        let moveList = ui.presenting.selectList;
-        let movable = presents.moved != null && moveList != 0;
-        let moveId = if (view.hash != 0) view.hash ^ 0x6D6F76 else ui.tree.idFor(0);
-        var moveNow = MoveNow { offset: 0.0, done: null };
-        var moveIndex: usize = 0;
-        if (movable) {
-            let index = ui.noteMovableRow(moveList, moveId);
-            moveIndex = index;
-            moveNow = ui.moveTrack(moveList, index, moveHandleId(moveId));
-            moveBegin(mut ui, moveId, moveNow.offset);
-        }
-        // A row with swipe actions is drawn in a box it slides in, its buttons beside it.
-        let trailingSwipe = presents.swipe != null || presents.onDelete != null;
-        let swipes = trailingSwipe || presents.leadingSwipe != null;
-        let swipeId = if (view.hash != 0) view.hash ^ 0x726F77 else ui.tree.idFor(0);
-        let swiped = if (swipes) ui.swipeTrack(swipeId, trailingSwipe, presents.leadingSwipe != null)
-            else SwipeNow.none();
-        if (swipes) {
-            swipeBegin(mut ui, swipeId, swiped.offset);
-        }
-        let layered = under != null || over != null;
-        if (layered) {
-            // The view and what is behind and over it lie in one box (Style.overlap), which fits the view; the layers
-            // fill it. It fills its parent where the view does.
-            var layers = Style.row().directed().overlap().alignXY(AxisAlign.Center, AxisAlign.Center);
-            layers.props.width = growingOf(width);
-            layers.props.height = growingOf(height);
-            ui.open(layers);
-            match (under) {
-                Some(layer) => { drawLayer(mut ui, layer, underAlign); }
+        if (now.layered) {
+            match (this.under.take()) {
+                Some(layer) => { drawLayer(mut ui, layer, this.underAlign); }
                 null => {}
             }
         }
-        let h = if (view.hash != 0) view.hash else ui.tree.idFor(0);
-        match (presents.transition) {
-            Some(t) => {
-                view.look = view.look.transition(t.spec());
-                ui.transitionView(h, t);
-            }
-            null => {}
-        }
-        // .onAppear and .onChange, before what it draws, as SwiftUI's run before the view is shown.
-        match (presents.appear) {
-            Some(action) => {
-                if (ui.appearsNow(h)) {
-                    action();
-                    ui.requestFrame(); // what it changed is drawn, also what was drawn before it
-                }
-            }
-            null => {}
-        }
-        match (presents.animationValue) {
-            Some(value) => {
-                if (ui.valueChanged(h ^ ANIMATION_VALUE_KEY, value)) {
-                    ui.animateLayout(h, view.look.transitionOf() ?? TransitionSpec.all(), false);
-                }
-            }
-            null => {}
-        }
-        match (presents.change) {
-            Some(action) => {
-                if (ui.valueChanged(h, presents.changeValue)) {
-                    action();
-                    ui.requestFrame(); // what it changed is drawn, also what was drawn before it
-                }
-            }
-            null => {}
-        }
-        view.look.elementId = h;
-        if (view.takesFocus && ui.hasFocus(h)) {
-            view.look = view.look.isFocused(true); // `.focus((s) => …)`
-        }
-        // What a press in it changes eases: a click anywhere in it, or a key on a button in it (ButtonView).
-        let outerPress = ui.presenting.pressAnimation;
-        match (presents.pressAnimation) {
-            Some(spec) => {
-                ui.presenting.pressAnimation = Some(spec);
-                if (ui.clickedHash(h)) {
-                    ui.withAnimation(spec);
-                }
-            }
-            null => {}
-        }
-        // A MenuButton in a menu is a submenu's item.
-        let inMenu = presents.menuOnTap && ui.presenting.menuMode;
-        if (inMenu) {
-            view.look = submenuLook(ui, h);
-            view.role = Some(AccessRole.MenuItem);
-        } else if (presents.menuOnTap) {
-            view.look = menuButtonLook(mut ui, view.look, h);
-        }
-        if (presents.list) {
-            view.look = listLook(ui, view.look, presents.listPlain);
-        }
-        // A row with a tag in a List: chosen by a click, shown chosen.
-        let selectList = ui.presenting.selectList;
-        let selectable = presents.tagged && selectList != 0;
-        var picked = false;
-        if (selectable) {
-            picked = if (ui.presenting.choosing.list == selectList) ui.presenting.choosing.has(selectList, presents.tag)
-                else ui.tagSelectedHash(selectList) == Some(presents.tag);
-            ui.noteRowTag(presents.tag);
-            view.look = selectionLook(ui, view.look, picked);
-        }
-        let selected = view.selected || picked;
-        ui.open(view.look.directed());
-        // Before the content: the text inside is then this element's own, and not read again after it.
-        let usual = if (view.tap != null) AccessRole.Button else AccessRole.Group;
-        if (view.unread) {
-            ui.accessHide();
-        }
-        if (view.look.props.invisible) {
-            ui.hideInside();
-        }
-        match (view.name) {
-            Some(name) => {
-                let node = ui.access(h, view.role ?? usual, name.bytes());
-                ui.accessFlag(node, ACCESS_SELECTED, selected);
-            }
-            null => {
-                if (view.takesFocus && view.tap != null) {
-                    let node = ui.accessCombined(h, view.role ?? usual);
-                    ui.accessFlag(node, ACCESS_SELECTED, selected);
-                }
-            }
-        }
-        if (view.takesFocus) {
-            ui.registerFocusable(h);
-        }
-        let takersBefore = ui.clickTakers;
-        // A TabView's and a NavigationStack's content is drawn inside what they tell their Tabs and links.
-        if (presents.tabs) {
-            let saved = ui.beginTabs(h);
-            drawBody(mut ui, view.body);
-            ui.endTabs(h, saved);
-        } else if (presents.nav) {
-            let saved = ui.beginNavigation(h);
-            drawBody(mut ui, view.body);
-            ui.endNavigation(h, saved);
-        } else if (presents.list) {
-            drawList(mut ui, h, view.body, presents.listPlain, presents.multiSelect);
-        } else if (presents.section) {
-            drawSection(mut ui, h, view.body, presents.sectionHeader, presents.sectionFooter);
+        stackOpens(mut this, mut ui, mut now);
+        if (this.presents.holds()) {
+            drawHeld(mut this, mut ui, now.h);
         } else {
-            match (presents.lazy) {
-                Some(lazy) => { drawLazy(mut ui, h, view.body, lazy, view.look.props.gap ?? 0.0, presents.rowSize); }
-                null => { drawBody(mut ui, view.body); }
+            match (this.block.take()) {
+                Some(content) => { content(mut ui); }
+                null => { drawOne(mut this.one, mut ui); }
             }
         }
         ui.close();
-        if (layered) {
-            match (over) {
-                Some(layer) => { drawLayer(mut ui, layer, overAlign); }
+        if (now.layered) {
+            match (this.over.take()) {
+                Some(layer) => { drawLayer(mut ui, layer, this.overAlign); }
                 null => {}
             }
             ui.close();
         }
-        if (swipes) {
-            swipeEnd(mut ui, swipeId, swiped, presents.swipe, presents.onDelete, presents.leadingSwipe);
+        let pressed = stackCloses(mut this, mut ui, now);
+        match (this.presents.menu.take()) {
+            Some(menu) => { stackMenu(mut ui, menu, now, this.presents.menuOnTap, pressed); }
+            null => {}
         }
-        if (movable) {
-            moveEnd(mut ui, moveId);
-            match (presents.moved) {
-                Some(moved) => {
-                    match (moveNow.done) {
+    }
+}
+
+/// What a Stack's `draw` keeps while its content is drawn.
+struct StackNow {
+    h: u32;
+    /// In one box with what is behind and over it.
+    layered: bool;
+    /// A row a drag slides, the box it slides in, and where that is.
+    swipes: bool;
+    swipeId: u32;
+    swiped: SwipeNow;
+    /// A row a drag on its handle moves, in the List `moveList`.
+    movable: bool;
+    moveList: u32;
+    moveId: u32;
+    moveIndex: usize;
+    moveNow: MoveNow;
+    /// A row a click selects, in the List `selectList`.
+    selectable: bool;
+    selectList: u32;
+    /// A MenuButton in a menu.
+    inMenu: bool;
+    takersBefore: u32;
+    outerPress: TransitionSpec?;
+
+    fn none() -> StackNow => StackNow {
+        h: 0,
+        layered: false,
+        swipes: false,
+        swipeId: 0,
+        swiped: SwipeNow.none(),
+        movable: false,
+        moveList: 0,
+        moveId: 0,
+        moveIndex: 0,
+        moveNow: MoveNow { offset: 0.0, done: null },
+        selectable: false,
+        selectList: 0,
+        inMenu: false,
+        takersBefore: 0,
+        outerPress: null,
+    };
+}
+
+/// Before a view's own element: the boxes around it. False for a Tab that is not drawn.
+@outOfLine
+fn stackArrives<region r, region u>(
+    view: borrow mut Stack<r, u>,
+    ui: borrow mut Ui<u>,
+    now: borrow mut StackNow,
+) -> bool {
+    // A Tab of a TabView reports to it, and is drawn only while it is the open one.
+    match (view.presents.tabTitle) {
+        Some(title) => {
+            if (!ui.tabArrived(title.bytes(), view.presents.tabSymbol)) {
+                return false;
+            }
+        }
+        null => {}
+    }
+    match (view.presents.title) {
+        Some(title) => { ui.giveNavigationTitle(title.bytes()); }
+        null => {}
+    }
+    if (view.presents.section) {
+        ui.tree.breakGroup(); // a Section is not one of a List's loose rows: it has its own card
+    }
+    // A row with .onMove in a List: in a box a drag on its handle carries, the handle at its end.
+    now.moveList = ui.presenting.selectList;
+    now.movable = view.presents.moved != null && now.moveList != 0;
+    now.moveId = if (view.hash != 0) view.hash ^ 0x6D6F76 else ui.tree.idFor(0);
+    if (now.movable) {
+        now.moveIndex = ui.noteMovableRow(now.moveList, now.moveId);
+        now.moveNow = ui.moveTrack(now.moveList, now.moveIndex, moveHandleId(now.moveId));
+        moveBegin(mut ui, now.moveId, now.moveNow.offset);
+    }
+    // A row with swipe actions is drawn in a box it slides in, its buttons beside it.
+    let trailingSwipe = view.presents.swipe != null || view.presents.onDelete != null;
+    let leadingSwipe = view.presents.leadingSwipe != null;
+    now.swipes = trailingSwipe || leadingSwipe;
+    now.swipeId = if (view.hash != 0) view.hash ^ 0x726F77 else ui.tree.idFor(0);
+    if (now.swipes) {
+        now.swiped = ui.swipeTrack(now.swipeId, trailingSwipe, leadingSwipe);
+        swipeBegin(mut ui, now.swipeId, now.swiped.offset);
+    }
+    now.layered = view.under != null || view.over != null;
+    if (now.layered) {
+        // The view and what is behind and over it lie in one box (Style.overlap), which fits the view; the layers
+        // fill it. It fills its parent where the view does.
+        var layers = Style.row().directed().overlap().alignXY(AxisAlign.Center, AxisAlign.Center);
+        layers.props.width = growingOf(view.look.props.width);
+        layers.props.height = growingOf(view.look.props.height);
+        ui.open(layers);
+    }
+    return true;
+}
+
+/// Opens a view's element, in the look it has now, after what runs before it is shown.
+@outOfLine
+fn stackOpens<region r, region u>(view: borrow mut Stack<r, u>, ui: borrow mut Ui<u>, now: borrow mut StackNow) {
+    let h = if (view.hash != 0) view.hash else ui.tree.idFor(0);
+    now.h = h;
+    match (view.presents.transition) {
+        Some(t) => {
+            view.look = view.look.transition(t.spec());
+            ui.transitionView(h, t);
+        }
+        null => {}
+    }
+    // .onAppear and .onChange, before what it draws, as SwiftUI's run before the view is shown.
+    match (view.presents.appear.take()) {
+        Some(action) => {
+            if (ui.appearsNow(h)) {
+                action();
+                ui.requestFrame(); // what it changed is drawn, also what was drawn before it
+            }
+        }
+        null => {}
+    }
+    match (view.presents.animationValue) {
+        Some(value) => {
+            if (ui.valueChanged(h ^ ANIMATION_VALUE_KEY, value)) {
+                ui.animateLayout(h, view.look.transitionOf() ?? TransitionSpec.all(), false);
+            }
+        }
+        null => {}
+    }
+    match (view.presents.change.take()) {
+        Some(action) => {
+            if (ui.valueChanged(h, view.presents.changeValue)) {
+                action();
+                ui.requestFrame(); // what it changed is drawn, also what was drawn before it
+            }
+        }
+        null => {}
+    }
+    view.look.elementId = h;
+    if (view.takesFocus && ui.hasFocus(h)) {
+        view.look = view.look.isFocused(true); // `.focus((s) => …)`
+    }
+    // What a press in it changes eases: a click anywhere in it, or a key on a button in it (ButtonView).
+    now.outerPress = ui.presenting.pressAnimation;
+    match (view.presents.pressAnimation) {
+        Some(spec) => {
+            ui.presenting.pressAnimation = Some(spec);
+            if (ui.clickedHash(h)) {
+                ui.withAnimation(spec);
+            }
+        }
+        null => {}
+    }
+    // A MenuButton in a menu is a submenu's item.
+    now.inMenu = view.presents.menuOnTap && ui.presenting.menuMode;
+    if (now.inMenu) {
+        view.look = submenuLook(ui, h);
+        view.role = Some(AccessRole.MenuItem);
+    } else if (view.presents.menuOnTap) {
+        view.look = menuButtonLook(mut ui, view.look, h);
+    }
+    if (view.presents.list) {
+        view.look = listLook(ui, view.look, view.presents.listPlain);
+    }
+    // A row with a tag in a List: chosen by a click, shown chosen.
+    let tag = view.presents.tag;
+    now.selectList = ui.presenting.selectList;
+    now.selectable = view.presents.tagged && now.selectList != 0;
+    var picked = false;
+    if (now.selectable) {
+        picked = if (ui.presenting.choosing.list == now.selectList) ui.presenting.choosing.has(now.selectList, tag)
+            else ui.tagSelectedHash(now.selectList) == Some(tag);
+        ui.noteRowTag(tag);
+        view.look = selectionLook(ui, view.look, picked);
+    }
+    let selected = view.selected || picked;
+    ui.open(view.look.directed());
+    // Before the content: the text inside is then this element's own, and not read again after it.
+    let usual = if (view.tap != null) AccessRole.Button else AccessRole.Group;
+    if (view.unread) {
+        ui.accessHide();
+    }
+    if (view.look.props.invisible) {
+        ui.hideInside();
+    }
+    match (view.name) {
+        Some(name) => {
+            let node = ui.access(h, view.role ?? usual, name.bytes());
+            ui.accessFlag(node, ACCESS_SELECTED, selected);
+        }
+        null => {
+            if (view.takesFocus && view.tap != null) {
+                let node = ui.accessCombined(h, view.role ?? usual);
+                ui.accessFlag(node, ACCESS_SELECTED, selected);
+            }
+        }
+    }
+    if (view.takesFocus) {
+        ui.registerFocusable(h);
+    }
+    now.takersBefore = ui.clickTakers;
+}
+
+/// The content of a view that tells it something (a TabView's its Tabs, a NavigationStack's its links), or lays it out
+/// itself (a List, a Section, a lazy stack).
+@outOfLine
+fn drawHeld<region r, region u>(view: borrow mut Stack<r, u>, ui: borrow mut Ui<u>, h: u32) {
+    let content = view.block.take() ?? { return; };
+    if (view.presents.tabs) {
+        let saved = ui.beginTabs(h);
+        content(mut ui);
+        ui.endTabs(h, saved);
+    } else if (view.presents.nav) {
+        let saved = ui.beginNavigation(h);
+        content(mut ui);
+        ui.endNavigation(h, saved);
+    } else if (view.presents.list) {
+        drawList(mut ui, h, content, view.presents.listPlain, view.presents.multiSelect);
+    } else if (view.presents.section) {
+        drawSection(mut ui, h, content, view.presents.sectionHeader, view.presents.sectionFooter);
+    } else {
+        match (view.presents.lazy) {
+            Some(lazy) => {
+                drawLazy(mut ui, h, content, lazy, view.look.props.gap ?? 0.0, view.presents.rowSize.take());
+            }
+            null => { content(mut ui); }
+        }
+    }
+}
+
+/// After a view's element: its swipe and its move, its tip, and a press on it. Whether it was pressed.
+@outOfLine
+fn stackCloses<region r, region u>(view: borrow mut Stack<r, u>, ui: borrow mut Ui<u>, now: borrow StackNow) -> bool {
+    let h = now.h;
+    if (now.swipes) {
+        swipeEnd(
+            mut ui,
+            now.swipeId,
+            now.swiped,
+            view.presents.swipe.take(),
+            view.presents.onDelete.take(),
+            view.presents.leadingSwipe.take(),
+        );
+    }
+    if (now.movable) {
+        moveEnd(mut ui, now.moveId);
+        match (view.presents.moved.take()) {
+            Some(moved) => {
+                match (now.moveNow.done) {
+                    Some(m) => { giveMove(mut moved, m); }
+                    null => {}
+                }
+                // The selected row moves with Alt and the arrows.
+                if (view.presents.tagged && ui.tagSelectedHash(now.moveList) == Some(view.presents.tag)) {
+                    match (ui.moveByKey(now.moveList, now.moveIndex)) {
                         Some(m) => { giveMove(mut moved, m); }
                         null => {}
                     }
-                    // The selected row moves with Alt and the arrows.
-                    if (presents.tagged && ui.tagSelectedHash(moveList) == Some(presents.tag)) {
-                        match (ui.moveByKey(moveList, moveIndex)) {
-                            Some(m) => { giveMove(mut moved, m); }
-                            null => {}
-                        }
-                    }
-                }
-                null => {}
-            }
-        }
-        match (view.tip) {
-            Some(text) => { Controls.tooltipHash(mut ui, h, text); }
-            null => {}
-        }
-        // A click on a control in it, or on a view in it that is tapped, is that one's alone, as in SwiftUI.
-        let clicked = ui.clickedHash(h) && ui.clickTakers == takersBefore;
-        let pressed = clicked || (view.takesFocus && ui.activatedByKey(h));
-        if (selectable && ui.clickedHash(h)) {
-            if (ui.presenting.choosing.list == selectList) {
-                ui.noteChoosingClick(selectList, presents.tag);
-            } else {
-                ui.selectTagHash(selectList, Some(presents.tag));
-            }
-            ui.setFocus(selectList); // the arrows move the selection from here
-        }
-        match (view.tap) {
-            Some(action) => {
-                if (clicked) {
-                    ui.clickTakers += 1;
-                }
-                if (pressed) {
-                    ui.animatePress();
-                    action();
-                }
-            }
-            null => {}
-        }
-        ui.presenting.pressAnimation = outerPress;
-        // Its menu: a MenuButton's opens below it when it is pressed, a context menu at the pointer on a secondary press.
-        match (presents.menu) {
-            Some(menu) => {
-                if (inMenu) {
-                    ui.openSubmenuFrom(h, pressed);
-                    ui.presentSubmenu(h, menu);
-                } else if (presents.menuOnTap && pressed) {
-                    match (ui.boxOfHash(h)) {
-                        Some(b) => {
-                            let x = if (ui.rightToLeft) b.x + b.w else b.x;
-                            ui.openMenuAt(h, x, b.y + b.h + 4.0);
-                        }
-                        null => {}
-                    }
-                } else if (!presents.menuOnTap && ui.secondaryPressedOn(h)) {
-                    let at = ui.pointer().position;
-                    ui.openMenuAt(h, at.x, at.y);
-                }
-                if (!inMenu) {
-                    ui.presentMenu(h, menu);
                 }
             }
             null => {}
         }
     }
+    match (view.tip) {
+        Some(text) => { Controls.tooltipHash(mut ui, h, text); }
+        null => {}
+    }
+    // A click on a control in it, or on a view in it that is tapped, is that one's alone, as in SwiftUI.
+    let clicked = ui.clickedHash(h) && ui.clickTakers == now.takersBefore;
+    let pressed = clicked || (view.takesFocus && ui.activatedByKey(h));
+    if (now.selectable && ui.clickedHash(h)) {
+        if (ui.presenting.choosing.list == now.selectList) {
+            ui.noteChoosingClick(now.selectList, view.presents.tag);
+        } else {
+            ui.selectTagHash(now.selectList, Some(view.presents.tag));
+        }
+        ui.setFocus(now.selectList); // the arrows move the selection from here
+    }
+    match (view.tap.take()) {
+        Some(action) => {
+            if (clicked) {
+                ui.clickTakers += 1;
+            }
+            if (pressed) {
+                ui.animatePress();
+                action();
+            }
+        }
+        null => {}
+    }
+    ui.presenting.pressAnimation = now.outerPress;
+    return pressed;
+}
+
+/// A view's menu: a MenuButton's opens below it when it is pressed, a context menu at the pointer on a secondary press.
+@outOfLine
+fn stackMenu<region u>(
+    ui: borrow mut Ui<u>,
+    menu: borrow mut fn(borrow mut Ui<u>),
+    now: borrow StackNow,
+    onTap: bool,
+    pressed: bool,
+) {
+    let h = now.h;
+    if (now.inMenu) {
+        ui.openSubmenuFrom(h, pressed);
+        ui.presentSubmenu(h, menu);
+        return;
+    }
+    if (onTap && pressed) {
+        match (ui.boxOfHash(h)) {
+            Some(b) => {
+                let x = if (ui.rightToLeft) b.x + b.w else b.x;
+                ui.openMenuAt(h, x, b.y + b.h + 4.0);
+            }
+            null => {}
+        }
+    } else if (!onTap && ui.secondaryPressedOn(h)) {
+        let at = ui.pointer().position;
+        ui.openMenuAt(h, at.x, at.y);
+    }
+    ui.presentMenu(h, menu);
 }
 
 /// The one view a modifier put in a box (`Text("x").padding(8.0)`), as SwiftUI wraps a view in each modifier. It is
@@ -969,14 +1076,8 @@ enum OneView<region r> {
     NavigationLink(NavigationLinkView<r>),
 }
 
-/// What a stack holds: the views its block draws, or the one view a modifier put it around.
-enum StackBody<region r, region u> {
-    Block(borrow mut(r) fn(borrow mut Ui<u>)),
-    One(OneView<r>),
-}
-
 fn stackOf<region r, region u>(content: borrow mut(r) fn(borrow mut Ui<u>), look: Style) -> Stack<r, u> =>
-    stackAround(StackBody.Block(content), look.items(Items.Center).gap(defaultSpacing()));
+    stackAround(Some(content), null, look.items(Items.Center).gap(defaultSpacing()));
 
 /// The modifiers every view takes, as SwiftUI's views take theirs: each puts the view in a box (`boxed`) and is the
 /// box's modifier of that name, which leaves a Stack to chain on (`Text("Hi").padding(8.0).background(Color.blue)`).
@@ -1090,32 +1191,33 @@ fn boxAround<region r, region u>(fills: bool, view: OneView<r>) -> Stack<r, u> {
     if (fills) {
         look.props.width = Size.grow();
     }
-    return stackAround(StackBody.One(view), look);
+    return stackAround(null, Some(view), look);
 }
 
-/// What a stack holds: its block's views, or the one view a modifier put in it.
-fn drawBody<region r, region u>(ui: borrow mut Ui<u>, body: StackBody<r, u>) {
-    match (body) {
-        StackBody.Block(c) => { c(mut ui); }
-        StackBody.One(OneView.Text(text)) => { text.draw(mut ui); }
-        StackBody.One(OneView.Button(button)) => { button.draw(mut ui); }
-        StackBody.One(OneView.Toggle(toggle)) => { toggle.draw(mut ui); }
-        StackBody.One(OneView.Divider) => { Divider().draw(mut ui); }
-        StackBody.One(OneView.TextField(field)) => { field.draw(mut ui); }
-        StackBody.One(OneView.Slider(slider)) => { slider.draw(mut ui); }
-        StackBody.One(OneView.Stepper(stepper)) => { stepper.draw(mut ui); }
-        StackBody.One(OneView.Picker(picker)) => { picker.draw(mut ui); }
-        StackBody.One(OneView.TextEditor(editor)) => { editor.draw(mut ui); }
-        StackBody.One(OneView.DatePicker(picker)) => { picker.draw(mut ui); }
-        StackBody.One(OneView.ColorPicker(picker)) => { picker.draw(mut ui); }
-        StackBody.One(OneView.Progress(progress)) => { progress.draw(mut ui); }
-        StackBody.One(OneView.Shape(shape)) => { shape.draw(mut ui); }
-        StackBody.One(OneView.Path(path)) => { path.draw(mut ui); }
-        StackBody.One(OneView.Image(image)) => { image.draw(mut ui); }
-        StackBody.One(OneView.Symbol(symbol)) => { symbol.draw(mut ui); }
-        StackBody.One(OneView.Label(label)) => { label.draw(mut ui); }
-        StackBody.One(OneView.MenuLabel(title)) => { drawMenuLabel(mut ui, title); }
-        StackBody.One(OneView.NavigationLink(link)) => { link.draw(mut ui); }
+/// The one view a modifier put in a stack.
+@outOfLine
+fn drawOne<region r, region u>(one: borrow mut (OneView<r>?), ui: borrow mut Ui<u>) {
+    match (one.take()) {
+        null => {}
+        Some(OneView.Text(text)) => { text.draw(mut ui); }
+        Some(OneView.Button(button)) => { button.draw(mut ui); }
+        Some(OneView.Toggle(toggle)) => { toggle.draw(mut ui); }
+        Some(OneView.Divider) => { Divider().draw(mut ui); }
+        Some(OneView.TextField(field)) => { field.draw(mut ui); }
+        Some(OneView.Slider(slider)) => { slider.draw(mut ui); }
+        Some(OneView.Stepper(stepper)) => { stepper.draw(mut ui); }
+        Some(OneView.Picker(picker)) => { picker.draw(mut ui); }
+        Some(OneView.TextEditor(editor)) => { editor.draw(mut ui); }
+        Some(OneView.DatePicker(picker)) => { picker.draw(mut ui); }
+        Some(OneView.ColorPicker(picker)) => { picker.draw(mut ui); }
+        Some(OneView.Progress(progress)) => { progress.draw(mut ui); }
+        Some(OneView.Shape(shape)) => { shape.draw(mut ui); }
+        Some(OneView.Path(path)) => { path.draw(mut ui); }
+        Some(OneView.Image(image)) => { image.draw(mut ui); }
+        Some(OneView.Symbol(symbol)) => { symbol.draw(mut ui); }
+        Some(OneView.Label(label)) => { label.draw(mut ui); }
+        Some(OneView.MenuLabel(title)) => { drawMenuLabel(mut ui, title); }
+        Some(OneView.NavigationLink(link)) => { link.draw(mut ui); }
     }
 }
 
@@ -1124,7 +1226,7 @@ fn boxFilling<region r, region u>(view: OneView<r>) -> Stack<r, u> {
     var look = Style.column().directed().items(Items.Center).justify(Justify.Center);
     look.props.width = Size.grow();
     look.props.height = Size.grow();
-    return stackAround(StackBody.One(view), look);
+    return stackAround(null, Some(view), look);
 }
 
 /// A layered box's sizing on an axis: it grows where the view in it does, and fits it otherwise.
@@ -1136,13 +1238,24 @@ fn growingOf(size: SizingAxis?) -> SizingAxis? => match (size) {
 /// A layer behind or over a view (`.backgroundView`, `.overlay`): a box as large as the view, with what `content`
 /// draws placed in it by `a`.
 fn drawLayer<region u>(ui: borrow mut Ui<u>, content: borrow mut fn(borrow mut Ui<u>), a: Alignment) {
-    ui.open(Style.column().directed().w(Size.grow()).h(Size.grow()).alignXY(a.x(), a.y()));
+    openLayer(mut ui, a);
     content(mut ui);
     ui.close();
 }
 
-fn stackAround<region r, region u>(body: StackBody<r, u>, look: Style) -> Stack<r, u> => Stack {
-    body: body,
+@outOfLine
+fn openLayer<region u>(ui: borrow mut Ui<u>, a: Alignment) {
+    ui.open(Style.column().directed().w(Size.grow()).h(Size.grow()).alignXY(a.x(), a.y()));
+}
+
+/// A stack of what `block` draws, or around `one`.
+fn stackAround<region r, region u>(
+    block: (borrow mut(r) fn(borrow mut Ui<u>))?,
+    one: OneView<r>?,
+    look: Style,
+) -> Stack<r, u> => Stack {
+    block: block,
+    one: one,
     look: look,
     hash: 0,
     tap: null,
@@ -1170,7 +1283,7 @@ public fn HStack<region r, region u>(content: borrow mut(r) @builder fn(borrow m
 /// Views over one another: `ZStack { … }`, the later over the earlier, each centred in a box that fits the largest,
 /// unless `.alignment(a)` places them. A shape in it is as large as the rest.
 public fn ZStack<region r, region u>(content: borrow mut(r) @builder fn(borrow mut Ui<u>)) -> Stack<r, u> =>
-    stackAround(StackBody.Block(content), Style.row().directed().overlap().alignXY(AxisAlign.Center, AxisAlign.Center));
+    stackAround(Some(content), null, Style.row().directed().overlap().alignXY(AxisAlign.Center, AxisAlign.Center));
 
 /// A column that fills its parent and scrolls vertically: `ScrollView { … }`. Its children start at its top left with
 /// no space between them, unless `.spacing(v)` and the alignments say otherwise.
@@ -1412,6 +1525,13 @@ public fn Button<region r>(title: StringView<r>, action: borrow mut(r) fn()) -> 
         enabled: true,
     };
 
+/// Opens the row of a control beside its title, and draws the title.
+@outOfLine
+fn openTitled<region u>(ui: borrow mut Ui<u>, title: StringView, items: Items, across: Justify) {
+    ui.open(Style.row().directed().w(Size.grow()).items(items).justify(across).gap(defaultSpacing()));
+    ui.label(title, TextStyle.inherit());
+}
+
 /// How a `Toggle` is drawn, as SwiftUI's `.toggleStyle`.
 public enum ToggleStyle {
     /// Its title, and at the other end of its row a switch (SwiftUI's `.switch`).
@@ -1463,12 +1583,7 @@ public struct ToggleView<region r> {
                 let _ = Controls.checkboxHash(mut ui, h, this.title, mut this.isOn);
             }
             ToggleStyle.Switch => {
-                ui.open(
-                    Style.row().directed().w(
-                        Size.grow(),
-                    ).items(Items.Center).justify(Justify.Between).gap(defaultSpacing()),
-                );
-                ui.label(this.title, TextStyle.inherit());
+                openTitled(mut ui, this.title, Items.Center, Justify.Between);
                 let h = if (this.hash != 0) this.hash else ui.tree.idFor(0);
                 let _ = Controls.switchToggleHash(mut ui, h, this.title, mut this.isOn);
                 ui.close();
@@ -1527,9 +1642,14 @@ public struct DividerView<region r> {
             Controls.menuSeparator(mut ui); // between a menu's items
             return;
         }
-        ui.open(Style.box().directed().w(Size.grow()).h(Size.fixed(1.0)).bg(ui.line(SLATE_700)));
-        ui.close();
+        drawDivider(mut ui);
     }
+}
+
+@outOfLine
+fn drawDivider<region u>(ui: borrow mut Ui<u>) {
+    ui.open(Style.box().directed().w(Size.grow()).h(Size.fixed(1.0)).bg(ui.line(SLATE_700)));
+    ui.close();
 }
 
 impl<region r> Modified<r> for DividerView<r> {

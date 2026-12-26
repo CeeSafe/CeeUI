@@ -537,6 +537,7 @@ impl<region r> Ui<r> {
 
     /// A TabView's content ended: its bar of the tabs that arrived, drawn last in its reversed column so that it is on
     /// top; a press opens a tab, and with the focus on the open one, Left and Right open the one beside it.
+    @outOfLine
     fn endTabs(borrow mut this, h: u32, saved: ContainerSaved) {
         let selection = this.presenting.tabSelected;
         let base = this.presenting.tabBase;
@@ -614,6 +615,7 @@ impl<region r> Ui<r> {
 
     /// A NavigationStack's content ended: its bar, drawn last in its reversed column so that it is on top, with a Back
     /// button below the root and the title its view gave; then the push or pop its views asked, or the system's Back.
+    @outOfLine
     fn endNavigation(borrow mut this, h: u32, saved: ContainerSaved) {
         var path = this.navPathOf(h);
         let id = ControlId.hashed(h);
@@ -1043,20 +1045,12 @@ public struct NavigationLinkView<region r> {
     public fn draw<region u>(this, ui: borrow mut Ui<u>) {
         let h = ui.tree.idFor(0);
         ui.registerFocusable(h);
-        ui.open(
-            Style.row().directed().idHash(h).w(Size.grow()).px(12.0).py(10.0).gap(8.0).alignXY(
-                AxisAlign.Start,
-                AxisAlign.Center,
-            )
-                .rounded(Radius.Md).cursor(Cursor.Pointer).hover(Style.of().bg(ui.tone(SLATE_800)))
-                .isFocused(ui.hasFocus(h)).focus(Style.of().ring(2.0, ui.palette().ring, 2.0)),
-        );
+        openLink(mut ui, h);
         let _ = ui.access(h, AccessRole.Button, this.title.bytes());
         ui.label(this.title, TextStyle.of().color(ui.tone(SLATE_100)));
         ui.open(Style.separator());
         ui.close();
-        ui.open(Style.box().size(Size.fixed(12.0)).icon(systemIcon("chevron.forward"), ui.tone(SLATE_500), 0.0));
-        ui.close();
+        ui.symbolBox(systemIcon("chevron.forward"), 12.0, ui.tone(SLATE_500));
         ui.close();
         if (ui.clickedHash(h) || ui.activatedByKey(h)) {
             ui.presenting.navPush = this.value;
@@ -1075,17 +1069,29 @@ public fn NavigationLink<region r>(title: StringView<r>, value: u32) -> Navigati
 
 /// A MenuButton's face: its title and a chevron, in the button its stack is; in a menu, a submenu's item, its chevron
 /// at its end pointing to where the submenu opens.
+@outOfLine
 fn drawMenuLabel<region u>(ui: borrow mut Ui<u>, title: StringView) {
     ui.label(title, TextStyle.of().color(ui.tone(SLATE_100)));
     if (ui.presenting.menuMode) {
         ui.open(Style.box().directed().w(Size.grow()));
         ui.close();
-        ui.open(Style.box().size(Size.fixed(12.0)).icon(systemIcon("chevron.forward"), ui.tone(SLATE_400), 0.0));
-        ui.close();
+        ui.symbolBox(systemIcon("chevron.forward"), 12.0, ui.tone(SLATE_400));
         return;
     }
-    ui.open(Style.box().size(Size.fixed(12.0)).icon(ICON_CHEVRON_DOWN, ui.tone(SLATE_400), 0.0));
-    ui.close();
+    ui.symbolBox(ICON_CHEVRON_DOWN, 12.0, ui.tone(SLATE_400));
+}
+
+/// Opens a NavigationLink's row.
+@outOfLine
+fn openLink<region u>(ui: borrow mut Ui<u>, h: u32) {
+    ui.open(
+        Style.row().directed().idHash(h).w(Size.grow()).px(12.0).py(10.0).gap(8.0).alignXY(
+            AxisAlign.Start,
+            AxisAlign.Center,
+        )
+            .rounded(Radius.Md).cursor(Cursor.Pointer).hover(Style.of().bg(ui.tone(SLATE_800)))
+            .isFocused(ui.hasFocus(h)).focus(Style.of().ring(2.0, ui.palette().ring, 2.0)),
+    );
 }
 
 /// A MenuButton in a menu: a row as wide as the menu, as its items are.
@@ -1101,7 +1107,7 @@ public fn MenuButton<region r, region u>(
     title: StringView<r>,
     content: borrow mut(r) @builder fn(borrow mut Ui<u>),
 ) -> Stack<r, u> {
-    var s = stackAround(StackBody.One(OneView.MenuLabel(title)), Style.row().directed().gap(6.0).px(16.0).py(8.0));
+    var s = stackAround(null, Some(OneView.MenuLabel(title)), Style.row().directed().gap(6.0).px(16.0).py(8.0));
     s.takesFocus = true;
     s.name = title;
     s.role = AccessRole.Button;
@@ -1117,7 +1123,7 @@ public fn TabView<region r, region u>(content: borrow mut(r) @builder fn(borrow 
     var look = Style.column().directed().reverse();
     look.props.width = Size.grow();
     look.props.height = Size.grow();
-    var s = stackAround(StackBody.Block(content), look);
+    var s = stackAround(Some(content), null, look);
     s.presents.tabs = true;
     return s;
 }
@@ -1144,7 +1150,7 @@ public fn NavigationStack<region r, region u>(content: borrow mut(r) @builder fn
     var look = Style.column().directed().reverse();
     look.props.width = Size.grow();
     look.props.height = Size.grow();
-    var s = stackAround(StackBody.Block(content), look);
+    var s = stackAround(Some(content), null, look);
     s.presents.nav = true;
     return s;
 }
@@ -1187,6 +1193,11 @@ struct Presents<region r, region u> {
     transition: ViewTransition?;
     /// `.navigationTitle`.
     title: StringView<r>?;
+}
+
+impl<region r, region u> Presents<r, u> {
+    /// Whether its content is drawn inside something of its own (drawHeld).
+    fn holds(borrow this) -> bool => this.tabs || this.nav || this.list || this.section || this.lazy != null;
 }
 
 fn noPresents<region r, region u>() -> Presents<r, u> => Presents {

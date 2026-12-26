@@ -40,6 +40,7 @@ Change the source and run the script. CI fails when `templates.cee` is not what 
 (cd ceeui-tests && ceesafec test)
 python3 tools/guide_check.py                             # the README's, the guide's and a new app's examples
 python3 tools/run_app_check.py                           # after changing runApp or the Pane
+python3 tools/stack_check.py                             # after changing what a stack does as it is drawn
 python3 tools/web_pages_check.py                         # after changing ceeui-webview; on Linux with xvfb-run -a
 (cd site && pnpm install && pnpm run build)              # after changing the guide; fails on a dead link
 ```
@@ -62,6 +63,8 @@ python3 tools/window_png.py --size 1024x640 ceeui-hosts/desktop/out/desktop demo
 - **A public name has a doc comment** (`///`) that says what it does and what it takes. Agents and people find names by
   searching the source.
 - **A frame allocates nothing for its views.** Memory is set aside when the window opens.
+- **Views nest, so a view's `draw` keeps little on the stack.** What builds a `Style` goes in an `@outOfLine` function that
+  has returned before the content is drawn. `tools/stack_check.py` has the budgets.
 - **Every example in the guide compiles.** `tools/guide_check.py` says how a fence marks a frame, a view, or a mistake
   with the error it must give. Say only what you have seen the library do.
 - **Write plainly.** No marketing, one term for one thing, and gaps named as gaps.
