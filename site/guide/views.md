@@ -84,6 +84,8 @@ empty, look for a missing `@builder`.
 | `Image(handle)` | An image of the Raster |
 | `SystemImage(name)`, `Label(title, systemImage)` | A symbol, and a symbol with a text |
 | `List { … }`, `Form { … }`, `Section(header) { … }` | Rows in cards, with a line between each two |
+| `OutlineGroup(title, mut selection, items)` | The app's items [in a tree](#a-tree), a row each |
+| `DisclosureGroup(title, mut open) { … }` | A title that shows and hides [what is under it](#a-title-that-opens) |
 | `Sheet(name) { … }`, `Alert(name, title, message) { … }` | A sheet or an alert, while it is presented |
 | `ConfirmationDialog(name, title) { … }` | A card of choices at the bottom of the window, while it is presented |
 | `SheetWhile(mut shown) { … }`, `AlertWhile`, `ConfirmationDialogWhile` | The same three, while a `bool` of your own is true: see [A sheet shown by your own state](#a-sheet-shown-by-your-own-state) |
@@ -1712,6 +1714,100 @@ focused, Up and Down choose the row before or after alone, Shift with them adds 
 macOS) chooses every row. `ui.isTagSelected(name, tag)` says whether a row is chosen, `ui.selectedTagCount(name)`
 how many are, and `ui.selectedTagAt(name, i)` gives each in the order they were chosen. `ui.setTagSelected(name, tag,
 chosen)` and `ui.clearSelection(name)` change them from code.
+
+### A tree
+
+`OutlineGroup` shows items under their parents: the accounts of a chart, the folders of a disk, the parts of a menu. The
+items stay the app's own, in the order of an open tree: each after its parent. A type says how to read them.
+
+```ceesafe
+import ceeui;
+
+public struct Folder {
+    public name: String;
+    /// 0 at the top, and 1 more than its parent's.
+    public depth: usize;
+}
+
+public struct Folders {
+    public all: Vector<Folder>;
+}
+
+impl OutlineItems for Folders {
+    fn count(borrow this) -> usize => this.all.length;
+    fn depth(borrow this, index: usize) -> usize => this.all[index].depth;
+    fn text(borrow this, index: usize) -> StringView => this.all[index].name.view();
+    fn symbol(borrow this, index: usize) -> StringView => if (this.all[index].depth == 0) "externaldrive" else "folder";
+}
+
+public struct Disk {
+    public folders: Folders;
+    public open: Vector<bool>;
+    public chosen: usize?;
+    public shown: usize?;
+}
+
+@builder public fn diskView(ui: borrow mut Ui, app: borrow mut Disk) {
+    OutlineGroup("Folders", mut app.chosen, app.folders)
+        .expansion(mut app.open[..])
+        .primaryAction((item) => { app.shown = Some(item); })
+        .id("folders")
+        .width(260.0);
+}
+```
+
+`chosen` is the index of the chosen item. `open` has a `bool` for each item, by its index, true for one whose children are
+shown. Without `.expansion` all items are shown, and there are no arrows. It fills its parent and scrolls, and draws only
+the rows in view.
+
+| Modifier of an `OutlineGroup` | What it does |
+|---|---|
+| `expansion(mut open[..])` | Items can be opened and closed |
+| `onChoose { … }` | Runs the block when the user chose another item |
+| `primaryAction((item) => { … })` | Runs the block on a double click or Enter, with the item's index |
+| `actsOnClick()` | One click does what a double click does, as in a menu at the side |
+| `selectionHidden()` | The chosen row is not drawn as one after a click. It is while the arrow keys move it |
+| `rowHeight(v)` | The height of a row, 30 points unless this says |
+| `emptyText(text)` | What it says when there are no items |
+
+| Key | What it does |
+|---|---|
+| Up, Down, Page Up, Page Down, Home, End | Chooses another row |
+| Right | Opens the item, and from an open one goes to its first child |
+| Left | Closes the item, and from a closed one goes to its parent |
+| Enter | The `primaryAction`; without one, opens or closes the item |
+
+- From right to left, Right and Left change places.
+- `code`, `symbol`, `isBold` and `isDimmed` of `OutlineItems` give a row a number, a symbol, bold type and grey type. A row
+  draws nothing else.
+- An item for which `isDisabled` is true is grey, and the user cannot choose, open or close it. The keys pass over it.
+- Closing an item that hides the chosen one chooses the closed one.
+- An item that the app chooses can be out of view, or hidden. `ui.revealSelection("folders")` opens its parents and scrolls
+  to it.
+- When the app sorts its items, or adds or removes one, it changes `chosen` and `open` too.
+- A press of the other mouse button chooses the row, so `.contextMenu { … }` on the tree is about the chosen item. The tree
+  holds `app.chosen`, so its menu's block cannot read it: write `let at = app.chosen;` before the tree, and use `at`.
+- A screen reader hears a list, and that a row is open. It does not hear how deep a row is.
+
+### A title that opens
+
+```ceesafe
+import ceeui;
+
+public struct Options {
+    public advanced: bool;
+    public verbose: bool;
+}
+
+@builder public fn optionsView(ui: borrow mut Ui, app: borrow mut Options) {
+    DisclosureGroup("Advanced", mut app.advanced) {
+        Toggle("Write a log", mut app.verbose);
+    }
+}
+```
+
+The block is drawn only while `advanced` is true. A click on the title, Enter and Space change it, and Right and Left open
+and close it.
 
 ### Moving rows
 

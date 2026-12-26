@@ -1,0 +1,688 @@
+// SPDX-License-Identifier: MIT
+// A tree: the app's items under their parents, and a title that shows and hides what is under it.
+//
+//     OutlineGroup("Accounts", mut app.account, app.accounts).expansion(mut app.open[..])
+//     DisclosureGroup("Advanced", mut app.advanced) { … }
+//
+// An OutlineGroup is a list that scrolls, whose rows are the items that no closed one hides. Only the rows in view
+// are drawn, and the app's items are read, not copied.
+
+/// How an `OutlineGroup` reads the app's items. They are in the order of an open tree: each one after its parent, before
+/// its parent's next child.
+public interface OutlineItems {
+    fn count(borrow this) -> usize;
+    /// How far under the top item `index` is: 0 at the top, and for a child 1 more than its parent, the item before it that
+    /// is less deep.
+    fn depth(borrow this, index: usize) -> usize;
+    /// What item `index` is called.
+    fn text(borrow this, index: usize) -> StringView;
+    /// A number or a code shown before its text; "" for none.
+    fn code(borrow this, index: usize) -> StringView => "";
+    /// A system symbol shown before both, by its name; "" for none.
+    fn symbol(borrow this, index: usize) -> StringView => "";
+    /// In bold type, as an item that sums up those under it.
+    fn isBold(borrow this, index: usize) -> bool => false;
+    /// In grey type, as an item that is not in use. It can be chosen still.
+    fn isDimmed(borrow this, index: usize) -> bool => false;
+    /// In grey type too, and of no use: the user cannot choose, open or close it, and the keys pass over it.
+    fn isDisabled(borrow this, index: usize) -> bool => false;
+}
+
+const OUTLINE_ROW: f32 = 30.0;
+const OUTLINE_INDENT: f32 = 18.0;
+/// The depth that rows are indented to, at most.
+const OUTLINE_DEEPEST: usize = 24;
+
+/// The tree of an OutlineGroup: its items, and which of them are open.
+struct OutlineTree<region r> {
+    items: borrow(r) dyn OutlineItems;
+    count: usize;
+    /// Whether each item is open; one after its end is closed. Of no use unless the tree `closes`.
+    open: Slice<r, bool>;
+    closes: bool;
+    row: f32;
+
+    fn hasChildren(this, i: usize) -> bool => i + 1 < this.count && this.items.depth(i + 1) > this.items.depth(i);
+
+    fn isOpen(this, i: usize) -> bool => !this.closes || (i < this.open.length && this.open[i]);
+
+    /// The item after `i` and all that is under it.
+    fn after(this, i: usize) -> usize => outlineAfter(this.items, this.count, i);
+
+    /// The item of the row after that of `i`.
+    fn next(this, i: usize) -> usize => if (this.isOpen(i)) i + 1 else this.after(i);
+
+    /// The item that `i` is under, or null at the top.
+    fn parent(this, i: usize) -> usize? {
+        let depth = this.items.depth(i);
+        for (back in 1..i + 1) {
+            if (this.items.depth(i - back) < depth) {
+                return i - back;
+            }
+        }
+        return null;
+    }
+
+    /// The row that item `i` is in, or for a hidden one the closed item it is under; its item; and how many rows there
+    /// are.
+    @outOfLine
+    fn placeOf(this, i: usize) -> OutlinePlace {
+        var place = OutlinePlace { row: 0, item: 0, rows: 0 };
+        var at: usize = 0;
+        while (at < this.count) {
+            if (at <= i) {
+                place.row = place.rows;
+                place.item = at;
+            }
+            place.rows += 1;
+            at = this.next(at);
+        }
+        return place;
+    }
+
+    /// The item in row `row`, or when that is disabled the nearest after it that is not, else the nearest before it; the
+    /// other way round when `up`. Null when all are disabled.
+    @outOfLine
+    fn enabledAt(this, row: usize, up: bool) -> usize? {
+        var before: usize? = null;
+        var at: usize = 0;
+        var k: usize = 0;
+        while (at < this.count) {
+            if (!this.items.isDisabled(at)) {
+                if (k >= row) {
+                    return at;
+                }
+                before = at;
+            }
+            if (k >= row && up && before != null) {
+                break;
+            }
+            k += 1;
+            at = this.next(at);
+        }
+        return before;
+    }
+
+    /// The first item under `i` that is shown and not disabled.
+    fn childOf(this, i: usize) -> usize? {
+        let end = this.after(i);
+        var at = i + 1;
+        while (at < end) {
+            if (!this.items.isDisabled(at)) {
+                return at;
+            }
+            at = this.next(at);
+        }
+        return null;
+    }
+
+    /// The nearest item that `i` is under and that is not disabled.
+    fn enabledParent(this, i: usize) -> usize? {
+        var at = this.parent(i);
+        while (at != null) {
+            let p = at ?? 0;
+            if (!this.items.isDisabled(p)) {
+                break;
+            }
+            at = this.parent(p);
+        }
+        return at;
+    }
+
+    /// The item in row `row`, which must be one of its rows.
+    fn itemAt(this, row: usize) -> usize {
+        var at: usize = 0;
+        for (_ in 0..row) {
+            at = this.next(at);
+        }
+        return at;
+    }
+}
+
+/// The item after `i` and all that is under it.
+fn outlineAfter(items: borrow dyn OutlineItems, count: usize, i: usize) -> usize {
+    let depth = items.depth(i);
+    var at = i + 1;
+    while (at < count && items.depth(at) > depth) {
+        at += 1;
+    }
+    return at;
+}
+
+struct OutlinePlace {
+    row: usize;
+    item: usize;
+    rows: usize;
+}
+
+/// `OutlineGroup("Accounts", mut app.account, app.accounts)`: a tree of the app's items, `account` the index of the chosen
+/// one or null. All of them are shown unless `.expansion` says which are open.
+public struct OutlineGroupView<region r> {
+    title: StringView<r>;
+    selection: borrow mut(r) (usize?);
+    items: borrow(r) dyn OutlineItems;
+    open: SliceMut<r, bool>?;
+    name: StringView<r>?;
+    nothing: StringView<r>;
+    row: f32;
+    onClick: bool;
+    hidden: bool;
+    chosen: (borrow mut(r) fn())?;
+    action: (borrow mut(r) fn(usize))?;
+
+    /// The items under another one can be shown and hidden, with an arrow before each that has some. `open` says for each
+    /// item whether it is open, by its index; one that `open` is too short for is closed. Give it before the modifiers.
+    public fn expansion(this, open: SliceMut<r, bool>) -> OutlineGroupView<r> {
+        var s = this;
+        s.open = Some(open);
+        return s;
+    }
+
+    /// Runs the block in the frame in which the user chose another item. Give it before the modifiers.
+    public fn onChoose(this, action: borrow mut(r) fn()) -> OutlineGroupView<r> {
+        var s = this;
+        s.chosen = Some(action);
+        return s;
+    }
+
+    /// Runs `action` with the index of the item that the user opens itself, as in a window of its own: with a double click
+    /// or Enter. `.primaryAction((item) => { app.shown = Some(item); })`.
+    /// Without it, these show and hide what is under the item. Give it before the modifiers.
+    public fn primaryAction(this, action: borrow mut(r) fn(usize)) -> OutlineGroupView<r> {
+        var s = this;
+        s.action = Some(action);
+        return s;
+    }
+
+    /// For a menu: one click on an item that has others under it shows or hides them, and one on any other is its
+    /// `primaryAction`. Enter does the same. Give it before the modifiers.
+    public fn actsOnClick(this) -> OutlineGroupView<r> {
+        var s = this;
+        s.onClick = true;
+        return s;
+    }
+
+    /// Does not draw which row is chosen, as in a menu, where a click is all there is to it. It is drawn while
+    /// the arrow keys move it, to show where they are, and after a secondary click, to show what a menu is about. Give it before the modifiers.
+    public fn selectionHidden(this) -> OutlineGroupView<r> {
+        var s = this;
+        s.hidden = true;
+        return s;
+    }
+
+    /// What it says when there are no items; nothing unless this says. Give it before the modifiers.
+    public fn emptyText(this, text: StringView<r>) -> OutlineGroupView<r> {
+        var s = this;
+        s.nothing = text;
+        return s;
+    }
+
+    /// The height of a row, in points: 30 unless this says. Give it before the modifiers.
+    public fn rowHeight(this, v: f32) -> OutlineGroupView<r> {
+        var s = this;
+        s.row = v.max(1.0);
+        return s;
+    }
+
+    /// Names it ("accounts": the row of item 5 is "accounts~5", and its arrow "accounts~arrow5"); give it before the
+    /// modifiers.
+    public fn id(this, name: StringView<r>) -> OutlineGroupView<r> {
+        var s = this;
+        s.name = Some(name);
+        return s;
+    }
+
+    public fn draw<region u>(this, ui: borrow mut Ui<u>) {
+        let id = match (this.name) { Some(n) => ControlId.named(n), null => ControlId.hashed(ui.tree.idFor(0)) };
+        let before: usize? = this.selection;
+        let ways = OutlineWays {
+            title: this.title,
+            nothing: this.nothing,
+            row: this.row,
+            onClick: this.onClick,
+            acts: this.action != null,
+            hidden: this.hidden,
+        };
+        let count = this.items.count();
+        var acted = false;
+        match (this.open) {
+            Some(open) => {
+                acted = drawOutline(mut ui, id, ways, mut this.selection, this.items, count, open, true);
+            }
+            null => {
+                var none = [false; 1];
+                acted = drawOutline(mut ui, id, ways, mut this.selection, this.items, count, mut none[..], false);
+            }
+        }
+        if (this.selection != before) {
+            match (this.chosen) { Some(run) => { run(); } null => {} }
+        }
+        if (acted) {
+            let item: usize? = this.selection;
+            match (this.action) { Some(run) => { run(item ?? 0); } null => {} }
+        }
+    }
+}
+
+impl<region r> Modified<r> for OutlineGroupView<r> {
+    /// It fills its box, down too: a list of all its rows would not scroll.
+    fn boxed<region u>(this) -> Stack<r, u> {
+        var s = boxAround(true, OneView.OutlineGroup(this));
+        s.look.props.height = Size.grow();
+        return s;
+    }
+}
+
+/// A tree of the app's items: `OutlineGroup("Accounts", mut app.account, app.accounts)`, `account` a `usize?` and `accounts`
+/// a type of the app's that says how its items are read (`OutlineItems`). It fills its parent and scrolls.
+public fn OutlineGroup<region r>(
+    title: StringView<r>,
+    selection: borrow mut(r) (usize?),
+    items: borrow(r) dyn OutlineItems,
+) -> OutlineGroupView<r> =>
+    OutlineGroupView {
+        title: title,
+        selection: selection,
+        items: items,
+        open: null,
+        name: null,
+        nothing: "",
+        row: OUTLINE_ROW,
+        onClick: false,
+        hidden: false,
+        chosen: null,
+        action: null,
+    };
+
+struct OutlineWays<region r> {
+    title: StringView<r>;
+    nothing: StringView<r>;
+    row: f32;
+    onClick: bool;
+    hidden: bool;
+    /// It has a `primaryAction`.
+    acts: bool;
+}
+
+impl<region r> Ui<r> {
+    /// Brings the chosen row of the OutlineGroup `name` into view when it is drawn next, and opens the items it is under.
+    /// For a choice made by the app, as of an item just added: one the user makes is in view.
+    public fn revealSelection(borrow mut this, name: StringView) {
+        this.outlineShow = hashId(name);
+        this.requestFrame();
+    }
+}
+
+/// Shows or hides what is under item `i`. A chosen item that this hides hands the choice to `i`.
+fn outlineToggle(
+    items: borrow dyn OutlineItems,
+    count: usize,
+    i: usize,
+    open: SliceMut<bool>,
+    selection: borrow mut (usize?),
+) {
+    if (i >= open.length) {
+        return;
+    }
+    let chosen: usize? = selection;
+    let c = chosen ?? 0;
+    if (open[i] && c > i && c < outlineAfter(items, count, i)) {
+        selection = Some(i);
+    }
+    open[i] = !open[i];
+}
+
+/// The keys of the tree while it has the focus. Whether its primary action is asked for.
+@outOfLine
+fn outlineKeys(
+    ui: borrow mut Ui,
+    h: u32,
+    ways: OutlineWays,
+    tree: OutlineTree,
+    page: usize,
+    selection: borrow mut (usize?),
+    toggled: borrow mut (usize?),
+) -> bool {
+    let chosen: usize? = selection;
+    let place = tree.placeOf(chosen ?? 0);
+    let current = if (chosen == null) null else Some(place.row);
+    match (virtualListKey(ui, current, place.rows, page)) {
+        Some(row) => {
+            let up = ui.keyHit(Key.Up) || ui.keyHit(Key.PageUp) || ui.keyHit(Key.End);
+            selection = tree.enabledAt(row, up) ?? chosen;
+            ui.outlineClicked = 0;
+            ui.outlineShow = h;
+            return false;
+        }
+        null => {}
+    }
+    if (chosen == null) {
+        return false;
+    }
+    let at = place.item;
+    let enabled = !tree.items.isDisabled(at);
+    let parent = tree.hasChildren(at);
+    if (ui.keyHit(ui.keyOnwards()) && parent) {
+        if (tree.isOpen(at)) {
+            selection = tree.childOf(at) ?? at;
+        } else if (enabled) {
+            toggled = Some(at);
+        }
+        ui.outlineShow = h;
+        ui.outlineClicked = 0;
+    } else if (ui.keyHit(ui.keyBack())) {
+        if (parent && tree.closes && tree.isOpen(at) && enabled) {
+            toggled = Some(at);
+        } else {
+            selection = tree.enabledParent(at) ?? at;
+        }
+        ui.outlineShow = h;
+        ui.outlineClicked = 0;
+    } else if (ui.keyPressed(Key.Enter) && chosen == Some(place.item) && enabled) {
+        if (ways.acts && !(ways.onClick && parent)) {
+            return true;
+        }
+        if (parent && tree.closes) {
+            toggled = Some(at);
+        }
+    }
+    return false;
+}
+
+/// The list and its rows in view. Whether the primary action is asked for.
+@outOfLine
+fn drawOutline(
+    ui: borrow mut Ui,
+    id: ControlId,
+    ways: OutlineWays,
+    selection: borrow mut (usize?),
+    items: borrow dyn OutlineItems,
+    count: usize,
+    open: SliceMut<bool>,
+    closes: bool,
+) -> bool {
+    let h = id.hash;
+    ui.registerFocusable(h);
+    let tree = OutlineTree { items: items, count: count, open: open[..], closes: closes, row: ways.row };
+    let had: usize? = selection;
+    if (had != null && (had ?? 0) >= count) {
+        selection = null;
+    }
+    let known = ui.scrollSlot(h) != null;
+    let viewH = match (ui.boxOfHash(h)) { Some(b) => b.h, null => ui.screenSize().h };
+    var acted = false;
+    var toggled: usize? = null;
+    if (ui.pressedOn(h)) {
+        ui.setFocus(h);
+        ui.outlineClicked = h;
+    } else if (ui.outlineClicked == h && !ui.hasFocus(h)) {
+        ui.outlineClicked = 0; // it is a key that brings the focus back
+    }
+    if (ui.hasFocus(h) && count > 0) {
+        let page = truncate<usize>((viewH / ways.row).floor().max(2.0)) - 1;
+        acted = outlineKeys(mut ui, h, ways, tree, page, mut selection, mut toggled);
+    }
+    if (toggled != null) {
+        outlineToggle(items, count, toggled ?? 0, mut open, mut selection);
+        toggled = null;
+    }
+    if (!known && selection != null) {
+        ui.outlineShow = h; // the first time it is drawn, its choice is in view
+        ui.requestFrame();
+    }
+    if (ui.outlineShow == h && known) {
+        ui.outlineShow = 0;
+        outlineReveal(mut ui, h, ways, items, count, mut open, closes, selection);
+    }
+    acted = outlineRows(
+        mut ui,
+        id,
+        ways,
+        mut selection,
+        items,
+        count,
+        borrow open[..],
+        closes,
+        viewH,
+        mut toggled,
+    ) || acted;
+    if (toggled != null) {
+        outlineToggle(items, count, toggled ?? 0, mut open, mut selection);
+        ui.requestFrame();
+    }
+    return acted;
+}
+
+/// Opens the items that the chosen one is under, and scrolls just enough to show it.
+@outOfLine
+fn outlineReveal(
+    ui: borrow mut Ui,
+    h: u32,
+    ways: OutlineWays,
+    items: borrow dyn OutlineItems,
+    count: usize,
+    open: SliceMut<bool>,
+    closes: bool,
+    selection: usize?,
+) {
+    let chosen = selection ?? { return; };
+    var depth = items.depth(chosen);
+    for (back in 1..chosen + 1) {
+        let i = chosen - back;
+        if (depth == 0) {
+            break;
+        }
+        if (items.depth(i) < depth) {
+            depth = items.depth(i);
+            if (closes && i < open.length) {
+                open[i] = true;
+            }
+        }
+    }
+    let tree = OutlineTree { items: items, count: count, open: open[..], closes: closes, row: ways.row };
+    let top = round<f32>(tree.placeOf(chosen).row) * ways.row;
+    ui.scrollIntoViewHash(h, top, top + ways.row);
+}
+
+/// Draws the list with its rows in view, and takes the clicks on them. Whether the primary action is asked for.
+@outOfLine
+fn outlineRows(
+    ui: borrow mut Ui,
+    id: ControlId,
+    ways: OutlineWays,
+    selection: borrow mut (usize?),
+    items: borrow dyn OutlineItems,
+    count: usize,
+    open: Slice<bool>,
+    closes: bool,
+    viewH: f32,
+    toggled: borrow mut (usize?),
+) -> bool {
+    let h = id.hash;
+    let tree = OutlineTree { items: items, count: count, open: open, closes: closes, row: ways.row };
+    let chosen: usize? = selection;
+    let rows = tree.placeOf(0).rows;
+    let focused = ui.hasFocus(h);
+    let quiet = ways.hidden && (!focused || ui.outlineClicked == h);
+    let view = visibleLines(ui.scrollOffsetHash(h).y, viewH, ways.row, rows, 4);
+    let look = Style.column().directed().idHash(h).w(Size.grow()).h(Size.grow()).rounded(Radius.Md)
+        .scroll(ScrollAxis.Vertical);
+    // With an item chosen its row shows the focus.
+    ui.open(if (focused && chosen == null && !quiet) look.border(1.0, ui.palette().ring) else look);
+    let list = ui.access(h, AccessRole.List, ways.title.bytes());
+    ui.accessSize(list, truncate<u32>(rows), 0);
+    ui.accessFlag(list, ACCESS_FOCUSED, focused && chosen == null);
+    if (count == 0 && ways.nothing.length > 0) {
+        ui.open(Style.row().directed().w(Size.grow()).h(Size.fixed(ways.row)).px(space(3.0)).items(Items.Center));
+        ui.label(ways.nothing, TextStyle.of().color(ui.tone(SLATE_400)).wrap(TextWrap.None));
+        ui.close();
+    }
+    outlineGap(mut ui, view[0], ways.row);
+    var acted = false;
+    var at = if (view[0] < rows) tree.itemAt(view[0]) else count;
+    for (k in view[0]..view[1]) {
+        let row = id.part("", truncate<i64>(at));
+        let arrow = id.part("arrow", truncate<i64>(at));
+        outlineRow(mut ui, row, arrow, tree, at, k, chosen == Some(at) && !quiet, focused);
+        let parent = closes && tree.hasChildren(at);
+        if (items.isDisabled(at)) {
+            // Of no use to the pointer.
+        } else if (parent && ui.clickedHash(arrow)) {
+            toggled = Some(at);
+            ui.setFocus(h);
+        } else if (ui.clickedHash(row)) {
+            selection = Some(at);
+            ui.setFocus(h);
+            if (ways.onClick || ui.pressCount() >= 2) {
+                if (parent && (ways.onClick || !ways.acts)) {
+                    toggled = Some(at);
+                } else if (ways.acts) {
+                    acted = true;
+                }
+            }
+        } else if (ui.secondaryPressedOn(row)) {
+            selection = Some(at); // what a context menu of the tree is about, so it is shown
+            ui.outlineClicked = 0;
+            ui.setFocus(h);
+        }
+        at = tree.next(at);
+    }
+    outlineGap(mut ui, rows - view[1], ways.row);
+    ui.close();
+    return acted;
+}
+
+/// The room of `rows` rows that are out of view.
+fn outlineGap(ui: borrow mut Ui, rows: usize, height: f32) {
+    if (rows > 0) {
+        ui.open(Style.box().directed().w(Size.fixed(1.0)).h(Size.fixed(round<f32>(rows) * height)).shrink0());
+        ui.close();
+    }
+}
+
+/// A row: its arrow, the item's symbol and code, and its text.
+@outOfLine
+fn outlineRow(
+    ui: borrow mut Ui,
+    row: u32,
+    arrow: u32,
+    tree: OutlineTree,
+    i: usize,
+    k: usize,
+    chosen: bool,
+    focused: bool,
+) {
+    let items = tree.items;
+    let text = items.text(i);
+    let lit = chosen && focused;
+    let disabled = items.isDisabled(i);
+    var look = Style.row().directed().idHash(row).w(Size.grow()).h(Size.fixed(tree.row)).shrink0().px(space(2.0))
+        .gap(space(1.5)).items(Items.Center).rounded(Radius.Md).clip()
+        .bg(if (lit) ui.palette().chosen else if (chosen) ui.tone(SLATE_700) else NONE);
+    if (!disabled) {
+        look = look.cursor(Cursor.Pointer);
+        if (!chosen) {
+            look = look.hover(Style.of().bg(ui.tone(SLATE_800)));
+        }
+    }
+    ui.open(look);
+    let parent = tree.hasChildren(i);
+    let node = ui.access(row, AccessRole.ListItem, text.bytes());
+    ui.accessValue(node, items.code(i).bytes());
+    ui.accessFlag(node, ACCESS_SELECTED, chosen);
+    ui.accessFlag(node, ACCESS_DISABLED, disabled);
+    ui.accessFlag(node, ACCESS_FOCUSED, lit);
+    ui.accessFlag(node, ACCESS_EXPANDED, tree.closes && parent && tree.isOpen(i));
+    ui.accessPlace(node, truncate<u32>(k + 1), 0);
+    let depth = items.depth(i).min(OUTLINE_DEEPEST);
+    if (depth > 0) {
+        ui.open(Style.box().directed().w(Size.fixed(OUTLINE_INDENT * round<f32>(depth) - space(1.5))).shrink0());
+        ui.close();
+    }
+    let quiet = if (lit) WHITE else ui.tone(if (disabled) SLATE_600 else SLATE_400);
+    if (tree.closes) {
+        ui.open(Style.box().directed().idHash(arrow).w(Size.fixed(16.0)).h(Size.grow()).shrink0().center());
+        if (parent) {
+            smallIcon(mut ui, systemIcon(if (tree.isOpen(i)) "chevron.down" else "chevron.forward"), quiet);
+        }
+        ui.close();
+    }
+    let symbol = items.symbol(i);
+    if (symbol.length > 0) {
+        smallIcon(mut ui, systemIcon(symbol), quiet);
+    }
+    let code = items.code(i);
+    if (code.length > 0) {
+        ui.label(code, TextStyle.of().size(12.0).color(quiet).wrap(TextWrap.None));
+    }
+    let color = if (lit) WHITE else if (disabled) ui.tone(
+        SLATE_600,
+    ) else if (items.isDimmed(i)) ui.tone(SLATE_500) else ui.tone(SLATE_100);
+    let style = TextStyle.of().color(color).wrap(TextWrap.None);
+    ui.label(text, if (items.isBold(i)) style.bold() else style);
+    ui.close();
+}
+
+/// `DisclosureGroup("Advanced", mut app.advanced) { … }`: a title with an arrow, and under it, while `open` is true, what
+/// its block draws. A click on the title, or Enter or Space with the focus on it, changes `open`; so do the arrows, each
+/// in its direction.
+/// Its title is known by `ControlId.hashed(hashId("advanced")).part("title", -1)` after `.id("advanced")`.
+public fn DisclosureGroup<region r, region u>(
+    title: StringView<r>,
+    open: borrow mut(r) bool,
+    content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+) -> Stack<r, u> {
+    var s = VStack(content).leading().spacing(6.0).maxWidth();
+    s.look = s.look.items(Items.Stretch);
+    s.presents.sectionHeader = Some(title);
+    s.presents.disclosed = Some(open);
+    return s;
+}
+
+/// Draws a DisclosureGroup's title, and its content under it while it is open. Apart from drawHeld, whose stack every
+/// view that holds others takes.
+@outOfLine
+fn drawDisclosure<region r, region u>(
+    ui: borrow mut Ui<u>,
+    h: u32,
+    content: borrow mut(r) fn(borrow mut Ui<u>),
+    title: StringView<r>?,
+    open: borrow mut(r) bool,
+) {
+    if (disclosureTitle(mut ui, h, title ?? "", mut open)) {
+        openDisclosed(mut ui);
+        content(mut ui);
+        ui.close();
+    }
+}
+
+@outOfLine
+fn openDisclosed(ui: borrow mut Ui) {
+    ui.open(Style.column().directed().w(Size.grow()).pl(OUTLINE_INDENT).gap(space(1.5)));
+}
+
+/// The title and its arrow; whether the group is open.
+@outOfLine
+fn disclosureTitle(ui: borrow mut Ui, h: u32, title: StringView, open: borrow mut bool) -> bool {
+    let id = ControlId.hashed(h).part("title", -1);
+    ui.registerFocusable(id);
+    let focused = ui.hasFocus(id);
+    if (ui.clickedHash(id) || ui.activatedByKey(id)) {
+        open = !open;
+    } else if (focused && ui.keyHit(ui.keyOnwards())) {
+        open = true;
+    } else if (focused && ui.keyHit(ui.keyBack())) {
+        open = false;
+    }
+    ui.open(
+        Style.row().directed().idHash(id).w(Size.grow()).gap(space(1.0)).items(Items.Center).rounded(Radius.Sm)
+            .cursor(Cursor.Pointer).isFocused(focused).focus(Style.of().ring(2.0, ui.palette().ring, 2.0)),
+    );
+    let node = ui.access(id, AccessRole.Button, title.bytes());
+    ui.accessFlag(node, ACCESS_EXPANDED, open);
+    ui.accessFlag(node, ACCESS_FOCUSED, focused);
+    smallIcon(mut ui, systemIcon(if (open) "chevron.down" else "chevron.forward"), ui.tone(SLATE_400));
+    ui.label(title, TextStyle.inherit());
+    ui.close();
+    return open;
+}
