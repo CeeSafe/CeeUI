@@ -179,6 +179,7 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `.sheet(isPresented: $show) { … }` | `SheetWhile(mut app.show) { … }`, or `Sheet("name") { … }`, shown by `.presents("name")` or `ui.present("name")` |
 | `.alert("Title", isPresented: $show) { … } message: { … }` | `AlertWhile(mut app.show, "Title", "Message") { … }`, or `Alert("name", "Title", "Message") { … }` |
 | `.confirmationDialog("Title", isPresented: $show) { … }` | `ConfirmationDialogWhile(mut app.show, "Title") { … }`, or `ConfirmationDialog("name", "Title") { … }` |
+| `.dialogIcon(Image(systemName: "questionmark.circle"))` | `.dialogIcon(SystemImage("questionmark.circle"))` on the `Alert` or the `ConfirmationDialog` |
 | `.environment(\.layoutDirection, .rightToLeft)` | `ui.setLayoutDirection(LayoutDirection.RightToLeft)`, before the views: see [Right-to-left layouts](./views.md#right-to-left-layouts) |
 | `@Environment(\.layoutDirection)` | `ui.layoutDirection()`, `ui.isRightToLeft()` |
 | `Image(systemName: "chevron.forward")` | `SystemImage("chevron.forward")`: turns around in a right-to-left layout, as `chevron.backward` does |

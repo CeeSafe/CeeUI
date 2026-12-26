@@ -754,7 +754,8 @@ fn iconFacing(id: u32, rightToLeft: bool) -> u32 => if ((id & SYMBOL_DIRECTED) =
 /// `.symbolSize(points)` and `.foregroundColor(color)` say otherwise.
 public struct SymbolView<region r> {
     icon: u32;
-    size: f32;
+    /// Null for the 16 points it has when the app says none, or what the view that shows it gives it.
+    size: f32?;
     color: u32?;
     weight: SymbolWeight;
     scale: ImageScale;
@@ -822,26 +823,26 @@ public struct SymbolView<region r> {
                 symbolLayered(icon, if (this.second == null) SYMBOL_IN_STRENGTHS else SYMBOL_IN_PALETTE),
         };
         let second = this.second ?? color;
-        ui.symbolBox(shown, this.size * this.scale.factor(), color, stroke, second, this.third ?? second);
+        ui.symbolBox(shown, (this.size ?? 16.0) * this.scale.factor(), color, stroke, second, this.third ?? second);
     }
 }
 
+impl<region r> SymbolView<r> {
+    /// The same, for a view to keep. Rebuilt, not moved in, as a ShapeView is (CEESAFE-FINDINGS R11).
+    fn kept(this) -> SymbolView<static> => SymbolView {
+        icon: this.icon,
+        size: this.size,
+        color: this.color,
+        weight: this.weight,
+        scale: this.scale,
+        rendering: this.rendering,
+        second: this.second,
+        third: this.third,
+    };
+}
+
 impl<region r> Modified<r> for SymbolView<r> {
-    // Rebuilt, not moved in, as a ShapeView is (CEESAFE-FINDINGS R11).
-    fn boxed<region u>(this) -> Stack<r, u> =>
-        boxAround(
-            false,
-            OneView.Symbol(SymbolView {
-                icon: this.icon,
-                size: this.size,
-                color: this.color,
-                weight: this.weight,
-                scale: this.scale,
-                rendering: this.rendering,
-                second: this.second,
-                third: this.third,
-            }),
-        );
+    fn boxed<region u>(this) -> Stack<r, u> => boxAround(false, OneView.Symbol(this.kept()));
 }
 impl<region r> Labelled<r> for SymbolView<r> {}
 impl<region r> Identified<r> for SymbolView<r> {}
@@ -849,7 +850,7 @@ impl<region r> Identified<r> for SymbolView<r> {}
 public fn SystemImage(name: StringView) -> SymbolView<static> =>
     SymbolView {
         icon: systemIcon(name),
-        size: 16.0,
+        size: null,
         color: null,
         weight: SymbolWeight.Regular,
         scale: ImageScale.Medium,
