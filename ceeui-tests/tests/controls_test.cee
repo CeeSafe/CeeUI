@@ -777,3 +777,43 @@ fn textBottomOf(ui: borrow Ui, start: StringView) -> f32 {
     }
     return bottom;
 }
+
+/// A frame of a grid of three cells between two buttons, in which Tab goes to the next cell, and out past the last.
+fn cellsFrame(
+    cell: borrow mut i32,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    tab: bool,
+) -> Result<void, TestFailure> {
+    platform.pressed = if (tab) 1u64 << (keyIndex(Key.Tab) as u64) else 0;
+    ui.begin(mut platform);
+    let _ = Controls.button(mut ui, "before", "Before");
+    let h = hashId("cells");
+    ui.registerFocusable(h);
+    if (ui.hasFocus(h) && ui.keyHit(Key.Tab) && cell < 2) {
+        cell += 1;
+        ui.takeTab();
+    }
+    let _ = Controls.button(mut ui, "after", "After");
+    return finish(mut ui, mut platform);
+}
+
+@test
+fn aControlKeepsTheTabsItUses() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 200.0, -1.0, -1.0);
+    var cell = 0;
+    cellsFrame(mut cell, mut ui, mut platform, false)?;
+    for (_ in 0..2) {
+        cellsFrame(mut cell, mut ui, mut platform, true)?;
+    }
+    Check.isTrue(ui.hasFocusNamed("cells") && cell == 0, "Tab reaches it")?;
+    for (k in 1..3) {
+        cellsFrame(mut cell, mut ui, mut platform, true)?;
+        Check.isTrue(ui.hasFocusNamed("cells") && cell == k, "the Tab went to the next cell, and the focus stayed")?;
+    }
+    cellsFrame(mut cell, mut ui, mut platform, true)?;
+    return Check.isTrue(ui.hasFocusNamed("after") && cell == 2, "past the last cell it goes on");
+}

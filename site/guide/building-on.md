@@ -49,7 +49,7 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.8.0 wh
 - **`keyContext` comes before `registerFocusable`** for the same element. The other way round its keys do nothing.
 - **Before 0.8.0 the space bar reaches no key binding.** From it, `ctrl-space` works.
 - **A binding with Alt also types its letter** on Linux.
-- **Tab always moves the focus.** A control cannot keep it.
+- **In 0.8.0 and before, Tab always moves the focus.** After it, a control keeps one with `ui.takeTab()`.
 - **The wheel's sideways part is dropped.**
 - **Copy and paste through a control end at 16 KiB.** For more, use the window's own `clipboardText`.
 - **`borderR` then `borderB` leaves only the line below.** Use `borderSides` for both.

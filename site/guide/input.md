@@ -181,6 +181,7 @@ One element has the keyboard focus, or none has. The focus is an id.
 | `ui.hasFocus(id)` | Whether `id` has it |
 | `ui.hasFocusNamed(name)` | The same, by name |
 | `ui.registerFocusable(id)` | `id` takes part in Tab cycling this frame |
+| `ui.takeTab()` | This frame's Tab is the control's own: the focus stays |
 | `ui.activatedByKey(id)` | `id` has the focus and Enter or Space was pressed this frame |
 
 Tab moves the focus to the next element registered this frame, and Shift-Tab to the one before. The order is the
@@ -211,6 +212,30 @@ public fn starFrame(ui: borrow mut Ui, app: borrow mut Stars) {
         .isFocused(ui.hasFocus(id)).focus(Style.of().border(2.0, BLUE_300)));
     ui.label("Star", TextStyle.of().color(SLATE_100));
     ui.close();
+}
+```
+
+A control that has a use for Tab itself, as a grid that goes to its next cell, calls `ui.takeTab()` in each frame in which
+it used one. A Tab it does not take moves the focus as ever, so let one go at the last cell, or the keyboard cannot leave
+the grid:
+
+```ceesafe
+import ceeui;
+
+public struct Cells {
+    public at: i32;
+    public count: i32;
+}
+
+public fn cellKeys(ui: borrow mut Ui, id: u32, cells: borrow mut Cells) {
+    ui.registerFocusable(id);
+    if (ui.hasFocus(id) && ui.keyHit(Key.Tab)) {
+        let next = if (ui.shiftDown()) cells.at - 1 else cells.at + 1;
+        if (next >= 0 && next < cells.count) {
+            cells.at = next;
+            ui.takeTab();
+        }
+    }
 }
 ```
 
