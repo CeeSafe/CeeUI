@@ -290,7 +290,8 @@ In a right-to-left layout:
   way, and the arrow keys go the way they point.
 - The lines of a `Text` start at the right, whatever language they are in. `TextAlign.Left` and `Right` stay as written.
 - A text field goes by its own text: a left-to-right word is at the left, a right-to-left one at the right. An empty
-  field, and a text with no letters, such as `1-3-2/25`, begin at the right.
+  field, and a text with no letters, such as `1-3-2/25`, begin at the right. With
+  `.multilineTextAlignment(TextAlign.Start)` every text is at the right.
 - A symbol named `.forward` or `.backward` turns around: `chevron.forward`, `arrow.backward`. One named `.left` or
   `.right` does not, as in SwiftUI, and neither do `arrow.uturn.backward` and `arrow.uturn.forward`.
 
@@ -807,6 +808,7 @@ public struct Search {
 | `prompt(text)` | What is shown dimmed while the field is empty, in place of the title; `""` for nothing. A screen reader still says the title |
 | `onSubmit { … }` | Runs when Enter is pressed in the field, with everything typed in the text. The focus leaves the field |
 | `onEdit { … }` | Runs in each frame in which the user changed the text, for a search as one types. What the app sets does not count |
+| `multilineTextAlignment(TextAlign)` | Where the text sits in the field, the prompt and a secret's dots too. `Start` is the left, or the right in a right-to-left layout or for a right-to-left text; `Left`, `Center` and `Right` are as written. A text longer than the field shows its start |
 
 - Give these before the modifiers that put the field in a box, such as `.width(280.0)`. Without a width the field is as
   wide as its parent.

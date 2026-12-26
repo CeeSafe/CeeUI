@@ -156,6 +156,7 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `TextField("Name", text: $name)` | `TextField("Name", mut app.name)`, `name` a `FieldText` or [a struct of your own](./views.md#text-fields) |
 | `TextField("Name", text: $name, prompt: Text("Ada"))` | `TextField("Name", mut app.name).prompt("Ada")` |
 | `TextField(…).onSubmit { … }` | `TextField(…).onSubmit { … }`, before the other modifiers |
+| `.multilineTextAlignment(.leading)` on a `TextField` | `.multilineTextAlignment(TextAlign.Start)`, before the modifiers; `.trailing` is `Right`, or `Left` in a right-to-left layout |
 | `Slider(value: $v, in: 0...1)` | `Slider("Volume", mut app.v, 0.0, 1.0)` |
 | `Stepper("Copies", value: $n, in: 1...99)` | `Stepper("Copies", mut app.n, 1, 99)` |
 | `Picker("Size", selection: $s) { ForEach … }` | `Picker("Size", mut app.s, SIZES[..])` |

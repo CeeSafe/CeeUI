@@ -94,6 +94,7 @@ public struct TextFieldView<region r> {
     text: FieldBinding<r>;
     hint: StringView<r>?;
     secure: bool;
+    align: TextAlign?;
     hash: u32;
     edited: (borrow mut(r) fn())?;
     submit: (borrow mut(r) fn())?;
@@ -110,6 +111,16 @@ public struct TextFieldView<region r> {
     public fn prompt(this, text: StringView<r>) -> TextFieldView<r> {
         var s = this;
         s.hint = Some(text);
+        return s;
+    }
+
+    /// Where its text sits in the field, the prompt and a SecureField's dots too. `Start` is the left, or the right in a
+    /// right-to-left layout or for a right-to-left text; `Left`, `Center` and `Right` are as written. Without it the text's
+    /// own direction says: a left-to-right word is at the left in a right-to-left layout too. A text longer than the field
+    /// shows its start. Give it before the modifiers.
+    public fn multilineTextAlignment(this, a: TextAlign) -> TextFieldView<r> {
+        var s = this;
+        s.align = Some(a);
         return s;
     }
 
@@ -142,6 +153,7 @@ public struct TextFieldView<region r> {
             s.title,
             s.hint ?? s.title,
             s.secure,
+            s.align,
             s.text.bytes,
             mut s.text.length,
             given,
@@ -168,7 +180,16 @@ impl<region r> Modified<r> for TextFieldView<r> {
 impl<region r> Labelled<r> for TextFieldView<r> {}
 
 fn fieldOver<region r>(title: StringView<r>, text: FieldBinding<r>, secure: bool) -> TextFieldView<r> =>
-    TextFieldView { title: title, text: text, hint: null, secure: secure, hash: 0, edited: null, submit: null };
+    TextFieldView {
+        title: title,
+        text: text,
+        hint: null,
+        secure: secure,
+        align: null,
+        hash: 0,
+        edited: null,
+        submit: null,
+    };
 
 /// A text field: `TextField("Name", mut app.name)`, `name` a `FieldText` or a struct of the app's (`FieldStorage`).
 public fn TextField<region r, T: FieldStorage>(title: StringView<r>, text: borrow mut(r) T) -> TextFieldView<r> =>

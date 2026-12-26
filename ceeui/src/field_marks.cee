@@ -110,8 +110,8 @@ struct FieldRequest<region r> {
     shown: SliceMut<r, u8>;
     shownLength: usize;
     masked: bool;
-    /// Its text sits at the field's right (fieldAtRight).
-    atRight: bool;
+    /// Where its text sits in the field.
+    place: FieldPlace;
     /// Whether to place its caret and selection (the focused field), or only to record its carets.
     marks: bool;
     showCaret: bool;
@@ -130,7 +130,7 @@ struct FieldRequest<region r> {
         shown: memory.allocArray(REQUEST_BYTES, 0u8)?,
         shownLength: 0,
         masked: false,
-        atRight: false,
+        place: FieldPlace { side: AxisAlign.Start, endsLeft: false },
         marks: false,
         showCaret: false,
         caret: 0,
@@ -222,7 +222,7 @@ impl<region r> FieldRequest<r> {
         row: u32,
         text: Slice<u8>,
         masked: bool,
-        atRight: bool,
+        place: FieldPlace,
         marks: bool,
         showCaret: bool,
         edit: TextEdit,
@@ -233,7 +233,7 @@ impl<region r> FieldRequest<r> {
         this.field = field;
         this.row = row;
         this.masked = masked;
-        this.atRight = atRight;
+        this.place = place;
         this.marks = marks;
         this.showCaret = showCaret || composing;
         this.textLength = copyInto(this.text, text);
@@ -270,6 +270,45 @@ impl<region r> FieldRequest<r> {
             this.anchor = edit.anchor;
         }
     }
+}
+
+/// Where a field's text sits: at which side while it fits, and, longer than the field, which end is past its edge.
+struct FieldPlace {
+    /// Start is the left here, and End the right, in every layout.
+    side: AxisAlign;
+    /// It is a right-to-left text: it starts at the right, and its end is at the left.
+    endsLeft: bool;
+
+    /// Where `text` goes by the field's alignment `given`; without one by the text's own direction, and one that says
+    /// none (a number, dots, nothing yet) by the layout's.
+    fn of(text: Slice<u8>, masked: bool, given: TextAlign?, rightToLeft: bool) -> FieldPlace {
+        let endsLeft = !masked && bidiParagraphRtl(text);
+        let atRight = match (given) {
+            Some(TextAlign.Left) => false,
+            Some(TextAlign.Right) => true,
+            Some(TextAlign.Center) => {
+                return FieldPlace { side: AxisAlign.Center, endsLeft: endsLeft };
+            }
+            Some(TextAlign.Start) => rightToLeft || endsLeft,
+            null => fieldAtRight(text, masked, rightToLeft),
+        };
+        return FieldPlace { side: if (atRight) AxisAlign.End else AxisAlign.Start, endsLeft: endsLeft };
+    }
+
+    /// Whether it sits elsewhere than at the side it starts from.
+    fn aside(this) -> bool => match (this.side) {
+        AxisAlign.Start => this.endsLeft,
+        AxisAlign.End => !this.endsLeft,
+        _ => true,
+    };
+
+    /// The caret of an empty field, from the left of its placeholder's row, `width` wide.
+    fn emptyCaret(this, width: f32, fits: bool) -> f32 => match (this.side) {
+        _ if (!fits) => if (this.endsLeft) width else 0.0,
+        AxisAlign.Start => 0.0,
+        AxisAlign.End => width,
+        _ => width / 2.0,
+    };
 }
 
 /// The inks the marks are drawn in.
@@ -343,6 +382,10 @@ fn placeRequest<region r, M: TextMetrics>(
     }
     let shown = req.shown[0..req.shownLength];
     let text = req.text[0..req.textLength];
+    let inner = fieldBox.w - 2.0 * space(3.0);
+    let fits = row.w <= inner + 0.5;
+    // Without text the row holds the placeholder, or nothing: the caret is where a text would start.
+    let emptyCaret = req.place.emptyCaret(row.w, fits);
     // Where each caret of the field's text goes (not while composing: the composition is not its text).
     if (!req.composing()) {
         var at: usize = 0;
@@ -361,7 +404,7 @@ fn placeRequest<region r, M: TextMetrics>(
         }
         at = 0;
         for (i in 0..k) {
-            record.xs[i] += if (shown.length == 0 && req.atRight) row.x + row.w else row.x;
+            record.xs[i] += row.x + (if (shown.length == 0) emptyCaret else 0.0);
             if (req.masked) {
                 // Measured among the dots, kept by the text's own bytes.
                 record.offsets[i] = truncate<u16>(at);
@@ -375,17 +418,15 @@ fn placeRequest<region r, M: TextMetrics>(
     if (!req.marks) {
         return null;
     }
-    // Without text the row holds the placeholder, or nothing: the caret is at its start.
-    let caretX = if (shown.length > 0) metrics.caretX(shown, config, req.caret) else if (req.atRight) row.w else 0.0;
+    let caretX = if (shown.length > 0) metrics.caretX(shown, config, req.caret) else emptyCaret;
     let caret = Rect { x: row.x + caretX, y: top, w: 2.0, h: height };
     // The caret in view the next frame: a left-to-right text longer than the field moves left, as far as the caret is
-    // past its right edge; one that sits at the right, by the field's alignment, moves right, as
-    // far as the caret is past its left one.
-    let inner = fieldBox.w - 2.0 * space(3.0);
+    // past its right edge; a right-to-left one moves right, as far as the caret is past its left one. One that the
+    // field's alignment puts elsewhere than where it starts stays there while it fits.
     let unshifted = row.x - shift - fieldBox.x - space(3.0) + caretX;
-    let wanted = if (inner <= 0.0) {
+    let wanted = if (inner <= 0.0 || (fits && req.place.aside())) {
         0.0
-    } else if (req.atRight) {
+    } else if (req.place.endsLeft) {
         (-unshifted).max(0.0)
     } else if (unshifted > inner - 2.0) {
         inner - 2.0 - unshifted
@@ -513,16 +554,18 @@ impl Controls {
         masked: bool,
         buf: SliceMut<u8>,
         len: borrow mut usize,
-    ) -> bool => Controls.textFieldEvents(mut ui, h, name, placeholder, masked, buf, mut len, null).changed;
+    ) -> bool => Controls.textFieldEvents(mut ui, h, name, placeholder, masked, null, buf, mut len, null).changed;
 
     /// `textFieldHash` for an app that keeps the caret and the selection itself: `given` has them, and the result has
-    /// them after the frame's keys and pointer, with what happened. Null leaves them to the Ui.
+    /// them after the frame's keys and pointer, with what happened. Null leaves them to the Ui. `align` is where its
+    /// text sits; null leaves that to the text.
     fn textFieldEvents(
         ui: borrow mut Ui,
         h: u32,
         name: StringView,
         placeholder: StringView,
         masked: bool,
+        align: TextAlign?,
         room: SliceMut<u8>,
         len: borrow mut usize,
         given: TextEdit?,
@@ -536,6 +579,7 @@ impl Controls {
             if (name.length > 0) name else placeholder,
             placeholder,
             masked,
+            align,
             room[0..len],
             events.edit,
         );
@@ -778,6 +822,7 @@ impl Controls {
         name: StringView,
         placeholder: StringView,
         masked: bool,
+        align: TextAlign?,
         buf: Slice<u8>,
         edit: TextEdit,
     ) {
@@ -785,18 +830,14 @@ impl Controls {
         let focused = ui.hasFocus(h);
         let box = ui.boxOfHash(h);
         let row = ControlId.hashed(h).part("text", -1);
-        // A right-to-left paragraph sits at the field's right, as it reads, and in a right-to-left layout one with no
-        // direction of its own does: nothing, a number, dots. Longer than the field, those show their start, at the left.
-        let rtl = !masked && bidiParagraphRtl(buf[0..len]);
-        let wide = match (box) {
-            Some(b) => match (ui.boxOfHash(row)) {
-                Some(r) => r.w > b.w - 2.0 * space(3.0) + 0.5,
-                null => false,
-            },
-            null => false,
-        };
-        let atRight = rtl || (!wide && fieldAtRight(buf[0..len], masked, ui.isRightToLeft()));
-        Controls.openField(mut ui, h, focused, atRight);
+        // While the field scrolls to the caret, its text is longer than it: at the side it starts from.
+        let place = FieldPlace.of(buf[0..len], masked, align, ui.isRightToLeft());
+        let shift = if (focused && ui.fieldMarks.owner == h) ui.fieldMarks.shift else 0.0;
+        let aside = place.aside() && shift.abs() <= 0.25;
+        Controls.openField(mut ui, h, focused, aside || place.endsLeft, place.endsLeft);
+        if (aside && (!place.endsLeft || place.side == AxisAlign.Center)) {
+            Controls.fieldRoom(mut ui);
+        }
         let node = ui.access(h, AccessRole.TextField, name.bytes());
         var dots = [0u8; 1020];
         let dotCount = if (masked) maskInto(buf[0..len], mut dots) else 0;
@@ -812,8 +853,7 @@ impl Controls {
             ui.accessCaret(node, edit.caret, edit.anchor);
         }
         let composing = focused && !masked && ui.composition().length > 0;
-        let shift = if (focused && ui.fieldMarks.owner == h) ui.fieldMarks.shift else 0.0;
-        Controls.openFieldLine(mut ui, row, atRight, shift);
+        Controls.openFieldLine(mut ui, row, place.endsLeft, shift);
         if (composing) {
             // The text with the composition spliced in at the caret; its underline and the caret are placed at the
             // frame's end.
@@ -826,6 +866,9 @@ impl Controls {
             ui.label(placeholder, TextStyle.of().color(ui.tone(SLATE_500)).wrap(TextWrap.None));
         }
         ui.close();
+        if (aside && (place.endsLeft || place.side == AxisAlign.Center)) {
+            Controls.fieldRoom(mut ui);
+        }
         ui.close();
         if (focused) {
             let blinkOn = (truncate<u64>((ui.time() * 2.0).floor()) & 1) == 0;
@@ -837,7 +880,7 @@ impl Controls {
                 row,
                 buf[0..len],
                 masked,
-                atRight,
+                place,
                 true,
                 blinkOn,
                 edit,
@@ -855,16 +898,24 @@ impl Controls {
         } else if (ui.overHash(h)) {
             // Under the pointer: measured, so that a press next frame lands on the caret it points at.
             let none = [0u8; 1];
-            ui.fieldMarks.hovered.ask(h, row, buf[0..len], masked, atRight, false, false, edit, none[0..0], 0);
+            ui.fieldMarks.hovered.ask(h, row, buf[0..len], masked, place, false, false, edit, none[0..0], 0);
         }
     }
 
+    /// The field. For a text that is not at the left it is a `row`, whose content starts at the side the text does: one
+    /// longer than the field, whose own row keeps its length (shrink0), then goes past the other edge.
     @outOfLine
-    fn openField(ui: borrow mut Ui, h: u32, focused: bool, atRight: bool) {
+    fn openField(ui: borrow mut Ui, h: u32, focused: bool, row: bool, endsLeft: bool) {
         let look = Controls.fieldStyle(ui, h, focused);
-        // At its right, in a row, where the text's own row keeps its length (shrink0): squeezed into the field, it would
-        // show the text's end.
-        ui.open(if (atRight) look.flexRow().alignXY(AxisAlign.End, AxisAlign.Center) else look);
+        let start = if (endsLeft) AxisAlign.End else AxisAlign.Start;
+        ui.open(if (row) look.flexRow().alignXY(start, AxisAlign.Center) else look);
+    }
+
+    /// The room beside a text that the field's alignment moves from the side it starts from: none when it does not fit.
+    @outOfLine
+    fn fieldRoom(ui: borrow mut Ui) {
+        ui.open(Style.box().w(Size.grow()));
+        ui.close();
     }
 
     /// The row of a field's text, moved by `shift`: at the field's right, by a margin on that side.
