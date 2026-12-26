@@ -88,6 +88,100 @@ fn pressable(
     return hit;
 }
 
+/// The keys of dropdown `h` over `count` items: those that open its list, and those the open list takes. Whether they
+/// chose an item.
+@outOfLine
+fn dropdownKeys(ui: borrow mut Ui, h: u32, count: usize, selected: borrow mut usize, open: borrow mut bool) -> bool {
+    ui.registerFocusable(h);
+    let focused = ui.hasFocus(h);
+    let has = open && ui.presenting.openList == h;
+    if (open && !has && !ui.presenting.openListDrawn) {
+        // It opened by a press, or the app opened it: the arrows begin at the choice.
+        dropdownOpened(mut ui, h, selected);
+    } else if (!open && focused && (ui.activatedByKey(h) || ui.keyPressed(Key.Down) || ui.keyPressed(Key.Up))) {
+        open = true;
+        dropdownOpened(mut ui, h, selected);
+    }
+    if (!has) {
+        return false; // the key that opened it does not choose in it
+    }
+    // Opened by the pointer, the list has the keys too, unless another control was given the focus.
+    if ((!focused && ui.focusedId != 0) || count == 0) {
+        return false;
+    }
+    // With nothing chosen yet (`selected` past the items) the arrows begin at the first, and Enter chooses nothing.
+    let at = ui.presenting.openListAt;
+    let none = at >= count;
+    let to = if (ui.keyPressed(Key.End)) count - 1
+        else if (ui.keyPressed(Key.Home)) 0
+        else if (ui.keyHit(Key.Down)) (if (none) 0 else (at + 1).min(count - 1))
+        else if (ui.keyHit(Key.Up)) (if (none || at == 0) 0 else at - 1)
+        else at;
+    if (to != at) {
+        ui.presenting.openListAt = to;
+        ui.presenting.openListShow = true;
+        ui.setFocus(h);
+        ui.requestFrame();
+    }
+    if (ui.keyPressed(Key.Escape)) {
+        open = false;
+        return false;
+    }
+    let tab = ui.keyPressed(Key.Tab);
+    if (!tab && !ui.keyPressed(Key.Enter) && !ui.typed(32)) {
+        return false;
+    }
+    open = false;
+    if (tab) {
+        ui.setFocus(h); // so that Tab goes on from here
+    }
+    if (to >= count || to == selected) {
+        return false;
+    }
+    selected = to;
+    return true;
+}
+
+fn dropdownOpened(ui: borrow mut Ui, h: u32, selected: usize) {
+    ui.presenting.openList = h;
+    ui.presenting.openListAt = selected;
+    ui.presenting.openListShow = true;
+    ui.requestFrame(); // to scroll to the choice, when the list has been laid out
+}
+
+/// After dropdown `h` was drawn: its open list `pop` scrolls to its item `row`, once both have been laid out, and a
+/// closed one gives the keys back.
+@outOfLine
+fn dropdownShow(ui: borrow mut Ui, h: u32, pop: u32, row: u32, open: bool) {
+    if (ui.presenting.openList != h) {
+        return;
+    }
+    if (!open) {
+        ui.presenting.openList = 0;
+        ui.presenting.openListDrawn = false;
+        ui.requestFrame();
+        return;
+    }
+    ui.presenting.openListDrawn = true;
+    if (!ui.presenting.openListShow) {
+        return;
+    }
+    match (ui.boxOfHash(pop)) {
+        Some(list) => {
+            match (ui.boxOfHash(row)) {
+                Some(area) => {
+                    let top = area.y - list.y - ui.scrollOffsetHash(pop).y;
+                    ui.scrollIntoViewHash(pop, top - space(1.0), top + area.h + space(1.0));
+                    ui.presenting.openListShow = false;
+                    return;
+                }
+                null => {}
+            }
+        }
+        null => {}
+    }
+}
+
 /// The controls (controls.h's CeeUI_* functions).
 public struct Controls {
     /// ClayWind_Button: true on the frame it is clicked.
@@ -382,6 +476,8 @@ public struct Controls {
     }
 
     /// ClayWind_Dropdown: a trigger showing `items[selected]`; when `open`, a floating list (click outside closes).
+    /// Tab reaches it, and Space, Enter, Down or Up opens the list. There the arrows, Home and End move, Enter, Space or
+    /// Tab chooses, and Escape closes it with the choice as it was.
     public fn dropdown(
         ui: borrow mut Ui,
         id: StringView,
@@ -407,12 +503,16 @@ public struct Controls {
             Style.box().directed().idHash(h).w(Size.grow()).px(space(3.0)).py(space(2.0)).bg(
                 ui.tone(SLATE_800),
             ).rounded(Radius.Md)
-                .cursor(Cursor.Pointer).border(1.0, ui.tone(SLATE_600)).hover(Style.of().bg(ui.tone(SLATE_700))),
+                .cursor(Cursor.Pointer).border(1.0, ui.tone(SLATE_600)).hover(Style.of().bg(ui.tone(SLATE_700)))
+                .isFocused(ui.hasFocus(h)).focus(Style.of().ring(2.0, ui.palette().ring, 2.0)),
         );
         if (ui.pressedOn(h)) {
             open = !open;
         }
+        changed = dropdownKeys(mut ui, h, items.length, mut selected, mut open);
+        let on = if (ui.presenting.openList == h) ui.presenting.openListAt else selected;
         let node = ui.access(h, AccessRole.Dropdown, name.bytes());
+        ui.accessFlag(node, ACCESS_FOCUSED, ui.hasFocus(h) && !open);
         if (selected < items.length) {
             ui.accessValue(node, items[selected].bytes());
         }
@@ -444,11 +544,12 @@ public struct Controls {
             for (i in 0..items.length) {
                 let row = id.part("", truncate<i64>(i));
                 let isSelected = i == selected;
+                // The accent is where the arrows are, which begin on the choice; the choice they left stays marked.
                 var style = Style.box().directed().idHash(row).w(
                     Size.grow(),
-                ).px(space(3.0)).py(space(2.0)).rounded(Radius.Sm)
-                    .cursor(Cursor.Pointer).bg(if (isSelected) ui.palette().chosen else NONE);
-                if (!isSelected) {
+                ).px(space(3.0)).py(space(2.0)).rounded(Radius.Sm).cursor(Cursor.Pointer)
+                    .bg(if (i == on) ui.palette().chosen else if (isSelected) ui.tone(SLATE_800) else NONE);
+                if (i != on) {
                     style = style.hover(Style.of().bg(ui.tone(SLATE_700)));
                 }
                 ui.open(style);
@@ -458,8 +559,9 @@ public struct Controls {
                     changed = true;
                 }
                 let choice = ui.access(row, AccessRole.MenuItem, items[i].bytes());
+                ui.accessFlag(choice, ACCESS_FOCUSED, ui.hasFocus(h) && i == on); // what a screen reader is on
                 ui.accessFlag(choice, ACCESS_SELECTED, isSelected);
-                ui.label(items[i], TextStyle.of().color(ui.tone(SLATE_100)));
+                ui.label(items[i], TextStyle.of().color(if (i == on) WHITE else ui.tone(SLATE_100)));
                 ui.close();
             }
             ui.close();
@@ -470,6 +572,7 @@ public struct Controls {
         if (open && ui.pressedOutside(h, pop)) {
             open = false;
         }
+        dropdownShow(mut ui, h, pop, id.part("", truncate<i64>(on)), open);
         return changed;
     }
 

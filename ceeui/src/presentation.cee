@@ -115,6 +115,12 @@ struct Presenting<region r> {
     modalDepth: usize;
     /// A sheet or an alert took this frame's Escape or Back.
     escapeTaken: bool;
+    /// The dropdown whose list is open and has the keys (0: none), and whether it was drawn this frame: its list goes
+    /// with it. The item the arrows are on, and whether the list has still to scroll to it.
+    openList: u32;
+    openListDrawn: bool;
+    openListAt: usize;
+    openListShow: bool;
     /// The buttons drawn now are an alert's own, how many it has so far, and whether one of them is Enter's.
     inAlert: bool;
     alertButtons: usize;
@@ -208,6 +214,10 @@ struct Presenting<region r> {
             dismissWanted: false,
             modalDepth: 0,
             escapeTaken: false,
+            openList: 0,
+            openListDrawn: false,
+            openListAt: 0,
+            openListShow: false,
             inAlert: false,
             alertButtons: 0,
             alertDefault: 0,
@@ -269,7 +279,11 @@ struct Presenting<region r> {
         this.buttonsDismiss = false;
         this.dismissWanted = false;
         this.modalDepth = 0;
-        this.escapeTaken = false;
+        if (!this.openListDrawn) {
+            this.openList = 0;
+        }
+        this.openListDrawn = false;
+        this.escapeTaken = this.openList != 0; // the open list's, whatever is drawn before it
         this.inAlert = false;
         this.trapped = false;
         this.lastTopCard = this.topCard;
@@ -598,6 +612,7 @@ impl<region r> Ui<r> {
     /// opened it is not its answer, and no control in it has the focus but a text field that has no word to finish.
     fn enterForDefault(borrow this) -> bool =>
         this.keyPressed(Key.Enter) && this.presenting.lastTopCard == this.presenting.currentCard &&
+            this.presenting.openList == 0 &&
             (this.focusedId == 0 || this.focusedId == this.fieldMarks.owner) && this.composition().length == 0;
 
     /// Closes what `openModal` opened; whether the modal is to close: Escape or Back (unless a modal inside took them),
