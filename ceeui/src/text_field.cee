@@ -109,6 +109,66 @@ fn replaceSelection(buf: SliceMut<u8>, len: borrow mut usize, edit: borrow mut T
     return changed;
 }
 
+/// Byte `at` of what a screen reader was told of a field, as a byte of its `text`: the dots' when `masked`, and a
+/// character's start.
+fn readerOffset(text: Slice<u8>, at: usize, masked: bool) -> usize {
+    var i: usize = 0;
+    if (masked) {
+        var n: usize = 0;
+        while (n + 3 <= at && i < text.length) {
+            i = graphemeEnd(text, i);
+            n += 3;
+        }
+        return i;
+    }
+    i = at.min(text.length);
+    while (i > 0 && i < text.length && (text[i] & 0xC0) == 0x80) {
+        i -= 1;
+    }
+    return i;
+}
+
+/// What a screen reader wrote into field `h` this frame (`Ui.accessSetValue`, `accessSelect`, `accessInsert`), done
+/// to `buf[0..len]` in the order it came. Whether the text changed.
+fn readerWrites(
+    ui: borrow mut Ui,
+    h: u32,
+    buf: SliceMut<u8>,
+    len: borrow mut usize,
+    edit: borrow mut TextEdit,
+    masked: bool,
+) -> bool {
+    var changed = false;
+    for (i in 0..ui.accessWriteCount()) {
+        let w = ui.accessWriteAt(i);
+        if (w.id != h) {
+            continue;
+        }
+        let before = hashBytes(buf[0..len]);
+        let was = buf[0..len].length; // a copy: `let was = len` would borrow it
+        match (w.kind) {
+            AccessWrite.Value => {
+                edit.anchor = 0;
+                edit.caret = len;
+                let _ = replaceSelection(buf, mut len, mut edit, ui.accessWriteText(w));
+            }
+            AccessWrite.Selection => {
+                edit.caret = readerOffset(buf[0..len], w.caret, masked);
+                edit.anchor = readerOffset(buf[0..len], w.anchor, masked);
+            }
+            AccessWrite.Insert => {
+                if (!ui.hasFocus(h)) {
+                    edit.caret = buf[0..len].length;
+                    edit.anchor = edit.caret;
+                }
+                let _ = replaceSelection(buf, mut len, mut edit, ui.accessWriteText(w));
+            }
+        }
+        changed = changed || len != was || hashBytes(buf[0..len]) != before;
+    }
+    return changed;
+}
+
 /// The most a masked field shows: 340 dots.
 const MASK_BYTES: usize = 1020;
 
@@ -447,6 +507,9 @@ impl Controls {
                 bytes[i] = handed[i];
             }
             changed = replaceSelection(buf, mut len, mut edit, bytes[0..n]) || changed;
+        }
+        if (ui.accessWriteCount() > 0) {
+            changed = readerWrites(mut ui, h, buf, mut len, mut edit, masked) || changed;
         }
         let focused = ui.hasFocus(h);
         if (focused) {

@@ -230,6 +230,13 @@ public struct Ui<region r> {
     hiddenDepth: u32;
     accessNow: FixedList<r, PendingAccess>;
     accessWaiting: FixedList<r, PendingAccess>;
+    /// What a reader wrote into text fields (access.cee): this frame's writes and those waiting for the next. Their
+    /// texts are the first `writeBytesUsed` bytes of `writeBytes`: this frame's first, `writeBytesDone` bytes.
+    writesNow: FixedList<r, PendingWrite>;
+    writesWaiting: FixedList<r, PendingWrite>;
+    writeBytes: SliceMut<r, u8>;
+    writeBytesUsed: usize;
+    writeBytesDone: usize;
     // Actions (actions.cee): the bindings, this frame's keystrokes and the actions they triggered, the key contexts
     // open around the element being built, and those around the focused element last frame.
     bindings: FixedList<r, Binding>;
@@ -314,6 +321,9 @@ public struct Ui<region r> {
         let accessBytes = memory.allocArray(capacity.textBytes, 0u8)?;
         let accessNow = memory.allocArray(16, emptyPendingAccess())?;
         let accessWaiting = memory.allocArray(16, emptyPendingAccess())?;
+        let writesNow = memory.allocArray(ACCESS_WRITES, emptyPendingWrite())?;
+        let writesWaiting = memory.allocArray(ACCESS_WRITES, emptyPendingWrite())?;
+        let writeBytes = memory.allocArray(ACCESS_WRITE_BYTES, 0u8)?;
         let pasted = memory.allocArray(capacity.textBytes, 0u8)?;
         let search = SearchState.create(memory)?;
         let bindings = memory.allocArray(128, emptyBinding())?;
@@ -410,6 +420,11 @@ public struct Ui<region r> {
             hiddenDepth: 0,
             accessNow: FixedList<PendingAccess>.over(accessNow),
             accessWaiting: FixedList<PendingAccess>.over(accessWaiting),
+            writesNow: FixedList<PendingWrite>.over(writesNow),
+            writesWaiting: FixedList<PendingWrite>.over(writesWaiting),
+            writeBytes: writeBytes,
+            writeBytesUsed: 0,
+            writeBytesDone: 0,
             bindings: FixedList<Binding>.over(bindings),
             keystrokes: FixedList<Keystroke>.over(keystrokes),
             triggered: FixedList<u32>.over(triggered),
@@ -1471,6 +1486,7 @@ impl<region r> Ui<r> {
         }
         this.takeMotion();
         this.endTextFocus();
+        this.dropWrites();
         this.drawInspector();
         let result = this.tree.endLayout(metrics);
         this.lifecycleAfterLayout();

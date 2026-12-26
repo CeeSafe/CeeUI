@@ -254,6 +254,39 @@ public fn levelMeter(ui: borrow mut Ui, level: borrow mut f32) {
 
 An action is input: the frame after it runs at once, so the list the reader is given says what the action did.
 
+## A reader's writes into a text field
+
+A voice control, a password manager and an automation tool write into a field without keys. Three calls take such a
+write, and the next frame's field does it as an edit by the user: `.onEdit` runs, and a `FieldBinding` sees the text.
+
+| Call | What the field does |
+|---|---|
+| `ui.accessSetValue(id, utf8)` | Its whole text is `utf8`. The focus stays where it is |
+| `ui.accessSelect(id, caret, anchor)` | It gets the focus, its caret at byte `caret` and the selection's other end at `anchor` |
+| `ui.accessInsert(id, utf8)` | `utf8` replaces the selection, or goes in at the caret. An empty text deletes the selection |
+
+- The offsets are bytes of the value the reader was told (`ui.accessValueOf`): of the dots, for a `SecureField`. One
+  past the end is the end, and one inside a character is that character's start.
+- A field of one line leaves out what cannot be typed into it, a line break too, and what its text has no room for.
+- A field without the focus takes an inserted text at its end.
+- The same text again is no edit.
+- `TextField`, `SecureField`, `TextEditor`, and `Controls.textField`, `textInput` and `textInputEx` take them.
+  `textInputEx` keeps a caret and no selection, and `textInput` edits at its end.
+- A `TextEditor` undoes a write as it undoes typing when it had the focus. What was written while it had none is not
+  in its history.
+- Eight writes wait for a frame at most, and their texts together are at most 4096 bytes. A call that finds no room
+  returns false.
+- A write into a field that the next frame does not draw is dropped.
+
+```ceesafe skip
+    ui.accessSelect(hashId("remark"), 0, 5);          // the first five bytes, and the focus
+    ui.accessInsert(hashId("remark"), "Dear".bytes()); // in their place
+```
+
+**Not done yet:** a window does not pass these on. CeeSafe's `Window` tells a program a reader's four actions and
+no write, so VoiceOver's or UI Automation's "set value" on a real window still changes nothing. The calls work
+where the program makes them itself: in a test, or in a host of its own.
+
 ## Keyboard access
 
 A screen reader's user works an app with the keys, and so do many others.
