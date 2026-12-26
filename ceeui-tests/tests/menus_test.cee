@@ -79,6 +79,50 @@ fn theDemoDescribesItsMenus() -> Result<void, TestFailure> {
     return Ok();
 }
 
+/// `menus` menus of `items` items and a separator each.
+fn manyMenus<B: MenuBuilder>(m: borrow mut B, menus: usize, items: usize) {
+    for (a in 0..menus) {
+        m.menu("A menu");
+        for (b in 0..items) {
+            m.item("An item with a title", "do-it");
+        }
+        m.separator();
+    }
+}
+
+@test
+fn aModelHoldsLargeMenusAndSaysWhatIsLeftOut() -> Result<void, TestFailure> {
+    // A code editor's: 10 menus, 140 parts, over 2 KB of titles. The last is there.
+    var editor = MenuModel.create();
+    manyMenus(mut editor, 10, 12);
+    Check.equalU64(140, editor.partCount() as u64)?;
+    Check.equalU64(0, editor.leftOut() as u64)?;
+    Check.equalText("An item with a title", StringView.fromUtf8(editor.partTitle(138)) ?? "?")?;
+    Check.isTrue(editor.partAction(138) == hashId("do-it"), "its action")?;
+    // One part too many, and one more.
+    var full = MenuModel.create();
+    manyMenus(mut full, 51, 8);
+    full.menu("Last");
+    full.item("In it", "do-it");
+    Check.equalU64(512, full.partCount() as u64)?;
+    Check.equalU64(0, full.leftOut() as u64)?;
+    full.menu("One more");
+    full.item("In it", "do-it");
+    Check.equalU64(512, full.partCount() as u64)?;
+    Check.equalU64(2, full.leftOut() as u64)?;
+    // Too much text: what is short enough after it is left out too, as its menu is not there.
+    var long = MenuModel.create();
+    var title = Vector<u8>.create();
+    for (k in 0..16000) {
+        title.push('x');
+    }
+    long.menu(StringView.fromUtf8(title.view())!);
+    long.menu(StringView.fromUtf8(title.view())!);
+    long.item("Short", "do-it");
+    Check.equalU64(1, long.partCount() as u64)?;
+    return Check.equalU64(2, long.leftOut() as u64);
+}
+
 /// One demo frame on `platform`.
 fn demoStep(ui: borrow mut Ui, platform: borrow mut FakePlatform, app: borrow mut DemoApp) -> Result<void, TestFailure> {
     let metrics = MetricMeasure { unused: 0 };
