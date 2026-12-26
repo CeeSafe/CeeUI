@@ -24,25 +24,31 @@ public enum MenuPartKind {
 
 /// One part of a menu description: its kind, its title (in the model's text), its action.
 struct MenuPart {
-    kind: u8;
-    start: usize;
-    length: usize;
     action: u32;
+    start: u16;
+    length: u16;
+    kind: u8;
 }
 
-/// Menus described to a MenuBuilder, kept (titles copied) for Controls.menuBar: up to 96 parts and 2,048 bytes of
-/// titles; what does not fit is left out.
+/// The most parts of a MenuModel, and the most bytes of their titles together.
+const MODEL_PARTS: usize = 512;
+const MODEL_TEXT: usize = 16384;
+
+/// Menus described to a MenuBuilder, kept (titles copied) for Controls.menuBar or a host: up to 512 parts and 16,384
+/// bytes of titles. From the first part that does not fit on, all are left out, and `leftOut` says how many.
 public struct MenuModel {
-    text: [u8; 2048];
+    text: [u8; 16384];
     textLength: usize;
-    parts: [MenuPart; 96];
+    parts: [MenuPart; 512];
     count: usize;
+    missing: usize;
 
     public fn create() -> MenuModel => MenuModel {
-        text: [0u8; 2048],
+        text: [0u8; 16384],
         textLength: 0,
-        parts: [MenuPart { kind: 0, start: 0, length: 0, action: 0 }; 96],
+        parts: [MenuPart { action: 0, start: 0, length: 0, kind: 0 }; 512],
         count: 0,
+        missing: 0,
     };
 
     /// Whether it holds any menu.
@@ -50,7 +56,9 @@ public struct MenuModel {
 
     fn add(borrow mut this, kind: u8, title: StringView, action: u32) {
         let bytes = title.bytes();
-        if (this.count == 96 || this.textLength + bytes.length > 2048) {
+        // After one left out, the rest too: an item whose menu is not there would go to the menu before it.
+        if (this.missing > 0 || this.count == MODEL_PARTS || this.textLength + bytes.length > MODEL_TEXT) {
+            this.missing += 1;
             return;
         }
         let start = this.textLength;
@@ -58,16 +66,26 @@ public struct MenuModel {
             this.text[start + i] = bytes[i];
         }
         this.textLength += bytes.length;
-        this.parts[this.count] = MenuPart { kind: kind, start: start, length: bytes.length, action: action };
+        this.parts[this.count] = MenuPart {
+            action: action,
+            start: truncate<u16>(start),
+            length: truncate<u16>(bytes.length),
+            kind: kind,
+        };
         this.count += 1;
     }
 
-    fn title(borrow this, k: usize) -> Slice<u8> =>
-        this.text[this.parts[k].start..this.parts[k].start + this.parts[k].length];
+    fn title(borrow this, k: usize) -> Slice<u8> {
+        let from = this.parts[k].start as usize;
+        return this.text[from..from + this.parts[k].length as usize];
+    }
 
     /// How many parts it holds (menus' titles, items and separators, in order): for a host that builds the system's
     /// menus from it.
     public fn partCount(borrow this) -> usize => this.count;
+
+    /// How many of the parts described to it did not fit and are left out, the last ones: 0 when it holds them all.
+    public fn leftOut(borrow this) -> usize => this.missing;
 
     /// What part `k` is.
     public fn partKind(borrow this, k: usize) -> MenuPartKind =>

@@ -330,7 +330,9 @@ public fn countItems() -> usize {
 }
 ```
 
-A `MenuModel` holds up to 96 parts and 2,048 bytes of titles. What does not fit is left out.
+A `MenuModel` holds up to 512 parts (menus, items and separators) and 16,384 bytes of titles. From the first part that
+does not fit on, all are left out: `model.leftOut()` says how many, 0 when all are there. `systemMenu` below also says it
+on standard error.
 
 ### The system's menus
 
