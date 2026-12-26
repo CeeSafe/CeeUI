@@ -86,6 +86,7 @@ empty, look for a missing `@builder`.
 | `List { … }`, `Form { … }`, `Section(header) { … }` | Rows in cards, with a line between each two |
 | `OutlineGroup(title, mut selection, items)` | The app's items [in a tree](#a-tree), a row each |
 | `DisclosureGroup(title, mut open) { … }` | A title that shows and hides [what is under it](#a-title-that-opens) |
+| `EditableTable(title, mut place, mut cells, columns[..])` | Rows of cells [edited as in a spreadsheet](#a-table-that-is-edited) |
 | `Sheet(name) { … }`, `Alert(name, title, message) { … }` | A sheet or an alert, while it is presented |
 | `ConfirmationDialog(name, title) { … }` | A card of choices at the bottom of the window, while it is presented |
 | `SheetWhile(mut shown) { … }`, `AlertWhile`, `ConfirmationDialogWhile` | The same three, while a `bool` of your own is true: see [A sheet shown by your own state](#a-sheet-shown-by-your-own-state) |
@@ -1808,6 +1809,164 @@ public struct Options {
 
 The block is drawn only while `advanced` is true. A click on the title, Enter and Space change it, and Right and Left open
 and close it.
+
+### A table that is edited
+
+`EditableTable` shows rows of cells under titles, and the user edits them as in a spreadsheet: the lines of an invoice, a
+voucher or a price list. The rows stay the app's own. A type says how a cell is read and changed.
+
+```ceesafe
+import ceeui;
+
+public struct Line {
+    public details: String;
+    public account: usize?;
+    /// In hundredths.
+    public amount: i64;
+}
+
+public struct Accounts {
+    public names: Vector<String>;
+}
+
+impl PickerItems for Accounts {
+    fn count(borrow this) -> usize => this.names.length;
+    fn text(borrow this, index: usize) -> StringView => this.names[index].view();
+}
+
+public struct Lines {
+    public all: Vector<Line>;
+    public accounts: Accounts;
+}
+
+impl EditableCells for Lines {
+    fn rows(borrow this) -> usize => this.all.length;
+
+    fn value(borrow this, row: usize, column: usize) -> CellValue => match (column) {
+        0 => match (this.all[row].account) { Some(i) => CellValue.Item(i), null => CellValue.Empty },
+        1 => CellValue.Text(this.all[row].details.view()),
+        _ => CellValue.Number(this.all[row].amount),
+    };
+
+    fn change(borrow mut this, row: usize, column: usize, value: CellValue) -> bool {
+        match (value) {
+            CellValue.Item(i) => { this.all[row].account = Some(i); }
+            CellValue.Text(t) => {
+                this.all[row].details.clear();
+                this.all[row].details.append(t)!;
+            }
+            CellValue.Number(n) => {
+                if (n < 0) {
+                    return false;
+                }
+                this.all[row].amount = n;
+            }
+            _ => {
+                if (column != 0) {
+                    return false;
+                }
+                this.all[row].account = null;
+            }
+        }
+        return true;
+    }
+
+    fn choices(borrow this, row: usize, column: usize) -> (borrow dyn PickerItems)? => Some(borrow this.accounts);
+
+    fn addRow(borrow mut this) -> bool {
+        this.all.push(Line { details: String.create(), account: null, amount: 0 })!;
+        return true;
+    }
+}
+
+public struct Voucher {
+    public lines: Lines;
+    public at: CellPlace;
+    public wrong: bool;
+}
+
+@builder public fn voucherView(ui: borrow mut Ui, app: borrow mut Voucher) {
+    let columns = [
+        EditableColumn.choice("Account", 180.0),
+        EditableColumn.text("Details", 220.0),
+        EditableColumn.number("Amount", 110.0, 2).total(),
+    ];
+    EditableTable("Lines", mut app.at, mut app.lines, columns[..]).invalid(mut app.wrong).id("lines");
+}
+```
+
+`at` is the cell that the keys are on, `CellPlace.first()` at the start. The table fills its parent and scrolls, and draws
+only the rows in view. Its titles and sums stay, and go sideways with the rows.
+
+| Column | Its cells have | It is edited in |
+|---|---|---|
+| `EditableColumn.text(title, width)` | `CellValue.Text`, up to 512 bytes where it is edited | A text field |
+| `EditableColumn.number(title, width, decimals)` | `CellValue.Number`, counted in the last decimal: 1250 is 12.50 with 2 | A text field |
+| `EditableColumn.choice(title, width)` | `CellValue.Item`, the index of one of the cell's `choices` | A field that finds, as a [`SearchPicker`](#one-of-many-items)'s |
+| `EditableColumn.date(title, width, today)` | `CellValue.Day` | A field with a calendar, as a [`DateField`](#a-date-that-is-typed)'s |
+| `EditableColumn.check(title, width)` | `CellValue.Checked` | One click, or Space |
+
+Any of them can be `CellValue.Empty`. There are 32 columns at most.
+
+| Modifier of a column | What it does |
+|---|---|
+| `total()` | The sum of its numbers is under the rows |
+| `locked()` | Its cells are shown in grey and not edited |
+| `emptyText(text)` | What the list of a column of choices says when nothing is found |
+| `calendar(system, names)`, `firstWeekday(day)` | For a column of dates, as a `DateField`'s |
+
+| Method of `EditableCells` | What it says |
+|---|---|
+| `rows()`, `value(row, column)` | How many rows there are, and what a cell has |
+| `change(row, column, value)` | Takes what the user gave the cell. `false` refuses it |
+| `choices(row, column)` | What a cell of a column of choices can be. It may differ from row to row |
+| `isLocked(row, column)` | One cell is shown and not edited; none unless this says |
+| `addRow()`, `removeRow(row)` | Adds a row at the end, or removes one. `false`, as they are without them, when it does not |
+
+| Modifier of an `EditableTable` | What it does |
+|---|---|
+| `invalid(mut wrong)` | `wrong` is true while a cell has a text that is no number or no date, or one the app refused. Ask it before saving |
+| `columnWidths(mut widths[..])` | The user drags a title's edge, and `widths` has the columns' widths; 0 for a column's own |
+| `readOnly(on)` | Nothing is edited, added or removed |
+| `rowHeight(v)` | The height of a row, 30 points unless this says |
+| `emptyText(text)` | What it says when there are no rows |
+
+| Key | On a cell | While it is edited |
+|---|---|---|
+| Letters and digits | Begin an edit in place of what is there | |
+| Enter | Edits the cell; from a check box or a locked cell goes on | Keeps the text, and goes to the next cell |
+| F2 | Edits the cell | |
+| Tab, Shift-Tab | The next cell, or the one before | The same, and keeps the text |
+| Up, Down | The row above or below | The same, and keeps the text; in a choice and a date they are the list's and the date's |
+| Left, Right | The cell beside it | Move in the text |
+| Page Up, Page Down | A page of rows | |
+| Home, End | The row's first or last cell; with Control, the table's | Move in the text |
+| Escape | | Drops what was typed |
+| Delete, Backspace | Empties the cell | |
+| Control-Delete | `removeRow` | |
+| Control-Tab | Leaves the table | The same, and keeps the text |
+
+- From right to left, the columns, and Left and Right, change places.
+- Enter and Tab pass over cells that are not edited. Past the last cell they call `addRow`; when that adds none, Tab leaves
+  the table.
+- A press goes to a cell. A double click edits it, with the caret at the end of its text, and so do two taps of a finger.
+  After one press, typing replaces what the cell has.
+- The app gets a value when the edit is kept, not at each letter, and not when it is the one that was there. The arrow keys
+  in a date give each day.
+- A press anywhere else keeps the edit at once, so a Save button above the table finds it. A shortcut that saves takes the
+  focus from the table first (`ui.clearFocus()`) and saves a frame later.
+- A text that is no number or no date stays in its cell, which gets a red border. So does a value that `change` refused.
+  The user corrects it, or drops it with Escape.
+- Numbers are typed in Latin, Arabic or Persian digits, with `.` or `٫` for the decimals, and `,` or `٬` for thousands: then
+  three digits follow it. They are rounded to the column's decimals.
+- `change` may change other cells of the row too, as a price changes a total. The app can change any cell between frames; a
+  cell that is being edited then shows the app's value, and what was typed in it is gone.
+- `ui.revealSelection("lines")` brings the cell that the app put in `at` into view.
+- A text longer than 512 bytes is shown, and F2 does not open it: typing replaces it.
+- With two tables on a page, a press in one keeps what is edited in the other.
+- A screen reader hears a table with its size, and each cell's column. Its press on a cell edits it, and one on a check
+  box turns it.
+- Cells are not copied and pasted yet, a range of cells cannot be selected, and a cell has no look of the app's own.
 
 ### Moving rows
 

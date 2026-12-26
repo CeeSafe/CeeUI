@@ -141,6 +141,9 @@ A data grid is a virtual list whose rows are cut into columns under a header. Pr
 it. Dragging the edge at a title's right resizes the column. The header stays at the top, and follows the rows
 when they scroll sideways.
 
+It shows rows and does not edit them. For cells that the user edits as in a spreadsheet, there is
+[`EditableTable`](./views.md#a-table-that-is-edited).
+
 The grid is four calls: `Controls.dataGrid` opens it, `Controls.gridRow` opens a row, `Controls.gridCell` opens a
 cell in that row, and `Controls.endDataGrid` closes the grid.
 
