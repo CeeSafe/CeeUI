@@ -31,15 +31,18 @@ const ROW_PADDING_Y: f32 = 11.0;
 const SECTION_GAP: f32 = 20.0;
 
 /// The Decl a Style gives, without its variants: what the layout opens around a List's loose rows.
-fn declOf(style: Style) -> Decl {
+fn declOf(style: Style, rightToLeft: bool) -> Decl {
     var d = style.began.decl();
     applyProps(mut d, style.props);
+    if (rightToLeft) {
+        mirrorDecl(mut d);
+    }
     return d;
 }
 
 /// The card that holds a List's rows: as wide as the list, a line in the middle of each gap between two rows.
 fn rowsLook<region u>(ui: borrow Ui<u>, plain: bool) -> Style {
-    let rows = Style.column()
+    let rows = Style.column().directed()
         .w(Size.grow())
         .items(Items.Start)
         .px(ROW_PADDING_X)
@@ -65,7 +68,7 @@ fn drawList<region r, region u>(
     plain: bool,
     multi: bool,
 ) {
-    let grouping = ui.tree.beginGrouping(declOf(rowsLook(ui, plain)));
+    let grouping = ui.tree.beginGrouping(declOf(rowsLook(ui, plain), ui.rightToLeft));
     let rowMode = ui.presenting.rowMode;
     let listPlain = ui.presenting.listPlain;
     let selectList = ui.presenting.selectList;
@@ -186,13 +189,13 @@ fn drawSection<region r, region u>(
                     // In a plain List it stays at the top while the section's rows scroll under it.
                     let headerId = h ^ 0x68647220;
                     ui.open(
-                        Style.box().idHash(headerId).w(Size.grow()).px(ROW_PADDING_X).py(4.0).bg(
+                        Style.box().directed().idHash(headerId).w(Size.grow()).px(ROW_PADDING_X).py(4.0).bg(
                             ui.tone(SLATE_950),
                         ).keepDrawn(),
                     );
                     ui.notePinnedHeader(list, h, headerId);
                 } else {
-                    ui.open(Style.box().px(ROW_PADDING_X));
+                    ui.open(Style.box().directed().px(ROW_PADDING_X));
                 }
                 ui.label(text, note);
                 ui.close();
@@ -210,7 +213,7 @@ fn drawSection<region r, region u>(
     ui.close();
     match (footer) {
         Some(text) => {
-            ui.open(Style.box().px(ROW_PADDING_X));
+            ui.open(Style.box().directed().px(ROW_PADDING_X));
             ui.label(text, note);
             ui.close();
         }

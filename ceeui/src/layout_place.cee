@@ -565,11 +565,32 @@ fn emitOutline(l: borrow mut LayoutTree, area: Rect, radius: f32, outline: Gradi
     return emit(mut l, Command.Path(area, look));
 }
 
+/// The same in a reversed row, whose first child is its last from the left: after each child but the first.
+fn emitReversedDividers(l: borrow mut LayoutTree, index: usize, area: Rect, scroll: Vec2) -> bool {
+    let node = l.nodes.items[index];
+    let width = node.decl.border.width.betweenChildren;
+    let halfGap = (node.decl.layout.childGap / 2.0).floor();
+    let halfWidth = (width / 2.0).floor();
+    for (k in 1..node.childCount) {
+        let child = l.nodes.items[childOf(l, index, k)].area;
+        if (!emit(mut l, Command.Fill(Rect {
+            x: child.x + child.w + halfGap - halfWidth, y: area.y + scroll.y,
+            w: width, h: node.dims.h,
+        }, node.decl.border.color, Corners.all(0.0)))) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /// Border `betweenChildren` dividers, centred in the gaps (Clay emits these as rectangles).
 fn emitDividers(l: borrow mut LayoutTree, index: usize, area: Rect, scroll: Vec2) -> bool {
     let node = l.nodes.items[index];
     let layout = node.decl.layout;
     let width = node.decl.border.width.betweenChildren;
+    if (layout.reverse && layout.isRow()) {
+        return emitReversedDividers(mut l, index, area, scroll);
+    }
     let color = node.decl.border.color;
     // Clay halves these as uint16_t, i.e. with integer division; floor to match it exactly.
     let halfGap = (layout.childGap / 2.0).floor();
@@ -666,12 +687,19 @@ fn positionChildren<M: TextMetrics>(
         AxisAlign.End => true,
         _ => false,
     };
+    let atStart = match (mainAlign) {
+        AxisAlign.Start => true,
+        _ => false,
+    };
     if (atEnd && node.decl.clip.hides) {
         // As in CSS: what does not fit is past the start, and is cut there (a right-to-left text in its field).
         extra = inner - mainUsed;
+    } else if (row && layout.mirrored && inner < mainUsed && !(atStart && node.decl.clip.hides)) {
+        // It starts at the right, so what does not fit is past the left.
+        extra = inner - mainUsed;
     }
     let n = usizeF(count);
-    match (mainAlign) {
+    match (if (extra < 0.0) AxisAlign.End else mainAlign) {
         AxisAlign.Start => { extra = 0.0; }
         AxisAlign.Center => { extra /= 2.0; }
         AxisAlign.End => {}
@@ -699,14 +727,22 @@ fn positionChildren<M: TextMetrics>(
 
     // Children with a zIndex are drawn over those with a lower one, where they lie: a pass for each order.
     var pass = firstOrder(l, index);
+    let fromRight = row && layout.mirrored;
+    if (fromRight) {
+        startX += mainUsed + usizeF(count - 1) * betweenSpace;
+    }
     while (true) {
         var nextX = startX;
         var nextY = startY;
         for (j in 0..count) {
-            let k = if (layout.reverse) count - 1 - j else j;
+            // A mirrored row's from its right, so that they are drawn in the order they have in a left-to-right layout.
+            let k = if (layout.reverse != fromRight) count - 1 - j else j;
             let child = childOf(l, index, k);
             let m = marginOf(l, child);
             let cd = l.nodes.items[child].dims;
+            if (fromRight) {
+                nextX -= m.left + cd.w + m.right;
+            }
             if (row) {
                 nextY = layout.padding.top + m.top;
                 let whiteSpace = node.dims.h - layout.padding.top - layout.padding.bottom - m.top - m.bottom - cd.h;
@@ -733,7 +769,9 @@ fn positionChildren<M: TextMetrics>(
             if (drawsIn(l, child, pass) && !placeElement(mut l, child, position, metrics)) {
                 return false;
             }
-            if (row) {
+            if (fromRight) {
+                nextX -= m.left + layout.childGap + betweenSpace;
+            } else if (row) {
                 nextX += cd.w + m.right + layout.childGap + betweenSpace;
             } else {
                 nextY += cd.h + m.bottom + layout.childGap + betweenSpace;
@@ -886,7 +924,26 @@ fn placeWrapped<M: TextMetrics>(
             line.end,
             lines.stretch,
         ) else line.crossSize + lines.stretch;
-        let free = (innerMain - line.mainSize).max(0.0);
+        // Aligned items take their columns' widths, also where they are narrower: what is left past them, in a mirrored
+        // row, whose items go to its end.
+        var taken = line.mainSize;
+        match (columns) {
+            Some(c) => {
+                if (layout.mirrored) {
+                    for (i in start..line.end) {
+                        let at = (i % layout.columns as usize).min(c.count - 1);
+                        if (c.aligns[at] != null) {
+                            let child = childOf(l, index, i);
+                            let m = marginOf(l, child);
+                            taken += (c.widths[at] - m.left - l.nodes.items[child].dims.w - m.right).max(0.0);
+                        }
+                    }
+                }
+            }
+            null => {}
+        }
+        let left = innerMain - taken;
+        let free = if (row && layout.mirrored && mainAlign is AxisAlign.End) left else left.max(0.0);
         var lead: f32 = 0.0;
         var between: f32 = 0.0;
         let lc = usizeF(line.count);
@@ -935,7 +992,8 @@ fn placeWrapped<M: TextMetrics>(
                 Some(c) => {
                     let at = (i % layout.columns as usize).min(c.count - 1);
                     match (c.aligns[at]) {
-                        Some(a) => {
+                        Some(given) => {
+                            let a = if (layout.mirrored) given.mirrored() else given;
                             let spare = (c.widths[at] - cellMain).max(0.0);
                             cellMain += spare;
                             cellAlign = a.y();

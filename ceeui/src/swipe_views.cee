@@ -49,7 +49,7 @@ struct Swiping {
     };
 }
 
-/// What a row with swipe actions draws this frame: how far it is moved (to the right for those at its start), whether
+/// What a row with swipe actions draws this frame: how far it is moved towards its end (for those at its start), whether
 /// its buttons show and which, whether a full swipe presses the first, and whether the drag is past that point now
 /// (`full`: the first button alone shows).
 struct SwipeNow {
@@ -75,6 +75,9 @@ const SWIPE_SLOP: f32 = 6.0;
 const SWIPE_FAR: f32 = 1000000.0;
 
 impl<region r> Ui<r> {
+    /// 1 where a row goes to the right, -1 where it goes to the left.
+    fn wayAlong(borrow this) -> f32 => if (this.rightToLeft) -1.0 else 1.0;
+
     /// Follows the pointer for the row `h`, with buttons at its end (`trailing`) or its start (`leading`), from what
     /// the last frame laid out.
     fn swipeTrack(borrow mut this, h: u32, trailing: bool, leading: bool) -> SwipeNow {
@@ -93,7 +96,8 @@ impl<region r> Ui<r> {
             }
         }
         if (s.tracking == h && p.down) {
-            let dx = p.position.x - s.startX;
+            // Along the row, from its start: to the left in a right-to-left layout.
+            let dx = (p.position.x - s.startX) * this.wayAlong();
             if (!s.dragging && dx.abs() > SWIPE_SLOP) {
                 s.dragging = true;
             }
@@ -187,9 +191,12 @@ fn swipeLeadingId(h: u32) -> u32 => h ^ 0x6C656164;
 /// Opens the box a row with swipe actions is drawn in, moved as far as it is swiped, before the row.
 fn swipeBegin<region u>(ui: borrow mut Ui<u>, h: u32, offset: f32) {
     ui.open(
-        Style.row().idHash(h).w(Size.grow()).overlap().clip().alignXY(AxisAlign.End, AxisAlign.Center),
+        Style.row().directed().idHash(h).w(Size.grow()).overlap().clip().alignXY(AxisAlign.End, AxisAlign.Center),
     );
-    ui.open(Style.row().w(Size.grow()).alignXY(AxisAlign.Start, AxisAlign.Center).translate(offset, 0.0));
+    ui.open(Style.row().directed().w(Size.grow()).alignXY(AxisAlign.Start, AxisAlign.Center).translate(
+        offset * ui.wayAlong(),
+        0.0,
+    ));
 }
 
 /// After the row: the buttons on the side it is swiped to, slid in as far as the row is moved, and the box closed.
@@ -246,14 +253,20 @@ fn swipeStrip<region r, region u>(
     let room = now.full || (width > 0.0 && reveal > width);
     if (room) {
         let roomDx = if (now.leading) reveal - rowWidth else 0.0;
-        ui.open(Style.row().idHash(id ^ 0x726F6F6D).w(Size.fixed(reveal)).h(Size.grow()).translate(roomDx, 0.0));
+        ui.open(Style.row().directed().idHash(id ^ 0x726F6F6D).w(Size.fixed(reveal)).h(Size.grow()).translate(
+            roomDx * ui.wayAlong(),
+            0.0,
+        ));
         if (!now.leading && !now.full) {
             swipeFiller(mut ui, fill);
         }
     }
     if (!now.full) {
         let dx = if (room) 0.0 else if (now.leading) now.offset - rowWidth else width + now.offset;
-        ui.open(Style.row().idHash(id).h(Size.grow()).translate(dx, 0.0));
+        ui.open(Style.row().directed().idHash(id).h(Size.grow()).translate(
+            dx * ui.wayAlong(),
+            0.0,
+        ));
     }
     let saved = ui.aroundBegin(false, true);
     let swipeMode = ui.presenting.swipeMode;
@@ -307,6 +320,6 @@ fn swipeStrip<region r, region u>(
 
 /// The room between a strip of swipe buttons and the row, in the colour of the button beside it.
 fn swipeFiller<region u>(ui: borrow mut Ui<u>, colour: u32) {
-    ui.open(Style.row().w(Size.grow()).h(Size.grow()).bg(colour));
+    ui.open(Style.row().directed().w(Size.grow()).h(Size.grow()).bg(colour));
     ui.close();
 }
