@@ -172,6 +172,7 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `.buttonStyle(.borderedProminent)` | `.buttonStyle(ButtonStyle.BorderedProminent)`, on each button: a stack does not pass it on |
 | A `ButtonStyle` of your own, with `makeBody(configuration:)` | `.buttonStyle(ButtonStyle.Custom(f))`, `f` from a `Style` and a `ButtonState` to a `Style`: see [A button's look](./views.md#a-buttons-look) |
 | `.disabled(!ready)` on a button | `.disabled(!ready)` |
+| `.keyboardShortcut("s")`, `.keyboardShortcut("p", modifiers: [.command, .shift])` | `.keyboardShortcut("secondary-s")`, `.keyboardShortcut("secondary-shift-p")` |
 | `.keyboardShortcut(.defaultAction)`, `.cancelAction` | `.keyboardShortcut(KeyboardShortcut.DefaultAction)`, `KeyboardShortcut.CancelAction` |
 | `.onHover { … }` to change a look | `.hover((s) => …)` |
 | `.sheet(isPresented: $show) { … }` | `SheetWhile(mut app.show) { … }`, or `Sheet("name") { … }`, shown by `.presents("name")` or `ui.present("name")` |

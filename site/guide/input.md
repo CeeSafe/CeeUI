@@ -265,6 +265,31 @@ public fn paletteFrame(ui: borrow mut Ui, app: borrow mut Palette) {
 }
 ```
 
+A key that does what a button does needs no action: the button names it.
+
+```ceesafe
+import ceeui;
+
+public struct Voucher {
+    public saves: i32;
+}
+
+@builder public fn voucherBar(ui: borrow mut Ui, app: borrow mut Voucher) {
+    HStack {
+        Button("Save") { app.saves += 1; }.keyboardShortcut("secondary-s");
+        Button("Edit") {}.keyboardShortcut("f2");
+    }
+}
+```
+
+- It works while the button is drawn and not disabled. An item of a closed menu is not drawn: bind an action for it.
+- Under a sheet or an alert, only the buttons in it take theirs.
+- A key that also types or edits, such as `delete` or a letter alone, works only while no control has the focus. F1 to
+  F12, Escape, and a key with Control, Command or Alt work anywhere.
+- Of two buttons with one shortcut, the first that is not disabled is pressed.
+- An action bound to the same keystroke is triggered too. Use one or the other.
+- A text that is no keystroke does nothing.
+
 `secondary` is Command on macOS and Control elsewhere. A menu item that names the same action triggers it too.
 [State, actions and menus](./app.md) covers the keystroke syntax, key contexts, `ui.dispatch`, `Ui.bindingFor` and
 menus.

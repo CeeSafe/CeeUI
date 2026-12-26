@@ -508,3 +508,74 @@ fn aNavigationStackPushesAndGoesBack() -> Result<void, TestFailure> {
     sheetFrame(mut app, mut ui, mut platform, Scene.Nav)?;
     return Check.isTrue(ui.navigationPath("nav").isEmpty(), "the system's Back went back");
 }
+
+@builder fn keyBarView(app: borrow mut PresentState, ui: borrow mut Ui, off: bool, note: borrow mut FieldText) {
+    Button("Save") { app.done += 1; }.id("saveKey").keyboardShortcut("secondary-s").disabled(off);
+    Button("Save too") { app.copies += 1; }.id("second").keyboardShortcut("secondary-s");
+    Button("Edit") { app.sorted += 1; }.id("editKey").keyboardShortcut("f2");
+    Button("Delete") { app.deleted += 1; }.id("deleteKey").keyboardShortcut("delete");
+    Button("Wrong") { app.behind += 1; }.id("wrongKey").keyboardShortcut("no such key");
+    TextField("Note", mut note).id("note");
+    Sheet("shown") { Button("In it") { app.canceled += 1; }.id("inIt").keyboardShortcut("f2"); }
+}
+
+/// A frame of the bar with `stroke` pressed in it.
+fn keyBarFrame(
+    app: borrow mut PresentState,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    off: bool,
+    pressed: Keystroke?,
+) -> Result<void, TestFailure> {
+    platform.strokeRead = 0;
+    platform.strokeCount = 0;
+    match (pressed) {
+        Some(s) => {
+            platform.strokes[0] = s;
+            platform.strokeCount = 1;
+        }
+        null => {}
+    }
+    var note = FieldText.of("why");
+    ui.begin(mut platform);
+    keyBarView(mut app, mut ui, off, mut note);
+    return finish(mut ui, mut platform);
+}
+
+fn keyStroke(key: Key) -> Keystroke => Keystroke { key: Some(key), character: 0, modifiers: Modifiers.none() };
+
+@test
+fn aKeystrokePressesItsButton() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(600.0, 300.0, -1.0, -1.0);
+    var app = presentState();
+    var held = Modifiers.none();
+    held.control = true;
+    let save = Keystroke { key: null, character: 's', modifiers: held };
+    keyBarFrame(mut app, mut ui, mut platform, false, null)?;
+    keyBarFrame(mut app, mut ui, mut platform, false, Some(save))?;
+    Check.isTrue(app.done == 1 && app.copies == 0, "the first of two with one shortcut")?;
+    keyBarFrame(mut app, mut ui, mut platform, true, Some(save))?;
+    Check.isTrue(app.done == 1 && app.copies == 1, "a disabled one leaves it to the next")?;
+    // In a text field: Ctrl+S and F2 still, but Delete is the field's.
+    for (focused in [false, true]) {
+        if (focused) {
+            ui.setFocus(hashId("note"));
+        }
+        for (key in [Key.F2, Key.Delete]) {
+            keyBarFrame(mut app, mut ui, mut platform, false, Some(keyStroke(key)))?;
+        }
+        keyBarFrame(mut app, mut ui, mut platform, false, Some(save))?;
+    }
+    Check.isTrue(app.sorted == 2 && app.deleted == 1 && app.done == 3, "a key that edits is the field's")?;
+    // Under a sheet the page's are off, and the sheet's own on.
+    ui.present("shown");
+    for (_ in 0..2) {
+        keyBarFrame(mut app, mut ui, mut platform, false, null)?;
+    }
+    keyBarFrame(mut app, mut ui, mut platform, false, Some(keyStroke(Key.F2)))?;
+    keyBarFrame(mut app, mut ui, mut platform, false, Some(save))?;
+    return Check.isTrue(app.canceled == 1 && app.sorted == 2 && app.done == 3 && app.behind == 0, "the sheet's only");
+}
