@@ -578,3 +578,136 @@ fn theArrowsGoAlongTheTabs() -> Result<void, TestFailure> {
     }
     return Check.equalU64(1, active as u64); // the second is at the first's left
 }
+
+/// Where a field's text is to be: at its left, in its middle or at its right.
+enum Side {
+    AtLeft,
+    InMiddle,
+    AtRight,
+}
+
+/// A frame of one field, 200 wide, with its alignment.
+fn alignedFrame(
+    text: borrow mut Remark,
+    align: TextAlign?,
+    secure: bool,
+    prompt: StringView,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    ui.open(Style.column().w(Size.fixed(200.0)));
+    var field = if (secure) SecureField("Field", mut text) else TextField("Field", mut text);
+    match (align) {
+        Some(a) => { field = field.multilineTextAlignment(a); }
+        null => {}
+    }
+    field.id("field").prompt(prompt).draw(mut ui);
+    ui.close();
+    return endEntry(mut ui, mut platform);
+}
+
+fn fieldTextAt(ui: borrow Ui) -> Rect {
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Text(area, _) => { return area; }
+            _ => {}
+        }
+    }
+    return Rect.zero();
+}
+
+fn expectSide(what: StringView, side: Side, area: Rect) -> Result<void, TestFailure> => match (side) {
+    Side.AtLeft => expect(what, area.x, 12.0),
+    Side.InMiddle => expect(what, area.x + area.w / 2.0, 100.0),
+    Side.AtRight => expect(what, area.x + area.w, 188.0),
+};
+
+const LONG_LATIN: StringView = "A text that is a good deal longer than the field that it is written in";
+const LONG_ARABIC: StringView = "نص طويل جدا أطول بكثير من الحقل الذي كتب فيه هذا النص الطويل جدا";
+
+@test
+fn aFieldsAlignmentSaysItsSide() -> Result<void, TestFailure> {
+    for (rightToLeft in [false, true]) {
+        let start = if (rightToLeft) Side.AtRight else Side.AtLeft;
+        let aligns: [TextAlign?; 5] = [
+            null, Some(TextAlign.Start), Some(TextAlign.Left), Some(TextAlign.Center), Some(TextAlign.Right),
+        ];
+        // Of a Latin word, an Arabic one, and the prompt or a secret's dots.
+        let latin = [Side.AtLeft, start, Side.AtLeft, Side.InMiddle, Side.AtRight];
+        let arabic = [Side.AtRight, Side.AtRight, Side.AtLeft, Side.InMiddle, Side.AtRight];
+        let neither = [start, start, Side.AtLeft, Side.InMiddle, Side.AtRight];
+        for (k in 0usize..5) {
+            let texts: [StringView; 6] = ["Ada", "سند", "", "pin", LONG_LATIN, LONG_ARABIC];
+            for (t in 0usize..6) {
+                var storage = heap(1048576);
+                let memory = FixedBufferAllocator.over(mut storage.viewMut());
+                var ui = Ui.create(memory, UiCapacity.of(64));
+                var platform = platformAt(400.0, 200.0, -1.0, -1.0);
+                ui.setLayoutDirection(if (rightToLeft) LayoutDirection.RightToLeft else LayoutDirection.LeftToRight);
+                var text = Remark.of(texts[t]);
+                // From its first frame; one longer than the field shows its start, whatever its alignment.
+                for (_ in 0..2) {
+                    alignedFrame(mut text, aligns[k], t == 3, "hint", mut ui, mut platform)?;
+                    let side = if (t == 0) latin[k] else if (t == 1) arabic[k] else if (t < 4) neither[k]
+                        else if (t == 4) Side.AtLeft else Side.AtRight;
+                    expectSide(texts[t], side, fieldTextAt(ui))?;
+                }
+            }
+        }
+    }
+    return Ok();
+}
+
+@test
+fn anAlignedFieldKeepsItsCaretInView() -> Result<void, TestFailure> {
+    let aligns = [TextAlign.Left, TextAlign.Center, TextAlign.Right];
+    let empties = [12.0f32, 100.0, 188.0];
+    for (k in 0usize..3) {
+        var storage = heap(1048576);
+        let memory = FixedBufferAllocator.over(mut storage.viewMut());
+        var ui = Ui.create(memory, UiCapacity.of(64));
+        var platform = platformAt(400.0, 200.0, -1.0, -1.0);
+        var text = Remark.of("");
+        let align = Some(aligns[k]);
+        ui.setFocus(hashId("field"));
+        for (_ in 0..2) {
+            alignedFrame(mut text, align, false, "hint", mut ui, mut platform)?;
+        }
+        // The empty field's caret is where a text would be, beside the prompt or in its middle.
+        expect("the caret of the empty field", caretDrawn(ui), empties[k])?;
+        // Typed past the field's width, a few letters a frame, and deleted again.
+        for (_ in 0..12) {
+            typeChars(mut platform, "abcd");
+            for (_ in 0..3) {
+                alignedFrame(mut text, align, false, "hint", mut ui, mut platform)?;
+            }
+            let caret = caretDrawn(ui);
+            let area = fieldTextAt(ui);
+            expect("the caret after the text", caret, area.x + area.w)?;
+            Check.isTrue(caret >= 12.0 && caret <= 188.5, "in view")?;
+            if (area.w < 170.0) {
+                expectSide("while it fits", if (k == 0) Side.AtLeft else if (k == 1) Side.InMiddle else Side.AtRight, area)?;
+            }
+        }
+        Check.isTrue(fieldTextAt(ui).w > 188.0, "longer than the field")?;
+        Check.isTrue(!ui.needsFrame(), "and settled: it asks for no more frames")?;
+        for (_ in 0..48) {
+            platform.pressed = 1u64 << (keyIndex(Key.Backspace) as u64);
+            alignedFrame(mut text, align, false, "hint", mut ui, mut platform)?;
+            platform.pressed = 0;
+        }
+        for (_ in 0..2) {
+            alignedFrame(mut text, align, false, "hint", mut ui, mut platform)?;
+        }
+        Check.equalU64(0, text.len as u64)?;
+        expect("empty again", caretDrawn(ui), empties[k])?;
+        // A prompt longer than the field shows its start, with the caret there.
+        for (_ in 0..2) {
+            alignedFrame(mut text, align, false, LONG_LATIN, mut ui, mut platform)?;
+        }
+        expect("the prompt's start", fieldTextAt(ui).x, 12.0)?;
+        expect("and the caret at it", caretDrawn(ui), 12.0)?;
+    }
+    return Ok();
+}
