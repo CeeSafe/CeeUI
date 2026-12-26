@@ -8,7 +8,7 @@
 
 /// A day as a calendar calls it.
 @derive(Equal)
-public struct CalendarDay {
+public struct DateComponents {
     public year: i32;
     /// 1 to 12.
     public month: u32;
@@ -19,30 +19,30 @@ public struct CalendarDay {
 /// A calendar of twelve months, each of 28 to 31 days. The two functions are each other's reverse.
 public interface CalendarSystem {
     /// What `date` is called, or null for a date that the calendar does not reach.
-    fn dayOf(borrow this, date: Date) -> CalendarDay?;
+    fn dayOf(borrow this, date: Date) -> DateComponents?;
     /// The date of a day, or null when there is no such day: a month of 29 days has no day 30.
-    fn dateOf(borrow this, day: CalendarDay) -> Date?;
+    fn dateOf(borrow this, day: DateComponents) -> Date?;
 }
 
 /// The Gregorian calendar, which a `DatePicker` and a `DateField` have unless `.calendar` gives another.
 public struct GregorianCalendar {}
 
 impl CalendarSystem for GregorianCalendar {
-    fn dayOf(borrow this, date: Date) -> CalendarDay? =>
-        Some(CalendarDay { year: date.year(), month: date.month(), day: date.day() });
-    fn dateOf(borrow this, day: CalendarDay) -> Date? => Date.of(day.year, day.month, day.day);
+    fn dayOf(borrow this, date: Date) -> DateComponents? =>
+        Some(DateComponents { year: date.year(), month: date.month(), day: date.day() });
+    fn dateOf(borrow this, day: DateComponents) -> Date? => Date.of(day.year, day.month, day.day);
 }
 
 /// The first day of the month `date` is in, or null for a date out of the calendar's reach.
 fn monthStart(calendar: borrow dyn CalendarSystem, date: Date) -> Date? {
     let d = calendar.dayOf(date) ?? { return null; };
-    return calendar.dateOf(CalendarDay { year: d.year, month: d.month, day: 1 });
+    return calendar.dateOf(DateComponents { year: d.year, month: d.month, day: 1 });
 }
 
 /// The days of a month, 0 for one that the calendar does not reach.
 fn monthLength(calendar: borrow dyn CalendarSystem, year: i32, month: u32) -> u32 {
     for (less in 0u32..4) {
-        if (calendar.dateOf(CalendarDay { year: year, month: month, day: 31 - less }) != null) {
+        if (calendar.dateOf(DateComponents { year: year, month: month, day: 31 - less }) != null) {
             return 31 - less;
         }
     }
@@ -56,7 +56,7 @@ fn plusMonthsIn(calendar: borrow dyn CalendarSystem, date: Date, months: i64) ->
     let month = (at % 12 + 12) % 12;
     let year = truncate<i32>((at - month) / 12);
     let length = monthLength(calendar, year, truncate<u32>(month) + 1);
-    return calendar.dateOf(CalendarDay { year: year, month: truncate<u32>(month) + 1, day: d.day.min(length) });
+    return calendar.dateOf(DateComponents { year: year, month: truncate<u32>(month) + 1, day: d.day.min(length) });
 }
 
 /// Writes `date` as dd/MM/yyyy, or as yyyy-MM-dd of the Gregorian calendar when `calendar` does not reach it.
@@ -124,22 +124,22 @@ fn readDate(text: Slice<u8>, calendar: borrow dyn CalendarSystem, near: Date) ->
             return null; // the marks of a direction are passed over: they come with a pasted Arabic date
         }
     }
-    let base = calendar.dayOf(near) ?? CalendarDay { year: 0, month: 0, day: 0 };
-    var day = CalendarDay { year: base.year, month: base.month, day: parts[0] };
+    let base = calendar.dayOf(near) ?? DateComponents { year: 0, month: 0, day: 0 };
+    var day = DateComponents { year: base.year, month: base.month, day: parts[0] };
     if (count == 1 && lengths[0] == 8) {
-        day = CalendarDay {
+        day = DateComponents {
             year: truncate<i32>(parts[0] % 10000),
             month: parts[0] / 10000 % 100,
             day: parts[0] / 1000000,
         };
     } else if (count == 1 && lengths[0] == 6) {
-        day = CalendarDay {
+        day = DateComponents {
             year: nearestYear(parts[0] % 100, base.year),
             month: parts[0] / 100 % 100,
             day: parts[0] / 10000,
         };
     } else if (count == 3 && lengths[0] == 4 && lengths[1] <= 2 && lengths[2] <= 2) {
-        day = CalendarDay { year: truncate<i32>(parts[0]), month: parts[1], day: parts[2] };
+        day = DateComponents { year: truncate<i32>(parts[0]), month: parts[1], day: parts[2] };
     } else {
         if (count == 0 || lengths[0] > 2 || lengths[1] > 2 || lengths[2] == 3 || lengths[2] > 4) {
             return null;

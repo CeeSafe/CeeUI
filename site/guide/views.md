@@ -1023,7 +1023,29 @@ public struct Voucher {
 ```
 
 `today` completes a date that is typed in part, and is where the calendar of an empty field opens. The value is a `Date?`,
-a `Date` for one that is never empty, or a type of the app's own with `date` and `setDate`, the interface `DateStorage`.
+or a `Date` for one that is never empty.
+
+An app that keeps its days in a type of its own says how that type is a date, and gives a `Day?`:
+
+```ceesafe
+import ceeui;
+
+/// A day, as a count from 1970-01-01.
+public struct Day {
+    public days: i64;
+}
+
+impl DayValue for Day {
+    fn toDate(borrow this) -> Date? => Date.fromDaysSinceEpoch(this.days);
+    fn fromDate(date: Date) -> Self => Day { days: date.daysSinceEpoch() };
+}
+
+@builder public fn paidView(ui: borrow mut Ui, paid: borrow mut (Day?), today: Date) {
+    DateField("Paid", mut paid, today).todayButton("Today");
+}
+```
+
+For a `Day` that is never empty, or a value that is kept in another way, implement `DateStorage`: `date` and `setDate`.
 
 The text is read with Enter and when the field is left, not while it is typed. It is a day, a month and a year, with `/`,
 `-`, `.` or spaces between them, in Latin, Arabic or Persian digits. What is left out is that of the date in the field, or
@@ -1051,6 +1073,7 @@ of `today` when it is empty. With 26 December 2026 in it:
 | `required()` | Emptying the field does not clear the date |
 | `onChoose { … }` | Runs the block when the user gave another date, or cleared it |
 | `prompt(text)` | Shown dimmed while it is empty, in place of `dd/mm/yyyy` |
+| `todayButton(label)` | A button under the calendar that takes today, with its date on it |
 | `labelsHidden()`, `firstWeekday`, `calendarNames`, `calendar` | As those of the other controls and of a `DatePicker` |
 
 - A text that is no date stays in the field, with a red border, and the date is the one from before. **Ask `wrong` before
@@ -1075,11 +1098,11 @@ public struct TableCalendar {
 }
 
 impl CalendarSystem for TableCalendar {
-    fn dayOf(borrow this, date: Date) -> CalendarDay? {
+    fn dayOf(borrow this, date: Date) -> DateComponents? {
         let day = date.daysSinceEpoch();
         for (k in 1..this.starts.length) {
             if (day >= this.starts[k - 1] && day < this.starts[k]) {
-                return Some(CalendarDay {
+                return Some(DateComponents {
                     year: this.firstYear + truncate<i32>((k - 1) / 12),
                     month: truncate<u32>((k - 1) % 12) + 1,
                     day: truncate<u32>(day - this.starts[k - 1]) + 1,
@@ -1089,7 +1112,7 @@ impl CalendarSystem for TableCalendar {
         return null;
     }
 
-    fn dateOf(borrow this, day: CalendarDay) -> Date? {
+    fn dateOf(borrow this, day: DateComponents) -> Date? {
         if (day.year < this.firstYear || day.month < 1 || day.month > 12 || day.day < 1) {
             return null;
         }

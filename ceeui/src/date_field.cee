@@ -16,10 +16,22 @@ public interface DateStorage {
     fn setDate(borrow mut this, date: Date?);
 }
 
-impl DateStorage for Date? {
-    fn date(borrow this) -> Date? => this;
+/// A type of the app's own that is a day, as a count of days: `impl DayValue for Day`, and a `DateField` changes a `Day?`.
+public interface DayValue {
+    /// Its date, or null when it has none that a `Date` can be.
+    fn toDate(borrow this) -> Date?;
+    fn fromDate(date: Date) -> Self;
+}
+
+impl DayValue for Date {
+    fn toDate(borrow this) -> Date? => Some(this);
+    fn fromDate(date: Date) -> Self => date;
+}
+
+impl<D: DayValue> DateStorage for D? {
+    fn date(borrow this) -> Date? => match (this) { Some(d) => d.toDate(), null => null };
     fn setDate(borrow mut this, date: Date?) {
-        this = date;
+        this = match (date) { Some(d) => Some(D.fromDate(d)), null => null };
     }
 }
 
@@ -127,6 +139,7 @@ public struct DateFieldView<region r> {
     name: StringView<r>?;
     must: bool;
     untitled: bool;
+    todays: StringView<r>?;
     chosen: (borrow mut(r) fn())?;
     wrong: (borrow mut(r) bool)?;
     /// `wrong` was false when it was given.
@@ -151,6 +164,14 @@ public struct DateFieldView<region r> {
     public fn labelsHidden(this) -> DateFieldView<r> {
         var s = this;
         s.untitled = true;
+        return s;
+    }
+
+    /// Puts a button under the calendar that takes today, `label` and today's date on it: "Today 26/12/2026". Give it before
+    /// the modifiers.
+    public fn todayButton(this, label: StringView<r>) -> DateFieldView<r> {
+        var s = this;
+        s.todays = Some(label);
         return s;
     }
 
@@ -248,7 +269,7 @@ public struct DateFieldView<region r> {
         dateButton(mut ui, id, this.title, this.must, this.today, mut date, look);
         if (wasOpen) {
             // Not in the frame that opens it: the press on the button is outside of the calendar.
-            dateCalendar(mut ui, id, this.title, this.today, mut date, look);
+            dateCalendar(mut ui, id, this.title, this.todays, this.today, mut date, look);
         }
         dateLeft(mut ui, id, this.must, this.today, mut date, look);
         ui.close();
@@ -290,6 +311,7 @@ public fn DateField<region r>(
         name: null,
         must: false,
         untitled: false,
+        todays: null,
         chosen: null,
         wrong: null,
         cleared: false,
@@ -444,9 +466,8 @@ fn dateKeys(ui: borrow mut Ui, id: ControlId, must: bool, today: Date, date: bor
     }
     if (ui.dates.typing) {
         dateRead(mut ui, h, must, today, mut date, look);
-        if (ui.dates.typing) {
-            return; // no date to move
-        }
+        ui.dates.typing = false;
+        ui.dates.forget(h); // one that is no date goes, and the step is from the date there is
     }
     let from: Date? = date;
     date = match (from) {
@@ -510,7 +531,7 @@ fn dateCalendar(
     ui: borrow mut Ui,
     id: ControlId,
     title: StringView,
-    today: Date,
+    todays: StringView?, today: Date,
     date: borrow mut (Date?),
     look: DayLook,
 ) {
@@ -519,7 +540,16 @@ fn dateCalendar(
         return;
     }
     var cursor = ui.dates.cursor ?? today;
-    let taken = calendarDays(mut ui, id, title, mut cursor, look, false);
+    var taken = calendarDays(mut ui, id, title, mut cursor, look, false);
+    match (todays) {
+        Some(label) => {
+            if (todayButton(mut ui, id.part("today", -1), label, today, look)) {
+                cursor = today;
+                taken = true;
+            }
+        }
+        null => {}
+    }
     ui.dates.cursor = Some(cursor);
     if (taken) {
         date = Some(cursor);
@@ -537,13 +567,37 @@ fn dateCalendar(
     panelEnd(mut ui, id);
 }
 
+/// The button under the calendar: `label` and today's date. Whether it was pressed.
+@outOfLine
+fn todayButton(ui: borrow mut Ui, h: u32, label: StringView, today: Date, look: DayLook) -> bool {
+    let enabled = look.limits.has(today);
+    if (enabled) {
+        ui.registerFocusable(h);
+    }
+    let focused = ui.hasFocus(h);
+    var bytes = [0u8; 96];
+    var w = TextWriter.create(mut bytes[..]);
+    w.text(label);
+    w.byte(' ');
+    writeNumbers(mut w, look.calendar, today);
+    let style = Style.box().directed().idHash(h).w(Size.grow()).py(space(1.0)).rounded(Radius.Md).center()
+        .isFocused(focused).focus(Style.of().ring(2.0, ui.palette().ring, 0.0));
+    ui.open(if (enabled) style.cursor(Cursor.Pointer).hover(Style.of().bg(ui.tone(SLATE_700))) else style);
+    ui.labelBytes(w.written(), TextStyle.of().color(if (enabled) ui.palette().accent else ui.tone(SLATE_600)));
+    let node = ui.access(h, AccessRole.Button, w.written());
+    ui.accessFlag(node, ACCESS_DISABLED, !enabled);
+    ui.accessFlag(node, ACCESS_FOCUSED, focused);
+    ui.close();
+    return enabled && (ui.pressedOn(h) || ui.activatedByKey(h));
+}
+
 /// After the field `id` was drawn: a text typed in it is read once it is left, and its calendar closes when the focus
 /// goes to anything but the calendar.
 @outOfLine
 fn dateLeft(ui: borrow mut Ui, id: ControlId, must: bool, today: Date, date: borrow mut (Date?), look: DayLook) {
     let h = id.hash;
     if (ui.openPicker == h && ui.focusedId != 0 && ui.focusedId != id.part("days", -1)) {
-        var inside = false;
+        var inside = ui.focusedId == id.part("today", -1);
         for (k in 0i64..4) {
             inside = inside || ui.focusedId == id.part("step", k);
         }
