@@ -954,11 +954,20 @@ fn presentAlert<region u>(
     h: u32,
     title: StringView,
     message: StringView,
+    icon: SymbolView?,
     actions: borrow mut fn(borrow mut Ui<u>),
 ) {
-    if (ui.isPresentedHash(h) && drawAlert(mut ui, h, title, message, actions)) {
+    if (ui.isPresentedHash(h) && drawAlert(mut ui, h, title, message, icon, actions)) {
         ui.dismissHash(h);
     }
+}
+
+/// An alert's or a confirmation dialog's symbol, larger than one in a text unless it has a size of its own.
+@outOfLine
+fn drawDialogIcon(ui: borrow mut Ui, icon: SymbolView) {
+    var symbol = icon;
+    symbol.size = symbol.size ?? 28.0;
+    symbol.draw(mut ui);
 }
 
 /// The card of the alert `h`; whether something closed it.
@@ -967,10 +976,19 @@ fn drawAlert<region u>(
     h: u32,
     title: StringView,
     message: StringView,
+    icon: SymbolView?,
     actions: borrow mut fn(borrow mut Ui<u>),
 ) -> bool {
     let ids = ui.openModal(h, ALERT_Z, 300.0, true, title, false);
-    ui.label(title, ui.facing(TextStyle.of().bold().color(ui.tone(SLATE_100))));
+    match (icon) {
+        Some(symbol) => {
+            ui.open(Style.row().directed().w(Size.grow()).alignXY(AxisAlign.Start, AxisAlign.Center).gap(10.0));
+            drawDialogIcon(mut ui, symbol);
+            ui.label(title, ui.facing(TextStyle.of().bold().color(ui.tone(SLATE_100))));
+            ui.close();
+        }
+        null => { ui.label(title, ui.facing(TextStyle.of().bold().color(ui.tone(SLATE_100)))); }
+    }
     if (message.length > 0) {
         ui.label(message, ui.facing(TextStyle.of().color(ui.tone(SLATE_300))));
     }
@@ -1023,10 +1041,20 @@ public struct AlertView<region r, region u> {
     hash: u32;
     title: StringView<r>;
     message: StringView<r>;
+    icon: SymbolView<static>?;
     actions: borrow mut(r) fn(borrow mut Ui<u>);
 
+    /// A symbol beside its title, as SwiftUI's `.dialogIcon`: `.dialogIcon(SystemImage("questionmark.circle.fill")
+    /// .foregroundColor(BLUE_500))`. It is 28 points, unless it has a `.symbolSize`. A screen reader does
+    /// not read it.
+    public fn dialogIcon(this, icon: SymbolView<r>) -> AlertView<r, u> {
+        var s = this;
+        s.icon = Some(icon.kept());
+        return s;
+    }
+
     public fn draw(this, ui: borrow mut Ui<u>) {
-        presentAlert(mut ui, this.hash, this.title, this.message, this.actions);
+        presentAlert(mut ui, this.hash, this.title, this.message, this.icon, this.actions);
     }
 }
 
@@ -1035,7 +1063,7 @@ public fn Alert<region r, region u>(
     title: StringView<r>,
     message: StringView<r>,
     actions: borrow mut(r) @builder fn(borrow mut Ui<u>),
-) -> AlertView<r, u> => AlertView { hash: hashId(name), title: title, message: message, actions: actions };
+) -> AlertView<r, u> => AlertView { hash: hashId(name), title: title, message: message, icon: null, actions: actions };
 
 /// The confirmation dialog named by `h` while it is presented: `title` (none when empty) over a column of the buttons
 /// `actions` draws, as a menu's items, in a card at the bottom of the window; any of them closes it, as Escape, Back
@@ -1044,9 +1072,10 @@ fn presentConfirmation<region u>(
     ui: borrow mut Ui<u>,
     h: u32,
     title: StringView,
+    icon: SymbolView?,
     actions: borrow mut fn(borrow mut Ui<u>),
 ) {
-    if (ui.isPresentedHash(h) && drawConfirmation(mut ui, h, title, actions)) {
+    if (ui.isPresentedHash(h) && drawConfirmation(mut ui, h, title, icon, actions)) {
         ui.dismissHash(h);
     }
 }
@@ -1056,9 +1085,18 @@ fn drawConfirmation<region u>(
     ui: borrow mut Ui<u>,
     h: u32,
     title: StringView,
+    icon: SymbolView?,
     actions: borrow mut fn(borrow mut Ui<u>),
 ) -> bool {
     let ids = ui.openModal(h, ALERT_Z, 320.0, true, title, true);
+    match (icon) {
+        Some(symbol) => {
+            ui.open(Style.box().directed().w(Size.grow()).center());
+            drawDialogIcon(mut ui, symbol);
+            ui.close();
+        }
+        null => {}
+    }
     if (title.length > 0) {
         ui.open(Style.box().directed().w(Size.grow()).center());
         ui.label(title, TextStyle.of().size(13.0).color(ui.tone(SLATE_400)));
@@ -1080,10 +1118,20 @@ fn drawConfirmation<region u>(
 public struct ConfirmationDialogView<region r, region u> {
     hash: u32;
     title: StringView<r>;
+    icon: SymbolView<static>?;
     actions: borrow mut(r) fn(borrow mut Ui<u>);
 
+    /// A symbol above its title, as SwiftUI's `.dialogIcon`: `.dialogIcon(SystemImage("questionmark.circle.fill")
+    /// .foregroundColor(BLUE_500))`. It is 28 points, unless it has a `.symbolSize`. A screen reader does
+    /// not read it.
+    public fn dialogIcon(this, icon: SymbolView<r>) -> ConfirmationDialogView<r, u> {
+        var s = this;
+        s.icon = Some(icon.kept());
+        return s;
+    }
+
     public fn draw(this, ui: borrow mut Ui<u>) {
-        presentConfirmation(mut ui, this.hash, this.title, this.actions);
+        presentConfirmation(mut ui, this.hash, this.title, this.icon, this.actions);
     }
 }
 
@@ -1091,7 +1139,8 @@ public fn ConfirmationDialog<region r, region u>(
     name: StringView,
     title: StringView<r>,
     actions: borrow mut(r) @builder fn(borrow mut Ui<u>),
-) -> ConfirmationDialogView<r, u> => ConfirmationDialogView { hash: hashId(name), title: title, actions: actions };
+) -> ConfirmationDialogView<r, u> =>
+    ConfirmationDialogView { hash: hashId(name), title: title, icon: null, actions: actions };
 
 /// A sheet, an alert or a confirmation dialog shown by a `bool` of the app's own (`SheetWhile`, `AlertWhile`,
 /// `ConfirmationDialogWhile`).
@@ -1102,7 +1151,16 @@ public struct BoundCard<region r, region u> {
     shown: borrow mut(r) bool;
     title: StringView<r>;
     message: StringView<r>;
+    icon: SymbolView<static>?;
     content: borrow mut(r) fn(borrow mut Ui<u>);
+
+    /// An alert's symbol beside its title, or a confirmation dialog's above it, as `AlertView.dialogIcon`. A sheet has
+    /// none.
+    public fn dialogIcon(this, icon: SymbolView<r>) -> BoundCard<r, u> {
+        var s = this;
+        s.icon = Some(icon.kept());
+        return s;
+    }
 
     /// Its name, for what keeps its place while the views before it come and go: the focus in it, and its fields'.
     public fn id(this, name: StringView) -> BoundCard<r, u> {
@@ -1118,8 +1176,8 @@ public struct BoundCard<region r, region u> {
         let h = if (this.hash != 0) this.hash else ui.tree.idFor(0);
         let closed = match (this.kind) {
             BoundKind.Sheet => drawSheet(mut ui, h, this.content),
-            BoundKind.Alert => drawAlert(mut ui, h, this.title, this.message, this.content),
-            BoundKind.Confirmation => drawConfirmation(mut ui, h, this.title, this.content),
+            BoundKind.Alert => drawAlert(mut ui, h, this.title, this.message, this.icon, this.content),
+            BoundKind.Confirmation => drawConfirmation(mut ui, h, this.title, this.icon, this.content),
         };
         if (closed) {
             let shown = this.shown;
@@ -1138,7 +1196,7 @@ public fn SheetWhile<region r, region u>(
     shown: borrow mut(r) bool,
     content: borrow mut(r) @builder fn(borrow mut Ui<u>),
 ) -> BoundCard<r, u> =>
-    BoundCard { hash: 0, kind: BoundKind.Sheet, shown: shown, title: "", message: "", content: content };
+    BoundCard { hash: 0, kind: BoundKind.Sheet, shown: shown, title: "", message: "", icon: null, content: content };
 
 /// `AlertWhile(mut app.failed, "Not sent", "The server did not answer.") { Button("OK") {}; }`: an `Alert` shown while
 /// a `bool` of the app's own is true, as SwiftUI's `.alert(_:isPresented:)`. Any of its buttons sets it to false.
@@ -1148,7 +1206,15 @@ public fn AlertWhile<region r, region u>(
     message: StringView<r>,
     actions: borrow mut(r) @builder fn(borrow mut Ui<u>),
 ) -> BoundCard<r, u> =>
-    BoundCard { hash: 0, kind: BoundKind.Alert, shown: shown, title: title, message: message, content: actions };
+    BoundCard {
+        hash: 0,
+        kind: BoundKind.Alert,
+        shown: shown,
+        title: title,
+        message: message,
+        icon: null,
+        content: actions,
+    };
 
 /// `ConfirmationDialogWhile(mut app.leaving, "Discard your changes?") { … }`: a `ConfirmationDialog` shown while a
 /// `bool` of the app's own is true, as SwiftUI's `.confirmationDialog(_:isPresented:)`. Any of its buttons sets it to
@@ -1158,7 +1224,15 @@ public fn ConfirmationDialogWhile<region r, region u>(
     title: StringView<r>,
     actions: borrow mut(r) @builder fn(borrow mut Ui<u>),
 ) -> BoundCard<r, u> =>
-    BoundCard { hash: 0, kind: BoundKind.Confirmation, shown: shown, title: title, message: "", content: actions };
+    BoundCard {
+        hash: 0,
+        kind: BoundKind.Confirmation,
+        shown: shown,
+        title: title,
+        message: "",
+        icon: null,
+        content: actions,
+    };
 
 /// `NavigationLink("Alice", 7)`: a row that pushes `value` on the NavigationStack around it, with a chevron at its
 /// end. The stack's block shows the new top (`ui.navigationTop()`) from the next frame.

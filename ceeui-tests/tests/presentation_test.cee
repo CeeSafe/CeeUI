@@ -579,3 +579,113 @@ fn aKeystrokePressesItsButton() -> Result<void, TestFailure> {
     keyBarFrame(mut app, mut ui, mut platform, false, Some(save))?;
     return Check.isTrue(app.canceled == 1 && app.sorted == 2 && app.done == 3 && app.behind == 0, "the sheet's only");
 }
+
+/// Which dialog a test draws, and whether with an icon.
+struct MarkedDialog<region r> {
+    shown: bool;
+    kind: i32;
+    icon: bool;
+    title: StringView<r>;
+}
+
+fn markedFrame(
+    d: borrow mut MarkedDialog,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    let symbol = SystemImage("questionmark.circle.fill").foregroundColor(BLUE_500);
+    let small = SystemImage("info.circle").symbolSize(20.0);
+    let title = d.title;
+    ui.begin(mut platform);
+    if (d.kind == 0) {
+        let a = Alert("ask", title, "Are you sure?") { Button("No") {}.role(ButtonRole.Cancel); };
+        (if (d.icon) a.dialogIcon(symbol) else a).draw(mut ui);
+    } else if (d.kind == 1) {
+        let c = ConfirmationDialog("ask", title) { Button("No") {}.role(ButtonRole.Cancel); };
+        (if (d.icon) c.dialogIcon(symbol) else c).draw(mut ui);
+    } else {
+        let w = AlertWhile(mut d.shown, title, "Are you sure?") { Button("No") {}.role(ButtonRole.Cancel); };
+        (if (d.icon) w.dialogIcon(small) else w).draw(mut ui);
+    }
+    return finish(mut ui, mut platform);
+}
+
+/// Where the first symbol and the first text of the frame are.
+fn markAndTitle(ui: borrow Ui) -> [Rect; 2] {
+    var found = [Rect.zero(); 2];
+    var texts = 0;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.IconDraw(area, _) => { found[0] = area; }
+            Command.Text(area, _) => {
+                if (texts == 0) {
+                    found[1] = area;
+                }
+                texts += 1;
+            }
+            _ => {}
+        }
+    }
+    return found;
+}
+
+@test
+fn aDialogsIconIsBesideItsTitle() -> Result<void, TestFailure> {
+    for (rightToLeft in [false, true]) {
+        for (kind in 0..3) {
+            for (icon in [false, true]) {
+                var storage = heap(1048576);
+                let memory = FixedBufferAllocator.over(mut storage.viewMut());
+                var ui = Ui.create(memory, UiCapacity.of(64));
+                ui.setLayoutDirection(if (rightToLeft) LayoutDirection.RightToLeft else LayoutDirection.LeftToRight);
+                var platform = platformAt(600.0, 400.0, -1.0, -1.0);
+                var d = MarkedDialog { shown: true, kind: kind, icon: icon, title: "Delete" };
+                ui.present("ask");
+                for (_ in 0..2) {
+                    markedFrame(mut d, mut ui, mut platform)?;
+                }
+                let at = markAndTitle(ui);
+                let mark = at[0];
+                let title = at[1];
+                if (!icon) {
+                    Check.isTrue(mark.w == 0.0 && title.w > 0.0, "no symbol, unless it has one")?;
+                    continue;
+                }
+                let size: f32 = if (kind == 2) 20.0 else 28.0;
+                Check.isTrue(mark.w == size && mark.h == size, "28 points, or its own size")?;
+                let middle = mark.y + mark.h / 2.0;
+                if (kind == 1) {
+                    Check.isTrue(mark.y + mark.h <= title.y, "above a confirmation dialog's title")?;
+                    Check.isTrue((mark.x + mark.w / 2.0 - 300.0).abs() < 0.6, "in the middle")?;
+                } else {
+                    Check.isTrue((middle - title.y - title.h / 2.0).abs() < 0.6, "on the title's line")?;
+                    let gap = if (rightToLeft) mark.x - (title.x + title.w) else title.x - (mark.x + mark.w);
+                    Check.isTrue((gap - 10.0).abs() < 0.6, "at the side the layout starts from")?;
+                }
+            }
+        }
+    }
+    return Ok();
+}
+
+@test
+fn aLongTitleWrapsBesideItsIcon() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(600.0, 400.0, -1.0, -1.0);
+    var d = MarkedDialog {
+        shown: true,
+        kind: 0,
+        icon: true,
+        title: "Delete this voucher and all of the entries that belong to it, with their files?",
+    };
+    ui.present("ask");
+    for (_ in 0..2) {
+        markedFrame(mut d, mut ui, mut platform)?;
+    }
+    // The card is as wide as the window lets it, less 16 points at each side, and 20 of padding.
+    let at = markAndTitle(ui);
+    Check.isTrue(at[0].w == 28.0, "the symbol keeps its size")?;
+    return Check.isTrue(at[1].x >= at[0].x + 38.0 && at[1].x + at[1].w <= 564.5, "and the title its lines, in the card");
+}

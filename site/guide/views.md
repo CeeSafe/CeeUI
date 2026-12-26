@@ -1646,6 +1646,17 @@ Alert("delete", "Delete the voucher?", "") {
 }
 ```
 
+`.dialogIcon(symbol)` puts a symbol beside the title, at the right in a [right-to-left layout](#right-to-left-layouts), or
+above the title of a `ConfirmationDialog`. It is 28 points, unless it has a `.symbolSize`. A screen reader does not read
+it, so the text says what it is about:
+
+```ceesafe view
+Alert("ask", "Delete", "Do you want to delete the voucher?") {
+    Button("Yes") {}.role(ButtonRole.Destructive);
+    Button("No") {}.role(ButtonRole.Cancel).keyboardShortcut(KeyboardShortcut.DefaultAction);
+}.dialogIcon(SystemImage("questionmark.circle.fill").foregroundColor(BLUE_500));
+```
+
 On a page or in a sheet, `KeyboardShortcut.DefaultAction` gives a button Enter while nothing but a text field has the
 focus, and `KeyboardShortcut.CancelAction` gives it Escape. Under a sheet or an alert the page's buttons get neither.
 
