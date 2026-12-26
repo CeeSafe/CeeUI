@@ -553,6 +553,23 @@ fn aButtonAboveFindsWhatWasTypedInADateField() -> Result<void, TestFailure> {
     Check.isTrue(app.seen == Some(calendarDate(2026, 12, 6)) && app.due == null, "a New")?;
     Check.isFalse(textDrawn(ui, "06/12/2026"), "and it is not shown")?;
     app.empties = false;
+    // The window draws only the frames asked for: one more shows the date in the place of what was typed.
+    contractType(mut app, mut ui, mut platform, "due", "5")?;
+    platform.pointerState.position = save;
+    for (phase in 0..3) {
+        platform.pointerState.pressed = phase == 1;
+        platform.pointerState.down = phase == 1;
+        platform.pointerState.released = phase == 2;
+        contractFrame(mut app, mut ui, mut platform, "", null)?;
+    }
+    platform.pointerState.released = false;
+    for (_ in 0..5) {
+        if (ui.needsFrame()) {
+            contractFrame(mut app, mut ui, mut platform, "", null)?;
+        }
+    }
+    Check.isTrue(shownIn(ui, "due") == "05/12/2026", "the date is shown")?;
+    app.due = null;
 
     // A press on the field takes nothing. One elsewhere does, and the typing goes on: a finger that moves the page
     // begins with one.
