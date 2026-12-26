@@ -26,6 +26,8 @@ struct Voucher {
     account: usize?;
     other: usize?;
     required: bool;
+    /// Its default and cancel buttons are drawn after the pickers, not before them.
+    after: bool;
     chosen: i32;
     saved: i32;
     canceled: i32;
@@ -36,20 +38,28 @@ fn voucher() -> Voucher => Voucher {
     account: null,
     other: null,
     required: false,
+    after: false,
     chosen: 0,
     saved: 0,
     canceled: 0,
 };
 
 @builder fn voucherView(app: borrow mut Voucher, ui: borrow mut Ui) {
-    Button("Save") { app.saved += 1; }.id("save").keyboardShortcut(KeyboardShortcut.DefaultAction);
-    Button("Cancel") { app.canceled += 1; }.id("cancel").keyboardShortcut(KeyboardShortcut.CancelAction);
+    if (!app.after) {
+        Button("Save") { app.saved += 1; }.id("save").keyboardShortcut(KeyboardShortcut.DefaultAction);
+        Button("Cancel") { app.canceled += 1; }.id("cancel").keyboardShortcut(KeyboardShortcut.CancelAction);
+    }
     if (app.required) {
         SearchPicker("Account", mut app.account, app.ledger).required().id("account");
         SearchPicker("Other", mut app.other, app.ledger).required().labelsHidden().id("other");
     } else {
         SearchPicker("Account", mut app.account, app.ledger).id("account").onChoose { app.chosen += 1; };
         SearchPicker("Other", mut app.other, app.ledger).emptyText("Nothing").labelsHidden().id("other");
+    }
+    // Drawn after them too: Enter and Escape in an open list are not this one's either.
+    if (app.after) {
+        Button("Post") { app.saved += 1; }.id("post").keyboardShortcut(KeyboardShortcut.DefaultAction);
+        Button("Close") { app.canceled += 1; }.id("close").keyboardShortcut(KeyboardShortcut.CancelAction);
     }
 }
 
@@ -367,4 +377,25 @@ fn aSearchPickerOfTwentyThousand() -> Result<void, TestFailure> {
     app.ledger.many = 16;
     voucherKeys(mut app, mut ui, mut platform, [Key.PageDown, Key.Enter][..])?;
     return Check.isTrue(app.account == Some(9), "the last of six");
+}
+
+@test
+fn anOpenListsEnterAndEscapeAreNotTheButtonsAfterIt() -> Result<void, TestFailure> {
+    var storage = heap(4194304);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(600.0, 700.0, -1.0, -1.0);
+    var app = voucher();
+    app.after = true;
+    voucherFrame(mut app, mut ui, mut platform, "", null)?;
+    ui.setFocus(hashId("account"));
+    voucherFrame(mut app, mut ui, mut platform, "", null)?;
+    voucherType(mut app, mut ui, mut platform, "sal")?;
+    voucherKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
+    Check.isTrue(app.account == Some(7) && app.saved == 0, "Enter took the row, and saved nothing")?;
+    voucherType(mut app, mut ui, mut platform, "sal")?;
+    voucherKeys(mut app, mut ui, mut platform, [Key.Escape][..])?;
+    Check.isTrue(app.canceled == 0, "Escape closed the list alone")?;
+    voucherKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
+    return Check.isTrue(app.saved == 1, "the next Enter saves");
 }
