@@ -250,6 +250,9 @@ fn aReaderWritesThePlainFields() -> Result<void, TestFailure> {
     Check.isTrue(ui.accessSetValue(hashId("old"), "new".bytes()), "taken")?;
     Check.isTrue(ui.accessSetValue(hashId("plain"), "simple".bytes()), "taken")?;
     Check.isTrue(ui.accessSetValue(hashId("placed"), "put".bytes()), "taken")?;
+    // Three fields: three frames.
+    writtenFrame(mut app, mut ui, mut platform)?;
+    writtenFrame(mut app, mut ui, mut platform)?;
     writtenFrame(mut app, mut ui, mut platform)?;
     Check.isTrue(app.old.view() == "new" && app.plain.view() == "simple", "the two of the controls")?;
     Check.isTrue(app.placed.view() == "put" && app.caret == 3, "and the one whose caret the app keeps")?;
@@ -272,6 +275,38 @@ fn aReaderWritesThePlainFields() -> Result<void, TestFailure> {
     Check.isTrue(ui.accessInsert(hashId("plain"), "r".bytes()), "taken")?;
     writtenFrame(mut app, mut ui, mut platform)?;
     return Check.isTrue(app.plain.view() == "simpler", "at its end");
+}
+
+/// A tool writes into two fields before one frame: each field's writes are done in a frame of its own, so that the
+/// first has the focus and its selection while its text is written.
+@test
+fn aReaderWritesTwoFieldsAtOnce() -> Result<void, TestFailure> {
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(800.0, 600.0, -1.0, -1.0);
+    var app = aWritten("Hello world");
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.accessWriteRoom() == 8, "eight may wait")?;
+    Check.isTrue(ui.accessSelect(hashId("remark"), 5, 0), "taken")?;
+    Check.isTrue(ui.accessInsert(hashId("remark"), "Howdy".bytes()), "taken")?;
+    Check.isTrue(ui.accessSelect(hashId("notes"), 3, 3), "taken")?;
+    Check.isTrue(ui.accessInsert(hashId("notes"), "!".bytes()), "taken")?;
+    Check.isTrue(ui.accessInsert(hashId("remark"), "?".bytes()), "taken")?;
+    Check.isTrue(ui.accessWriteRoom() == 3, "five wait")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.remark.view() == "Howdy world" && app.notes.view() == "one", "the first field's, in its place")?;
+    Check.isTrue(ui.hasFocus(hashId("remark")) && ui.accessWriteRoom() == 5, "with the focus; three wait")?;
+    // What is written while the others wait keeps its place behind them, and its text.
+    Check.isTrue(ui.accessSetValue(hashId("old"), "new".bytes()), "taken")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.remark.view() == "Howdy world" && app.notes.view() == "one!", "the second's, a frame later")?;
+    Check.isTrue(ui.hasFocus(hashId("notes")) && ui.accessWriteRoom() == 6, "the focus is the second's")?;
+    // The first field again: it has no focus now, so the text is put at its end.
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.remark.view() == "Howdy world?" && app.old.view() == "old", "in the order they were written")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    return Check.isTrue(app.old.view() == "new" && ui.accessWriteRoom() == 8, "the last, and all the room");
 }
 
 /// What a reader may leave waiting, and what becomes of a write that no field takes.
@@ -298,6 +333,8 @@ fn aReadersWritesHaveTheirLimits() -> Result<void, TestFailure> {
     Check.isTrue(app.old.view() == "old", "by the frame after")?;
     Check.isTrue(ui.accessSetValue(hashId("plain"), long[0..4000]), "beside the one that waits")?;
     Check.isTrue(!ui.accessSetValue(hashId("plain"), long[0..91]), "and no more")?;
+    writtenFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.old.view() == "during" && app.plain.view() == "plain", "one field's in a frame")?;
     writtenFrame(mut app, mut ui, mut platform)?;
     Check.isTrue(app.old.view() == "during" && app.plain.len == 2048, "each its own text")?;
     // Eight wait at most, and the room is there again after a frame.

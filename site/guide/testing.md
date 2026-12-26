@@ -238,6 +238,7 @@ After a frame, the `Ui` has the list a screen reader is given. A test reads it, 
 | `ui.accessSetValue(id, utf8)` | Writes a text field's whole text, as a reader does; the next frame's field takes it |
 | `ui.accessSelect(id, caret, anchor)` | Sets a field's caret and selection, and gives it the focus |
 | `ui.accessInsert(id, utf8)` | Replaces a field's selection |
+| `ui.accessWriteRoom()` | How many more writes may wait: eight less those that do. A frame does one field's |
 
 These lines are from `ceeui-tests/tests/access_test.cee`. `nodeNamed` is the test's own helper, which finds a
 node by its label:

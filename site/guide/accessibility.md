@@ -274,8 +274,11 @@ write, and the next frame's field does it as an edit by the user: `.onEdit` runs
   `textInputEx` keeps a caret and no selection, and `textInput` edits at its end.
 - A `TextEditor` undoes a write as it undoes typing when it had the focus. What was written while it had none is not
   in its history.
-- Eight writes wait for a frame at most, and their texts together are at most 4096 bytes. A call that finds no room
-  returns false.
+- A frame does the writes of one field, in their order, and those of the next field wait for the frame after it. A
+  tool that selects in one field, writes there and goes on to another before a frame finds each field with the
+  focus and its selection while its text is written.
+- Eight writes wait at most, and their texts together are at most 4096 bytes. A call that finds no room returns
+  false. `ui.accessWriteRoom()` is how many more may wait: what passes a reader's writes on asks it first.
 - A write into a field that the next frame does not draw is dropped.
 
 ```ceesafe skip
