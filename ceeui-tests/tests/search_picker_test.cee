@@ -4,7 +4,7 @@
 
 import ceeui;
 
-const LEDGER_CODES: [StringView; 8] = ["101", "102", "201", "202", "301", "302", "401", "١٠٥"];
+const LEDGER_CODES: [StringView; 8] = ["101", "102", "201", "202", "301", "302", "10", "١٠٥"];
 const LEDGER_NAMES: [StringView; 8] = [
     "Cash in Riyadh", "Bank of Riyadh", "الإدارة العامة", "مكتبة الأحمدي", "Riyadh rent", "Café Été", "ΑΘΗΝΑ Москва",
     "Salaries",
@@ -336,12 +336,12 @@ fn aSearchPickerByThePointer() -> Result<void, TestFailure> {
     voucherFrame(mut app, mut ui, mut platform, "sal", null)?;
     voucherFrame(mut app, mut ui, mut platform, "", null)?;
     Check.isTrue(shownIn(ui, "account") == "sal" && rowsOf(ui) == 1, "typed over it")?;
-    // A press on the other one closes this list, which shows its choice again, and opens the other's.
+    // A press on the other one closes this list, and opens the other's.
     let other = ControlId.named("other").part("drop", -1);
     ui.setFocus(hashId("other"));
     voucherFrame(mut app, mut ui, mut platform, "", null)?;
     voucherClick(mut app, mut ui, mut platform, voucherPlace(ui, other))?;
-    Check.isTrue(shownIn(ui, "account") == "مكتبة الأحمدي" && app.account == Some(3), "the first one's choice")?;
+    Check.isTrue(shownIn(ui, "account") == "Salaries" && app.account == Some(7), "the first one took the only one found")?;
     Check.isTrue(ui.boxOfHash(accountList()) == null && rowsOf(ui) == 8, "one list")?;
     voucherClick(mut app, mut ui, mut platform, Vec2 { x: 590.0, y: 690.0 })?;
     return Check.isTrue(rowsOf(ui) == 0 && app.other == null, "a press elsewhere closes it");
@@ -398,4 +398,60 @@ fn anOpenListsEnterAndEscapeAreNotTheButtonsAfterIt() -> Result<void, TestFailur
     Check.isTrue(app.canceled == 0, "Escape closed the list alone")?;
     voucherKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
     return Check.isTrue(app.saved == 1, "the next Enter saves");
+}
+
+@test
+fn aSearchPickerThatIsLeftTakesWhatItsTextMeans() -> Result<void, TestFailure> {
+    var storage = heap(4194304);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(600.0, 700.0, -1.0, -1.0);
+    var app = voucher();
+    voucherFrame(mut app, mut ui, mut platform, "", null)?;
+    // "10" is a whole code, and the start of others; "302" is one too, "salar" finds one item, "ادارة العامة" the words of one; "riyadh" finds three, "zzz" none, and
+    // " " is no text.
+    let typed: [StringView; 9] = ["10", "10 ", "302", "salar", "ادارة عامة", "bank of riyadh ", "riyadh", "zzz", " "];
+    let meant: [usize?; 9] = [Some(6), Some(6), Some(5), Some(7), Some(2), Some(1), Some(4), Some(4), Some(4)];
+    for (i in 0..9) {
+        // Left for the page, for a picker drawn after it, and for one drawn before it.
+        for (way in 0..3) {
+            app.account = Some(4);
+            app.other = Some(4);
+            ui.setFocus(hashId("save"));
+            voucherFrame(mut app, mut ui, mut platform, "", null)?;
+            ui.setFocus(hashId(if (way == 2) "other" else "account"));
+            voucherFrame(mut app, mut ui, mut platform, "", null)?;
+            voucherType(mut app, mut ui, mut platform, typed[i])?;
+            Check.isTrue(app.account == Some(4) && app.other == Some(4), "not while it is typed")?;
+            ui.setFocus(hashId(if (way == 0) "save" else if (way == 1) "other" else "account"));
+            for (_ in 0..2) {
+                voucherFrame(mut app, mut ui, mut platform, "", null)?;
+            }
+            let here = if (way == 2) app.other else app.account;
+            let there = if (way == 2) app.account else app.other;
+            if (here != meant[i] || there != Some(4)) {
+                return Check.fail(typed[i]);
+            }
+        }
+    }
+    // By a click elsewhere, and not after Escape. Items that have the same text are not told apart.
+    ui.setFocus(hashId("account"));
+    voucherFrame(mut app, mut ui, mut platform, "", null)?;
+    voucherType(mut app, mut ui, mut platform, "101")?;
+    voucherClick(mut app, mut ui, mut platform, Vec2 { x: 590.0, y: 690.0 })?;
+    Check.isTrue(app.account == Some(0) && shownIn(ui, "account") == "Cash in Riyadh", "a click elsewhere")?;
+    ui.setFocus(hashId("account"));
+    voucherFrame(mut app, mut ui, mut platform, "", null)?;
+    voucherType(mut app, mut ui, mut platform, "102")?;
+    voucherKeys(mut app, mut ui, mut platform, [Key.Escape][..])?;
+    ui.setFocus(hashId("save"));
+    voucherFrame(mut app, mut ui, mut platform, "", null)?;
+    Check.isTrue(app.account == Some(0), "Escape gave it back")?;
+    app.ledger.many = 16;
+    ui.setFocus(hashId("account"));
+    voucherFrame(mut app, mut ui, mut platform, "", null)?;
+    voucherType(mut app, mut ui, mut platform, "102")?;
+    ui.setFocus(hashId("save"));
+    voucherFrame(mut app, mut ui, mut platform, "", null)?;
+    return Check.isTrue(app.account == Some(0), "two have that code");
 }

@@ -853,8 +853,10 @@ first word come first, and the others after them, each in the app's order. These
 | `onChoose { … }` | Runs the block when the user chose another item, or cleared the choice |
 | `labelsHidden()` | The field and its button, without the title |
 
-- The choice changes when an item is taken, and not while the user types. A field left empty clears it, unless it is
-  `required()`, and a text that is no item's goes when the field is left.
+- The choice changes when an item is taken, and not while the user types.
+- A field that is left while it is typed in, as by a click on another one, takes the item whose whole code or text was
+  typed, or the only one found. When there is none, or several, the choice is the one from before. Left empty it has no
+  choice, unless it is `required()`.
 - The items are searched when the text changes and when the list opens, not in each frame. Only the rows in view are drawn.
 - It searches the first `SEARCH_ITEMS_MOST` items, 65,536, and the first 512 letters of each, its code and its text
   together. A longer list belongs in a database, which is asked for a part of it.
