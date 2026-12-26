@@ -576,16 +576,25 @@ fn searchField(
     }
 }
 
+/// The box of the button beside a field that opens its list or its calendar.
+@outOfLine
+fn openDrop(ui: borrow mut Ui, button: u32) {
+    let look = Style.box().directed().idHash(button).px(space(2.0)).cursor(Cursor.Pointer)
+        .hover(Style.of().bg(ui.tone(SLATE_700)));
+    if (ui.fieldsBare) {
+        ui.open(look.h(Size.grow()).alignXY(AxisAlign.Center, AxisAlign.Center));
+        return;
+    }
+    ui.open(look.py(space(2.5)).rounded(Radius.Md).bg(ui.tone(SLATE_800)).border(1.0, ui.tone(SLATE_600)));
+}
+
 /// The button beside the field, which opens and closes the list.
 @outOfLine
 fn searchButton(ui: borrow mut Ui, id: ControlId, title: StringView, selection: usize?, items: borrow dyn PickerItems) {
     let h = id.hash;
     let button = id.part("drop", -1);
     let open = ui.presenting.openList == h;
-    ui.open(
-        Style.box().directed().idHash(button).px(space(2.0)).py(space(2.5)).rounded(Radius.Md).cursor(Cursor.Pointer)
-            .bg(ui.tone(SLATE_800)).border(1.0, ui.tone(SLATE_600)).hover(Style.of().bg(ui.tone(SLATE_700))),
-    );
+    openDrop(mut ui, button);
     if (ui.pressedOn(button)) {
         if (open) {
             searchClose(mut ui, h);
@@ -612,7 +621,10 @@ fn searchList(
     items: borrow dyn PickerItems,
 ) {
     let h = id.hash;
-    let whole = ui.boxOfHash(id.part("whole", -1)) ?? { return; };
+    let whole = ui.boxOfHash(id.part("whole", -1)) ?? {
+        ui.requestFrame(); // the field is drawn for the first time: its place is known in the next
+        return;
+    };
     let leftwards = ui.isRightToLeft();
     var open = true;
     let x = if (leftwards) whole.x + whole.w else whole.x;

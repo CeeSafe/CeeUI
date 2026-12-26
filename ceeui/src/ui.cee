@@ -173,6 +173,10 @@ public struct Ui<region r> {
     outlineShow: u32;
     /// The OutlineGroup that was last used by the pointer and not by a key; 0 for none.
     outlineClicked: u32;
+    /// The cell of an EditableTable that is edited (editable_table.cee).
+    table: TableTyping;
+    /// The fields drawn now are in a cell: they have no border and no background of their own.
+    fieldsBare: bool;
     /// The views' text field: the focused one's caret and selection, and what it measures at the frame's end.
     fieldMarks: FieldMarks<r>;
     /// The views' text editors (editor_view.cee); null while one is worked on.
@@ -367,6 +371,8 @@ public struct Ui<region r> {
             dates: DateTyping.none(),
             outlineShow: 0,
             outlineClicked: 0,
+            table: TableTyping.none(),
+            fieldsBare: false,
             fieldMarks: fieldMarks,
             editors: Some(editors),
             presenting: presenting,
@@ -498,6 +504,11 @@ public struct Ui<region r> {
         if (this.dates.typing && this.dates.owner == this.focusedId) {
             // Enter reads the date typed and Escape gives the old one back, whatever is drawn before the field.
             this.presenting.enterTaken = true;
+            this.presenting.escapeTaken = true;
+        }
+        tableFrame(mut this);
+        if (this.table.table != 0 && this.table.editor == this.focusedId) {
+            this.presenting.enterTaken = true; // so do they in a cell that is edited
             this.presenting.escapeTaken = true;
         }
         this.lifecycleBegin();
@@ -952,6 +963,10 @@ public struct Ui<region r> {
     /// ```
     public fn takeTab(borrow mut this) {
         this.tabTaken = true;
+    }
+    /// Key `k` was not pressed, for what is drawn after this.
+    fn dropKey(borrow mut this, k: Key) {
+        this.keysPressed &= ~(1u64 << (keyIndex(k) as u64));
     }
     public fn focused(borrow this) -> u32 => this.focusedId;
 

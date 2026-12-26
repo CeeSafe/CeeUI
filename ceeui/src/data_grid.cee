@@ -46,6 +46,51 @@ public struct DataGrid {
     total: f32;
 }
 
+/// The drag of the edge `edge` of a column under `title`, which is `width` wide. Whether it changed the width.
+@outOfLine
+fn gridEdge(ui: borrow mut Ui, title: u32, edge: u32, width: borrow mut f32) -> bool {
+    let p = ui.pointer();
+    if (p.pressed && ui.overHash(edge)) {
+        // Held at a distance from the column's far edge, which the drag keeps.
+        let grab = match (ui.boxOfHash(title)) {
+            Some(b) => if (ui.isRightToLeft()) b.x + b.w - width - p.position.x else b.x + width - p.position.x,
+            null => 0.0,
+        };
+        ui.captureWith(edge, grab);
+    }
+    if (ui.captured() != edge) {
+        return false;
+    }
+    let was: f32 = width;
+    if (p.down) {
+        match (ui.boxOfHash(title)) {
+            Some(b) => {
+                let at = p.position.x + ui.captureAnchor();
+                width = (if (ui.isRightToLeft()) b.x + b.w - at else at - b.x).max(GRID_MIN_WIDTH);
+            }
+            null => {}
+        }
+    }
+    if (p.released) {
+        ui.capture(0);
+    }
+    return width != was;
+}
+
+/// The edge that is dragged, a line in the middle of it.
+@outOfLine
+fn gridEdgeLine(ui: borrow mut Ui, edge: u32) {
+    ui.open(
+        Style.box().directed().idHash(edge).w(Size.fixed(GRID_EDGE)).h(Size.grow()).shrink0().alignXY(
+            AxisAlign.Center,
+            AxisAlign.Center,
+        ).bg(if (ui.captured() == edge) ui.palette().accent else NONE).hover(Style.of().bg(ui.tone(SLATE_500))),
+    );
+    ui.open(Style.box().directed().w(Size.fixed(1.0)).h(Size.grow()).bg(ui.tone(SLATE_600)));
+    ui.close();
+    ui.close();
+}
+
 impl Controls {
     /// ClayWind_DataGrid: opens a grid of `count` rows each `rowHeight` tall under a header of `titles`, `height`
     /// tall itself. `widths` are the columns' widths (the program keeps them; dragging a title's edge changes
@@ -67,22 +112,13 @@ impl Controls {
         let headId = subId(id, "head", -1);
         let columns = titles.length.min(widths.length).min(GRID_COLUMNS);
         let rowH = rowHeight.max(1.0);
-        let p = ui.pointer();
         var sortChanged = false;
         // The header: an edge dragged resizes its column, a title pressed sorts by it.
         for (c in 0..columns) {
             let title = subId(id, "title", truncate<i64>(c));
             let edge = subId(id, "edge", truncate<i64>(c));
-            if (p.pressed && ui.overHash(edge)) {
-                // Held at a distance from the column's far edge, which the drag keeps.
-                let grab = match (ui.boxOfHash(title)) {
-                    Some(b) =>
-                        if (ui.isRightToLeft()) b.x + b.w - widths[c] - p.position.x
-                            else b.x + widths[c] - p.position.x,
-                    null => 0.0,
-                };
-                ui.captureWith(edge, grab);
-            } else if (ui.pressedOn(title)) {
+            let _ = gridEdge(mut ui, title, edge, mut widths[c]);
+            if (!ui.overHash(edge) && ui.pressedOn(title)) {
                 sortChanged = true;
                 let same = match (sort.column) {
                     Some(k) => k == c,
@@ -90,21 +126,6 @@ impl Controls {
                 };
                 sort.descending = same && !sort.descending;
                 sort.column = c;
-            }
-            if (ui.captured() == edge) {
-                if (p.down) {
-                    match (ui.boxOfHash(title)) {
-                        Some(b) => {
-                            let at = p.position.x + ui.captureAnchor();
-                            let wide = if (ui.isRightToLeft()) b.x + b.w - at else at - b.x;
-                            widths[c] = wide.max(GRID_MIN_WIDTH);
-                        }
-                        null => {}
-                    }
-                }
-                if (p.released) {
-                    ui.capture(0);
-                }
             }
         }
         // The rows: focus, and the keys move the selection as a virtual list's do.
@@ -222,15 +243,7 @@ impl Controls {
             }
             ui.open(Style.box().directed().w(Size.grow()));
             ui.close();
-            ui.open(
-                Style.box().directed().idHash(edge).w(Size.fixed(GRID_EDGE)).h(Size.grow()).alignXY(
-                    AxisAlign.Center,
-                    AxisAlign.Center,
-                ).bg(if (ui.captured() == edge) ui.palette().accent else NONE).hover(Style.of().bg(ui.tone(SLATE_500))),
-            );
-            ui.open(Style.box().directed().w(Size.fixed(1.0)).h(Size.grow()).bg(ui.tone(SLATE_600)));
-            ui.close();
-            ui.close();
+            gridEdgeLine(mut ui, edge);
             ui.close();
         }
         ui.close();

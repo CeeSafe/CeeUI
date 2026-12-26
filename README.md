@@ -61,7 +61,7 @@ appears with an animation, is [fifty lines](site/guide/for-agents.md#an-app-that
 | | What is there |
 |---|---|
 | Stacks and grids | `VStack`, `HStack`, `ZStack`, `Grid`, `ScrollView`, and `LazyVStack`, `LazyHStack` and `LazyVGrid`, whose rows can have any height |
-| Lists and forms | `List`, `Form` and `Section`, with selection, swipe actions, delete and drag to reorder; `OutlineGroup` and `DisclosureGroup` for a tree |
+| Lists and forms | `List`, `Form` and `Section`, with selection, swipe actions, delete and drag to reorder; `OutlineGroup` and `DisclosureGroup` for a tree; `EditableTable` for cells edited as in a spreadsheet |
 | Getting around | `NavigationStack`, `TabView`, menus, context menus, sheets, alerts and confirmation dialogs |
 | Controls | `Button`, `Toggle`, `Slider`, `Stepper`, `Picker`, `SearchPicker`, `DatePicker`, `DateField`, `ColorPicker`, `TextField`, `SecureField`, `TextEditor`, `ProgressView` |
 | Motion | `withAnimation`, springs, transitions, and text that slides to its new lines |

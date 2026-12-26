@@ -419,7 +419,7 @@ fn dateText(
     }
     let given = if (all) Some(TextEdit { caret: length, anchor: 0 }) else null;
     let around = Style.box().directed().w(Size.grow()).rounded(Radius.Md);
-    ui.open(if (ui.dates.isWrong(h)) around.ring(2.0, ui.warning(RED_500), 0.0) else around);
+    ui.open(if (ui.dates.isWrong(h) && !ui.fieldsBare) around.ring(2.0, ui.warning(RED_500), 0.0) else around);
     let did = Controls.textFieldEvents(
         mut ui,
         h,
@@ -509,10 +509,7 @@ fn dateButton(
 ) {
     let button = id.part("drop", -1);
     let open = ui.openPicker == id.hash;
-    ui.open(
-        Style.box().directed().idHash(button).px(space(2.0)).py(space(2.5)).rounded(Radius.Md).cursor(Cursor.Pointer)
-            .bg(ui.tone(SLATE_800)).border(1.0, ui.tone(SLATE_600)).hover(Style.of().bg(ui.tone(SLATE_700))),
-    );
+    openDrop(mut ui, button);
     if (ui.pressedOn(button)) {
         if (open) {
             ui.openPicker = 0;
@@ -596,17 +593,22 @@ fn todayButton(ui: borrow mut Ui, h: u32, label: StringView, today: Date, look: 
     return enabled && (ui.pressedOn(h) || ui.activatedByKey(h));
 }
 
+/// Whether the focus is in the calendar of the field `id`.
+fn dateInside(ui: borrow Ui, id: ControlId) -> bool {
+    var inside = ui.focusedId == id.part("days", -1) || ui.focusedId == id.part("today", -1);
+    for (k in 0i64..4) {
+        inside = inside || ui.focusedId == id.part("step", k);
+    }
+    return inside;
+}
+
 /// After the field `id` was drawn: a text typed in it is read once it is left, and its calendar closes when the focus
 /// goes to anything but the calendar.
 @outOfLine
 fn dateLeft(ui: borrow mut Ui, id: ControlId, must: bool, today: Date, date: borrow mut (Date?), look: DayLook) {
     let h = id.hash;
-    if (ui.openPicker == h && ui.focusedId != 0 && ui.focusedId != id.part("days", -1)) {
-        var inside = ui.focusedId == id.part("today", -1);
-        for (k in 0i64..4) {
-            inside = inside || ui.focusedId == id.part("step", k);
-        }
-        if (!inside) {
+    if (ui.openPicker == h && ui.focusedId != 0) {
+        if (!dateInside(ui, id)) {
             ui.openPicker = 0;
             ui.requestFrame();
         }
@@ -638,6 +640,12 @@ fn dateLeft(ui: borrow mut Ui, id: ControlId, must: bool, today: Date, date: bor
         return;
     }
     // Another date field took the focus before this one was drawn: its text was kept for it.
+    dateKept(mut ui, h, must, today, mut date, look);
+}
+
+/// Reads the text that was kept for the field `h` when another one took the focus.
+@outOfLine
+fn dateKept(ui: borrow mut Ui, h: u32, must: bool, today: Date, date: borrow mut (Date?), look: DayLook) {
     let k = ui.dates.keptOf(h) ?? { return; };
     if (ui.dates.kept[k].wrong) {
         return;
