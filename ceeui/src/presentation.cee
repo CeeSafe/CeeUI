@@ -112,6 +112,19 @@ struct Presenting<region r> {
     modalDepth: usize;
     /// A sheet or an alert took this frame's Escape or Back.
     escapeTaken: bool;
+    /// The buttons drawn now are an alert's own, how many it has so far, and whether one of them is Enter's.
+    inAlert: bool;
+    alertButtons: usize;
+    alertDefault: u32;
+    alertMarked: bool;
+    /// The alert on top the frame before had one button, or one marked as Enter's.
+    alertOfOne: bool;
+    alertWasMarked: bool;
+    /// The focus that each sheet or alert took from what is under it, given back when it closes, and the control in the
+    /// one on top that has it.
+    focusUnder: [u32; 4];
+    focusUnderCount: usize;
+    focusInside: u32;
     /// The open menu's view (0: none), and where it opens.
     openMenu: u32;
     menuX: f32;
@@ -192,6 +205,15 @@ struct Presenting<region r> {
             dismissWanted: false,
             modalDepth: 0,
             escapeTaken: false,
+            inAlert: false,
+            alertButtons: 0,
+            alertDefault: 0,
+            alertMarked: false,
+            alertOfOne: false,
+            alertWasMarked: false,
+            focusUnder: [0u32; 4],
+            focusUnderCount: 0,
+            focusInside: 0,
             openMenu: 0,
             menuX: 0.0,
             subOpen: [0u32; 4],
@@ -245,6 +267,7 @@ struct Presenting<region r> {
         this.dismissWanted = false;
         this.modalDepth = 0;
         this.escapeTaken = false;
+        this.inAlert = false;
         this.trapped = false;
         this.lastTopCard = this.topCard;
         this.topCard = 0;
@@ -461,6 +484,94 @@ impl<region r> Ui<r> {
         let top = this.presenting.lastTopCard;
         return top == 0 || top == card;
     }
+
+    /// Whether button `h`, drawn now, is the one Enter presses in the alert it is in: the one `marked` for it, or, in an
+    /// alert that marks none, the first that neither cancels nor destroys, or the only one when that cancels.
+    fn takesAlertsEnter(
+        borrow mut this,
+        h: u32,
+        marked: bool,
+        enabled: bool,
+        destructive: bool,
+        cancel: bool,
+    ) -> bool {
+        if (!this.presenting.inAlert) {
+            return false;
+        }
+        this.presenting.alertButtons += 1;
+        this.presenting.alertMarked = this.presenting.alertMarked || marked;
+        let first = this.presenting.alertDefault == 0 && !this.presenting.alertWasMarked && !destructive &&
+            (!cancel || this.presenting.alertOfOne);
+        if (!enabled || !(marked || first)) {
+            return false;
+        }
+        this.presenting.alertDefault = h;
+        return true;
+    }
+
+    /// The arrows move the focus along an alert's buttons, the focusables from `start` on: from the default one when
+    /// none has it, and not while it is in a text field, whose caret they move.
+    fn arrowsInAlert(borrow mut this, start: usize) {
+        let count = this.focusables.length() - start;
+        let on = this.keyPressed(this.keyOnwards()) || this.keyPressed(Key.Down);
+        let back = this.keyPressed(this.keyBack()) || this.keyPressed(Key.Up);
+        if (count == 0 || on == back || (this.focusedId != 0 && this.focusedId == this.fieldMarks.owner)) {
+            return;
+        }
+        let from = if (this.focusedId != 0) this.focusedId else this.presenting.alertDefault;
+        var at = if (on) count - 1 else 0;
+        for (i in 0..count) {
+            if (this.focusables.get(start + i) == from) {
+                at = i;
+            }
+        }
+        this.setFocus(this.focusables.get(start + (if (on) at + 1 else at + count - 1) % count));
+        this.requestFrame();
+    }
+
+    /// At the frame's end: the focus goes only to the focusables from `first` on, `count` of them, when a sheet or an
+    /// alert is up. What it takes from the page under it, or from the card under it, comes back when it has closed.
+    fn keepFocusInside(borrow mut this, first: usize, count: usize) {
+        var inside = false;
+        for (i in 0..count) {
+            inside = inside || this.focusables.get(first + i) == this.focusedId;
+        }
+        let trapped = this.presenting.trapped;
+        if (this.presenting.topCard != this.presenting.lastTopCard && this.presenting.focusUnderCount > 0) {
+            // The card on top is another one: was the last to lose the focus in what is on top now?
+            let last = this.presenting.focusUnder[this.presenting.focusUnderCount - 1];
+            for (i in 0..count) {
+                if (this.focusables.get(first + i) == last) {
+                    if (this.focusedId == 0 || this.focusedId == this.presenting.focusInside) {
+                        this.setFocus(last);
+                        inside = true;
+                        this.requestFrame();
+                    }
+                    this.presenting.focusUnderCount -= 1;
+                    break;
+                }
+            }
+        }
+        if (!trapped) {
+            this.presenting.focusUnderCount = 0;
+            this.presenting.focusInside = 0;
+            return;
+        }
+        if (!inside && this.focusedId != 0) {
+            if (this.presenting.focusUnderCount < 4 && this.focusedId != this.presenting.focusInside) {
+                this.presenting.focusUnder[this.presenting.focusUnderCount] = this.focusedId;
+                this.presenting.focusUnderCount += 1;
+            }
+            this.clearFocus();
+        }
+        this.presenting.focusInside = this.focusedId;
+    }
+
+    /// Whether Enter goes to the default button of the card drawn now: it was on top the frame before, so the key that
+    /// opened it is not its answer, and no control in it has the focus but a text field that has no word to finish.
+    fn enterForDefault(borrow this) -> bool =>
+        this.keyPressed(Key.Enter) && this.presenting.lastTopCard == this.presenting.currentCard &&
+            (this.focusedId == 0 || this.focusedId == this.fieldMarks.owner) && this.composition().length == 0;
 
     /// Closes what `openModal` opened; whether the modal is to close: Escape or Back (unless a modal inside took them),
     /// or a press on the backdrop outside the card.
@@ -859,13 +970,24 @@ fn drawAlert<region u>(
     actions: borrow mut fn(borrow mut Ui<u>),
 ) -> bool {
     let ids = ui.openModal(h, ALERT_Z, 300.0, true, title, false);
-    ui.label(title, TextStyle.of().bold().color(ui.tone(SLATE_100)));
+    ui.label(title, ui.facing(TextStyle.of().bold().color(ui.tone(SLATE_100))));
     if (message.length > 0) {
-        ui.label(message, TextStyle.of().color(ui.tone(SLATE_300)));
+        ui.label(message, ui.facing(TextStyle.of().color(ui.tone(SLATE_300))));
     }
     ui.open(Style.row().directed().w(Size.grow()).justify(Justify.End).gap(8.0).mt(8.0));
     let saved = ui.aroundBegin(false, true);
+    ui.presenting.inAlert = true;
+    ui.presenting.alertButtons = 0;
+    ui.presenting.alertDefault = 0;
+    ui.presenting.alertMarked = false;
+    let start = ui.focusables.length();
     actions(mut ui);
+    ui.presenting.inAlert = false;
+    if (ui.escapeIsFor(ids.card)) {
+        ui.presenting.alertOfOne = ui.presenting.alertButtons == 1;
+        ui.presenting.alertWasMarked = ui.presenting.alertMarked;
+        ui.arrowsInAlert(start);
+    }
     let chose = ui.aroundEnd(saved);
     ui.close();
     let closing = ui.closeModal(ids);
@@ -894,7 +1016,9 @@ public fn Sheet<region r, region u>(
 /// `Alert("delete", "Delete?", "It cannot be undone.") { Button("Delete") { … }.role(ButtonRole.Destructive);
 /// Button("Cancel") {}.role(ButtonRole.Cancel); }`: SwiftUI's `.alert`, a statement of its own. While it is presented
 /// (`.presents("delete")`, `ui.present("delete")`), it shows its title, its message ("" for none) and the buttons its
-/// block draws, any of which closes it; Escape presses a Cancel button.
+/// block draws, any of which closes it. Escape presses a Cancel button. Enter presses the first that is neither Cancel
+/// nor Destructive, or the one with `.keyboardShortcut(KeyboardShortcut.DefaultAction)`, drawn in the accent colour, unless
+/// another has the focus. The arrows move the focus along them.
 public struct AlertView<region r, region u> {
     hash: u32;
     title: StringView<r>;

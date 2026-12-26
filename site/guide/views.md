@@ -1627,6 +1627,26 @@ page under it takes no presses, and Tab goes only through what is in it.
 `.role(ButtonRole.Destructive)` makes a button's title red, and Escape presses a `ButtonRole.Cancel` button in a sheet
 or an alert.
 
+The keys of an alert:
+
+- Enter presses its default button, drawn in the accent colour: the first that has neither role. With only a Cancel
+  button and red ones there is none, so that Enter deletes nothing.
+- `.keyboardShortcut(KeyboardShortcut.DefaultAction)` makes another button the default, a Cancel button too.
+- When a Cancel button is the only one, Enter and Escape both press it: give the role to the "OK" of a message.
+- The arrows and Tab move the focus along the buttons, and Enter presses the one that has it.
+- The key that opened the alert does not answer it. The focus it took from the page is given back when it closes, as a
+  sheet's is.
+
+```ceesafe view
+Alert("delete", "Delete the voucher?", "") {
+    Button("Yes") {}.role(ButtonRole.Destructive);
+    Button("No") {}.role(ButtonRole.Cancel).keyboardShortcut(KeyboardShortcut.DefaultAction);
+}
+```
+
+On a page or in a sheet, `KeyboardShortcut.DefaultAction` gives a button Enter while nothing but a text field has the
+focus, and `KeyboardShortcut.CancelAction` gives it Escape. Under a sheet or an alert the page's buttons get neither.
+
 `ConfirmationDialog(name, title) { … }` is SwiftUI's `.confirmationDialog`: while it is presented, a card at the
 bottom of the window shows its title and its buttons, one under another, as an action sheet does. Any of them closes
 it, and so do Escape, Back and a press beside it.

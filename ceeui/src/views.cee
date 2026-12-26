@@ -1404,6 +1404,14 @@ public fn FormatText<region r>(text: Interpolation<r>) -> TextView<r> => TextVie
 /// `Button("Save") { … }`: runs its action on the frame it is pressed (a click, or Enter or Space with focus). It is
 /// known by its place among its parent's children, so a list's rows can each have a "Call"; `.id(name)` names it where
 /// its place changes while it has the focus, or where the app asks for its box.
+/// A key that presses a button from anywhere in the window, as SwiftUI's `KeyboardShortcut`.
+public enum KeyboardShortcut {
+    /// Enter, while no control but a text field has the focus. The button is drawn in the accent colour.
+    DefaultAction,
+    /// Escape.
+    CancelAction,
+}
+
 public struct ButtonView<region r> {
     title: StringView<r>;
     hash: u32;
@@ -1416,6 +1424,7 @@ public struct ButtonView<region r> {
     pressAnimation: TransitionSpec?;
     look: ButtonStyle<r>;
     enabled: bool;
+    shortcut: KeyboardShortcut?;
 
     public fn id(this, name: StringView) -> ButtonView<r> {
         var s = this;
@@ -1435,6 +1444,14 @@ public struct ButtonView<region r> {
     public fn buttonStyle(this, style: ButtonStyle<r>) -> ButtonView<r> {
         var s = this;
         s.look = style;
+        return s;
+    }
+    /// The key that presses it from anywhere in the window: SwiftUI's `.keyboardShortcut(.defaultAction)`. While a sheet or
+    /// an alert is up, only its own buttons take theirs. In an alert, `KeyboardShortcut.DefaultAction` says which button
+    /// is Enter's in place of the first: "No", where "Yes" deletes.
+    public fn keyboardShortcut(this, shortcut: KeyboardShortcut) -> ButtonView<r> {
+        var s = this;
+        s.shortcut = Some(shortcut);
         return s;
     }
     /// While `on`, it is drawn pale and takes no press and no focus: SwiftUI's `.disabled(_:)`.
@@ -1480,12 +1497,23 @@ public struct ButtonView<region r> {
             ButtonStyle.Automatic => true,
             _ => false,
         };
+        let marked = match (this.shortcut) {
+            Some(KeyboardShortcut.DefaultAction) => true,
+            _ => false,
+        };
+        let byEscape = match (this.shortcut) {
+            Some(KeyboardShortcut.CancelAction) => true,
+            _ => false,
+        };
+        let byEnter = ui.takesAlertsEnter(h, marked, enabled, destructive, cancel || byEscape) || (marked && enabled);
+        let look = if (byEnter && automatic) ButtonStyle.BorderedProminent else this.look;
         var hit = if (ui.presenting.menuMode) Controls.menuItemHash(mut ui, h, this.title, enabled, destructive)
             else if (ui.presenting.swipeMode) Controls.swipeButtonHash(mut ui, h, this.title, destructive, enabled)
-            else if (!automatic) styledButton(mut ui, h, this.title, this.buttonRole, enabled, this.look)
+            else if (!automatic || byEnter) styledButton(mut ui, h, this.title, this.buttonRole, enabled, look)
             else if (ui.presenting.rowMode) Controls.rowButtonHash(mut ui, h, this.title, destructive, enabled)
             else Controls.buttonRoleHash(mut ui, h, this.title, destructive, enabled);
-        if (!hit && enabled && cancel && ui.presenting.modalDepth > 0 && !ui.presenting.escapeTaken &&
+        hit = hit || (byEnter && ui.enterForDefault());
+        if (!hit && enabled && (byEscape || (cancel && ui.presenting.modalDepth > 0)) && !ui.presenting.escapeTaken &&
             ui.escapeIsFor(ui.presenting.currentCard) && ui.keyPressed(Key.Escape)) {
             hit = true;
             ui.presenting.escapeTaken = true;
@@ -1523,6 +1551,7 @@ public fn Button<region r>(title: StringView<r>, action: borrow mut(r) fn()) -> 
         pressAnimation: null,
         look: ButtonStyle.Automatic,
         enabled: true,
+        shortcut: null,
     };
 
 /// Opens the row of a control beside its title, and draws the title.
