@@ -482,6 +482,26 @@ fn aButtonAboveFindsWhatWasTypedInASearchPicker() -> Result<void, TestFailure> {
     voucherClick(mut app, mut ui, mut platform, voucherPlace(ui, hashId("save")))?;
     Check.isTrue(app.saved == 1 && app.seen == Some(5) && app.account == Some(5), "the item typed")?;
     Check.isTrue(app.chosen == 1, "chosen once")?;
+    // The window draws only the frames asked for: one more shows the item, also when the list was closed.
+    ui.setFocus(hashId("account"));
+    voucherFrame(mut app, mut ui, mut platform, "", null)?;
+    voucherType(mut app, mut ui, mut platform, "101")?;
+    voucherKeys(mut app, mut ui, mut platform, [Key.F4][..])?;
+    Check.isTrue(rowsOf(ui) == 0 && shownIn(ui, "account") == "101", "closed, and still typed")?;
+    platform.pointerState.position = voucherPlace(ui, hashId("save"));
+    for (phase in 0..3) {
+        platform.pointerState.pressed = phase == 1;
+        platform.pointerState.down = phase == 1;
+        platform.pointerState.released = phase == 2;
+        voucherFrame(mut app, mut ui, mut platform, "", null)?;
+    }
+    platform.pointerState.released = false;
+    for (_ in 0..5) {
+        if (ui.needsFrame()) {
+            voucherFrame(mut app, mut ui, mut platform, "", null)?;
+        }
+    }
+    Check.isTrue(shownIn(ui, "account") == "Cash in Riyadh", "the item is shown")?;
     // One that empties the form: what was typed does not come back.
     app.empties = true;
     ui.setFocus(hashId("account"));
