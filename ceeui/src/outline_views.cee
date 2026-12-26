@@ -24,6 +24,8 @@ public interface OutlineItems {
     fn isBold(borrow this, index: usize) -> bool => false;
     /// In grey type, as an item that is not in use. It can be chosen still.
     fn isDimmed(borrow this, index: usize) -> bool => false;
+    /// In grey type too, and of no use: the user cannot choose, open or close it, and the keys pass over it.
+    fn isDisabled(borrow this, index: usize) -> bool => false;
 }
 
 const OUTLINE_ROW: f32 = 30.0;
@@ -78,6 +80,55 @@ struct OutlineTree<region r> {
         return place;
     }
 
+    /// The item in row `row`, or when that is disabled the nearest after it that is not, else the nearest before it; the
+    /// other way round when `up`. Null when all are disabled.
+    @outOfLine
+    fn enabledAt(this, row: usize, up: bool) -> usize? {
+        var before: usize? = null;
+        var at: usize = 0;
+        var k: usize = 0;
+        while (at < this.count) {
+            if (!this.items.isDisabled(at)) {
+                if (k >= row) {
+                    return at;
+                }
+                before = at;
+            }
+            if (k >= row && up && before != null) {
+                break;
+            }
+            k += 1;
+            at = this.next(at);
+        }
+        return before;
+    }
+
+    /// The first item under `i` that is shown and not disabled.
+    fn childOf(this, i: usize) -> usize? {
+        let end = this.after(i);
+        var at = i + 1;
+        while (at < end) {
+            if (!this.items.isDisabled(at)) {
+                return at;
+            }
+            at = this.next(at);
+        }
+        return null;
+    }
+
+    /// The nearest item that `i` is under and that is not disabled.
+    fn enabledParent(this, i: usize) -> usize? {
+        var at = this.parent(i);
+        while (at != null) {
+            let p = at ?? 0;
+            if (!this.items.isDisabled(p)) {
+                break;
+            }
+            at = this.parent(p);
+        }
+        return at;
+    }
+
     /// The item in row `row`, which must be one of its rows.
     fn itemAt(this, row: usize) -> usize {
         var at: usize = 0;
@@ -115,6 +166,7 @@ public struct OutlineGroupView<region r> {
     nothing: StringView<r>;
     row: f32;
     onClick: bool;
+    hidden: bool;
     chosen: (borrow mut(r) fn())?;
     action: (borrow mut(r) fn(usize))?;
 
@@ -150,6 +202,14 @@ public struct OutlineGroupView<region r> {
         return s;
     }
 
+    /// Does not draw which row is chosen, as in a menu, where a click is all there is to it. It is drawn while
+    /// the arrow keys move it, to show where they are, and after a secondary click, to show what a menu is about. Give it before the modifiers.
+    public fn selectionHidden(this) -> OutlineGroupView<r> {
+        var s = this;
+        s.hidden = true;
+        return s;
+    }
+
     /// What it says when there are no items; nothing unless this says. Give it before the modifiers.
     public fn emptyText(this, text: StringView<r>) -> OutlineGroupView<r> {
         var s = this;
@@ -181,6 +241,7 @@ public struct OutlineGroupView<region r> {
             row: this.row,
             onClick: this.onClick,
             acts: this.action != null,
+            hidden: this.hidden,
         };
         let count = this.items.count();
         var acted = false;
@@ -228,6 +289,7 @@ public fn OutlineGroup<region r>(
         nothing: "",
         row: OUTLINE_ROW,
         onClick: false,
+        hidden: false,
         chosen: null,
         action: null,
     };
@@ -237,6 +299,7 @@ struct OutlineWays<region r> {
     nothing: StringView<r>;
     row: f32;
     onClick: bool;
+    hidden: bool;
     /// It has a `primaryAction`.
     acts: bool;
 }
@@ -285,7 +348,9 @@ fn outlineKeys(
     let current = if (chosen == null) null else Some(place.row);
     match (virtualListKey(ui, current, place.rows, page)) {
         Some(row) => {
-            selection = Some(tree.itemAt(row));
+            let up = ui.keyHit(Key.Up) || ui.keyHit(Key.PageUp) || ui.keyHit(Key.End);
+            selection = tree.enabledAt(row, up) ?? chosen;
+            ui.outlineClicked = 0;
             ui.outlineShow = h;
             return false;
         }
@@ -295,22 +360,25 @@ fn outlineKeys(
         return false;
     }
     let at = place.item;
+    let enabled = !tree.items.isDisabled(at);
     let parent = tree.hasChildren(at);
     if (ui.keyHit(ui.keyOnwards()) && parent) {
         if (tree.isOpen(at)) {
-            selection = Some(at + 1);
-        } else {
+            selection = tree.childOf(at) ?? at;
+        } else if (enabled) {
             toggled = Some(at);
         }
         ui.outlineShow = h;
+        ui.outlineClicked = 0;
     } else if (ui.keyHit(ui.keyBack())) {
-        if (parent && tree.closes && tree.isOpen(at)) {
+        if (parent && tree.closes && tree.isOpen(at) && enabled) {
             toggled = Some(at);
         } else {
-            selection = tree.parent(at) ?? at;
+            selection = tree.enabledParent(at) ?? at;
         }
         ui.outlineShow = h;
-    } else if (ui.keyPressed(Key.Enter) && chosen == Some(place.item)) {
+        ui.outlineClicked = 0;
+    } else if (ui.keyPressed(Key.Enter) && chosen == Some(place.item) && enabled) {
         if (ways.acts && !(ways.onClick && parent)) {
             return true;
         }
@@ -346,6 +414,9 @@ fn drawOutline(
     var toggled: usize? = null;
     if (ui.pressedOn(h)) {
         ui.setFocus(h);
+        ui.outlineClicked = h;
+    } else if (ui.outlineClicked == h && !ui.hasFocus(h)) {
+        ui.outlineClicked = 0; // it is a key that brings the focus back
     }
     if (ui.hasFocus(h) && count > 0) {
         let page = truncate<usize>((viewH / ways.row).floor().max(2.0)) - 1;
@@ -432,11 +503,12 @@ fn outlineRows(
     let chosen: usize? = selection;
     let rows = tree.placeOf(0).rows;
     let focused = ui.hasFocus(h);
+    let quiet = ways.hidden && (!focused || ui.outlineClicked == h);
     let view = visibleLines(ui.scrollOffsetHash(h).y, viewH, ways.row, rows, 4);
     let look = Style.column().directed().idHash(h).w(Size.grow()).h(Size.grow()).rounded(Radius.Md)
         .scroll(ScrollAxis.Vertical);
     // With an item chosen its row shows the focus.
-    ui.open(if (focused && chosen == null) look.border(1.0, ui.palette().ring) else look);
+    ui.open(if (focused && chosen == null && !quiet) look.border(1.0, ui.palette().ring) else look);
     let list = ui.access(h, AccessRole.List, ways.title.bytes());
     ui.accessSize(list, truncate<u32>(rows), 0);
     ui.accessFlag(list, ACCESS_FOCUSED, focused && chosen == null);
@@ -451,9 +523,11 @@ fn outlineRows(
     for (k in view[0]..view[1]) {
         let row = id.part("", truncate<i64>(at));
         let arrow = id.part("arrow", truncate<i64>(at));
-        outlineRow(mut ui, row, arrow, tree, at, k, chosen == Some(at), focused);
+        outlineRow(mut ui, row, arrow, tree, at, k, chosen == Some(at) && !quiet, focused);
         let parent = closes && tree.hasChildren(at);
-        if (parent && ui.clickedHash(arrow)) {
+        if (items.isDisabled(at)) {
+            // Of no use to the pointer.
+        } else if (parent && ui.clickedHash(arrow)) {
             toggled = Some(at);
             ui.setFocus(h);
         } else if (ui.clickedHash(row)) {
@@ -467,7 +541,8 @@ fn outlineRows(
                 }
             }
         } else if (ui.secondaryPressedOn(row)) {
-            selection = Some(at); // what a context menu of the tree is about
+            selection = Some(at); // what a context menu of the tree is about, so it is shown
+            ui.outlineClicked = 0;
             ui.setFocus(h);
         }
         at = tree.next(at);
@@ -500,17 +575,22 @@ fn outlineRow(
     let items = tree.items;
     let text = items.text(i);
     let lit = chosen && focused;
+    let disabled = items.isDisabled(i);
     var look = Style.row().directed().idHash(row).w(Size.grow()).h(Size.fixed(tree.row)).shrink0().px(space(2.0))
-        .gap(space(1.5)).items(Items.Center).rounded(Radius.Md).cursor(Cursor.Pointer).clip()
+        .gap(space(1.5)).items(Items.Center).rounded(Radius.Md).clip()
         .bg(if (lit) ui.palette().chosen else if (chosen) ui.tone(SLATE_700) else NONE);
-    if (!chosen) {
-        look = look.hover(Style.of().bg(ui.tone(SLATE_800)));
+    if (!disabled) {
+        look = look.cursor(Cursor.Pointer);
+        if (!chosen) {
+            look = look.hover(Style.of().bg(ui.tone(SLATE_800)));
+        }
     }
     ui.open(look);
     let parent = tree.hasChildren(i);
     let node = ui.access(row, AccessRole.ListItem, text.bytes());
     ui.accessValue(node, items.code(i).bytes());
     ui.accessFlag(node, ACCESS_SELECTED, chosen);
+    ui.accessFlag(node, ACCESS_DISABLED, disabled);
     ui.accessFlag(node, ACCESS_FOCUSED, lit);
     ui.accessFlag(node, ACCESS_EXPANDED, tree.closes && parent && tree.isOpen(i));
     ui.accessPlace(node, truncate<u32>(k + 1), 0);
@@ -519,7 +599,7 @@ fn outlineRow(
         ui.open(Style.box().directed().w(Size.fixed(OUTLINE_INDENT * round<f32>(depth) - space(1.5))).shrink0());
         ui.close();
     }
-    let quiet = if (lit) WHITE else ui.tone(SLATE_400);
+    let quiet = if (lit) WHITE else ui.tone(if (disabled) SLATE_600 else SLATE_400);
     if (tree.closes) {
         ui.open(Style.box().directed().idHash(arrow).w(Size.fixed(16.0)).h(Size.grow()).shrink0().center());
         if (parent) {
@@ -535,7 +615,9 @@ fn outlineRow(
     if (code.length > 0) {
         ui.label(code, TextStyle.of().size(12.0).color(quiet).wrap(TextWrap.None));
     }
-    let color = if (lit) WHITE else if (items.isDimmed(i)) ui.tone(SLATE_500) else ui.tone(SLATE_100);
+    let color = if (lit) WHITE else if (disabled) ui.tone(
+        SLATE_600,
+    ) else if (items.isDimmed(i)) ui.tone(SLATE_500) else ui.tone(SLATE_100);
     let style = TextStyle.of().color(color).wrap(TextWrap.None);
     ui.label(text, if (items.isBold(i)) style.bold() else style);
     ui.close();

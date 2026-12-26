@@ -12,6 +12,8 @@ const BRANCH_NAMES: [StringView; 9] = ["Assets", "Cash", "Till", "Safe", "Banks"
 /// The nine above, or `many` times those.
 struct Branches {
     many: usize;
+    /// Whether each is disabled.
+    off: [bool; 9];
 }
 
 impl OutlineItems for Branches {
@@ -19,6 +21,7 @@ impl OutlineItems for Branches {
     fn depth(borrow this, index: usize) -> usize => BRANCH_DEPTHS[index % 9];
     fn text(borrow this, index: usize) -> StringView => BRANCH_NAMES[index % 9];
     fn code(borrow this, index: usize) -> StringView => if (index % 9 == 1) "11" else "";
+    fn isDisabled(borrow this, index: usize) -> bool => this.off[index % 9];
     fn isBold(borrow this, index: usize) -> bool => BRANCH_DEPTHS[index % 9] == 0;
 }
 
@@ -37,7 +40,7 @@ struct Chart {
 }
 
 fn chartOf() -> Chart => Chart {
-    items: Branches { many: 9 },
+    items: Branches { many: 9, off: [false; 9] },
     open: [false; 9],
     chosen: null,
     closes: true,
@@ -53,7 +56,7 @@ fn chartOf() -> Chart => Chart {
 @builder fn chartView(app: borrow mut Chart, ui: borrow mut Ui) {
     let at = app.chosen; // the tree holds `chosen` while its menu is made
     if (app.menu) {
-        OutlineGroup("Chart", mut app.chosen, app.items).expansion(mut app.open[..]).actsOnClick()
+        OutlineGroup("Chart", mut app.chosen, app.items).expansion(mut app.open[..]).actsOnClick().selectionHidden()
             .primaryAction((item) => {
                 app.actions += 1;
                 app.shown = Some(item);
@@ -348,4 +351,110 @@ fn aDisclosureGroup() -> Result<void, TestFailure> {
     Check.isTrue(app.advanced, "Right opens it, and leaves it open")?;
     chartKeys(mut app, mut ui, mut platform, [Key.Left][..])?;
     return Check.isFalse(app.advanced, "Left closes it");
+}
+
+/// Whether a reader is told `flag` of item `i`.
+fn chartFlag(ui: borrow Ui, i: i64, flag: u32) -> bool {
+    let row = ControlId.named("chart").part("", i);
+    for (k in 0..ui.accessCount()) {
+        let node = ui.accessAt(k);
+        if (node.id == row) {
+            return node.flags & flag != 0;
+        }
+    }
+    return false;
+}
+
+@test
+fn aTreesDisabledItems() -> Result<void, TestFailure> {
+    var storage = heap(4194304);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(512));
+    var platform = platformAt(600.0, 700.0, -1.0, -1.0);
+    var app = chartOf();
+    app.acts = true;
+    app.open = [true; 9];
+    app.items.off = [true, true, false, true, false, false, true, false, true];
+    chartFrames(mut app, mut ui, mut platform, null)?;
+    Check.isTrue(chartRows(ui, "012345678"), "they are shown")?;
+    Check.isTrue(chartFlag(ui, 3, ACCESS_DISABLED) && !chartFlag(ui, 2, ACCESS_DISABLED), "a reader is told")?;
+    chartClick(mut app, mut ui, mut platform, "chart~3", 2)?;
+    chartClick(mut app, mut ui, mut platform, "chart~arrow0", 1)?;
+    Check.isTrue(app.chosen == null && app.actions == 0 && chartRows(ui, "012345678"), "a click does nothing")?;
+    platform.pointerState.position = voucherPlace(ui, hashId("chart~3"));
+    platform.pointerState.secondaryPressed = true;
+    chartFrames(mut app, mut ui, mut platform, null)?;
+    platform.pointerState.secondaryPressed = false;
+    Check.isTrue(app.chosen == null, "nor the other button")?;
+    platform.pointerState.position = Vec2 { x: -1.0, y: -1.0 };
+
+    // The keys pass over them.
+    ui.setFocus(hashId("chart"));
+    chartKeys(mut app, mut ui, mut platform, [Key.Home][..])?;
+    Check.isTrue(app.chosen == Some(2), "the first that can be chosen")?;
+    chartKeys(mut app, mut ui, mut platform, [Key.Up][..])?;
+    Check.isTrue(app.chosen == Some(2), "none before it")?;
+    chartKeys(mut app, mut ui, mut platform, [Key.Down][..])?;
+    Check.isTrue(app.chosen == Some(4), "over one")?;
+    chartKeys(mut app, mut ui, mut platform, [Key.Up][..])?;
+    Check.isTrue(app.chosen == Some(2), "and back")?;
+    chartKeys(mut app, mut ui, mut platform, [Key.End][..])?;
+    Check.isTrue(app.chosen == Some(7), "the last that can be")?;
+    chartKeys(mut app, mut ui, mut platform, [Key.Down][..])?;
+    Check.isTrue(app.chosen == Some(7), "none after it")?;
+    chartKeys(mut app, mut ui, mut platform, [Key.Left][..])?;
+    Check.isTrue(app.chosen == Some(7), "nor one above it")?;
+
+    // One that the app chose: the keys leave it as it is, and go on from it.
+    app.chosen = Some(1);
+    chartKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
+    Check.isTrue(app.actions == 0 && app.chosen == Some(1), "no action")?;
+    chartKeys(mut app, mut ui, mut platform, [Key.Left][..])?;
+    Check.isTrue(chartRows(ui, "012345678") && app.chosen == Some(1), "it does not close")?;
+    app.open[1] = false;
+    chartKeys(mut app, mut ui, mut platform, [Key.Right][..])?;
+    Check.isTrue(chartRows(ui, "0145678") && app.chosen == Some(1), "nor open")?;
+    app.open[1] = true;
+    app.items.off[2] = true;
+    app.items.off[3] = false;
+    app.chosen = Some(1);
+    chartKeys(mut app, mut ui, mut platform, [Key.Right][..])?;
+    Check.isTrue(app.chosen == Some(3), "to the first under it that can be chosen")?;
+    app.items.off[0] = false;
+    chartKeys(mut app, mut ui, mut platform, [Key.Left][..])?;
+    Check.isTrue(app.chosen == Some(0), "and up past a disabled one")?;
+    app.items.off = [true; 9];
+    app.chosen = null;
+    chartKeys(mut app, mut ui, mut platform, [Key.Down, Key.Enter][..])?;
+    return Check.isTrue(app.chosen == null && app.actions == 0, "all of them");
+}
+
+@test
+fn aTreeThatHidesItsChoice() -> Result<void, TestFailure> {
+    var storage = heap(4194304);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(512));
+    var platform = platformAt(600.0, 700.0, -1.0, -1.0);
+    var app = chartOf();
+    app.menu = true;
+    app.chosen = Some(6);
+    chartFrames(mut app, mut ui, mut platform, null)?;
+    Check.isFalse(chartFlag(ui, 6, ACCESS_SELECTED), "not shown at rest")?;
+    chartClick(mut app, mut ui, mut platform, "chart~8", 1)?;
+    Check.isTrue(app.chosen == Some(8) && !chartFlag(ui, 8, ACCESS_SELECTED), "nor after a click")?;
+    chartKeys(mut app, mut ui, mut platform, [Key.Up][..])?;
+    Check.isTrue(chartFlag(ui, 6, ACCESS_SELECTED) && chartFlag(ui, 6, ACCESS_FOCUSED), "the keys show it")?;
+    chartClick(mut app, mut ui, mut platform, "chart~0", 1)?;
+    Check.isFalse(chartFlag(ui, 0, ACCESS_SELECTED), "until the next click")?;
+    ui.setFocus(0);
+    chartFrames(mut app, mut ui, mut platform, null)?;
+    ui.setFocus(hashId("chart"));
+    chartFrames(mut app, mut ui, mut platform, null)?;
+    Check.isTrue(chartFlag(ui, 0, ACCESS_SELECTED), "the focus that comes by key shows it")?;
+    chartClick(mut app, mut ui, mut platform, "chart~6", 1)?;
+    platform.pointerState.position = voucherPlace(ui, hashId("chart~8"));
+    platform.pointerState.secondaryPressed = true;
+    chartFrames(mut app, mut ui, mut platform, null)?;
+    platform.pointerState.secondaryPressed = false;
+    return Check.isTrue(chartFlag(ui, 8, ACCESS_SELECTED), "and what a menu is about");
 }

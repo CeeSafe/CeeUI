@@ -1762,6 +1762,7 @@ the rows in view.
 | `onChoose { … }` | Runs the block when the user chose another item |
 | `primaryAction((item) => { … })` | Runs the block on a double click or Enter, with the item's index |
 | `actsOnClick()` | One click does what a double click does, as in a menu at the side |
+| `selectionHidden()` | The chosen row is not drawn as one after a click. It is while the arrow keys move it |
 | `rowHeight(v)` | The height of a row, 30 points unless this says |
 | `emptyText(text)` | What it says when there are no items |
 
@@ -1775,6 +1776,7 @@ the rows in view.
 - From right to left, Right and Left change places.
 - `code`, `symbol`, `isBold` and `isDimmed` of `OutlineItems` give a row a number, a symbol, bold type and grey type. A row
   draws nothing else.
+- An item for which `isDisabled` is true is grey, and the user cannot choose, open or close it. The keys pass over it.
 - Closing an item that hides the chosen one chooses the closed one.
 - An item that the app chooses can be out of view, or hidden. `ui.revealSelection("folders")` opens its parents and scrolls
   to it.
