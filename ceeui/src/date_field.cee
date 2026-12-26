@@ -65,6 +65,8 @@ struct DateTyping {
     length: usize;
     /// The text is being typed; else it is the date's.
     typing: bool;
+    /// It was read already, at a press outside of the field.
+    taken: bool;
     /// The text is to be selected, once the pointer that came to the field is up.
     selectAll: bool;
     /// The pointer that pressed a day or the button is down still: its release is no click outside the field.
@@ -81,6 +83,7 @@ struct DateTyping {
         text: [0u8; 64],
         length: 0,
         typing: false,
+        taken: false,
         selectAll: false,
         held: false,
         was: null,
@@ -330,6 +333,7 @@ fn dateOwn(ui: borrow mut Ui, h: u32) {
     }
     ui.dates.owner = h;
     ui.dates.typing = false;
+    ui.dates.taken = false;
     ui.dates.selectAll = true;
     match (ui.dates.keptOf(h)) {
         Some(k) => {
@@ -431,6 +435,7 @@ fn dateText(
     if (did.changed) {
         dateOwn(mut ui, h);
         ui.dates.typing = true;
+        ui.dates.taken = false;
         ui.dates.selectAll = false;
         ui.dates.length = copyInto(mut ui.dates.text[..], text[0..length]);
     }
@@ -611,10 +616,18 @@ fn dateLeft(ui: borrow mut Ui, id: ControlId, must: bool, today: Date, date: bor
             ui.dates.held = false;
             ui.setFocus(h);
         }
+        // The field is left when the pointer comes up, and a button drawn before it has had its click by then: so the
+        // text is read at the press. The typing goes on, as the press may be a finger's that moves the page.
+        if (ui.dates.typing && !ui.dates.taken && ui.pressedOutside(h, id.part("drop", -1))) {
+            dateRead(mut ui, h, must, today, mut date, look);
+            ui.dates.taken = true;
+            ui.dates.typing = true;
+            ui.dates.selectAll = false;
+        }
         return;
     }
     if (ui.dates.owner == h) {
-        if (ui.dates.typing) {
+        if (ui.dates.typing && !ui.dates.taken) {
             dateRead(mut ui, h, must, today, mut date, look);
             ui.requestFrame();
         }

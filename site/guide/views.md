@@ -860,6 +860,8 @@ first word come first, and the others after them, each in the app's order. These
 - A field that is left while it is typed in, as by a click on another one, takes the item whose whole code or text was
   typed, or the only one found. When there is none, or several, the choice is the one from before. Left empty it has no
   choice, unless it is `required()`.
+- A press elsewhere, as on a Save above the field, takes it at the press, so the button's block finds it. Save by a
+  keyboard shortcut does not leave the field: take the focus with `ui.setFocus(0)` and save in the next frame.
 - The items are searched when the text changes and when the list opens, not in each frame. Only the rows in view are drawn.
 - It searches the first `SEARCH_ITEMS_MOST` items, 65,536, and the first 512 letters of each, its code and its text
   together. A longer list belongs in a database, which is asked for a part of it.
@@ -1081,7 +1083,9 @@ of `today` when it is empty. With 26 December 2026 in it:
 - A text that is no date stays in the field, with a red border, and the date is the one from before. **Ask `wrong` before
   saving.** A screen reader does not say the border, so write what is wrong beside the field too.
 - When the app gives the field another date, or sets `wrong` to false, the text goes.
-- A shortcut such as Ctrl-S comes while the field still has the focus, before the text is read. A click on a button does not.
+- A press elsewhere, as on a Save above the field, reads the text at the press, so the button's block finds the date.
+- A shortcut such as Ctrl-S comes while the field still has the focus, before the text is read. Take the focus with
+  `ui.setFocus(0)` and save in the next frame.
 - The order is always day, month, year.
 
 ### Another calendar
