@@ -1949,7 +1949,8 @@ Any of them can be `CellValue.Empty`. There are 32 columns at most.
 - From right to left, the columns, and Left and Right, change places.
 - Enter and Tab pass over cells that are not edited. Past the last cell they call `addRow`; when that adds none, Tab leaves
   the table.
-- A press goes to a cell, and one more on the same cell edits it. With a finger it takes two taps, one soon after the other.
+- A press goes to a cell. A double click edits it, with the caret at the end of its text, and so do two taps of a finger.
+  After one press, typing replaces what the cell has.
 - The app gets a value when the edit is kept, not at each letter, and not when it is the one that was there. The arrow keys
   in a date give each day.
 - A press anywhere else keeps the edit at once, so a Save button above the table finds it. A shortcut that saves takes the

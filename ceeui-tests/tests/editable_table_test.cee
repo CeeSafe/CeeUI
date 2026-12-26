@@ -824,7 +824,9 @@ fn aTablesChoices() -> Result<void, TestFailure> {
     // By the pointer: the button opens the list, and a row of it is taken, with the table in focus.
     billGo(mut app, mut ui, mut platform, 2, 0)?;
     billClick(mut app, mut ui, mut platform, cellId(2, 0))?;
-    Check.isTrue(rowsOf(ui) == 8, "a press on the cell that the keys are on edits it")?;
+    Check.isTrue(rowsOf(ui) == 0 && !ui.hasFocus(editId()), "one press on the cell that the keys are on edits nothing")?;
+    billClick(mut app, mut ui, mut platform, cellId(2, 0))?;
+    Check.isTrue(rowsOf(ui) == 8, "a second one soon after it does")?;
     billClick(mut app, mut ui, mut platform, editPart("drop", -1))?;
     Check.isTrue(rowsOf(ui) == 0 && ui.hasFocus(editId()), "closed")?;
     billClick(mut app, mut ui, mut platform, editPart("drop", -1))?;
@@ -833,6 +835,17 @@ fn aTablesChoices() -> Result<void, TestFailure> {
     billClick(mut app, mut ui, mut platform, editPart("", 0))?;
     Check.isTrue(row.y > voucherPlace(ui, cellId(2, 0)).y && app.bill.lines[2].account == Some(0), "taken")?;
     Check.isTrue(rowsOf(ui) == 0 && ui.hasFocus(hashId("lines")) && isAtCell(app, 2, 0), "and closed")?;
+    // A second press soon after the one that took a row of the list is on the cell under it: that cell is gone to, and
+    // not edited, as it was not the current one.
+    billGo(mut app, mut ui, mut platform, 0, 0)?;
+    billKey(mut app, mut ui, mut platform, Key.F2)?;
+    let under = voucherPlace(ui, editPart("", 0));
+    billClick(mut app, mut ui, mut platform, editPart("", 0))?;
+    Check.isTrue(rowsOf(ui) == 0 && isAtCell(app, 0, 0), "taken")?;
+    billPress(mut app, mut ui, mut platform, under)?;
+    billRelease(mut app, mut ui, mut platform)?;
+    Check.isTrue(app.at.row == 1 && !ui.hasFocus(editId()) && rowsOf(ui) == 0, "gone to, and no more")?;
+    billGo(mut app, mut ui, mut platform, 2, 0)?;
     // By a screen reader, which moves no pointer and presses no key.
     billKey(mut app, mut ui, mut platform, Key.F2)?;
     Check.isTrue(ui.accessAct(editPart("", 1), AccessAction.Press), "pressed")?;
@@ -939,6 +952,15 @@ fn aTableByThePointer() -> Result<void, TestFailure> {
     Check.isTrue(ui.hasFocus(hashId("lines")) && isAtCell(app, 0, 0), "the first press goes to the table")?;
     billClick(mut app, mut ui, mut platform, cellId(1, 1))?;
     Check.isTrue(isAtCell(app, 1, 1) && !ui.hasFocus(editId()), "one goes to the cell")?;
+    // A press on the current cell, later, edits nothing: typing then replaces its text.
+    platform.clock += 2.0;
+    billClick(mut app, mut ui, mut platform, cellId(1, 1))?;
+    Check.isTrue(isAtCell(app, 1, 1) && !ui.hasFocus(editId()), "one press later is no double click")?;
+    billType(mut app, mut ui, mut platform, "3")?;
+    Check.isTrue(shownIn(ui, "lines~edit") == "3", "in place of what was there")?;
+    billKey(mut app, mut ui, mut platform, Key.Escape)?;
+    platform.clock += 2.0;
+    billClick(mut app, mut ui, mut platform, cellId(1, 1))?;
     billClick(mut app, mut ui, mut platform, cellId(1, 1))?;
     Check.isTrue(ui.hasFocus(editId()) && shownIn(ui, "lines~edit") == "Rent", "two edit it")?;
     billType(mut app, mut ui, mut platform, "ed")?;
@@ -978,8 +1000,10 @@ fn aTableByThePointer() -> Result<void, TestFailure> {
     // The second press is where the field's button will be, and is let go over it.
     billGo(mut app, mut ui, mut platform, 1, 0)?;
     let cell = ui.boxOfHash(cellId(1, 0)) ?? { return Check.fail("the cell"); };
-    billPress(mut app, mut ui, mut platform, Vec2 { x: cell.x + cell.w - 10.0, y: cell.y + 10.0 })?;
-    billRelease(mut app, mut ui, mut platform)?;
+    for (_ in 0..2) {
+        billPress(mut app, mut ui, mut platform, Vec2 { x: cell.x + cell.w - 10.0, y: cell.y + 10.0 })?;
+        billRelease(mut app, mut ui, mut platform)?;
+    }
     Check.isTrue(ui.hasFocus(editId()), "edited")?;
     billKey(mut app, mut ui, mut platform, Key.Escape)?;
     // A finger that begins to move the rows on the cell edits nothing; two taps do.
