@@ -130,6 +130,15 @@ public struct DatePickerView<region r> {
     weekStart: Weekday;
     names: (borrow(r) CalendarNames<r>)?;
     name: StringView<r>?;
+    untitled: bool;
+
+    /// The button that opens the calendar alone, and a screen reader still says the title: SwiftUI's `.labelsHidden()`. For a title that
+    /// is written elsewhere, as above it in a form. Give it before the modifiers.
+    public fn labelsHidden(this) -> DatePickerView<r> {
+        var s = this;
+        s.untitled = true;
+        return s;
+    }
 
     /// Only the date, or only the time.
     public fn displayedComponents(this, parts: DateParts) -> DatePickerView<r> {
@@ -220,10 +229,7 @@ public struct DatePickerView<region r> {
         if (this.parts != DateParts.Date) {
             writeTime(mut w, this.value.time);
         }
-        ui.open(
-            Style.row().directed().w(Size.grow()).items(Items.Center).justify(Justify.Between).gap(defaultSpacing()),
-        );
-        ui.label(this.title, TextStyle.inherit());
+        openTitled(mut ui, this.title, this.untitled, false, Items.Center, Justify.Between);
         let opened = panelButton(mut ui, id, this.title, w.written());
         ui.labelBytes(w.written(), TextStyle.of().color(ui.tone(SLATE_100)));
         ui.close();
@@ -254,7 +260,7 @@ public struct DatePickerView<region r> {
 
 impl<region r> Modified<r> for DatePickerView<r> {
     fn boxed<region u>(this) -> Stack<r, u> =>
-        boxAround(this.look == DatePickerStyle.Compact, OneView.DatePicker(this));
+        boxAround(this.look == DatePickerStyle.Compact && !this.untitled, OneView.DatePicker(this));
 }
 impl<region r> Labelled<r> for DatePickerView<r> {}
 
@@ -271,6 +277,7 @@ public fn DatePicker<region r>(title: StringView<r>, value: borrow mut(r) DateTi
         weekStart: Weekday.Monday,
         names: null,
         name: null,
+        untitled: false,
     };
 
 /// The days that can be chosen.
@@ -664,6 +671,15 @@ public struct ColorPickerView<region r> {
     value: borrow mut(r) u32;
     opacity: bool;
     name: StringView<r>?;
+    untitled: bool;
+
+    /// The button that opens the colours alone, and a screen reader still says the title: SwiftUI's `.labelsHidden()`. For a title that
+    /// is written elsewhere, as above it in a form. Give it before the modifiers.
+    public fn labelsHidden(this) -> ColorPickerView<r> {
+        var s = this;
+        s.untitled = true;
+        return s;
+    }
 
     /// Whether the opacity can be chosen: it can unless this says not. The colours chosen are opaque without it.
     public fn supportsOpacity(this, on: bool) -> ColorPickerView<r> {
@@ -685,10 +701,7 @@ public struct ColorPickerView<region r> {
         var bytes = [0u8; 16];
         var w = TextWriter.create(mut bytes[..]);
         writeColor(mut w, this.value, this.opacity);
-        ui.open(
-            Style.row().directed().w(Size.grow()).items(Items.Center).justify(Justify.Between).gap(defaultSpacing()),
-        );
-        ui.label(this.title, TextStyle.inherit());
+        openTitled(mut ui, this.title, this.untitled, false, Items.Center, Justify.Between);
         let _ = panelButton(mut ui, id, this.title, w.written());
         colorWell(mut ui, 36.0, 20.0, this.value);
         ui.close();
@@ -701,13 +714,13 @@ public struct ColorPickerView<region r> {
 }
 
 impl<region r> Modified<r> for ColorPickerView<r> {
-    fn boxed<region u>(this) -> Stack<r, u> => boxAround(true, OneView.ColorPicker(this));
+    fn boxed<region u>(this) -> Stack<r, u> => boxAround(!this.untitled, OneView.ColorPicker(this));
 }
 impl<region r> Labelled<r> for ColorPickerView<r> {}
 
 /// A picker of a colour: `ColorPicker("Tint", mut app.tint)`.
 public fn ColorPicker<region r>(title: StringView<r>, value: borrow mut(r) u32) -> ColorPickerView<r> =>
-    ColorPickerView { title: title, value: value, opacity: true, name: null };
+    ColorPickerView { title: title, value: value, opacity: true, name: null, untitled: false };
 
 /// "#3B82F6", and the opacity after it when it is not whole and `opacity` says so: "#3B82F6 50%".
 fn writeColor(w: borrow mut TextWriter, color: u32, opacity: bool) {
