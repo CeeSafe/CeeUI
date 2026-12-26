@@ -555,18 +555,43 @@ impl<region r> Ui<r> {
             }
         }
         if (!trapped) {
+            if (!inside && this.focusedId != 0 && this.focusedId == this.presenting.focusInside) {
+                // Its card has closed: the same card shown again must not open with a button that Enter presses.
+                this.clearFocus();
+            }
             this.presenting.focusUnderCount = 0;
             this.presenting.focusInside = 0;
             return;
         }
         if (!inside && this.focusedId != 0) {
-            if (this.presenting.focusUnderCount < 4 && this.focusedId != this.presenting.focusInside) {
+            // What had it in a card that is still there, under this one, gets it back, and not what went with its card.
+            let there = this.focusedId != this.presenting.focusInside || this.isFocusable(this.focusedId, 0);
+            if (this.presenting.focusUnderCount < 4 && there) {
                 this.presenting.focusUnder[this.presenting.focusUnderCount] = this.focusedId;
                 this.presenting.focusUnderCount += 1;
             }
             this.clearFocus();
         }
         this.presenting.focusInside = this.focusedId;
+    }
+
+    /// Whether control `id` is one of the frame's focusables from `start` on.
+    fn isFocusable(borrow this, id: u32, start: usize) -> bool {
+        for (i in start..this.focusables.length()) {
+            if (this.focusables.get(i) == id) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// Whether the modal just drawn `closes`, as given. Then the control in it that has the focus gives it up at once:
+    /// an app may show the same modal again in the next frame.
+    fn closes(borrow mut this, ids: ModalIds, closes: bool) -> bool {
+        if (closes && this.isFocusable(this.focusedId, ids.trapStart)) {
+            this.clearFocus();
+        }
+        return closes;
     }
 
     /// Whether Enter goes to the default button of the card drawn now: it was on top the frame before, so the key that
@@ -946,7 +971,8 @@ fn drawSheet<region u>(ui: borrow mut Ui<u>, h: u32, content: borrow mut fn(borr
     let ids = ui.openModal(h, SHEET_Z, 320.0, null, "", false);
     content(mut ui);
     let closing = ui.closeModal(ids);
-    return ui.aroundEnd(saved) || closing;
+    let chose = ui.aroundEnd(saved);
+    return ui.closes(ids, chose || closing);
 }
 
 /// The alert named by `h` while it is presented: `title`, `message` (none when empty) and the buttons `actions` draws,
@@ -1011,7 +1037,7 @@ fn drawAlert<region u>(
     let chose = ui.aroundEnd(saved);
     ui.close();
     let closing = ui.closeModal(ids);
-    return chose || closing;
+    return ui.closes(ids, chose || closing);
 }
 
 /// `Sheet("settings") { … }`: SwiftUI's `.sheet(isPresented:)`, a statement of its own. While it is presented
@@ -1110,7 +1136,7 @@ fn drawConfirmation<region u>(
     let chose = ui.aroundEnd(saved);
     ui.close();
     let closing = ui.closeModal(ids);
-    return chose || closing;
+    return ui.closes(ids, chose || closing);
 }
 
 /// `ConfirmationDialog("discard", "Discard your changes?") { Button("Discard") { … }.role(ButtonRole.Destructive);

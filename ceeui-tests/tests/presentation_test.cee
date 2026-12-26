@@ -743,3 +743,133 @@ fn aShortAlertIsAsNarrowAsItWas() -> Result<void, TestFailure> {
     let card = ui.boxOfHash(ControlId.hashed(hashId("short")).part("card", -1)) ?? { return Check.fail("the card"); };
     return expect("300 points", card.w, 300.0);
 }
+
+/// What `againFrame` draws: one alert that asks one question after another, as an app's message box does.
+struct AskedAgain { yes: i32; no: i32; questions: i32; atOnce: bool; }
+
+fn againFrame(
+    app: borrow mut AskedAgain,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    key: Key?,
+) -> Result<void, TestFailure> {
+    platform.pressed = 0;
+    match (key) {
+        Some(k) => { sheetKey(mut platform, k); }
+        null => {}
+    }
+    ui.begin(mut platform);
+    if (app.atOnce && app.questions > 0 && !ui.isPresented("again")) {
+        ui.present("again"); // the next question, with no frame between them
+    }
+    Alert("again", "Delete it?", "") {
+        Button("Yes") {
+            app.yes += 1;
+            app.questions -= 1;
+        }.id("yes");
+        Button("No") {
+            app.no += 1;
+            app.questions -= 1;
+        }.id("no").role(ButtonRole.Cancel).keyboardShortcut(KeyboardShortcut.DefaultAction);
+    }.draw(mut ui);
+    return finish(mut ui, mut platform);
+}
+
+@test
+fn anAlertShownAgainHasNoFocusFromBefore() -> Result<void, TestFailure> {
+    // Closed by Yes after an arrow, or after Tab, or by the app in the frame after Tab; and the next question asked
+    // with no frame between them.
+    for (way in 0..4) {
+        var storage = heap(1048576);
+        let memory = FixedBufferAllocator.over(mut storage.viewMut());
+        var ui = Ui.create(memory, UiCapacity.of(64));
+        var platform = platformAt(600.0, 300.0, -1.0, -1.0);
+        var app = AskedAgain { yes: 0, no: 0, questions: 2, atOnce: way == 3 };
+        againFrame(mut app, mut ui, mut platform, null)?;
+        ui.present("again");
+        for (_ in 0..3) {
+            againFrame(mut app, mut ui, mut platform, null)?;
+        }
+        againFrame(mut app, mut ui, mut platform, if (way == 1 || way == 2) Key.Tab else Key.Left)?;
+        Check.isTrue(ui.hasFocusNamed("yes") || ui.hasFocusNamed("no"), "a button of it has the focus")?;
+        if (way == 2) {
+            ui.dismiss("again");
+        } else {
+            againFrame(mut app, mut ui, mut platform, Key.Enter)?;
+        }
+        if (way != 3) {
+            againFrame(mut app, mut ui, mut platform, null)?;
+            Check.isFalse(ui.hasFocusNamed("yes") || ui.hasFocusNamed("no"), "it went with the alert")?;
+            ui.present("again");
+        }
+        for (_ in 0..3) {
+            againFrame(mut app, mut ui, mut platform, null)?;
+        }
+        Check.isTrue(ui.isPresented("again"), "the second question")?;
+        Check.isFalse(ui.hasFocusNamed("yes") || ui.hasFocusNamed("no"), "nothing has the focus, as the first time")?;
+        let yes = app.yes;
+        let no = app.no;
+        againFrame(mut app, mut ui, mut platform, Key.Enter)?;
+        Check.isTrue(app.yes == yes && app.no == no + 1, "Enter is No")?;
+    }
+    return Ok();
+}
+
+@test
+fn aSheetsFieldHasTheFocusAfterAnAlertOverIt() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(600.0, 300.0, -1.0, -1.0);
+    var note = FieldText.of("Ada");
+    ui.present("notes");
+    for (step in 0..12) {
+        platform.pressed = 0;
+        if (step == 7) {
+            sheetKey(mut platform, Key.Enter); // the alert's one button
+        }
+        ui.begin(mut platform);
+        Sheet("notes") { TextField("Note", mut note).id("noted"); }.draw(mut ui);
+        Alert("over", "Not saved", "") { Button("OK") {}.id("ok"); }.draw(mut ui);
+        finish(mut ui, mut platform)?;
+        if (step == 1) {
+            ui.setFocus(hashId("noted"));
+        }
+        if (step == 3) {
+            Check.isTrue(ui.hasFocusNamed("noted"), "the sheet's field has it")?;
+            ui.present("over");
+        }
+        if (step == 6) {
+            Check.isFalse(ui.hasFocusNamed("noted"), "not under the alert")?;
+        }
+    }
+    Check.isTrue(!ui.isPresented("over") && ui.isPresented("notes"), "only the alert closed")?;
+    return Check.isTrue(ui.hasFocusNamed("noted"), "and the field has the focus again");
+}
+
+@test
+fn anAlertOverASheetShownAgainHasNoFocusFromBefore() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(600.0, 300.0, -1.0, -1.0);
+    var note = FieldText.of("Ada");
+    ui.present("notes");
+    for (step in 0..12) {
+        if (step == 2 || step == 8) {
+            ui.present("over");
+        } else if (step == 6) {
+            Check.isTrue(ui.hasFocusNamed("ok"), "Tab gave it to the alert's button")?;
+            ui.dismiss("over"); // by the app, and not by a button
+        }
+        platform.pressed = 0;
+        if (step == 5) {
+            sheetKey(mut platform, Key.Tab);
+        }
+        ui.begin(mut platform);
+        Sheet("notes") { TextField("Note", mut note).id("noted"); }.draw(mut ui);
+        Alert("over", "Not saved", "") { Button("OK") {}.id("ok"); }.draw(mut ui);
+        finish(mut ui, mut platform)?;
+    }
+    return Check.isTrue(ui.isPresented("over") && !ui.hasFocusNamed("ok"), "nothing has it, as the first time");
+}
