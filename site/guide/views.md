@@ -95,7 +95,7 @@ empty, look for a missing `@builder`.
 `ScrollView` starts its children at the top left with no space between them.
 
 The controls are views too: `TextField`, `SecureField`, `TextEditor`, `Slider`, `Stepper`, `Picker`,
-`SearchPicker`, `DatePicker`, `ColorPicker` and `ProgressView`. See
+`SearchPicker`, `DatePicker`, `DateField`, `ColorPicker` and `ProgressView`. See
 [Controls](#controls). Shapes, images and layers are in [Layers, shapes and images](#layers-shapes-and-images), and sheets, menus, tabs and
 navigation in [Sheets, menus, tabs and navigation](#sheets-menus-tabs-and-navigation).
 
@@ -774,14 +774,15 @@ public struct Order {
 | `Picker(title, mut selection, items)` | One of `items`, its index in `selection`: a button that opens a list of them |
 | [`SearchPicker(title, mut selection, items)`](#one-of-many-items) | One of thousands of items, found by typing. `selection` is a `usize?`, `null` for none |
 | [`DatePicker(title, mut value)`](#dates-and-colours) | A date and a time, a `DateTime`: a button that opens a calendar |
+| [`DateField(title, mut value, today)`](#a-date-that-is-typed) | A date typed as dd/MM/yyyy, with a button for a calendar. It may be empty |
 | [`ColorPicker(title, mut value)`](#dates-and-colours) | A colour, `0xRRGGBBAA`: a button that opens a panel of colours |
 | `Toggle(…).toggleStyle(ToggleStyle.Checkbox)` | A checkbox instead of a switch |
 | `ProgressView()` | A turning ring; `.value(f)` makes it a bar filled to `f`, 0 to 1 |
 
 - `.pickerStyle(PickerStyle.Segmented)` shows a picker's choices in a row, and `PickerStyle.Radio` in a column with
   a round mark at the chosen one.
-- `.labelsHidden()` draws a Toggle, a Stepper, a Picker, a SearchPicker, a DatePicker or a ColorPicker without its
-  title, for a form that writes the title above the control. Give the title all the same: a screen reader says it, except for
+- `.labelsHidden()` draws a Toggle, a Stepper, a Picker, a SearchPicker, a DatePicker, a DateField or a ColorPicker
+  without its title, for a form that writes the title above the control. Give the title all the same: a screen reader says it, except for
   `PickerStyle.Radio`, whose choices are said by their own names. A menu Picker's button is then as wide as its place,
   and the other controls fit what they hold. It comes before the modifiers.
 - A picker's list stays open until a choice, Escape or a press outside closes it. CeeUI keeps that, so the app keeps no
@@ -996,11 +997,150 @@ zone. The value is changed as the user chooses, and the panel stays open until E
 | `today(date)` | Marks today's date. The views do not read the clock, so the app gives it |
 | `firstWeekday(day)` | The day a week begins with: `Weekday.Monday`, the default, or another |
 | `calendarNames(names)` | The months and weekdays in another language than English, a `CalendarNames` |
+| `calendar(calendar, names)` | Its days in [another calendar](#another-calendar) than the Gregorian one |
 
 - In the calendar the arrows move the date by a day or a week, and Page Up and Page Down by a month. Enter closes it.
 - The time is on a 24-hour clock. Up, Down and typed digits set the hour or the minute that has the focus.
 - `ColorPicker(…).supportsOpacity(false)` leaves out the opacity, and what is chosen is opaque.
 - A colour that is only looked at stays as it was, to the last bit.
+
+### A date that is typed
+
+```ceesafe
+import ceeui;
+
+public struct Voucher {
+    public due: Date?;
+    public dueWrong: bool;
+}
+
+@builder public fn voucherView(ui: borrow mut Ui, app: borrow mut Voucher, today: Date) {
+    Form {
+        DateField("Due", mut app.due, today).invalid(mut app.dueWrong);
+        if (app.dueWrong) {
+            Text("This is not a date").caption();
+        }
+    }
+}
+```
+
+`today` completes a date that is typed in part, and is where the calendar of an empty field opens. The value is a `Date?`,
+or a `Date` for one that is never empty.
+
+An app that keeps its days in a type of its own says how that type is a date, and gives a `Day?`:
+
+```ceesafe
+import ceeui;
+
+/// A day, as a count from 1970-01-01.
+public struct Day {
+    public days: i64;
+}
+
+impl DayValue for Day {
+    fn toDate(borrow this) -> Date? => Date.fromDaysSinceEpoch(this.days);
+    fn fromDate(date: Date) -> Self => Day { days: date.daysSinceEpoch() };
+}
+
+@builder public fn paidView(ui: borrow mut Ui, paid: borrow mut (Day?), today: Date) {
+    DateField("Paid", mut paid, today).todayButton("Today");
+}
+```
+
+For a `Day` that is never empty, or a value that is kept in another way, implement `DateStorage`: `date` and `setDate`.
+
+The text is read with Enter and when the field is left, not while it is typed. It is a day, a month and a year, with `/`,
+`-`, `.` or spaces between them, in Latin, Arabic or Persian digits. What is left out is that of the date in the field, or
+of `today` when it is empty. With 26 December 2026 in it:
+
+| Typed | Read as |
+|---|---|
+| `12/6/2027`, `12062027` or `2027-06-12` | 12 June 2027 |
+| `12/6/27` or `120627` | 12 June 2027: the year that is the nearest |
+| `12/6` | 12 June 2026 |
+| `12` | 12 December 2026 |
+
+| Key in the field | What it does |
+|---|---|
+| Up, Down | A day later, a day earlier |
+| Page Up, Page Down | A month later, a month earlier |
+| F4, Alt-Down | Opens the calendar, where Enter takes a day and Escape closes it with the date as it was |
+| Enter | Reads what was typed. When nothing was, it is the default button's |
+| Escape | Gives the text of the date back. When nothing was typed, it is the cancel button's |
+
+| Modifier of a `DateField` | What it does |
+|---|---|
+| `invalid(mut wrong)` | `wrong` is true while the field has a text that was read and is no date |
+| `range(first, last)` | The days that can be given; another one typed is as wrong as no date |
+| `required()` | Emptying the field does not clear the date |
+| `onChoose { … }` | Runs the block when the user gave another date, or cleared it |
+| `prompt(text)` | Shown dimmed while it is empty, in place of `dd/mm/yyyy` |
+| `todayButton(label)` | A button under the calendar that takes today, with its date on it |
+| `labelsHidden()`, `firstWeekday`, `calendarNames`, `calendar` | As those of the other controls and of a `DatePicker` |
+
+- A text that is no date stays in the field, with a red border, and the date is the one from before. **Ask `wrong` before
+  saving.** A screen reader does not say the border, so write what is wrong beside the field too.
+- When the app gives the field another date, or sets `wrong` to false, the text goes.
+- A press elsewhere, as on a Save above the field, reads the text at the press, so the button's block finds the date.
+- A shortcut such as Ctrl-S comes while the field still has the focus, before the text is read. Take the focus with
+  `ui.setFocus(0)` and save in the next frame.
+- The order is always day, month, year.
+
+### Another calendar
+
+`.calendar` gives a `DatePicker` or a `DateField` a calendar of the app's own. The value stays the same `Date`; what
+changes is the year, the month and the day that it is written with and typed in. CeeUI has the Gregorian calendar only:
+the tables of another one, such as the Um al-Qura calendar, are the app's.
+
+```ceesafe
+import ceeui;
+
+/// A calendar from a table: the first day of each month, as days since 1970, and of the month after the last.
+public struct TableCalendar {
+    public firstYear: i32;
+    public starts: Vector<i64>;
+}
+
+impl CalendarSystem for TableCalendar {
+    fn dayOf(borrow this, date: Date) -> DateComponents? {
+        let day = date.daysSinceEpoch();
+        for (k in 1..this.starts.length) {
+            if (day >= this.starts[k - 1] && day < this.starts[k]) {
+                return Some(DateComponents {
+                    year: this.firstYear + truncate<i32>((k - 1) / 12),
+                    month: truncate<u32>((k - 1) % 12) + 1,
+                    day: truncate<u32>(day - this.starts[k - 1]) + 1,
+                });
+            }
+        }
+        return null;
+    }
+
+    fn dateOf(borrow this, day: DateComponents) -> Date? {
+        if (day.year < this.firstYear || day.month < 1 || day.month > 12 || day.day < 1) {
+            return null;
+        }
+        let k = truncate<usize>(day.year - this.firstYear) * 12 + (day.month as usize - 1);
+        if (k + 1 >= this.starts.length || this.starts[k] + day.day as i64 > this.starts[k + 1]) {
+            return null; // the month is not in the table, or is shorter
+        }
+        return Date.fromDaysSinceEpoch(this.starts[k] + day.day as i64 - 1);
+    }
+}
+
+@builder public fn dueView(ui: borrow mut Ui, due: borrow mut (Date?), today: Date, hijri: borrow TableCalendar) {
+    var names = CalendarNames.english();
+    names.months = [
+        "Muharram", "Safar", "Rabi I", "Rabi II", "Jumada I", "Jumada II", "Rajab", "Shaban", "Ramadan", "Shawwal",
+        "Dhu al-Qadah", "Dhu al-Hijjah",
+    ];
+    DateField("Due", mut due, today).calendar(hijri, names);
+}
+```
+
+- A year has twelve months, and a month 28 to 31 days.
+- `dateOf` gives `null` for a day that a month does not have: CeeUI finds the length of a month by asking.
+- A date that the calendar does not reach is written as `2040-02-03`, in the Gregorian calendar.
 
 A view is known by its place, as a button is. `.id(name)` gives a control the ids its call has, so
 `Stepper(…).id("qty")` has the buttons `"qty~dec"` and `"qty~inc"`, which a test can press. Give `.id` before the

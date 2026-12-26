@@ -85,9 +85,9 @@ public enum DatePickerStyle {
     Graphical,
 }
 
-/// The names a `DatePicker` writes, in another language than English: `CalendarNames { months: …, weekdays: … }`.
+/// The names a `DatePicker` and a `DateField` write, in another language than English: `CalendarNames { months: …, weekdays: … }`.
 public struct CalendarNames<region r> {
-    /// January first.
+    /// The year's first month first: January, or Muharram.
     public months: [StringView<r>; 12];
     /// Monday first.
     public weekdays: [StringView<r>; 7];
@@ -129,6 +129,7 @@ public struct DatePickerView<region r> {
     look: DatePickerStyle;
     weekStart: Weekday;
     names: (borrow(r) CalendarNames<r>)?;
+    system: (borrow(r) dyn CalendarSystem)?;
     name: StringView<r>?;
     untitled: bool;
 
@@ -182,6 +183,19 @@ public struct DatePickerView<region r> {
         return s;
     }
 
+    /// Counts and writes its days in `calendar`, whose months `names` has: an app's own, as the Um al-Qura calendar. The
+    /// value stays the same `DateTime`.
+    public fn calendar(
+        this,
+        calendar: borrow(r) dyn CalendarSystem,
+        names: borrow(r) CalendarNames<r>,
+    ) -> DatePickerView<r> {
+        var s = this;
+        s.system = Some(calendar);
+        s.names = Some(names);
+        return s;
+    }
+
     /// Names the picker itself ("due": its calendar's days are "due~day1", "due~day2", …); give it before the
     /// modifiers.
     public fn id(this, name: StringView<r>) -> DatePickerView<r> {
@@ -193,35 +207,27 @@ public struct DatePickerView<region r> {
     public fn draw<region u>(this, ui: borrow mut Ui<u>) {
         let id = match (this.name) { Some(n) => ControlId.named(n), null => ControlId.hashed(ui.tree.idFor(0)) };
         let english = CalendarNames.english();
-        match (this.names) {
-            Some(names) => { this.drawWith(mut ui, id, names); }
-            null => { this.drawWith(mut ui, id, english); }
-        }
+        let gregorian = GregorianCalendar {};
+        this.drawWith(mut ui, id, DayLook {
+            names: this.names ?? borrow english,
+            calendar: this.system ?? borrow gregorian,
+            limits: DayLimits { first: this.first, last: this.last },
+            marked: this.marked,
+            weekStart: this.weekStart,
+        });
     }
 
-    fn drawWith(this, ui: borrow mut Ui, id: ControlId, names: borrow CalendarNames) {
-        let limits = DayLimits { first: this.first, last: this.last };
+    fn drawWith(this, ui: borrow mut Ui, id: ControlId, look: DayLook) {
         if (this.look == DatePickerStyle.Graphical) {
             ui.open(Style.column().directed().idHash(id.hash).gap(space(2.0)));
-            calendarPanel(
-                mut ui,
-                id,
-                this.title,
-                mut this.value,
-                limits,
-                this.marked,
-                this.parts,
-                this.weekStart,
-                names,
-                false,
-            );
+            calendarPanel(mut ui, id, this.title, mut this.value, this.parts, look, false);
             ui.close();
             return;
         }
         var bytes = [0u8; 128];
         var w = TextWriter.create(mut bytes[..]);
         if (this.parts != DateParts.HourAndMinute) {
-            writeDay(mut w, this.value.date, names, false);
+            writeDay(mut w, this.value.date, look, false);
         }
         if (this.parts == DateParts.All) {
             w.text(", ");
@@ -240,18 +246,7 @@ public struct DatePickerView<region r> {
             }
         }
         if (panelBegin(mut ui, id)) {
-            calendarPanel(
-                mut ui,
-                id,
-                this.title,
-                mut this.value,
-                limits,
-                this.marked,
-                this.parts,
-                this.weekStart,
-                names,
-                opened,
-            );
+            calendarPanel(mut ui, id, this.title, mut this.value, this.parts, look, opened);
             panelEnd(mut ui, id);
         }
         ui.close();
@@ -276,9 +271,20 @@ public fn DatePicker<region r>(title: StringView<r>, value: borrow mut(r) DateTi
         look: DatePickerStyle.Compact,
         weekStart: Weekday.Monday,
         names: null,
+        system: null,
         name: null,
         untitled: false,
     };
+
+/// How a calendar shows its days, and which of them it lets the user choose.
+struct DayLook<region r> {
+    names: borrow(r) CalendarNames<r>;
+    calendar: borrow(r) dyn CalendarSystem;
+    limits: DayLimits;
+    /// Today.
+    marked: Date?;
+    weekStart: Weekday;
+}
 
 /// The days that can be chosen.
 struct DayLimits {
@@ -291,9 +297,9 @@ struct DayLimits {
         return !early && !late;
     }
 
-    /// Whether a day of `month`, its first day given, can be chosen.
-    fn hasMonth(this, month: Date) -> bool {
-        let early = match (this.first) { Some(f) => month.lastOfMonth().compare(f) < 0, null => false };
+    /// Whether a day of a month, from its first day `month` to its last one, can be chosen.
+    fn hasMonth(this, month: Date, end: Date) -> bool {
+        let early = match (this.first) { Some(f) => end.compare(f) < 0, null => false };
         let late = match (this.last) { Some(l) => month.compare(l) > 0, null => false };
         return !early && !late;
     }
@@ -313,16 +319,26 @@ struct DayLimits {
 }
 
 /// "23 December 2026", or with its weekday before it, "Wednesday, 23 December 2026".
-fn writeDay(w: borrow mut TextWriter, day: Date, names: borrow CalendarNames, weekday: bool) {
+fn writeDay(w: borrow mut TextWriter, day: Date, look: DayLook, weekday: bool) {
     if (weekday) {
-        w.text(names.weekdays[(day.weekday().isoNumber() - 1) as usize]);
+        w.text(look.names.weekdays[(day.weekday().isoNumber() - 1) as usize]);
         w.text(", ");
     }
-    w.decimal(day.day() as u64);
+    match (look.calendar.dayOf(day)) {
+        Some(d) => {
+            w.decimal(d.day as u64);
+            w.byte(' ');
+            writeMonth(mut w, d, look);
+        }
+        null => { writeNumbers(mut w, look.calendar, day); }
+    }
+}
+
+/// "December 2026", the month of `day`.
+fn writeMonth(w: borrow mut TextWriter, day: DateComponents, look: DayLook) {
+    w.text(look.names.months[((day.month - 1) % 12) as usize]);
     w.byte(' ');
-    w.text(names.months[(day.month() - 1) as usize]);
-    w.byte(' ');
-    w.signed(day.year() as i64);
+    w.signed(day.year as i64);
 }
 
 /// "09:40".
@@ -373,6 +389,7 @@ fn panelBegin(ui: borrow mut Ui, id: ControlId) -> bool {
     if (!Controls.popupFrom(mut ui, id.part("panel", -1), mut open, x, y, leftwards)) {
         return false;
     }
+    ui.panelDrawn = true;
     ui.open(Style.column().directed().p(space(2.0)).gap(space(2.0)));
     return true;
 }
@@ -380,7 +397,7 @@ fn panelBegin(ui: borrow mut Ui, id: ControlId) -> bool {
 fn panelEnd(ui: borrow mut Ui, id: ControlId) {
     ui.close();
     ui.close();
-    let escaped = !ui.presenting.escapeTaken && ui.keyPressed(Key.Escape);
+    let escaped = (ui.panelEscape || !ui.presenting.escapeTaken) && ui.keyPressed(Key.Escape);
     if (escaped) {
         ui.presenting.escapeTaken = true; // the panel's, not a sheet's under it
         ui.setFocus(id.hash);
@@ -421,25 +438,22 @@ fn calendarPanel(
     id: ControlId,
     title: StringView,
     value: borrow mut DateTime,
-    limits: DayLimits,
-    marked: Date?,
     parts: DateParts,
-    weekStart: Weekday,
-    names: borrow CalendarNames,
+    look: DayLook,
     opened: bool,
 ) {
     if (parts != DateParts.HourAndMinute) {
-        calendarDays(mut ui, id, title, mut value.date, limits, marked, weekStart, names, opened);
+        let _ = calendarDays(mut ui, id, title, mut value.date, look, opened);
     }
     if (parts != DateParts.Date) {
         ui.open(Style.row().directed().w(Size.grow()).items(Items.Center).justify(Justify.Between).gap(space(3.0)));
-        ui.label(names.time, TextStyle.of().color(ui.tone(SLATE_300)));
+        ui.label(look.names.time, TextStyle.of().color(ui.tone(SLATE_300)));
         ui.open(Style.row().items(Items.Center).gap(space(1.0)));
         var hour = truncate<i32>(value.time.hour());
         var minute = truncate<i32>(value.time.minute());
-        let hourChanged = clockPart(mut ui, id.part("hour", -1), names.time, mut hour, 24);
+        let hourChanged = clockPart(mut ui, id.part("hour", -1), look.names.time, mut hour, 24);
         ui.label(":", TextStyle.of().color(ui.tone(SLATE_300)));
-        let minuteChanged = clockPart(mut ui, id.part("minute", -1), names.time, mut minute, 60);
+        let minuteChanged = clockPart(mut ui, id.part("minute", -1), look.names.time, mut minute, 60);
         if (hourChanged || minuteChanged) {
             value.time = TimeOfDay.of(truncate<u32>(hour), truncate<u32>(minute), value.time.second()) ?? value.time;
         }
@@ -508,18 +522,19 @@ fn clockPart(ui: borrow mut Ui, h: u32, name: StringView, value: borrow mut i32,
     return value != before;
 }
 
-/// The month's head, its weekdays and its days.
+/// The month's head, its weekdays and its days. Whether a day was taken: pressed, or Enter on the one that the arrows
+/// moved to.
 fn calendarDays(
     ui: borrow mut Ui,
     id: ControlId,
     title: StringView,
     date: borrow mut Date,
-    limits: DayLimits,
-    marked: Date?,
-    weekStart: Weekday,
-    names: borrow CalendarNames,
+    look: DayLook,
     opened: bool,
-) {
+) -> bool {
+    let calendar = look.calendar;
+    let limits = look.limits;
+    var taken = false;
     let grid = id.part("days", -1);
     ui.registerFocusable(grid);
     let focused = ui.hasFocus(grid);
@@ -529,23 +544,79 @@ fn calendarDays(
             (if (ui.keyHit(Key.Down)) 7 else 0) - (if (ui.keyHit(Key.Up)) 7 else 0);
         let months: i64 = (if (ui.keyHit(Key.PageDown)) 1 else 0) - (if (ui.keyHit(Key.PageUp)) 1 else 0);
         if (days != 0 || months != 0) {
-            let moved = date.checkedPlusMonths(months) ?? date;
-            date = limits.nearest(moved.checkedPlusDays(days) ?? date);
+            date = movedDay(date, days, months, look);
             ui.pickerPanel.browse(id.hash, null); // its month is shown
         }
         if (!opened && ui.keyPressed(Key.Enter) && ui.openPicker == id.hash) {
             ui.openPicker = 0;
             ui.setFocus(id.hash);
+            taken = true;
         }
     }
-    var month = ui.pickerPanel.monthOf(id.hash) ?? date.firstOfMonth();
-    let shown = month;
+    let shown = shownMonth(ui.pickerPanel.monthOf(id.hash) ?? date, look);
+    let month = calendarHead(mut ui, id, shown, look);
+    if (month != shown) {
+        ui.pickerPanel.browse(id.hash, Some(month));
+    }
+    // The days, in weeks from `weekStart`: always six, so that the panel keeps its height.
+    ui.open(Style.column().directed().idHash(grid).rounded(Radius.Md).isFocused(focused));
+    let days = ui.access(grid, AccessRole.Group, title.bytes());
+    ui.accessFlag(days, ACCESS_FOCUSED, focused);
+    let start = look.weekStart.isoNumber() - 1;
+    ui.open(Style.row().directed());
+    for (k in 0..7) {
+        ui.open(Style.box().directed().w(Size.fixed(DAY_CELL)).h(Size.fixed(22.0)).center());
+        let head = look.names.heads[(start as usize + k) % 7];
+        ui.label(head, TextStyle.of().size(12.0).color(ui.tone(SLATE_400)));
+        ui.close();
+    }
+    ui.close();
+    let before = (month.weekday().isoNumber() - 1 + 7 - start) % 7;
+    let length = match (calendar.dayOf(month)) { Some(m) => monthLength(calendar, m.year, m.month), null => 0 };
+    var day = 1 - truncate<i64>(before);
+    for (_ in 0..6) {
+        ui.open(Style.row().directed());
+        for (_ in 0..7) {
+            if (day < 1 || day > length as i64) {
+                ui.open(Style.box().size(Size.fixed(DAY_CELL)));
+                ui.close();
+            } else {
+                let here = month.plusDays(day - 1);
+                if (calendarDay(mut ui, id.part("day", day), here, truncate<u32>(day), here == date, focused, look)) {
+                    date = here;
+                    ui.setFocus(grid);
+                    taken = true;
+                }
+            }
+            day += 1;
+        }
+        ui.close();
+    }
+    ui.close();
+    return taken;
+}
+
+/// `date` moved by months and then by days, and kept among those that can be chosen; `date` itself when that is out of
+/// the calendar's reach.
+fn movedDay(date: Date, days: i64, months: i64, look: DayLook) -> Date {
+    let on = if (months == 0) date else plusMonthsIn(look.calendar, date, months) ?? date;
+    let to = look.limits.nearest(on.checkedPlusDays(days) ?? date);
+    return if (look.calendar.dayOf(to) == null) date else to;
+}
+
+/// The first day of the month of `date`; of today's month when the calendar does not reach it.
+fn shownMonth(date: Date, look: DayLook) -> Date =>
+    monthStart(look.calendar, date) ?? monthStart(look.calendar, look.marked ?? date) ?? date;
+
+/// A calendar's head: its month, and the buttons to a year or a month before and after it. The month it is at now.
+@outOfLine
+fn calendarHead(ui: borrow mut Ui, id: ControlId, shown: Date, look: DayLook) -> Date {
+    let calendar = look.calendar;
+    var month = shown;
     ui.open(Style.row().directed().w(Size.grow()).items(Items.Center));
     var bytes = [0u8; 64];
     var w = TextWriter.create(mut bytes[..]);
-    w.text(names.months[(shown.month() - 1) as usize]);
-    w.byte(' ');
-    w.signed(shown.year() as i64);
+    match (calendar.dayOf(shown)) { Some(m) => { writeMonth(mut w, m, look); } null => {} }
     ui.labelBytes(w.written(), TextStyle.of().bold().color(ui.tone(SLATE_100)));
     ui.open(Style.box().directed().w(Size.grow()));
     ui.close();
@@ -557,71 +628,31 @@ fn calendarDays(
             2 => "chevron.forward",
             _ => "chevron.forward.2",
         };
-        let to = shown.checkedPlusMonths(steps[k]);
+        let to = plusMonthsIn(calendar, shown, steps[k]);
         // Its name is the month it goes to.
         var nameBytes = [0u8; 64];
         var named = TextWriter.create(mut nameBytes[..]);
+        var can = false;
         match (to) {
-            Some(m) => {
-                named.text(names.months[(m.month() - 1) as usize]);
-                named.byte(' ');
-                named.signed(m.year() as i64);
+            Some(first) => {
+                match (calendar.dayOf(first)) {
+                    Some(m) => {
+                        writeMonth(mut named, m, look);
+                        let length = monthLength(calendar, m.year, m.month) as i64;
+                        can = look.limits.hasMonth(first, first.checkedPlusDays(length - 1) ?? first);
+                    }
+                    null => {}
+                }
             }
             null => {}
         }
-        let can = match (to) { Some(m) => limits.hasMonth(m), null => false };
         let said = StringView.fromUtf8(named.written()) ?? "";
         if (stepButton(mut ui, id.part("step", truncate<i64>(k)), symbol, said, can)) {
             month = to ?? month;
         }
     }
     ui.close();
-    if (month != shown) {
-        ui.pickerPanel.browse(id.hash, Some(month));
-    }
-    // The days, in weeks from `weekStart`: always six, so that the panel keeps its height.
-    ui.open(Style.column().directed().idHash(grid).rounded(Radius.Md).isFocused(focused));
-    let days = ui.access(grid, AccessRole.Group, title.bytes());
-    ui.accessFlag(days, ACCESS_FOCUSED, focused);
-    let start = weekStart.isoNumber() - 1;
-    ui.open(Style.row().directed());
-    for (k in 0..7) {
-        ui.open(Style.box().directed().w(Size.fixed(DAY_CELL)).h(Size.fixed(22.0)).center());
-        let head = names.heads[(start as usize + k) % 7];
-        ui.label(head, TextStyle.of().size(12.0).color(ui.tone(SLATE_400)));
-        ui.close();
-    }
-    ui.close();
-    let before = (month.weekday().isoNumber() - 1 + 7 - start) % 7;
-    let length = Date.daysInMonth(month.year(), month.month());
-    var day = 1 - truncate<i64>(before);
-    for (_ in 0..6) {
-        ui.open(Style.row().directed());
-        for (_ in 0..7) {
-            if (day < 1 || day > length as i64) {
-                ui.open(Style.box().size(Size.fixed(DAY_CELL)));
-                ui.close();
-            } else {
-                let here = month.plusDays(day - 1);
-                if (calendarDay(
-                    mut ui,
-                    id.part("day", day),
-                    here,
-                    here == date,
-                    marked == Some(here),
-                    focused,
-                    limits.has(here),
-                    names,
-                )) {
-                    date = here;
-                    ui.setFocus(grid);
-                }
-            }
-            day += 1;
-        }
-        ui.close();
-    }
-    ui.close();
+    return month;
 }
 
 /// A day of a calendar; whether it was pressed.
@@ -629,32 +660,33 @@ fn calendarDay(
     ui: borrow mut Ui,
     h: u32,
     day: Date,
+    number: u32,
     chosen: bool,
-    today: bool,
     focused: bool,
-    enabled: bool,
-    names: borrow CalendarNames,
+    look: DayLook,
 ) -> bool {
-    var look = Style.box().directed().idHash(h).size(Size.fixed(DAY_CELL)).rounded(Radius.Full).center();
+    let today = look.marked == Some(day);
+    let enabled = look.limits.has(day);
+    var cell = Style.box().directed().idHash(h).size(Size.fixed(DAY_CELL)).rounded(Radius.Full).center();
     if (chosen) {
-        look = look.bg(ui.palette().accent);
+        cell = cell.bg(ui.palette().accent);
         if (focused) {
-            look = look.ring(2.0, ui.palette().ring, 0.0);
+            cell = cell.ring(2.0, ui.palette().ring, 0.0);
         }
     } else if (enabled) {
-        look = look.cursor(Cursor.Pointer).hover(Style.of().bg(ui.tone(SLATE_700)));
+        cell = cell.cursor(Cursor.Pointer).hover(Style.of().bg(ui.tone(SLATE_700)));
     }
-    ui.open(look);
+    ui.open(cell);
     var said = [0u8; 96];
     var name = TextWriter.create(mut said[..]);
-    writeDay(mut name, day, names, true);
+    writeDay(mut name, day, look, true);
     let node = ui.access(h, AccessRole.Button, name.written());
     ui.accessFlag(node, ACCESS_SELECTED, chosen);
     ui.accessFlag(node, ACCESS_DISABLED, !enabled);
     ui.accessFlag(node, ACCESS_FOCUSED, focused && chosen);
     var digits = [0u8; 8];
     var w = TextWriter.create(mut digits[..]);
-    w.decimal(day.day() as u64);
+    w.decimal(number as u64);
     let color = if (chosen) WHITE else if (!enabled) ui.tone(SLATE_600) else if (today) ui.palette().accent
         else ui.tone(SLATE_200);
     let style = TextStyle.of().color(color);

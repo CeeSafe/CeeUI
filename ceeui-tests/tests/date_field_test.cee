@@ -1,0 +1,608 @@
+// SPDX-License-Identifier: MIT
+// `DateField`, and `.calendar` of it and of a `DatePicker`: what is typed and when it is read, its keys, its calendar, a
+// text that is no date, and a calendar the app gives. Uses ui_test.cee's FakePlatform, picker_views_test.cee's
+// calendarDate, search_picker_test.cee's shownIn and voucherPlace, and presentation_test.cee's sheetKey.
+
+import ceeui;
+
+/// Months of 30 and 29 days by turns, from 1 of the first month of 1448 on 2026-06-16, for three years.
+struct MoonCalendar {}
+
+const MOON_START: i64 = 20620;
+
+impl CalendarSystem for MoonCalendar {
+    fn dayOf(borrow this, date: Date) -> DateComponents? {
+        var left = date.daysSinceEpoch() - MOON_START + 354;
+        if (left < 0 || left >= 354 * 3) {
+            return null;
+        }
+        let year = 1447 + truncate<i32>(left / 354);
+        left = left % 354;
+        var month: u32 = 1;
+        while (left >= 30 - (month as i64 + 1) % 2) {
+            left -= 30 - (month as i64 + 1) % 2;
+            month += 1;
+        }
+        return Some(DateComponents { year: year, month: month, day: truncate<u32>(left) + 1 });
+    }
+
+    fn dateOf(borrow this, day: DateComponents) -> Date? {
+        if (day.year < 1447 || day.year > 1449 || day.month < 1 || day.month > 12 || day.day < 1 ||
+            day.day > 30 - (day.month + 1) % 2) {
+            return null;
+        }
+        let before = (day.month as i64 - 1) * 30 - (day.month as i64 - 1) / 2;
+        return Date.fromDaysSinceEpoch(
+            MOON_START + (day.year as i64 - 1448) * 354 + before + day.day as i64 - 1,
+        );
+    }
+}
+
+/// An app's own day, as days since 1970.
+struct AppDay {
+    days: i64;
+}
+
+impl DateStorage for AppDay {
+    fn date(borrow this) -> Date? => Date.fromDaysSinceEpoch(this.days);
+    fn setDate(borrow mut this, date: Date?) {
+        this.days = match (date) { Some(d) => d.daysSinceEpoch(), null => this.days };
+    }
+}
+
+impl DayValue for AppDay {
+    fn toDate(borrow this) -> Date? => Date.fromDaysSinceEpoch(this.days);
+    fn fromDate(date: Date) -> Self => AppDay { days: date.daysSinceEpoch() };
+}
+
+struct Contract {
+    due: Date?;
+    paid: Date?;
+    start: Date;
+    signed: AppDay;
+    sealed: AppDay?;
+    when: DateTime;
+    wrong: bool;
+    required: bool;
+    limited: bool;
+    lunar: bool;
+    /// Its default and cancel buttons are drawn after the fields, not before them.
+    after: bool;
+    moon: MoonCalendar;
+    saved: i32;
+    canceled: i32;
+    chosen: i32;
+    /// What Save found, and whether it empties `due`, as a New does.
+    seen: Date?;
+    seenWrong: bool;
+    empties: bool;
+}
+
+fn moonNames() -> CalendarNames<static> {
+    var names = CalendarNames.english();
+    names.months = [
+        "Muharram", "Safar", "Rabi I", "Rabi II", "Jumada I", "Jumada II", "Rajab", "Shaban", "Ramadan", "Shawwal", "Qadah",
+        "Hijjah",
+    ];
+    return names;
+}
+
+fn contract() -> Contract => Contract {
+    due: null,
+    paid: null,
+    start: calendarDate(2026, 1, 31),
+    signed: AppDay { days: 0 },
+    sealed: null,
+    when: DateTime.of(calendarDate(2026, 12, 26), TimeOfDay.of(9, 0, 0)!),
+    wrong: false,
+    required: false,
+    limited: false,
+    lunar: false,
+    after: false,
+    moon: MoonCalendar {},
+    saved: 0,
+    canceled: 0,
+    chosen: 0,
+    seen: null,
+    seenWrong: false,
+    empties: false,
+};
+
+@builder fn contractButtons(app: borrow mut Contract, ui: borrow mut Ui) {
+    Button("Save") {
+        app.saved += 1;
+        app.seen = app.due;
+        app.seenWrong = app.wrong;
+        if (app.empties) {
+            app.due = null;
+            app.paid = null;
+        }
+    }.id("save").keyboardShortcut(KeyboardShortcut.DefaultAction);
+    Button("Cancel") { app.canceled += 1; }.id("cancel").keyboardShortcut(KeyboardShortcut.CancelAction);
+}
+
+@builder fn contractView(app: borrow mut Contract, ui: borrow mut Ui) {
+    let today = calendarDate(2026, 12, 26);
+    let names = moonNames();
+    if (!app.after) {
+        contractButtons(mut app, mut ui);
+    }
+    if (app.lunar) {
+        DateField("Due", mut app.due, today).calendar(app.moon, names).id("due");
+        DatePicker("When", mut app.when).displayedComponents(DateParts.Date).calendar(app.moon, names).today(today).id("when");
+    } else if (app.required) {
+        DateField("Due", mut app.due, today).required().id("due");
+    } else if (app.limited) {
+        DateField("Due", mut app.due, today).range(calendarDate(2026, 12, 10), calendarDate(2026, 12, 20)).todayButton("Today").id("due");
+    } else {
+        DateField("Due", mut app.due, today).todayButton("Today").id("due").invalid(mut app.wrong).onChoose { app.chosen += 1; };
+    }
+    DateField("Paid", mut app.paid, today).labelsHidden().id("paid");
+    DateField("Start", mut app.start, today).id("start");
+    DateField("Signed", mut app.signed, today).id("signed");
+    DateField("Sealed", mut app.sealed, today).id("sealed");
+    if (app.after) {
+        contractButtons(mut app, mut ui);
+    }
+}
+
+fn contractFrame(
+    app: borrow mut Contract,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    typed: StringView,
+    key: Key?,
+) -> Result<void, TestFailure> {
+    platform.typedCount = 0;
+    platform.typedRead = 0;
+    let bytes = typed.bytes();
+    var at: usize = 0;
+    while (at < bytes.length) {
+        let d = decodeUtf8(bytes, at);
+        platform.typed[platform.typedCount] = d[0];
+        platform.typedCount += 1;
+        at += d[1] as usize;
+    }
+    platform.pressed = 0;
+    match (key) { Some(k) => { sheetKey(mut platform, k); } null => {} }
+    ui.begin(mut platform);
+    ui.open(Style.column().w(Size.fixed(500.0)).h(Size.grow()));
+    contractView(mut app, mut ui);
+    ui.close();
+    return endEntry(mut ui, mut platform);
+}
+
+fn contractKeys(
+    app: borrow mut Contract,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    keys: Slice<Key>,
+) -> Result<void, TestFailure> {
+    for (key in keys) {
+        contractFrame(mut app, mut ui, mut platform, "", key)?;
+        for (_ in 0..3) {
+            contractFrame(mut app, mut ui, mut platform, "", null)?;
+        }
+    }
+    return Ok();
+}
+
+/// Goes to the field `name` and types `text` over what it has.
+fn contractType(
+    app: borrow mut Contract,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    name: StringView,
+    text: StringView,
+) -> Result<void, TestFailure> {
+    ui.setFocus(hashId(name));
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    contractFrame(mut app, mut ui, mut platform, text, null)?;
+    return contractFrame(mut app, mut ui, mut platform, "", null);
+}
+
+fn contractClick(
+    app: borrow mut Contract,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    at: Vec2,
+) -> Result<void, TestFailure> {
+    platform.pointerState.position = at;
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    platform.pointerState.pressed = false;
+    platform.pointerState.down = false;
+    platform.pointerState.released = true;
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    platform.pointerState.released = false;
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    return contractFrame(mut app, mut ui, mut platform, "", null);
+}
+
+fn dueCalendar(ui: borrow Ui) -> bool => ui.boxOf("due~day1") != null;
+
+@test
+fn aDateFieldReadsWhatIsTyped() -> Result<void, TestFailure> {
+    var storage = heap(4194304);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(512));
+    var platform = platformAt(600.0, 800.0, -1.0, -1.0);
+    var app = contract();
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    let typed: [StringView; 14] = [
+        "12/6/2027", "3", "3-2", "3.2.28", "31 12 99", "120627", "12062027", "2027-06-12", "١٢/٠٦/٢٠٢٧", "۱۲؍۶؍۲۰۲۷", " 1 / 2 ",
+        "29/2/2028", "1/1/0099", "05\\06\\2026",
+    ];
+    let wanted: [Date; 14] = [
+        calendarDate(2027, 6, 12), calendarDate(2026, 12, 3), calendarDate(2026, 2, 3), calendarDate(2028, 2, 3),
+        calendarDate(1999, 12, 31), calendarDate(2027, 6, 12), calendarDate(2027, 6, 12), calendarDate(2027, 6, 12),
+        calendarDate(2027, 6, 12), calendarDate(2027, 6, 12), calendarDate(2026, 2, 1), calendarDate(2028, 2, 29),
+        calendarDate(99, 1, 1), calendarDate(2026, 6, 5),
+    ];
+    for (i in 0..14) {
+        app.due = null;
+        contractFrame(mut app, mut ui, mut platform, "", null)?;
+        contractType(mut app, mut ui, mut platform, "due", typed[i])?;
+        Check.isTrue(app.due == null, "not while it is typed")?;
+        contractKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
+        if (app.due != Some(wanted[i]) || app.wrong) {
+            return Check.fail(typed[i]);
+        }
+    }
+    Check.isTrue(shownIn(ui, "due") == "05/06/2026", "and it is written as dd/MM/yyyy")?;
+    Check.equalI64(14, app.chosen as i64)?;
+    for (no in ["29/2/2027", "32", "1/13", "12/6/202", "1/2/3/4", "tomorrow", "123", "123456789", "/", "0/1/2026"]) {
+        contractType(mut app, mut ui, mut platform, "due", no)?;
+        contractKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
+        if (!app.wrong || app.due != Some(calendarDate(2026, 6, 5)) || shownIn(ui, "due") != no) {
+            return Check.fail(no);
+        }
+    }
+    Check.equalI64(14, app.chosen as i64)?;
+    return Check.isTrue(app.saved == 0, "and none of these Enters saved");
+}
+
+@test
+fn aDateFieldsKeys() -> Result<void, TestFailure> {
+    for (after in [false, true]) {
+        var storage = heap(4194304);
+        let memory = FixedBufferAllocator.over(mut storage.viewMut());
+        var ui = Ui.create(memory, UiCapacity.of(512));
+        var platform = platformAt(600.0, 800.0, -1.0, -1.0);
+        var app = contract();
+        app.after = after;
+        contractFrame(mut app, mut ui, mut platform, "", null)?;
+        ui.setFocus(hashId("due"));
+        contractFrame(mut app, mut ui, mut platform, "", null)?;
+        contractKeys(mut app, mut ui, mut platform, [Key.Up][..])?;
+        Check.isTrue(app.due == Some(calendarDate(2026, 12, 26)), "the first step gives today")?;
+        contractKeys(mut app, mut ui, mut platform, [Key.Up, Key.Up, Key.Down, Key.PageUp, Key.PageUp][..])?;
+        Check.isTrue(app.due == Some(calendarDate(2027, 2, 27)), "a day on, and two months")?;
+        contractKeys(mut app, mut ui, mut platform, [Key.PageDown][..])?;
+        Check.isTrue(app.due == Some(calendarDate(2027, 1, 27)), "a month back")?;
+        // Escape gives the date's text back, and Enter reads what is typed; the page has the next of each.
+        contractType(mut app, mut ui, mut platform, "due", "5")?;
+        contractKeys(mut app, mut ui, mut platform, [Key.Escape][..])?;
+        Check.isTrue(shownIn(ui, "due") == "27/01/2027" && app.canceled == 0, "Escape")?;
+        contractType(mut app, mut ui, mut platform, "due", "5")?;
+        contractKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
+        Check.isTrue(app.due == Some(calendarDate(2027, 1, 5)) && app.saved == 0, "Enter reads")?;
+        Check.isTrue(ui.hasFocusNamed("due"), "and stays")?;
+        contractKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
+        Check.isTrue(app.saved == 1, "the next one saves")?;
+        ui.setFocus(hashId("due"));
+        contractFrame(mut app, mut ui, mut platform, "", null)?;
+        contractKeys(mut app, mut ui, mut platform, [Key.Escape][..])?;
+        Check.isTrue(app.canceled == 1, "and the next Escape cancels")?;
+        // Typed and entered in one frame, as a slow frame has them: a button after the field sees neither.
+        if (after) {
+            contractType(mut app, mut ui, mut platform, "due", "")?;
+            contractFrame(mut app, mut ui, mut platform, "6", Key.Enter)?;
+            contractFrame(mut app, mut ui, mut platform, "", null)?;
+            Check.isTrue(app.due == Some(calendarDate(2027, 1, 6)) && app.saved == 1, "in one frame")?;
+        }
+        // From a text that is no date an arrow goes on from the date there is.
+        contractType(mut app, mut ui, mut platform, "due", "77")?;
+        contractKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
+        let kept = app.due ?? { return Check.fail("a date"); };
+        Check.isTrue(app.wrong, "wrong")?;
+        contractKeys(mut app, mut ui, mut platform, [Key.Up][..])?;
+        Check.isTrue(app.due == Some(kept.plusDays(1)) && !app.wrong, "a day on from the date there is")?;
+        contractType(mut app, mut ui, mut platform, "due", "x")?;
+        contractKeys(mut app, mut ui, mut platform, [Key.Down][..])?;
+        Check.isTrue(app.due == Some(kept) && !app.wrong, "typed and not yet read too")?;
+        // An arrow reads what is typed first.
+        contractType(mut app, mut ui, mut platform, "due", "31/1/2027")?;
+        contractKeys(mut app, mut ui, mut platform, [Key.PageUp][..])?;
+        Check.isTrue(app.due == Some(calendarDate(2027, 2, 28)), "a shorter month's last day")?;
+    }
+    return Ok();
+}
+
+@test
+fn aDateFieldThatIsLeft() -> Result<void, TestFailure> {
+    var storage = heap(4194304);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(512));
+    var platform = platformAt(600.0, 800.0, -1.0, -1.0);
+    var app = contract();
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    // For the page, for a field drawn after it, and from that one back to it.
+    contractType(mut app, mut ui, mut platform, "due", "1/2/2027")?;
+    ui.setFocus(hashId("save"));
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    Check.isTrue(app.due == Some(calendarDate(2027, 2, 1)), "read when it is left")?;
+    contractType(mut app, mut ui, mut platform, "due", "3")?;
+    contractType(mut app, mut ui, mut platform, "paid", "4/5/2027")?;
+    Check.isTrue(app.due == Some(calendarDate(2027, 2, 3)), "for one after it")?;
+    contractType(mut app, mut ui, mut platform, "due", "7")?;
+    Check.isTrue(app.paid == Some(calendarDate(2027, 5, 4)), "for one before it")?;
+    Check.isTrue(shownIn(ui, "due") == "7" && shownIn(ui, "paid") == "04/05/2027", "and what is typed there stays")?;
+    contractKeys(mut app, mut ui, mut platform, [Key.Tab][..])?;
+    Check.isTrue(app.due == Some(calendarDate(2027, 2, 7)), "Tab")?;
+
+    // A text that is no date stays, and the date too; two of them at a time.
+    contractType(mut app, mut ui, mut platform, "due", "77")?;
+    contractType(mut app, mut ui, mut platform, "paid", "x")?;
+    ui.setFocus(hashId("save"));
+    contractKeys(mut app, mut ui, mut platform, [Key.F1][..])?;
+    Check.isTrue(app.wrong && app.due == Some(calendarDate(2027, 2, 7)), "wrong, and the date from before")?;
+    Check.isTrue(shownIn(ui, "due") == "77" && shownIn(ui, "paid") == "x", "each has its text")?;
+    // Come back to, it is still there and wrong; the right date takes it away.
+    ui.setFocus(hashId("due"));
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    ui.setFocus(hashId("save"));
+    contractKeys(mut app, mut ui, mut platform, [Key.F1][..])?;
+    Check.isTrue(app.wrong && shownIn(ui, "due") == "77", "left as it was")?;
+    contractType(mut app, mut ui, mut platform, "due", "8")?;
+    contractKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
+    Check.isTrue(!app.wrong && app.due == Some(calendarDate(2027, 2, 8)), "put right")?;
+    Check.isTrue(shownIn(ui, "paid") == "x", "the other one is not")?;
+    // The app loads another record, or only puts the flag down.
+    app.paid = Some(calendarDate(2020, 1, 1));
+    contractKeys(mut app, mut ui, mut platform, [Key.F1][..])?;
+    Check.isTrue(shownIn(ui, "paid") == "01/01/2020", "another date from the app")?;
+    contractType(mut app, mut ui, mut platform, "due", "77")?;
+    contractKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
+    Check.isTrue(app.wrong, "wrong again")?;
+    app.wrong = false;
+    contractKeys(mut app, mut ui, mut platform, [Key.F1][..])?;
+    Check.isTrue(!app.wrong && shownIn(ui, "due") == "08/02/2027", "the flag put down")?;
+
+    // Emptied: none, but in a field that always has one.
+    contractType(mut app, mut ui, mut platform, "due", " ")?;
+    contractKeys(mut app, mut ui, mut platform, [Key.Tab][..])?;
+    Check.isTrue(app.due == null && shownIn(ui, "due") == "", "cleared")?;
+    contractType(mut app, mut ui, mut platform, "start", " ")?;
+    contractType(mut app, mut ui, mut platform, "signed", "2/1/1970")?;
+    Check.isTrue(app.start == calendarDate(2026, 1, 31) && shownIn(ui, "start") == "31/01/2026", "a Date stays")?;
+    contractKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
+    Check.isTrue(app.signed.days == 1, "a day of the app's own")?;
+    contractType(mut app, mut ui, mut platform, "sealed", "3/1/1970")?;
+    contractKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
+    Check.isTrue((app.sealed ?? AppDay { days: 0 }).days == 2, "one that may be empty")?;
+    contractType(mut app, mut ui, mut platform, "sealed", " ")?;
+    contractKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
+    Check.isTrue(app.sealed == null, "and is")?;
+    app.required = true;
+    app.due = Some(calendarDate(2026, 1, 1));
+    contractType(mut app, mut ui, mut platform, "due", " ")?;
+    contractKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
+    Check.isTrue(app.due == Some(calendarDate(2026, 1, 1)) && shownIn(ui, "due") == "01/01/2026", "required")?;
+    // A day outside its range is as wrong as no date.
+    app.required = false;
+    app.limited = true;
+    app.due = null;
+    contractType(mut app, mut ui, mut platform, "due", "9/12/2026")?;
+    contractKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
+    Check.isTrue(app.due == null && shownIn(ui, "due") == "9/12/2026", "out of its range")?;
+    contractType(mut app, mut ui, mut platform, "due", "10/12/2026")?;
+    contractKeys(mut app, mut ui, mut platform, [Key.Down][..])?;
+    return Check.isTrue(app.due == Some(calendarDate(2026, 12, 10)), "and the arrows stay in it");
+}
+
+@test
+fn aDateFieldsCalendar() -> Result<void, TestFailure> {
+    for (after in [false, true]) {
+        var storage = heap(4194304);
+        let memory = FixedBufferAllocator.over(mut storage.viewMut());
+        var ui = Ui.create(memory, UiCapacity.of(512));
+        var platform = platformAt(600.0, 800.0, -1.0, -1.0);
+        var app = contract();
+        app.after = after;
+        contractFrame(mut app, mut ui, mut platform, "", null)?;
+        // Opened by key at the date typed; the arrows leave the date until Enter takes one.
+        contractType(mut app, mut ui, mut platform, "due", "5/2/2027")?;
+        contractKeys(mut app, mut ui, mut platform, [Key.F4][..])?;
+        Check.isTrue(dueCalendar(ui) && textDrawn(ui, "February 2027"), "open at what was typed")?;
+        contractKeys(mut app, mut ui, mut platform, [Key.Right, Key.Down][..])?;
+        Check.isTrue(app.due == Some(calendarDate(2027, 2, 5)), "the arrows only look")?;
+        contractKeys(mut app, mut ui, mut platform, [Key.Escape][..])?;
+        Check.isTrue(!dueCalendar(ui) && ui.hasFocusNamed("due"), "Escape closes it")?;
+        Check.isTrue(app.due == Some(calendarDate(2027, 2, 5)) && app.canceled == 0, "and nothing else")?;
+        contractKeys(mut app, mut ui, mut platform, [Key.F4, Key.Right, Key.Down, Key.Enter][..])?;
+        Check.isTrue(app.due == Some(calendarDate(2027, 2, 13)) && !dueCalendar(ui), "Enter takes the day")?;
+        Check.isTrue(app.saved == 0 && ui.hasFocusNamed("due"), "and saves nothing")?;
+        Check.equalI64(2, app.chosen as i64)?;
+        // By the pointer: the button, a day, and the button again.
+        let drop = ControlId.named("due").part("drop", -1);
+        contractClick(mut app, mut ui, mut platform, voucherPlace(ui, drop))?;
+        Check.isTrue(dueCalendar(ui) && ui.hasFocusNamed("due~days"), "the button opens it, for the arrows")?;
+        contractClick(mut app, mut ui, mut platform, voucherPlace(ui, hashId("due~step2")))?;
+        Check.isTrue(dueCalendar(ui) && textDrawn(ui, "March 2027"), "a month on")?;
+        contractClick(mut app, mut ui, mut platform, voucherPlace(ui, hashId("due~day9")))?;
+        Check.isTrue(app.due == Some(calendarDate(2027, 3, 9)) && !dueCalendar(ui), "a day pressed is taken")?;
+        Check.isTrue(ui.hasFocusNamed("due"), "and the field has the focus")?;
+        contractClick(mut app, mut ui, mut platform, voucherPlace(ui, drop))?;
+        contractClick(mut app, mut ui, mut platform, voucherPlace(ui, drop))?;
+        Check.isTrue(!dueCalendar(ui) && ui.hasFocusNamed("due"), "the button closes it")?;
+        // Tab goes over its buttons and out of it, and a click in the field or elsewhere closes it.
+        contractKeys(mut app, mut ui, mut platform, [Key.F4, Key.Tab][..])?;
+        Check.isTrue(dueCalendar(ui), "its buttons are in it")?;
+        contractKeys(mut app, mut ui, mut platform, [Key.Tab, Key.Tab, Key.Tab, Key.Tab][..])?;
+        Check.isTrue(dueCalendar(ui) && ui.hasFocusNamed("due~today"), "the last is today's")?;
+        contractKeys(mut app, mut ui, mut platform, [Key.Tab][..])?;
+        Check.isTrue(!dueCalendar(ui) && ui.hasFocusNamed("paid"), "and the next field is not")?;
+        contractClick(mut app, mut ui, mut platform, voucherPlace(ui, drop))?;
+        contractClick(mut app, mut ui, mut platform, voucherPlace(ui, hashId("due")))?;
+        Check.isTrue(!dueCalendar(ui) && ui.hasFocusNamed("due"), "a click in the field")?;
+        contractClick(mut app, mut ui, mut platform, voucherPlace(ui, drop))?;
+        contractClick(mut app, mut ui, mut platform, Vec2 { x: 590.0, y: 790.0 })?;
+        Check.isTrue(!dueCalendar(ui) && app.due == Some(calendarDate(2027, 3, 9)), "a click elsewhere")?;
+        // Today, by the pointer and by key.
+        contractClick(mut app, mut ui, mut platform, voucherPlace(ui, drop))?;
+        Check.isTrue(textDrawn(ui, "Today 26/12/2026"), "with its date")?;
+        contractClick(mut app, mut ui, mut platform, voucherPlace(ui, hashId("due~today")))?;
+        Check.isTrue(app.due == Some(calendarDate(2026, 12, 26)) && !dueCalendar(ui), "today")?;
+        app.due = null;
+        contractFrame(mut app, mut ui, mut platform, "", null)?;
+        contractKeys(mut app, mut ui, mut platform, [Key.F4][..])?;
+        ui.setFocus(hashId("due~today"));
+        contractKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
+        Check.isTrue(app.due == Some(calendarDate(2026, 12, 26)) && app.saved == 0, "with Enter")?;
+        app.limited = true;
+        app.due = Some(calendarDate(2026, 12, 15));
+        contractKeys(mut app, mut ui, mut platform, [Key.F4][..])?;
+        contractClick(mut app, mut ui, mut platform, voucherPlace(ui, hashId("due~today")))?;
+        Check.isTrue(app.due == Some(calendarDate(2026, 12, 15)), "not one that cannot be given")?;
+        // At the last day an arrow has nowhere to go, and a wrong text goes all the same.
+        contractKeys(mut app, mut ui, mut platform, [Key.Escape][..])?;
+        app.due = Some(calendarDate(2026, 12, 20));
+        contractFrame(mut app, mut ui, mut platform, "", null)?;
+        contractType(mut app, mut ui, mut platform, "due", "77")?;
+        contractKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
+        Check.isTrue(textDrawn(ui, "77"), "wrong, and still there")?;
+        contractKeys(mut app, mut ui, mut platform, [Key.Up][..])?;
+        Check.isTrue(app.due == Some(calendarDate(2026, 12, 20)) && textDrawn(ui, "20/12/2026"), "its date again")?;
+    }
+    return Ok();
+}
+
+@test
+fn aCalendarOfTheApps() -> Result<void, TestFailure> {
+    var storage = heap(4194304);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(512));
+    var platform = platformAt(600.0, 800.0, -1.0, -1.0);
+    var app = contract();
+    app.lunar = true;
+    app.due = Some(calendarDate(2026, 12, 26));
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    Check.isTrue(shownIn(ui, "due") == "17/07/1448" && shownIn(ui, "when") == "17 Rajab 1448", "a day in it")?;
+    contractType(mut app, mut ui, mut platform, "due", "30/8/48")?;
+    contractKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
+    Check.isTrue(app.due == Some(calendarDate(2026, 12, 26)), "its eighth month has 29 days")?;
+    contractType(mut app, mut ui, mut platform, "due", "30/7")?;
+    contractKeys(mut app, mut ui, mut platform, [Key.PageUp][..])?;
+    Check.isTrue(shownIn(ui, "due") == "29/08/1448", "a month on in it")?;
+    contractKeys(mut app, mut ui, mut platform, [Key.F4][..])?;
+    Check.isTrue(textDrawn(ui, "Shaban 1448") && ui.boxOf("due~day29") != null, "its month")?;
+    Check.isTrue(ui.boxOf("due~day30") == null, "has 29 days")?;
+    contractKeys(mut app, mut ui, mut platform, [Key.Right, Key.Enter][..])?;
+    Check.isTrue(shownIn(ui, "due") == "01/09/1448", "and the next day is in the next month")?;
+
+    // The picker's, as far as the calendar reaches.
+    ui.setFocus(hashId("when"));
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    contractKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
+    Check.isTrue(textDrawn(ui, "Rajab 1448") && ui.boxOf("when~day30") != null, "open at its month")?;
+    contractClick(mut app, mut ui, mut platform, voucherPlace(ui, hashId("when~step3")))?;
+    Check.isTrue(textDrawn(ui, "Rajab 1449"), "a year on")?;
+    contractClick(mut app, mut ui, mut platform, voucherPlace(ui, hashId("when~step3")))?;
+    Check.isTrue(textDrawn(ui, "Rajab 1449"), "and no further than it goes")?;
+    contractClick(mut app, mut ui, mut platform, voucherPlace(ui, hashId("when~day30")))?;
+    Check.isTrue(shownIn(ui, "when") == "30 Rajab 1449", "a day of it")?;
+    // The last day it has, and one that it has not.
+    app.when.date = Date.fromDaysSinceEpoch(MOON_START + 707)!;
+    contractKeys(mut app, mut ui, mut platform, [Key.Right][..])?;
+    Check.isTrue(shownIn(ui, "when") == "29 Hijjah 1449", "the arrows stop at its end")?;
+    app.when.date = calendarDate(2040, 2, 3);
+    app.due = Some(calendarDate(2040, 2, 3));
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    Check.isTrue(shownIn(ui, "due") == "2040-02-03" && shownIn(ui, "when") == "2040-02-03", "out of its reach")?;
+    return Check.isTrue(textDrawn(ui, "Rajab 1448"), "and its calendar is at today's month");
+}
+
+@test
+fn aButtonAboveFindsWhatWasTypedInADateField() -> Result<void, TestFailure> {
+    var storage = heap(4194304);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(512));
+    var platform = platformAt(600.0, 700.0, -1.0, -1.0);
+    var app = contract();
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    let save = voucherPlace(ui, hashId("save"));
+    // The button is drawn first, and its click comes in the frame after the press.
+    contractType(mut app, mut ui, mut platform, "due", "5")?;
+    contractClick(mut app, mut ui, mut platform, save)?;
+    Check.isTrue(app.saved == 1 && app.seen == Some(calendarDate(2026, 12, 5)) && app.chosen == 1, "the date typed")?;
+    contractType(mut app, mut ui, mut platform, "due", "77")?;
+    contractClick(mut app, mut ui, mut platform, save)?;
+    Check.isTrue(app.seenWrong && app.wrong && textDrawn(ui, "77"), "or that it is none")?;
+    contractType(mut app, mut ui, mut platform, "due", " ")?;
+    contractClick(mut app, mut ui, mut platform, save)?;
+    Check.isTrue(app.seen == null && !app.seenWrong && app.due == null, "or that it was emptied")?;
+    // One that empties the form: what was typed does not come back.
+    app.empties = true;
+    contractType(mut app, mut ui, mut platform, "due", "6")?;
+    contractClick(mut app, mut ui, mut platform, save)?;
+    Check.isTrue(app.seen == Some(calendarDate(2026, 12, 6)) && app.due == null, "a New")?;
+    Check.isFalse(textDrawn(ui, "06/12/2026"), "and it is not shown")?;
+    app.empties = false;
+    // The window draws only the frames asked for: one more shows the date in the place of what was typed.
+    contractType(mut app, mut ui, mut platform, "due", "5")?;
+    platform.pointerState.position = save;
+    for (phase in 0..3) {
+        platform.pointerState.pressed = phase == 1;
+        platform.pointerState.down = phase == 1;
+        platform.pointerState.released = phase == 2;
+        contractFrame(mut app, mut ui, mut platform, "", null)?;
+    }
+    platform.pointerState.released = false;
+    for (_ in 0..5) {
+        if (ui.needsFrame()) {
+            contractFrame(mut app, mut ui, mut platform, "", null)?;
+        }
+    }
+    Check.isTrue(shownIn(ui, "due") == "05/12/2026", "the date is shown")?;
+    app.due = null;
+
+    // A press on the field takes nothing. One elsewhere does, and the typing goes on: a finger that moves the page
+    // begins with one.
+    contractType(mut app, mut ui, mut platform, "due", "7")?;
+    platform.pointerState.position = voucherPlace(ui, hashId("due"));
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    platform.pointerState.pressed = true;
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    platform.pointerState.pressed = false;
+    Check.isTrue(app.due == null, "its own")?;
+    platform.pointerState.position = Vec2 { x: 590.0, y: 690.0 };
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    platform.pointerState.pressed = true;
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    platform.pointerState.pressed = false;
+    Check.isTrue(app.due == Some(calendarDate(2026, 12, 7)) && shownIn(ui, "due") == "7", "elsewhere")?;
+    contractFrame(mut app, mut ui, mut platform, "/3", null)?;
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    Check.isTrue(shownIn(ui, "due") == "7/3" && ui.hasFocusNamed("due"), "and it goes on")?;
+    contractClick(mut app, mut ui, mut platform, save)?;
+    Check.isTrue(app.seen == Some(calendarDate(2026, 3, 7)), "what was typed since")?;
+
+    // Taken at a press, then changed by the app: going to another field does not take it again.
+    contractType(mut app, mut ui, mut platform, "paid", "8")?;
+    platform.pointerState.position = Vec2 { x: 590.0, y: 690.0 };
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    platform.pointerState.pressed = true;
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    platform.pointerState.pressed = false;
+    Check.isTrue(app.paid == Some(calendarDate(2026, 12, 8)), "the other one")?;
+    app.paid = null;
+    ui.setFocus(hashId("due"));
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    contractFrame(mut app, mut ui, mut platform, "", null)?;
+    return Check.isTrue(app.paid == null, "the app's");
+}

@@ -160,10 +160,15 @@ public struct Ui<region r> {
     fieldMenuChoice: u32;
     /// The view `Picker` whose list is open (0: none): one is open at a time, so the app keeps no flag for it.
     openPicker: u32;
+    /// A picker's panel was drawn in this frame, and in the one before: then Escape is that panel's.
+    panelDrawn: bool;
+    panelEscape: bool;
     /// What the open DatePicker's or ColorPicker's panel shows (picker_views.cee).
     pickerPanel: PickerPanel;
     /// What is typed in the SearchPicker that has the focus (search_picker.cee).
     search: SearchState<r>;
+    /// What is typed in a DateField (date_field.cee).
+    dates: DateTyping;
     /// The views' text field: the focused one's caret and selection, and what it measures at the frame's end.
     fieldMarks: FieldMarks<r>;
     /// The views' text editors (editor_view.cee); null while one is worked on.
@@ -351,8 +356,11 @@ public struct Ui<region r> {
             fieldMenuY: 0.0,
             fieldMenuChoice: 0,
             openPicker: 0,
+            panelDrawn: false,
+            panelEscape: false,
             pickerPanel: PickerPanel.none(),
             search: search,
+            dates: DateTyping.none(),
             fieldMarks: fieldMarks,
             editors: Some(editors),
             presenting: presenting,
@@ -476,6 +484,16 @@ public struct Ui<region r> {
         this.inputSeen = this.inputSeen || this.chars.length() > 0;
         this.focusables.clear();
         this.presenting.begin();
+        this.panelEscape = this.panelDrawn;
+        this.panelDrawn = false;
+        if (this.panelEscape) {
+            this.presenting.escapeTaken = true; // whatever is drawn before the panel
+        }
+        if (this.dates.typing && this.dates.owner == this.focusedId) {
+            // Enter reads the date typed and Escape gives the old one back, whatever is drawn before the field.
+            this.presenting.enterTaken = true;
+            this.presenting.escapeTaken = true;
+        }
         this.lifecycleBegin();
         this.commands = 0;
         this.pastedLength = 0;
