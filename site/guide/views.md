@@ -783,7 +783,11 @@ public struct Order {
   writes the title above the control. Give the title all the same: a screen reader says it, except for
   `PickerStyle.Radio`, whose choices are said by their own names. A menu Picker's button is then as wide as its place,
   and the other controls fit what they hold. It comes before the modifiers.
-- A picker's list stays open until a choice or a press outside closes it. CeeUI keeps that, so the app keeps no flag.
+- A picker's list stays open until a choice, Escape or a press outside closes it. CeeUI keeps that, so the app keeps no
+  flag.
+- Tab reaches a menu Picker, and Space, Enter, Down or Up opens its list. There the arrows, Home and End move, and Enter,
+  Space or Tab chooses. Escape closes the list with the choice as it was. While the list is open, Enter and Escape do not
+  press the page's buttons.
 - A slider's and a stepper's `title` is what a screen reader calls them. A slider does not draw its title.
 - `ProgressView().label("Upload")` is what a reader hears instead of "Loading".
 

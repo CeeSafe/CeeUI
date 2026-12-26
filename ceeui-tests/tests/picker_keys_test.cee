@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: MIT
+// A Picker, and Controls.dropdown, from the keyboard. Uses ui_test.cee's FakePlatform, platformAt and finish, and
+// presentation_test.cee's sheetKey.
+
+import ceeui;
+
+const PORTS: [StringView; 20] = [
+    "Aden", "Basra", "Cochin", "Dammam", "Essen", "Fujairah", "Genoa", "Hodeidah", "Izmir", "Jeddah", "Karachi",
+    "Lagos", "Mumbai", "Nagoya", "Oslo", "Porto", "Qingdao", "Rabigh", "Salalah", "Tunis",
+];
+
+struct Shipping {
+    first: bool;
+    last: bool;
+    port: usize;
+    other: usize;
+    saved: i32;
+    canceled: i32;
+    cleared: i32;
+    shown: bool;
+}
+
+fn shipping() -> Shipping => Shipping {
+    first: false,
+    last: false,
+    port: 2,
+    other: 0,
+    saved: 0,
+    canceled: 0,
+    cleared: 0,
+    shown: true,
+};
+
+@builder fn shippingView(app: borrow mut Shipping, ports: borrow [StringView; 20], ui: borrow mut Ui) {
+    // Drawn before the pickers, they are asked for Enter, Escape and End first.
+    Button("Save") { app.saved += 1; }.id("save").keyboardShortcut(KeyboardShortcut.DefaultAction);
+    Button("Cancel") { app.canceled += 1; }.id("cancel").keyboardShortcut(KeyboardShortcut.CancelAction);
+    Button("Clear") { app.cleared += 1; }.id("clear").keyboardShortcut("end");
+    Toggle("First", mut app.first).id("first");
+    if (app.shown) {
+        Picker("Port", mut app.port, ports[..]).id("port");
+    }
+    Picker("Other", mut app.other, ports[..]).id("other");
+    Toggle("Last", mut app.last).id("last");
+}
+
+fn shippingFrame(
+    app: borrow mut Shipping,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    key: Key?,
+) -> Result<void, TestFailure> {
+    let ports = PORTS;
+    platform.pressed = 0;
+    match (key) {
+        Some(k) => { sheetKey(mut platform, k); }
+        null => {}
+    }
+    ui.begin(mut platform);
+    ui.open(Style.column().w(Size.fixed(400.0)).h(Size.grow()));
+    shippingView(mut app, ports, mut ui);
+    ui.close();
+    finish(mut ui, mut platform)?;
+    platform.pointerState.pressed = false;
+    return Ok();
+}
+
+fn shippingKeys(
+    app: borrow mut Shipping,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    keys: Slice<Key>,
+) -> Result<void, TestFailure> {
+    for (key in keys) {
+        shippingFrame(mut app, mut ui, mut platform, key)?;
+        shippingFrame(mut app, mut ui, mut platform, null)?;
+    }
+    return Ok();
+}
+
+fn listIsOpen(ui: borrow Ui, row: StringView) -> bool => ui.boxOf(row) != null;
+
+@test
+fn aPickerIsChosenFromTheKeyboard() -> Result<void, TestFailure> {
+    var storage = heap(4194304);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(600.0, 700.0, -1.0, -1.0);
+    var app = shipping();
+    shippingFrame(mut app, mut ui, mut platform, null)?;
+    ui.setFocus(hashId("first"));
+    shippingKeys(mut app, mut ui, mut platform, [Key.Tab][..])?;
+    Check.isTrue(ui.hasFocusNamed("port"), "Tab reaches it")?;
+    // Each key that opens the list, and does no more.
+    for (opens in [Key.Down, Key.Up, Key.Enter]) {
+        shippingKeys(mut app, mut ui, mut platform, [opens][..])?;
+        Check.isTrue(listIsOpen(ui, "port~2") && app.port == 2, "open, and the choice as it was")?;
+        shippingKeys(mut app, mut ui, mut platform, [Key.Down, Key.Escape][..])?;
+        Check.isTrue(!listIsOpen(ui, "port~2") && app.port == 2, "Escape leaves the choice")?;
+        Check.isTrue(ui.hasFocusNamed("port"), "and the focus")?;
+    }
+    shippingKeys(mut app, mut ui, mut platform, [Key.Down, Key.Down, Key.Down, Key.Up, Key.Enter][..])?;
+    Check.isTrue(app.port == 3 && !listIsOpen(ui, "port~2"), "one down from Cochin")?;
+    shippingKeys(mut app, mut ui, mut platform, [Key.Down, Key.End, Key.Down, Key.Enter][..])?;
+    Check.equalU64(19, app.port as u64)?;
+    shippingKeys(mut app, mut ui, mut platform, [Key.Down, Key.Home, Key.Up, Key.Enter][..])?;
+    Check.equalU64(0, app.port as u64)?;
+    // Tab takes what the arrows are on, and goes on to the next control.
+    shippingKeys(mut app, mut ui, mut platform, [Key.Down, Key.Down, Key.Tab][..])?;
+    Check.isTrue(app.port == 1 && ui.hasFocusNamed("other") && !listIsOpen(ui, "port~2"), "Tab chooses")?;
+    Check.isTrue(app.saved == 0 && app.canceled == 0, "the page's Enter and Escape were not pressed")?;
+    // Closed, and with nothing focused, they are the page's again.
+    ui.clearFocus();
+    shippingKeys(mut app, mut ui, mut platform, [Key.Enter, Key.Escape][..])?;
+    return Check.isTrue(app.saved == 1 && app.canceled == 1, "the page's keys again");
+}
+
+@test
+fn aPickerOpenedByAPressHasTheKeys() -> Result<void, TestFailure> {
+    var storage = heap(4194304);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(600.0, 700.0, -1.0, -1.0);
+    var app = shipping();
+    shippingFrame(mut app, mut ui, mut platform, null)?;
+    for (name in ["other", "port"]) {
+        // The second press closes the first one's list, and opens its own.
+        platform.pointerState.position = centerOf(ui, name);
+        platform.pointerState.pressed = true;
+        for (_ in 0..3) {
+            shippingFrame(mut app, mut ui, mut platform, null)?;
+        }
+        Check.isFalse(ui.hasFocusNamed(name), "a press shows no ring")?;
+    }
+    Check.isTrue(listIsOpen(ui, "port~1") && !listIsOpen(ui, "other~1"), "one list is open")?;
+    shippingKeys(mut app, mut ui, mut platform, [Key.Down, Key.Down, Key.Enter][..])?;
+    Check.isTrue(app.port == 4 && app.other == 0 && app.saved == 0, "the open one's keys")?;
+    // Straight after the press, with the focus nowhere: Enter is the list's, and closes it with the choice as it was.
+    ui.clearFocus();
+    platform.pointerState.pressed = true;
+    shippingFrame(mut app, mut ui, mut platform, null)?;
+    shippingFrame(mut app, mut ui, mut platform, null)?;
+    platform.strokes[0] = keyStroke(Key.End);
+    platform.strokeRead = 0;
+    platform.strokeCount = 1;
+    shippingFrame(mut app, mut ui, mut platform, null)?;
+    platform.strokeCount = 0;
+    Check.isTrue(app.cleared == 0 && !ui.hasFocusNamed("port"), "a button's key is not pressed by a key of the list")?;
+    shippingKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
+    Check.isTrue(!listIsOpen(ui, "port~1") && app.port == 4 && app.saved == 0, "Enter closes the list only")?;
+    // Open when the app takes it away: the page has its keys at once.
+    platform.pointerState.position = centerOf(ui, "port");
+    platform.pointerState.pressed = true;
+    ui.clearFocus();
+    shippingFrame(mut app, mut ui, mut platform, null)?;
+    shippingKeys(mut app, mut ui, mut platform, [Key.Escape][..])?;
+    Check.isTrue(!listIsOpen(ui, "port~1") && app.canceled == 0, "Escape closed the list only")?;
+    platform.pointerState.pressed = true;
+    shippingFrame(mut app, mut ui, mut platform, null)?;
+    Check.isTrue(listIsOpen(ui, "port~1"), "open again")?;
+    app.shown = false;
+    shippingFrame(mut app, mut ui, mut platform, null)?;
+    shippingKeys(mut app, mut ui, mut platform, [Key.Escape, Key.Enter][..])?;
+    return Check.isTrue(app.canceled == 1 && app.saved == 1, "no list has them");
+}
+
+@test
+fn anOpenListScrollsToWhereTheKeysAre() -> Result<void, TestFailure> {
+    var storage = heap(4194304);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(600.0, 700.0, -1.0, -1.0);
+    var app = shipping();
+    app.port = 15;
+    shippingFrame(mut app, mut ui, mut platform, null)?;
+    ui.setFocus(hashId("port"));
+    shippingKeys(mut app, mut ui, mut platform, [Key.Down][..])?;
+    let list = ui.boxOfHash(ControlId.named("port").part("pop", -1)) ?? { return Check.fail("the list"); };
+    for (step in 0..3) {
+        let name = if (step == 0) "port~15" else if (step == 1) "port~0" else "port~19";
+        if (step > 0) {
+            shippingKeys(mut app, mut ui, mut platform, [if (step == 1) Key.Home else Key.End][..])?;
+        }
+        shippingFrame(mut app, mut ui, mut platform, null)?;
+        let row = ui.boxOf(name) ?? { return Check.fail("the row"); };
+        Check.isTrue(row.y >= list.y && row.y + row.h <= list.y + list.h, name)?;
+    }
+    return Check.isFalse(ui.needsFrame(), "and it is at rest");
+}
+
+@test
+fn aPickerWithNothingChosenBeginsAtItsFirst() -> Result<void, TestFailure> {
+    var storage = heap(4194304);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(600.0, 700.0, -1.0, -1.0);
+    var app = shipping();
+    app.port = 99;
+    shippingFrame(mut app, mut ui, mut platform, null)?;
+    ui.setFocus(hashId("port"));
+    shippingKeys(mut app, mut ui, mut platform, [Key.Down][..])?;
+    Check.isFalse(ui.needsFrame(), "it does not look for a row that is not there")?;
+    shippingKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
+    Check.isTrue(app.port == 99 && !listIsOpen(ui, "port~0"), "Enter chooses nothing")?;
+    shippingKeys(mut app, mut ui, mut platform, [Key.Down, Key.Down, Key.Enter][..])?;
+    return Check.equalU64(0, app.port as u64);
+}

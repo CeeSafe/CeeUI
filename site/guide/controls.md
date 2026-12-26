@@ -280,6 +280,8 @@ public fn composerFrame<M: TextMetrics>(ui: borrow mut Ui, app: borrow mut Chat,
 
 `Controls.dropdown(mut ui, id, items, mut selected, mut open)` shows the chosen item. A press opens a list
 below it, above everything else. A press on an item chooses it and closes the list; a press outside closes it.
+Tab reaches it, and Space, Enter, Down or Up opens the list. There the arrows, Home and End move, Enter, Space or Tab
+chooses, and Escape closes the list with the choice as it was.
 It returns `true` when the choice changed.
 
 ```ceesafe
