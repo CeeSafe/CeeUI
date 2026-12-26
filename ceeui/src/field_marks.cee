@@ -9,16 +9,19 @@
 //   the pointer is handled before the frame's typing. An arrow after typing in the same frame steps by characters.
 // - The caret, the selection and an input method's underline are placed at the frame's end too, among the laid-out
 //   commands (LayoutTree.insertCommand), so they are where the text is drawn, in the frame it is drawn.
-// - A left-to-right text longer than the field scrolls the caret into view: the shift is measured at the frame's end
-//   and drawn the next frame, which is asked for. A right-to-left paragraph sits at the field's right by its alignment.
+// - A text longer than the field scrolls the caret into view: the shift is measured at the frame's end and drawn the
+//   next frame, which is asked for. A right-to-left paragraph sits at the field's right by its alignment.
 
-/// The most grapheme clusters whose carets a record keeps: a FieldText's 256 bytes have at most 256.
-const RECORDED_CARETS: usize = 257;
+/// The most bytes a views' `TextField` edits, however many its storage has.
+public const FIELD_TEXT_MOST: usize = 2048;
 
-/// The most bytes of a field's text a request copies (a FieldText's), and of the text as drawn: its dots, or the
-/// text with an input method's composition.
-const REQUEST_TEXT: usize = 256;
-const REQUEST_BYTES: usize = 1024;
+/// The most grapheme clusters whose carets a record keeps: a text of that many bytes has at most as many.
+const RECORDED_CARETS: usize = 2049;
+
+/// The most bytes of an input method's composition a field shows, and of the text as drawn: its dots, or the text with
+/// the composition.
+const COMPOSED_MOST: usize = 1024;
+const REQUEST_BYTES: usize = 3072;
 
 /// Where each caret of a field's text went when it was last laid out, in window points.
 struct CaretRecord<region r> {
@@ -120,7 +123,7 @@ struct FieldRequest<region r> {
     fn create(memory: borrow(r) FixedBufferAllocator) -> Result<FieldRequest<r>, AllocError> => Ok(FieldRequest {
         field: 0,
         row: 0,
-        text: memory.allocArray(REQUEST_TEXT, 0u8)?,
+        text: memory.allocArray(FIELD_TEXT_MOST, 0u8)?,
         textLength: 0,
         shown: memory.allocArray(REQUEST_BYTES, 0u8)?,
         shownLength: 0,
@@ -141,8 +144,12 @@ struct FieldMarks<region r> {
     /// The field whose caret and selection the Ui keeps, and they.
     owner: u32;
     edit: TextEdit;
-    /// How far left the owner's text is drawn, to keep its caret in view.
+    /// How far right the owner's text is drawn, below 0 for left, to keep its caret in view.
     shift: f32;
+    /// The field that Enter left this frame with a word still composing, and the one it left so the last frame, which is
+    /// submitted in this one, once it has the word.
+    submitLate: u32;
+    submitting: u32;
     focusedRecord: CaretRecord<r>;
     hoveredRecord: CaretRecord<r>;
     focused: FieldRequest<r>;
@@ -152,6 +159,8 @@ struct FieldMarks<region r> {
         owner: 0,
         edit: TextEdit.at(0),
         shift: 0.0,
+        submitLate: 0,
+        submitting: 0,
         focusedRecord: CaretRecord.create(memory)?,
         hoveredRecord: CaretRecord.create(memory)?,
         focused: FieldRequest.create(memory)?,
@@ -334,14 +343,25 @@ fn placeRequest<region r, M: TextMetrics>(
         var at: usize = 0;
         var k: usize = 0;
         while (k < RECORDED_CARETS) {
-            let inShown = if (req.masked) 3 * k else at;
-            record.offsets[k] = truncate<u16>(at);
-            record.xs[k] = row.x + (if (shown.length > 0) metrics.caretX(shown, config, inShown) else 0.0);
+            record.offsets[k] = truncate<u16>(if (req.masked) 3 * k else at);
+            record.xs[k] = 0.0;
             k += 1;
             if (at >= text.length) {
                 break;
             }
             at = graphemeEnd(text, at);
+        }
+        if (shown.length > 0) {
+            metrics.carets(shown, config, record.offsets[0..k], mut record.xs[0..k]);
+        }
+        at = 0;
+        for (i in 0..k) {
+            record.xs[i] += row.x;
+            if (req.masked) {
+                // Measured among the dots, kept by the text's own bytes.
+                record.offsets[i] = truncate<u16>(at);
+                at = graphemeEnd(text, at);
+            }
         }
         record.count = k;
         record.field = req.field;
@@ -352,12 +372,15 @@ fn placeRequest<region r, M: TextMetrics>(
     }
     let caretX = if (shown.length > 0) metrics.caretX(shown, config, req.caret) else 0.0;
     let caret = Rect { x: row.x + caretX, y: top, w: 2.0, h: height };
-    // The caret in view the next frame: a left-to-right text longer than the field moves left, as far as the caret
-    // is past its right edge. (A right-to-left paragraph sits at the right by the field's alignment.)
+    // The caret in view the next frame: a left-to-right text longer than the field moves left, as far as the caret is
+    // past its right edge; a right-to-left paragraph, which sits at the right by the field's alignment, moves right, as
+    // far as the caret is past its left one.
     let inner = fieldBox.w - 2.0 * space(3.0);
     let unshifted = row.x - shift - fieldBox.x - space(3.0) + caretX;
-    let wanted = if (inner <= 0.0 || (!req.masked && bidiParagraphRtl(shown))) {
+    let wanted = if (inner <= 0.0) {
         0.0
+    } else if (!req.masked && bidiParagraphRtl(shown)) {
+        (-unshifted).max(0.0)
     } else if (unshifted > inner - 2.0) {
         inner - 2.0 - unshifted
     } else {
@@ -441,8 +464,36 @@ impl<region r> Ui<r> {
         }
         this.fieldMarks.focused.field = 0;
         this.fieldMarks.hovered.field = 0;
+        this.fieldMarks.submitting = this.fieldMarks.submitLate;
+        this.fieldMarks.submitLate = 0;
     }
 }
+
+/// What a views' text field did in a frame.
+struct FieldEvents {
+    /// The user changed the text.
+    changed: bool;
+    /// Enter was pressed in it.
+    submitted: bool;
+    edit: TextEdit;
+}
+
+/// `text` with the input method's composition spliced in at `caret`, as one label.
+fn labelComposed(ui: borrow mut Ui, text: Slice<u8>, caret: usize) {
+    var line = [0u8; REQUEST_BYTES];
+    let comp = ui.composition();
+    let at = caret.min(REQUEST_BYTES);
+    let n = comp.length.min(REQUEST_BYTES - at).min(COMPOSED_MOST);
+    let after = (text.length - caret).min(REQUEST_BYTES - at - n);
+    let _ = copyInto(mut line[..], text[0..at]);
+    let _ = copyInto(mut line[at..], comp[0..n]);
+    let _ = copyInto(mut line[at + n..], text[caret..caret + after]);
+    ui.labelBytes(line[0..at + n + after], TextStyle.of().color(ui.tone(SLATE_100)).wrap(TextWrap.None));
+}
+
+/// Paste into `buf[0..len]`, over the selection: as much as fits, whole characters. Whether anything changed.
+fn pasteInto(ui: borrow Ui, buf: SliceMut<u8>, len: borrow mut usize, edit: borrow mut TextEdit) -> bool =>
+    replaceSelection(buf, mut len, mut edit, ui.pastedText());
 
 impl Controls {
     /// The views' text field: text_field.cee's, with what it measures done at the frame's end (see the top of this
@@ -456,12 +507,28 @@ impl Controls {
         masked: bool,
         buf: SliceMut<u8>,
         len: borrow mut usize,
-    ) -> bool {
+    ) -> bool => Controls.textFieldEvents(mut ui, h, name, placeholder, masked, buf, mut len, null).changed;
+
+    /// `textFieldHash` for an app that keeps the caret and the selection itself: `given` has them, and the result has
+    /// them after the frame's keys and pointer, with what happened. Null leaves them to the Ui.
+    fn textFieldEvents(
+        ui: borrow mut Ui,
+        h: u32,
+        name: StringView,
+        placeholder: StringView,
+        masked: bool,
+        room: SliceMut<u8>,
+        len: borrow mut usize,
+        given: TextEdit?,
+    ) -> FieldEvents {
+        // A longer text than the field measures stays whole; typing adds nothing to it.
+        let most = room.length.min(FIELD_TEXT_MOST.max(len));
+        let buf = borrow mut room[0..most];
         ui.registerFocusable(h);
         let row = ControlId.hashed(h).part("text", -1);
         // The caret and selection the Ui keeps for the focused field; a field focused anew starts with its caret at
         // the end.
-        var edit = if (ui.fieldMarks.owner == h) ui.fieldMarks.edit else TextEdit.at(len);
+        var edit = given ?? (if (ui.fieldMarks.owner == h) ui.fieldMarks.edit else TextEdit.at(len));
         if (ui.hasFocus(h) && ui.fieldMarks.owner != h) {
             ui.fieldMarks.owner = h;
             ui.fieldMarks.shift = 0.0;
@@ -570,6 +637,8 @@ impl Controls {
             }
             changed = replaceSelection(buf, mut len, mut edit, bytes[0..n]) || changed;
         }
+        // Enter, or the frame after it when the input method still had a word to hand over.
+        var submitted = ui.fieldMarks.submitting == h;
         let focused = ui.hasFocus(h);
         if (focused) {
             if (ui.commanded(EditCommand.SelectAll)) {
@@ -588,13 +657,7 @@ impl Controls {
                 changed = replaceSelection(buf, mut len, mut edit, none[0..0]) || changed;
             }
             if (ui.commanded(EditCommand.Paste)) {
-                var pasted = [0u8; 1024];
-                let text = ui.pastedText();
-                let n = text.length.min(1024);
-                for (i in 0..n) {
-                    pasted[i] = text[i];
-                }
-                changed = replaceSelection(buf, mut len, mut edit, pasted[0..n]) || changed;
+                changed = pasteInto(ui, buf, mut len, mut edit) || changed;
             }
             loop {
                 let c = ui.nextChar();
@@ -662,6 +725,12 @@ impl Controls {
             }
             if (ui.keyPressed(Key.Enter)) {
                 ui.clearFocus();
+                if (ui.composition().length > 0) {
+                    ui.fieldMarks.submitLate = h;
+                    ui.requestFrame();
+                } else {
+                    submitted = true;
+                }
             }
         }
         if (ui.fieldMarks.owner == h) {
@@ -671,10 +740,12 @@ impl Controls {
         // A right-to-left paragraph sits at the field's right, as it reads.
         var look = Controls.fieldStyle(ui, h, focused);
         if (rtl) {
-            look = look.alignXY(AxisAlign.End, AxisAlign.Center);
+            // In a row, where the text's own row keeps its length (shrink0): squeezed into the field, it would show the
+            // text's end.
+            look = look.flexRow().alignXY(AxisAlign.End, AxisAlign.Center);
         }
         ui.open(look);
-        let node = ui.access(h, AccessRole.TextField, (if (placeholder.length > 0) placeholder else name).bytes());
+        let node = ui.access(h, AccessRole.TextField, (if (name.length > 0) name else placeholder).bytes());
         var dots = [0u8; 1020];
         let dotCount = if (masked) maskInto(buf[0..len], mut dots) else 0;
         if (masked) {
@@ -689,26 +760,14 @@ impl Controls {
             ui.accessCaret(node, edit.caret, edit.anchor);
         }
         let composing = focused && !masked && ui.composition().length > 0;
-        let shift = if (focused && ui.fieldMarks.owner == h && !rtl) ui.fieldMarks.shift else 0.0;
-        ui.open(Style.row().idHash(row).ml(shift).alignXY(AxisAlign.Start, AxisAlign.Center));
+        let shift = if (focused && ui.fieldMarks.owner == h) ui.fieldMarks.shift else 0.0;
+        // At the field's right, a margin on that side moves it.
+        let line = Style.row().idHash(row).shrink0().alignXY(AxisAlign.Start, AxisAlign.Center);
+        ui.open(if (rtl) line.mr(-shift) else line.ml(shift));
         if (composing) {
             // The text with the composition spliced in at the caret; its underline and the caret are placed at the
             // frame's end.
-            var line = [0u8; 1024];
-            let comp = ui.composition();
-            let at = edit.caret.min(1024);
-            let n = comp.length.min(1024 - at);
-            let after = (len - edit.caret).min(1024 - at - n);
-            for (i in 0..at) {
-                line[i] = buf[i];
-            }
-            for (i in 0..n) {
-                line[at + i] = comp[i];
-            }
-            for (i in 0..after) {
-                line[at + n + i] = buf[edit.caret + i];
-            }
-            ui.labelBytes(line[0..at + n + after], TextStyle.of().color(ui.tone(SLATE_100)).wrap(TextWrap.None));
+            labelComposed(mut ui, buf[0..len], edit.caret);
         } else if (masked && dotCount > 0) {
             ui.labelBytes(dots[0..dotCount], TextStyle.of().color(ui.tone(SLATE_100)).wrap(TextWrap.None));
         } else if (len > 0) {
@@ -720,7 +779,7 @@ impl Controls {
         ui.close();
         if (focused) {
             let blinkOn = (truncate<u64>((ui.time() * 2.0).floor()) & 1) == 0;
-            var comp = [0u8; 1024];
+            var comp = [0u8; COMPOSED_MOST];
             let compLength = copyInto(mut comp[..], ui.composition());
             let compCaret = ui.compositionCaret();
             ui.fieldMarks.focused.ask(h, row, buf[0..len], masked, true, blinkOn, edit, comp[0..compLength], compCaret);
@@ -754,6 +813,6 @@ impl Controls {
                 ui.closeFieldMenu();
             }
         }
-        return changed;
+        return FieldEvents { changed: changed, submitted: submitted, edit: edit };
     }
 }

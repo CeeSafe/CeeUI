@@ -153,7 +153,9 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `.strokeBorder(LinearGradient(…), lineWidth: 4)` | `.strokeGradient(from, to, dir, 4.0)`, on a shape or a `Path` |
 | `Path { p in p.move(to: …); p.addLine(to: …) }` | `PathOf(p.bytes())` after `p.moveTo(…)`, `p.lineTo(…)` on a `PathBuilder`; or `Path("M0 0 L10 10")`, SVG path data |
 | `Text("\(count) items")` | `FormatText($"{count} items")` ([below](#text-with-values-in-it)) |
-| `TextField("Name", text: $name)` | `TextField("Name", mut app.name)`, `name` a `FieldText` |
+| `TextField("Name", text: $name)` | `TextField("Name", mut app.name)`, `name` a `FieldText` or [a struct of your own](./views.md#text-fields) |
+| `TextField("Name", text: $name, prompt: Text("Ada"))` | `TextField("Name", mut app.name).prompt("Ada")` |
+| `TextField(…).onSubmit { … }` | `TextField(…).onSubmit { … }`, before the other modifiers |
 | `Slider(value: $v, in: 0...1)` | `Slider("Volume", mut app.v, 0.0, 1.0)` |
 | `Stepper("Copies", value: $n, in: 1...99)` | `Stepper("Copies", mut app.n, 1, 99)` |
 | `Picker("Size", selection: $s) { ForEach … }` | `Picker("Size", mut app.s, SIZES[..])` |

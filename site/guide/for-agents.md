@@ -265,7 +265,7 @@ These use the `App` above.
 | `Text("{app.count} items");` | N0400: prints the braces | `FormatText($"{app.count} items");` |
 | `Slider("Volume", $app.volume);` | N0001: no bindings | `Slider("Volume", mut app.volume, 0.0, 1.0);` |
 | `Slider("Volume", app.volume, 0.0, 1.0);` | N0249: `mut` is missing | `Slider("Volume", mut app.volume, 0.0, 1.0);` |
-| `TextField("Title", mut app.title);` | N0205: expected `FieldText` | `TextField("Name", mut app.name);` |
+| `TextField("Title", mut app.title);` | N0268: a `String` is no `FieldStorage` | `TextField("Name", mut app.name);` |
 | `ForEach(app.items) { Text("a"); }` | N0200 | `for (item in app.items) { Text("a"); }` |
 | `Button("A") { withAnimation { app.count += 1; } }` | N0200 | `let motion = ui.motion(); Button("A") { motion.withAnimation { app.count += 1; } }` |
 | `Text("a").background { Rectangle().fill(Color.blue); };` | N0370 | `Text("a").backgroundView { Rectangle().fill(Color.blue); };` |

@@ -59,6 +59,9 @@ struct StepGlyph {
 /// is to need one.
 const STEPS: usize = 512;
 
+/// What `caretsAt` writes for an offset at which no glyph's cluster starts, until it knows the next one's place.
+const NO_CARET: f32 = -1000000000.0;
+
 fn emptyStep() -> StepGlyph =>
     StepGlyph { slot: 0, glyph: 0, pen: 0.0, rise: 0.0, cluster: 0, advance: 0.0, rtl: false };
 
@@ -931,6 +934,78 @@ impl<region r> Raster<r> {
                 }
                 return if (any) lastX * scale else 0.0;
             }
+        }
+    }
+
+    /// `caretAt` for each of `offsets`, which go up, into `out`: from one shaping of the line.
+    fn caretsAt(
+        borrow this,
+        utf8: Slice<u8>,
+        fontId: u32,
+        fontSize: f32,
+        letterSpacing: f32,
+        offsets: Slice<u16>,
+        out: SliceMut<f32>,
+    ) {
+        let count = offsets.length.min(out.length);
+        let primary = match (this.slotIndex(fontId)) {
+            Some(k) => k,
+            null => {
+                for (k in 0..count) {
+                    out[k] = 0.5 * fontSize * round<f32>((offsets[k] as usize).min(utf8.length));
+                }
+                return;
+            }
+        };
+        let scale = fontSize / this.fonts.items[primary].info.unitsPerEm;
+        let spacing = this.spacingFactor(primary, utf8, fontSize, letterSpacing);
+        for (k in 0..count) {
+            out[k] = NO_CARET;
+        }
+        var chunk = [emptyStep(); STEPS];
+        var done: usize = 0;
+        var lastCluster: usize = 0;
+        var lastX: f32 = 0.0;
+        var any = false;
+        loop {
+            let totals = this.shapeLine(primary, utf8, spacing, done, mut chunk[..]);
+            let n = (totals.glyphs - done).min(STEPS);
+            for (i in 0..n) {
+                let g = chunk[i];
+                let left = g.pen;
+                let right = g.pen + g.advance;
+                if (!any || g.cluster >= lastCluster) {
+                    lastCluster = g.cluster;
+                    lastX = if (g.rtl) left else right;
+                    any = true;
+                }
+                // The offset whose cluster this is; an offset inside a cluster takes the next cluster's, below.
+                var low: usize = 0;
+                var high = count;
+                while (low < high) {
+                    let middle = (low + high) / 2;
+                    if ((offsets[middle] as usize) < g.cluster) {
+                        low = middle + 1;
+                    } else {
+                        high = middle;
+                    }
+                }
+                if (low < count && offsets[low] as usize == g.cluster && out[low] == NO_CARET) {
+                    out[low] = (if (g.rtl) right else left) * scale;
+                }
+            }
+            done += n;
+            if (n == 0 || done >= totals.glyphs) {
+                break;
+            }
+        }
+        var next = if (any) lastX * scale else 0.0;
+        for (back in 0..count) {
+            let k = count - 1 - back;
+            if (out[k] == NO_CARET) {
+                out[k] = next;
+            }
+            next = out[k];
         }
     }
 
