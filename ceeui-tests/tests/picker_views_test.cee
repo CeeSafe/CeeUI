@@ -339,3 +339,45 @@ fn whatIsPartOfARaisedElementIsPlacedInIt() -> Result<void, TestFailure> {
     }
     return Check.isTrue(over > under, "it is drawn after it");
 }
+
+@builder fn canceledView(app: borrow mut Reminder, canceled: borrow mut i32, ui: borrow mut Ui) {
+    Button("Cancel") { canceled += 1; }.id("cancel").keyboardShortcut(KeyboardShortcut.CancelAction);
+    DatePicker("Due", mut app.due).id("due");
+    ColorPicker("Tint", mut app.tint).id("tint");
+}
+
+@test
+fn escapeInAPanelIsNotTheCancelButtonsBeforeIt() -> Result<void, TestFailure> {
+    var storage = [0u8; 2097152];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(512));
+    var app = aReminder();
+    var canceled: i32 = 0;
+    var platform = platformAt(500.0, 700.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    canceledView(mut app, mut canceled, mut ui);
+    finish(mut ui, mut platform)?;
+    for (name in ["due", "tint"]) {
+        ui.setFocus(hashId(name));
+        // Enter opens the panel, the first Escape closes it, and the second one is the button's.
+        for (key in [Key.Enter, Key.Escape, Key.Escape]) {
+            press(mut platform, key);
+            for (_ in 0..3) {
+                ui.begin(mut platform);
+                canceledView(mut app, mut canceled, mut ui);
+                finish(mut ui, mut platform)?;
+                platform.pressed = 0;
+            }
+            let open = ui.boxOfHash(ControlId.named(name).part("panel", -1)) != null;
+            Check.isTrue(open || key != Key.Enter, "Enter opens it")?;
+            Check.isTrue(!open || key == Key.Enter, "Escape closes it")?;
+
+            if (canceled != 0) {
+                break;
+            }
+        }
+        Check.equalI64(1, canceled as i64)?;
+        canceled = 0;
+    }
+    return Ok();
+}

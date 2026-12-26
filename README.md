@@ -63,7 +63,7 @@ appears with an animation, is [fifty lines](site/guide/for-agents.md#an-app-that
 | Stacks and grids | `VStack`, `HStack`, `ZStack`, `Grid`, `ScrollView`, and `LazyVStack`, `LazyHStack` and `LazyVGrid`, whose rows can have any height |
 | Lists and forms | `List`, `Form` and `Section`, with selection, swipe actions, delete and drag to reorder |
 | Getting around | `NavigationStack`, `TabView`, menus, context menus, sheets, alerts and confirmation dialogs |
-| Controls | `Button`, `Toggle`, `Slider`, `Stepper`, `Picker`, `DatePicker`, `ColorPicker`, `TextField`, `SecureField`, `TextEditor`, `ProgressView` |
+| Controls | `Button`, `Toggle`, `Slider`, `Stepper`, `Picker`, `SearchPicker`, `DatePicker`, `DateField`, `ColorPicker`, `TextField`, `SecureField`, `TextEditor`, `ProgressView` |
 | Motion | `withAnimation`, springs, transitions, and text that slides to its new lines |
 | Drawing | Shapes, paths, and linear and radial gradients, a linear one with up to 32 stops |
 | Symbols | Over 850 of SF Symbols' names, in CeeUI's own drawings, with weights and in several colours |

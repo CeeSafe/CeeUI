@@ -1,0 +1,588 @@
+// SPDX-License-Identifier: MIT
+// A date that is typed as dd/MM/yyyy, or chosen in the calendar its button opens:
+//
+//     DateField("Due", mut app.due, app.today)                              // app.due: Date?
+//     DateField("Due", mut app.due, app.today).calendar(app.hijri, app.hijriNames)
+//
+// The text is read when the field is left and with Enter, not while it is typed. The Ui keeps what is typed (DateTyping),
+// so the app has only its date.
+
+/// What a `DateField` changes: a `Date?`, a `Date`, or a type of the app's own that keeps a day in another way.
+public interface DateStorage {
+    /// The date it has, or null for none.
+    fn date(borrow this) -> Date?;
+    /// Takes the date that the user gave, or null when they cleared the field. One that always has a date ignores null,
+    /// and the field shows its date again.
+    fn setDate(borrow mut this, date: Date?);
+}
+
+impl DateStorage for Date? {
+    fn date(borrow this) -> Date? => this;
+    fn setDate(borrow mut this, date: Date?) {
+        this = date;
+    }
+}
+
+impl DateStorage for Date {
+    fn date(borrow this) -> Date? => Some(this);
+    fn setDate(borrow mut this, date: Date?) {
+        this = date ?? this;
+    }
+}
+
+const DATE_TEXT: usize = 64;
+const DATE_TEXTS: usize = 8;
+
+/// The text of a field that has not the focus and does not show its date: one that is no date, or is still to be read.
+struct KeptText {
+    /// The field, 0 for none.
+    field: u32;
+    text: [u8; 64];
+    length: usize;
+    /// It was read, and is no date.
+    wrong: bool;
+    /// The date that the field had then. With another one the text is forgotten.
+    date: Date?;
+}
+
+/// What is typed in the date field that has the focus, and the texts left in others.
+struct DateTyping {
+    /// The field, 0 for none.
+    owner: u32;
+    text: [u8; 64];
+    length: usize;
+    /// The text is being typed; else it is the date's.
+    typing: bool;
+    /// The text is to be selected, once the pointer that came to the field is up.
+    selectAll: bool;
+    /// The pointer that pressed a day or the button is down still: its release is no click outside the field.
+    held: bool;
+    /// The date the field had when it was last drawn.
+    was: Date?;
+    /// The day that the arrows are on in the open calendar.
+    cursor: Date?;
+    /// The last left first.
+    kept: [KeptText; 8];
+
+    fn none() -> DateTyping => DateTyping {
+        owner: 0,
+        text: [0u8; 64],
+        length: 0,
+        typing: false,
+        selectAll: false,
+        held: false,
+        was: null,
+        cursor: null,
+        kept: [KeptText { field: 0, text: [0u8; 64], length: 0, wrong: false, date: null }; 8],
+    };
+
+    /// Where the text of `field` is kept, or null.
+    fn keptOf(borrow this, field: u32) -> usize? {
+        for (k in 0..DATE_TEXTS) {
+            if (this.kept[k].field == field) {
+                return Some(k);
+            }
+        }
+        return null;
+    }
+
+    fn isWrong(borrow this, field: u32) -> bool => match (this.keptOf(field)) {
+        Some(k) => this.kept[k].wrong,
+        null => false,
+    };
+
+    fn forget(borrow mut this, field: u32) {
+        let at = this.keptOf(field) ?? { return; };
+        for (k in at..DATE_TEXTS - 1) {
+            this.kept[k] = this.kept[k + 1];
+        }
+        this.kept[DATE_TEXTS - 1].field = 0;
+    }
+
+    /// Keeps the text being typed as that of `field`; the text kept the longest goes when there are too many.
+    @outOfLine
+    fn keep(borrow mut this, field: u32, wrong: bool, date: Date?) {
+        this.forget(field);
+        var at = DATE_TEXTS - 1;
+        while (at > 0) {
+            this.kept[at] = this.kept[at - 1];
+            at -= 1;
+        }
+        this.kept[0] = KeptText { field: field, text: this.text, length: this.length, wrong: wrong, date: date };
+    }
+}
+
+/// `DateField("Due", mut app.due, app.today)`: a date typed as dd/MM/yyyy, with a button for a calendar. It may be empty,
+/// which a `DatePicker` may not.
+public struct DateFieldView<region r> {
+    title: StringView<r>;
+    value: borrow mut(r) dyn DateStorage;
+    today: Date;
+    hint: StringView<r>;
+    first: Date?;
+    last: Date?;
+    weekStart: Weekday;
+    names: (borrow(r) CalendarNames<r>)?;
+    system: (borrow(r) dyn CalendarSystem)?;
+    name: StringView<r>?;
+    must: bool;
+    untitled: bool;
+    chosen: (borrow mut(r) fn())?;
+    wrong: (borrow mut(r) bool)?;
+    /// `wrong` was false when it was given.
+    cleared: bool;
+
+    /// Shows `text` dimmed while it is empty, in place of "dd/mm/yyyy". Give it before the modifiers.
+    public fn prompt(this, text: StringView<r>) -> DateFieldView<r> {
+        var s = this;
+        s.hint = text;
+        return s;
+    }
+
+    /// Emptying the field gives its date back when it is left, and does not clear it. Give it before the modifiers.
+    public fn required(this) -> DateFieldView<r> {
+        var s = this;
+        s.must = true;
+        return s;
+    }
+
+    /// The field and its button alone, and a screen reader still says the title: SwiftUI's `.labelsHidden()`. For a title
+    /// that is written elsewhere, as above it in a form. Give it before the modifiers.
+    public fn labelsHidden(this) -> DateFieldView<r> {
+        var s = this;
+        s.untitled = true;
+        return s;
+    }
+
+    /// The days that can be given, `first` and `last` among them; null for no end on that side. Another one typed is not
+    /// taken, as a text that is no date.
+    public fn range(this, first: Date?, last: Date?) -> DateFieldView<r> {
+        var s = this;
+        s.first = first;
+        s.last = last;
+        return s;
+    }
+
+    /// The day a week begins with in its calendar: Monday unless this says.
+    public fn firstWeekday(this, day: Weekday) -> DateFieldView<r> {
+        var s = this;
+        s.weekStart = day;
+        return s;
+    }
+
+    /// The names its calendar writes, in another language than English.
+    public fn calendarNames(this, names: borrow(r) CalendarNames<r>) -> DateFieldView<r> {
+        var s = this;
+        s.names = Some(names);
+        return s;
+    }
+
+    /// Reads and writes its date in `calendar`, whose months `names` has: an app's own, as the Um al-Qura calendar. The
+    /// value stays the same `Date`.
+    public fn calendar(
+        this,
+        calendar: borrow(r) dyn CalendarSystem,
+        names: borrow(r) CalendarNames<r>,
+    ) -> DateFieldView<r> {
+        var s = this;
+        s.system = Some(calendar);
+        s.names = Some(names);
+        return s;
+    }
+
+    /// Keeps `wrong` true while the field was left with a text that is no date, or none that can be given: the date is
+    /// then the one from before, so ask it before saving. Setting it to false gives the field its date's text again.
+    /// Give it before the modifiers.
+    public fn invalid(this, wrong: borrow mut(r) bool) -> DateFieldView<r> {
+        var s = this;
+        s.cleared = !wrong;
+        s.wrong = Some(wrong);
+        return s;
+    }
+
+    /// Runs the block in the frame in which the user gave another date, or cleared it; not while they type, and not when
+    /// the app changed it. Give it before the modifiers.
+    public fn onChoose(this, action: borrow mut(r) fn()) -> DateFieldView<r> {
+        var s = this;
+        s.chosen = Some(action);
+        return s;
+    }
+
+    /// Names its field ("due": its calendar's days are "due~day1", "due~day2", …); give it before the modifiers.
+    public fn id(this, name: StringView<r>) -> DateFieldView<r> {
+        var s = this;
+        s.name = Some(name);
+        return s;
+    }
+
+    public fn draw<region u>(this, ui: borrow mut Ui<u>) {
+        let english = CalendarNames.english();
+        let gregorian = GregorianCalendar {};
+        this.drawWith(mut ui, DayLook {
+            names: this.names ?? borrow english,
+            calendar: this.system ?? borrow gregorian,
+            limits: DayLimits { first: this.first, last: this.last },
+            marked: Some(this.today),
+            weekStart: this.weekStart,
+        });
+    }
+
+    fn drawWith(this, ui: borrow mut Ui, look: DayLook) {
+        openTitled(mut ui, this.title, this.untitled, true, Items.Center, Justify.Start);
+        let id = match (this.name) { Some(n) => ControlId.named(n), null => ControlId.hashed(ui.tree.idFor(0)) };
+        let h = id.hash;
+        let before = this.value.date();
+        var date = before;
+        // The app gave it another date, or set `wrong` to false: a text that was left in it goes.
+        let kept = match (ui.dates.keptOf(h)) { Some(k) => Some(ui.dates.kept[k].date), null => null };
+        if ((this.cleared && ui.dates.isWrong(h)) || (kept != null && kept != Some(before))) {
+            ui.dates.forget(h);
+            if (ui.dates.owner == h) {
+                ui.dates.typing = false;
+                ui.dates.selectAll = true;
+            }
+        }
+        let wasOpen = ui.openPicker == h;
+        ui.open(Style.row().directed().w(Size.grow()).items(Items.Center).gap(space(1.0)));
+        dateText(mut ui, id, this.title, this.hint, this.must, this.today, mut date, look);
+        dateButton(mut ui, id, this.title, this.must, this.today, mut date, look);
+        if (wasOpen) {
+            // Not in the frame that opens it: the press on the button is outside of the calendar.
+            dateCalendar(mut ui, id, this.title, this.today, mut date, look);
+        }
+        dateLeft(mut ui, id, this.must, this.today, mut date, look);
+        ui.close();
+        ui.close();
+        match (this.wrong) { Some(w) => { w = ui.dates.isWrong(h); } null => {} }
+        if (ui.dates.owner == h) {
+            ui.dates.was = date;
+        }
+        if (date != before) {
+            this.value.setDate(date);
+            match (this.chosen) { Some(run) => { run(); } null => {} }
+        }
+    }
+}
+
+impl<region r> Modified<r> for DateFieldView<r> {
+    fn boxed<region u>(this) -> Stack<r, u> => boxAround(true, OneView.DateField(this));
+}
+impl<region r> Labelled<r> for DateFieldView<r> {}
+
+/// A date that is typed, or chosen in a calendar: `DateField("Due", mut app.due, app.today)`, `due` a `Date?`, a `Date` or
+/// a type of the app's own (`DateStorage`). `today` completes a date typed without its year, and is where the calendar
+/// of an empty field opens: the views do not read the clock.
+public fn DateField<region r>(
+    title: StringView<r>,
+    value: borrow mut(r) dyn DateStorage,
+    today: Date,
+) -> DateFieldView<r> =>
+    DateFieldView {
+        title: title,
+        value: value,
+        today: today,
+        hint: "dd/mm/yyyy",
+        first: null,
+        last: null,
+        weekStart: Weekday.Monday,
+        names: null,
+        system: null,
+        name: null,
+        must: false,
+        untitled: false,
+        chosen: null,
+        wrong: null,
+        cleared: false,
+    };
+
+/// The field `h` has the focus now. What was typed in another and not yet read is kept for it, and a text left in this
+/// one is there again.
+fn dateOwn(ui: borrow mut Ui, h: u32) {
+    if (ui.dates.owner == h) {
+        return;
+    }
+    if (ui.dates.owner != 0 && ui.dates.typing) {
+        let other = ui.dates.owner;
+        let had = ui.dates.was;
+        ui.dates.keep(other, false, had);
+    }
+    ui.dates.owner = h;
+    ui.dates.typing = false;
+    ui.dates.selectAll = true;
+    match (ui.dates.keptOf(h)) {
+        Some(k) => {
+            ui.dates.text = ui.dates.kept[k].text;
+            ui.dates.length = ui.dates.kept[k].length;
+            ui.dates.typing = true;
+        }
+        null => {}
+    }
+}
+
+/// Reads the text typed in the field `h`: its date, or none for an empty text. One that is no date stays, as wrong.
+@outOfLine
+fn dateRead(ui: borrow mut Ui, h: u32, must: bool, today: Date, date: borrow mut (Date?), look: DayLook) {
+    let was: Date? = date;
+    ui.dates.typing = false;
+    ui.dates.selectAll = true;
+    let text = ui.dates.text;
+    let typed = text[0..ui.dates.length];
+    var empty = true;
+    for (b in typed) {
+        empty = empty && b == ' ';
+    }
+    if (empty) {
+        ui.dates.forget(h);
+        if (!must) {
+            date = null;
+        }
+        return;
+    }
+    let read = readDate(typed, look.calendar, was ?? today);
+    let good = match (read) { Some(d) => look.limits.has(d), null => false };
+    if (good) {
+        ui.dates.forget(h);
+        date = read;
+        return;
+    }
+    ui.dates.keep(h, true, was);
+    ui.dates.typing = true; // it is still what the field shows
+}
+
+/// The text field, with its keys: the date's text, or what is typed.
+@outOfLine
+fn dateText(
+    ui: borrow mut Ui,
+    id: ControlId,
+    title: StringView,
+    hint: StringView,
+    must: bool,
+    today: Date,
+    date: borrow mut (Date?),
+    look: DayLook,
+) {
+    let h = id.hash;
+    if (ui.hasFocus(h)) {
+        dateOwn(mut ui, h);
+        if (ui.composition().length == 0) {
+            dateKeys(mut ui, id, must, today, mut date, look);
+        }
+    }
+    let owned = ui.dates.owner == h;
+    var text = [0u8; DATE_TEXT];
+    var length: usize = 0;
+    let kept = ui.dates.keptOf(h);
+    if (owned && ui.dates.typing) {
+        length = copyInto(mut text[..], ui.dates.text[0..ui.dates.length]);
+    } else if (kept != null) {
+        let k = kept ?? 0;
+        length = copyInto(mut text[..], ui.dates.kept[k].text[0..ui.dates.kept[k].length]);
+    } else {
+        match (date) {
+            Some(d) => {
+                var w = TextWriter.create(mut text[..]);
+                writeNumbers(mut w, look.calendar, d);
+                length = w.written().length;
+            }
+            null => {}
+        }
+    }
+    let all = owned && ui.hasFocus(h) && ui.dates.selectAll && !ui.pointer().down;
+    if (all) {
+        ui.dates.selectAll = false;
+    }
+    let given = if (all) Some(TextEdit { caret: length, anchor: 0 }) else null;
+    let around = Style.box().directed().w(Size.grow()).rounded(Radius.Md);
+    ui.open(if (ui.dates.isWrong(h)) around.ring(2.0, ui.warning(RED_500), 0.0) else around);
+    let did = Controls.textFieldEvents(
+        mut ui,
+        h,
+        title,
+        hint,
+        false,
+        Some(TextAlign.Start),
+        mut text[..],
+        mut length,
+        given,
+    );
+    ui.close();
+    if (did.changed) {
+        dateOwn(mut ui, h);
+        ui.dates.typing = true;
+        ui.dates.selectAll = false;
+        ui.dates.length = copyInto(mut ui.dates.text[..], text[0..length]);
+    }
+    if (did.submitted && ui.dates.owner == h && ui.dates.typing) {
+        // This Enter reads the text; the page's button has the next one.
+        dateRead(mut ui, h, must, today, mut date, look);
+        ui.presenting.enterTaken = true;
+        ui.setFocus(h);
+        ui.requestFrame();
+    }
+}
+
+/// The keys of the field: Up and Down a day later or earlier, Page Up and Page Down a month, F4 and Alt-Down its
+/// calendar, and Escape the text of its date again.
+@outOfLine
+fn dateKeys(ui: borrow mut Ui, id: ControlId, must: bool, today: Date, date: borrow mut (Date?), look: DayLook) {
+    let h = id.hash;
+    if (ui.dates.typing && ui.keyPressed(Key.Escape)) {
+        ui.dates.typing = false;
+        ui.dates.selectAll = true;
+        ui.dates.forget(h);
+        return;
+    }
+    let alt = ui.keyDown(Key.LeftAlt) || ui.keyDown(Key.RightAlt);
+    if (ui.keyPressed(Key.F4) || (alt && ui.keyPressed(Key.Down))) {
+        dateOpen(mut ui, id, must, today, mut date, look);
+        return;
+    }
+    let days: i64 = (if (ui.keyHit(Key.Up)) 1 else 0) - (if (ui.keyHit(Key.Down)) 1 else 0);
+    let months: i64 = (if (ui.keyHit(Key.PageUp)) 1 else 0) - (if (ui.keyHit(Key.PageDown)) 1 else 0);
+    if (days == 0 && months == 0) {
+        return;
+    }
+    if (ui.dates.typing) {
+        dateRead(mut ui, h, must, today, mut date, look);
+        if (ui.dates.typing) {
+            return; // no date to move
+        }
+    }
+    let from: Date? = date;
+    date = match (from) {
+        Some(d) => Some(movedDay(d, days, months, look)),
+        null => Some(look.limits.nearest(today)), // the first step gives an empty field a date
+    };
+    ui.dates.selectAll = true;
+}
+
+/// Opens the calendar of the field, at its date or at today, with the focus on its days.
+@outOfLine
+fn dateOpen(ui: borrow mut Ui, id: ControlId, must: bool, today: Date, date: borrow mut (Date?), look: DayLook) {
+    if (ui.dates.owner == id.hash && ui.dates.typing) {
+        dateRead(mut ui, id.hash, must, today, mut date, look);
+    }
+    ui.openPicker = id.hash;
+    ui.pickerPanel.browse(id.hash, null);
+    let at: Date? = date;
+    ui.dates.cursor = Some(look.limits.nearest(at ?? today));
+    ui.setFocus(id.part("days", -1));
+    ui.requestFrame();
+}
+
+/// The button beside the field, which opens and closes its calendar.
+@outOfLine
+fn dateButton(
+    ui: borrow mut Ui,
+    id: ControlId,
+    title: StringView,
+    must: bool,
+    today: Date,
+    date: borrow mut (Date?),
+    look: DayLook,
+) {
+    let button = id.part("drop", -1);
+    let open = ui.openPicker == id.hash;
+    ui.open(
+        Style.box().directed().idHash(button).px(space(2.0)).py(space(2.5)).rounded(Radius.Md).cursor(Cursor.Pointer)
+            .bg(ui.tone(SLATE_800)).border(1.0, ui.tone(SLATE_600)).hover(Style.of().bg(ui.tone(SLATE_700))),
+    );
+    if (ui.pressedOn(button)) {
+        if (open) {
+            ui.openPicker = 0;
+            ui.dates.held = true;
+            ui.setFocus(id.hash);
+            ui.requestFrame();
+        } else {
+            dateOpen(mut ui, id, must, today, mut date, look);
+        }
+    }
+    let node = ui.access(button, AccessRole.Button, title.bytes());
+    ui.accessFlag(node, ACCESS_EXPANDED, open);
+    smallIcon(mut ui, systemIcon("calendar"), ui.tone(SLATE_400));
+    ui.close();
+}
+
+/// The open calendar under the field. The arrows move over its days, and the date is the one that is pressed, or that
+/// Enter takes: then it closes, with the focus in the field.
+@outOfLine
+fn dateCalendar(
+    ui: borrow mut Ui,
+    id: ControlId,
+    title: StringView,
+    today: Date,
+    date: borrow mut (Date?),
+    look: DayLook,
+) {
+    let h = id.hash;
+    if (!panelBegin(mut ui, id)) {
+        return;
+    }
+    var cursor = ui.dates.cursor ?? today;
+    let taken = calendarDays(mut ui, id, title, mut cursor, look, false);
+    ui.dates.cursor = Some(cursor);
+    if (taken) {
+        date = Some(cursor);
+        ui.dates.forget(h);
+        if (ui.dates.owner == h) {
+            ui.dates.typing = false;
+        }
+        ui.dates.selectAll = true;
+        ui.openPicker = 0;
+        ui.dates.held = ui.pointer().down;
+        ui.setFocus(h);
+        ui.presenting.enterTaken = true; // the calendar's, not a button's after it
+        ui.requestFrame();
+    }
+    panelEnd(mut ui, id);
+}
+
+/// After the field `id` was drawn: a text typed in it is read once it is left, and its calendar closes when the focus
+/// goes to anything but the calendar.
+@outOfLine
+fn dateLeft(ui: borrow mut Ui, id: ControlId, must: bool, today: Date, date: borrow mut (Date?), look: DayLook) {
+    let h = id.hash;
+    if (ui.openPicker == h && ui.focusedId != 0 && ui.focusedId != id.part("days", -1)) {
+        var inside = false;
+        for (k in 0i64..4) {
+            inside = inside || ui.focusedId == id.part("step", k);
+        }
+        if (!inside) {
+            ui.openPicker = 0;
+            ui.requestFrame();
+        }
+    }
+    if (ui.hasFocus(h)) {
+        if (ui.dates.held && !ui.pointer().down) {
+            ui.dates.held = false;
+            ui.setFocus(h);
+        }
+        return;
+    }
+    if (ui.dates.owner == h) {
+        if (ui.dates.typing) {
+            dateRead(mut ui, h, must, today, mut date, look);
+            ui.requestFrame();
+        }
+        ui.dates.owner = 0;
+        ui.dates.typing = false;
+        return;
+    }
+    // Another date field took the focus before this one was drawn: its text was kept for it.
+    let k = ui.dates.keptOf(h) ?? { return; };
+    if (ui.dates.kept[k].wrong) {
+        return;
+    }
+    let owner = ui.dates.owner;
+    let typing = ui.dates.typing;
+    let typed = ui.dates.text;
+    let length = ui.dates.length;
+    ui.dates.text = ui.dates.kept[k].text;
+    ui.dates.length = ui.dates.kept[k].length;
+    dateRead(mut ui, h, must, today, mut date, look);
+    ui.dates.owner = owner;
+    ui.dates.typing = typing;
+    ui.dates.text = typed;
+    ui.dates.length = length;
+    ui.requestFrame();
+}

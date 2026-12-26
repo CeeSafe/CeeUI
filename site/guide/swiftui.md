@@ -161,11 +161,13 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `Stepper("Copies", value: $n, in: 1...99)` | `Stepper("Copies", mut app.n, 1, 99)` |
 | `Picker("Size", selection: $s) { ForEach … }` | `Picker("Size", mut app.s, SIZES[..])` |
 | A `Picker` in a `.searchable` list | `SearchPicker("Account", mut app.account, app.accounts)`, a field that finds one of many items; SwiftUI has none |
-| `.labelsHidden()` | `.labelsHidden()` on a Toggle, Stepper, Picker, SearchPicker, DatePicker or ColorPicker itself, before the modifiers. A stack does not pass it on |
+| `.labelsHidden()` | `.labelsHidden()` on a Toggle, Stepper, Picker, SearchPicker, DatePicker, DateField or ColorPicker itself, before the modifiers. A stack does not pass it on |
 | `TextEditor(text: $notes)` | `TextEditor("Notes", mut app.notes)`, `notes` an `EditorText` |
 | `DatePicker("Due", selection: $due)` | `DatePicker("Due", mut app.due)`, `due` a `DateTime` |
 | `DatePicker("Due", selection: $due, in: now..., displayedComponents: .date)` | `DatePicker("Due", mut app.due).range(Some(today), null).displayedComponents(DateParts.Date)` |
 | `.datePickerStyle(.graphical)` | `.datePickerStyle(DatePickerStyle.Graphical)` |
+| `.datePickerStyle(.field)` | `DateField("Due", mut app.due, today)`, which may be empty and has a button for a calendar |
+| `.environment(\.calendar, hijri)` | `.calendar(hijri, names)` on a DatePicker or DateField itself, a calendar of the app's own |
 | `ColorPicker("Tint", selection: $tint, supportsOpacity: false)` | `ColorPicker("Tint", mut app.tint).supportsOpacity(false)`, `tint` a `u32` |
 | `Image(systemName: "plus")` | `SystemImage("plus")` |
 | `.fontWeight(.bold)`, `.imageScale(.large)` on a symbol | `.fontWeight(SymbolWeight.Bold)`, `.imageScale(ImageScale.Large)` |
