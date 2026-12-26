@@ -115,6 +115,8 @@ struct Presenting<region r> {
     modalDepth: usize;
     /// A sheet or an alert took this frame's Escape or Back.
     escapeTaken: bool;
+    /// This frame's Enter is an open list's, and no default button's, also after the list closed with it.
+    enterTaken: bool;
     /// The dropdown whose list is open and has the keys (0: none), and whether it was drawn this frame: its list goes
     /// with it. The item the arrows are on, and whether the list has still to scroll to it.
     openList: u32;
@@ -214,6 +216,7 @@ struct Presenting<region r> {
             dismissWanted: false,
             modalDepth: 0,
             escapeTaken: false,
+            enterTaken: false,
             openList: 0,
             openListDrawn: false,
             openListAt: 0,
@@ -284,6 +287,7 @@ struct Presenting<region r> {
         }
         this.openListDrawn = false;
         this.escapeTaken = this.openList != 0; // the open list's, whatever is drawn before it
+        this.enterTaken = this.openList != 0;
         this.inAlert = false;
         this.trapped = false;
         this.lastTopCard = this.topCard;
@@ -612,7 +616,7 @@ impl<region r> Ui<r> {
     /// opened it is not its answer, and no control in it has the focus but a text field that has no word to finish.
     fn enterForDefault(borrow this) -> bool =>
         this.keyPressed(Key.Enter) && this.presenting.lastTopCard == this.presenting.currentCard &&
-            this.presenting.openList == 0 &&
+            !this.presenting.enterTaken && this.presenting.openList == 0 &&
             (this.focusedId == 0 || this.focusedId == this.fieldMarks.owner) && this.composition().length == 0;
 
     /// Closes what `openModal` opened; whether the modal is to close: Escape or Back (unless a modal inside took them),
