@@ -240,6 +240,15 @@ public struct StepperView<region r> {
     max: i32;
     by: i32;
     name: StringView<r>?;
+    untitled: bool;
+
+    /// The stepper alone, and a screen reader still says the title: SwiftUI's `.labelsHidden()`. For a title that
+    /// is written elsewhere, as above it in a form. Give it before the modifiers.
+    public fn labelsHidden(this) -> StepperView<r> {
+        var s = this;
+        s.untitled = true;
+        return s;
+    }
 
     /// Steps of `n`.
     public fn step(this, n: i32) -> StepperView<r> {
@@ -256,7 +265,7 @@ public struct StepperView<region r> {
     }
 
     public fn draw<region u>(this, ui: borrow mut Ui<u>) {
-        openTitled(mut ui, this.title, Items.Center, Justify.Between);
+        openTitled(mut ui, this.title, this.untitled, false, Items.Center, Justify.Between);
         let id = match (this.name) { Some(n) => ControlId.named(n), null => ControlId.hashed(ui.tree.idFor(0)) };
         let _ = Controls.spinInputAt(mut ui, id, this.title, mut this.value, this.min, this.max, this.by);
         ui.close();
@@ -264,13 +273,13 @@ public struct StepperView<region r> {
 }
 
 impl<region r> Modified<r> for StepperView<r> {
-    fn boxed<region u>(this) -> Stack<r, u> => boxAround(true, OneView.Stepper(this));
+    fn boxed<region u>(this) -> Stack<r, u> => boxAround(!this.untitled, OneView.Stepper(this));
 }
 impl<region r> Labelled<r> for StepperView<r> {}
 
 /// A stepper: `Stepper("Copies", mut app.copies, 1, 99)`.
 public fn Stepper<region r>(title: StringView<r>, value: borrow mut(r) i32, min: i32, max: i32) -> StepperView<r> =>
-    StepperView { title: title, value: value, min: min, max: max, by: 1, name: null };
+    StepperView { title: title, value: value, min: min, max: max, by: 1, name: null, untitled: false };
 
 /// How a `Picker` shows its choices, as SwiftUI's `.pickerStyle`.
 public enum PickerStyle {
@@ -291,6 +300,15 @@ public struct PickerView<region r> {
     items: Slice<r, StringView<r>>;
     look: PickerStyle;
     name: StringView<r>?;
+    untitled: bool;
+
+    /// The choices, or the button that opens them, alone and as wide as the title and they were, and a screen reader still says the title: SwiftUI's `.labelsHidden()`. For a title that
+    /// is written elsewhere, as above it in a form. Give it before the modifiers.
+    public fn labelsHidden(this) -> PickerView<r> {
+        var s = this;
+        s.untitled = true;
+        return s;
+    }
 
     public fn pickerStyle(this, style: PickerStyle) -> PickerView<r> {
         var s = this;
@@ -315,7 +333,7 @@ public struct PickerView<region r> {
                 let _ = Controls.tabsAt(mut ui, id, this.items, mut this.selection);
             }
             PickerStyle.Radio => {
-                openTitled(mut ui, this.title, Items.Start, Justify.Between);
+                openTitled(mut ui, this.title, this.untitled, true, Items.Start, Justify.Between);
                 let id = match (this.name) {
                     Some(n) => ControlId.named(n),
                     null => ControlId.hashed(ui.tree.idFor(0)),
@@ -326,7 +344,7 @@ public struct PickerView<region r> {
             PickerStyle.Menu => {
                 // In a List or a Form, its choice is at the row's end.
                 let across = if (ui.presenting.rowMode) Justify.Between else Justify.Start;
-                openTitled(mut ui, this.title, Items.Center, across);
+                openTitled(mut ui, this.title, this.untitled, true, Items.Center, across);
                 let id = match (this.name) {
                     Some(n) => ControlId.named(n),
                     null => ControlId.hashed(ui.tree.idFor(0)),
@@ -355,7 +373,14 @@ public fn Picker<region r>(
     selection: borrow mut(r) usize,
     items: Slice<r, StringView<r>>,
 ) -> PickerView<r> =>
-    PickerView { title: title, selection: selection, items: items, look: PickerStyle.Menu, name: null };
+    PickerView {
+        title: title,
+        selection: selection,
+        items: items,
+        look: PickerStyle.Menu,
+        name: null,
+        untitled: false,
+    };
 
 /// `ProgressView()`: a turning ring while work goes on for a time no one knows; `.value(f)` makes it a bar filled to
 /// `f` (0 to 1) of its length, as wide as its parent lets it be. A screen reader hears "Loading", or the share done.

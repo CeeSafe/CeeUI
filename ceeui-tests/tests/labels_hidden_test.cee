@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: MIT
+// `.labelsHidden()`: a control without the title it draws beside itself, which a screen reader still says. Uses
+// ui_test.cee's FakePlatform, platformAt and finish, and access_test.cee's nodeNamed.
+
+import ceeui;
+
+const LANGUAGES: [StringView; 3] = ["English", "Arabic", "Malayalam"];
+const KINDS: i32 = 7;
+const PICKER: i32 = 3;
+const RADIO: i32 = 4;
+
+struct Untitled {
+    on: bool;
+    copies: i32;
+    language: usize;
+    due: DateTime;
+    tint: u32;
+}
+
+fn untitledFrame(
+    kind: i32,
+    hidden: bool,
+    app: borrow mut Untitled,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+) -> Result<void, TestFailure> {
+    let languages = LANGUAGES;
+    ui.begin(mut platform);
+    ui.open(Style.column().w(Size.fixed(500.0)).h(Size.grow()).items(Items.Start));
+    if (kind == 0) {
+        let v = Toggle("Its title", mut app.on);
+        let shown = if (hidden) v.labelsHidden() else v;
+        shown.draw(mut ui);
+    } else if (kind == 1) {
+        let v = Toggle("Its title", mut app.on).toggleStyle(ToggleStyle.Checkbox);
+        let shown = if (hidden) v.labelsHidden() else v;
+        shown.draw(mut ui);
+    } else if (kind == 2) {
+        let v = Stepper("Its title", mut app.copies, 1, 9);
+        let shown = if (hidden) v.labelsHidden() else v;
+        shown.draw(mut ui);
+    } else if (kind == PICKER) {
+        let v = Picker("Its title", mut app.language, languages[..]).id("lang");
+        let shown = if (hidden) v.labelsHidden() else v;
+        shown.draw(mut ui);
+    } else if (kind == RADIO) {
+        let v = Picker("Its title", mut app.language, languages[..]).pickerStyle(PickerStyle.Radio);
+        let shown = if (hidden) v.labelsHidden() else v;
+        shown.draw(mut ui);
+    } else if (kind == 5) {
+        let v = DatePicker("Its title", mut app.due);
+        let shown = if (hidden) v.labelsHidden() else v;
+        shown.draw(mut ui);
+    } else {
+        let v = ColorPicker("Its title", mut app.tint);
+        let shown = if (hidden) v.labelsHidden() else v;
+        shown.draw(mut ui);
+    }
+    ui.close();
+    return finish(mut ui, mut platform);
+}
+
+fn untitledApp() -> Untitled => Untitled {
+    on: true,
+    copies: 2,
+    language: 0,
+    due: DateTime.of(calendarDate(2026, 12, 26), TimeOfDay.midnight()),
+    tint: 0x3B82F6FF,
+};
+
+/// How many texts the frame drew, and the left edge of what it drew.
+fn drawnTexts(ui: borrow Ui) -> (usize, f32) {
+    var texts: usize = 0;
+    var left: f32 = 1000.0;
+    for (i in 0..ui.commandCount()) {
+        match (ui.commandAt(i)) {
+            Command.Text(area, _) => {
+                texts += 1;
+                left = left.min(area.x);
+            }
+            Command.Fill(area, _, _) => { left = left.min(area.x); }
+            _ => {}
+        }
+    }
+    return (texts, left);
+}
+
+@test
+fn aHiddenTitleIsStillSaid() -> Result<void, TestFailure> {
+    for (kind in 0..KINDS) {
+        var texts = [0usize; 2];
+        for (hidden in [false, true]) {
+            var storage = heap(1048576);
+            let memory = FixedBufferAllocator.over(mut storage.viewMut());
+            var ui = Ui.create(memory, UiCapacity.of(128));
+            var platform = platformAt(600.0, 300.0, -1.0, -1.0);
+            var app = untitledApp();
+            for (_ in 0..2) {
+                untitledFrame(kind, hidden, mut app, mut ui, mut platform)?;
+            }
+            let (count, left) = drawnTexts(ui);
+            texts[if (hidden) 1 else 0] = count;
+            if (!hidden) {
+                continue;
+            }
+            Check.isTrue(left < 13.0, "nothing before the control: no title, and no gap for one")?;
+            if (kind != RADIO) {
+                // A radio's choices are said by their own names.
+                let node = nodeNamed(ui, "Its title")?;
+                let area = ui.accessBox(node) ?? { return Check.fail("its box"); };
+                Check.isTrue(area.x == 0.0, "the control itself, at the start")?;
+                Check.isTrue(kind != PICKER || area.w == 500.0, "a picker's box is as wide as its place")?;
+            }
+        }
+        Check.equalU64(texts[0] as u64, (texts[1] + 1) as u64)?;
+    }
+    return Ok();
+}
+
+@test
+fn aPickerWithoutItsTitleOpens() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(600.0, 300.0, 100.0, 15.0);
+    var app = untitledApp();
+    untitledFrame(PICKER, true, mut app, mut ui, mut platform)?;
+    for (step in 0..2) {
+        if (step == 1) {
+            // The second of its choices, below it.
+            let row = ui.boxOf("lang~1") ?? { return Check.fail("the list is open"); };
+            Check.isTrue(row.y > 30.0 && row.x < 20.0, "under the box")?;
+            platform.pointerState.position = Vec2 { x: row.x + 10.0, y: row.y + row.h / 2.0 };
+            untitledFrame(PICKER, true, mut app, mut ui, mut platform)?;
+        }
+        platform.pointerState.pressed = true;
+        platform.pointerState.down = true;
+        untitledFrame(PICKER, true, mut app, mut ui, mut platform)?;
+        platform.pointerState.down = false;
+        platform.pointerState.released = true;
+        for (_ in 0..2) {
+            untitledFrame(PICKER, true, mut app, mut ui, mut platform)?;
+        }
+    }
+    return Check.equalU64(1, app.language as u64);
+}

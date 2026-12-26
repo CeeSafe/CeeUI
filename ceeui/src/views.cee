@@ -1580,9 +1580,22 @@ public fn Button<region r>(title: StringView<r>, action: borrow mut(r) fn()) -> 
         shortcut: null,
     };
 
-/// Opens the row of a control beside its title, and draws the title.
+/// Opens the row of a control beside its title, and draws the title. For an `untitled` one (`.labelsHidden()`) the box
+/// that holds only the control, and fits it unless the control `fills` its width.
 @outOfLine
-fn openTitled<region u>(ui: borrow mut Ui<u>, title: StringView, items: Items, across: Justify) {
+fn openTitled<region u>(
+    ui: borrow mut Ui<u>,
+    title: StringView,
+    untitled: bool,
+    fills: bool,
+    items: Items,
+    across: Justify,
+) {
+    if (untitled) {
+        let alone = Style.row().directed().items(items);
+        ui.open(if (fills) alone.w(Size.grow()) else alone);
+        return;
+    }
     ui.open(Style.row().directed().w(Size.grow()).items(items).justify(across).gap(defaultSpacing()));
     ui.label(title, TextStyle.inherit());
 }
@@ -1603,6 +1616,15 @@ public struct ToggleView<region r> {
     hash: u32;
     isOn: borrow mut(r) bool;
     look: ToggleStyle;
+    untitled: bool;
+
+    /// The switch or the checkbox alone, and a screen reader still says the title: SwiftUI's `.labelsHidden()`. For a title that
+    /// is written elsewhere, as above it in a form. Give it before the modifiers.
+    public fn labelsHidden(this) -> ToggleView<r> {
+        var s = this;
+        s.untitled = true;
+        return s;
+    }
 
     public fn toggleStyle(this, style: ToggleStyle) -> ToggleView<r> {
         var s = this;
@@ -1610,9 +1632,9 @@ public struct ToggleView<region r> {
         return s;
     }
 
-    /// A switch's box is as wide as its parent lets it be, as its row is; a checkbox's fits it.
+    /// A switch's box is as wide as its parent lets it be, as its row is; a checkbox's, and one without a title, fits it.
     fn fills(borrow this) -> bool => match (this.look) {
-        ToggleStyle.Switch => true,
+        ToggleStyle.Switch => !this.untitled,
         ToggleStyle.Checkbox => false,
     };
 
@@ -1635,10 +1657,10 @@ public struct ToggleView<region r> {
         match (this.look) {
             ToggleStyle.Checkbox => {
                 let h = if (this.hash != 0) this.hash else ui.tree.idFor(0);
-                let _ = Controls.checkboxHash(mut ui, h, this.title, mut this.isOn);
+                let _ = Controls.checkboxNamed(mut ui, h, this.title, !this.untitled, mut this.isOn);
             }
             ToggleStyle.Switch => {
-                openTitled(mut ui, this.title, Items.Center, Justify.Between);
+                openTitled(mut ui, this.title, this.untitled, false, Items.Center, Justify.Between);
                 let h = if (this.hash != 0) this.hash else ui.tree.idFor(0);
                 let _ = Controls.switchToggleHash(mut ui, h, this.title, mut this.isOn);
                 ui.close();
@@ -1654,7 +1676,7 @@ impl<region r> Labelled<r> for ToggleView<r> {}
 
 /// A switch: `Toggle("Dark mode", mut dark)`.
 public fn Toggle<region r>(title: StringView<r>, isOn: borrow mut(r) bool) -> ToggleView<r> =>
-    ToggleView { title: title, hash: 0, isOn: isOn, look: ToggleStyle.Switch };
+    ToggleView { title: title, hash: 0, isOn: isOn, look: ToggleStyle.Switch, untitled: false };
 
 /// `Spacer()`: takes the space a stack has left, pushing what follows it to the end. `.frame`, `.width` and `.height`
 /// fix its size instead, as SwiftUI's `Spacer().frame(height: 20)` is a gap of 20 points; it is not put in a box,

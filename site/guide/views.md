@@ -779,6 +779,10 @@ public struct Order {
 
 - `.pickerStyle(PickerStyle.Segmented)` shows a picker's choices in a row, and `PickerStyle.Radio` in a column with
   a round mark at the chosen one.
+- `.labelsHidden()` draws a Toggle, a Stepper, a Picker, a DatePicker or a ColorPicker without its title, for a form that
+  writes the title above the control. Give the title all the same: a screen reader says it, except for
+  `PickerStyle.Radio`, whose choices are said by their own names. A menu Picker's button is then as wide as its place,
+  and the other controls fit what they hold. It comes before the modifiers.
 - A picker's list stays open until a choice or a press outside closes it. CeeUI keeps that, so the app keeps no flag.
 - A slider's and a stepper's `title` is what a screen reader calls them. A slider does not draw its title.
 - `ProgressView().label("Upload")` is what a reader hears instead of "Loading".
