@@ -19,6 +19,9 @@ const NAV_TITLE_BYTES: usize = 128;
 /// Where sheets and alerts are drawn: above the page, below a dropdown's list (200) and a popup (300).
 const SHEET_Z: i32 = 100;
 const ALERT_Z: i32 = 150;
+/// How wide an alert or a confirmation dialog gets with its text, which wraps from there on: lines longer than this are
+/// hard to read.
+const ALERT_MOST: f32 = 560.0;
 
 /// What a Button is to SwiftUI's alerts and menus: `.role(ButtonRole.Destructive)` is red, and a `Cancel` button is
 /// pressed by Escape in a sheet or an alert.
@@ -449,8 +452,8 @@ impl<region r> Ui<r> {
     }
 
     /// Opens a modal's backdrop, which covers the window above the page and takes the pointer from it, and its card,
-    /// at least `width` wide (exactly, when `fixed`).
-    fn openModal(borrow mut this, h: u32, z: i32, width: f32, fixed: bool, name: StringView, bottom: bool) -> ModalIds {
+    /// at least `width` wide, and at most `most`, or as much as the window has room for.
+    fn openModal(borrow mut this, h: u32, z: i32, width: f32, most: f32?, name: StringView, bottom: bool) -> ModalIds {
         let ids = ModalIds {
             scrim: ControlId.hashed(h).part("scrim", -1),
             card: ControlId.hashed(h).part("card", -1),
@@ -465,12 +468,11 @@ impl<region r> Ui<r> {
         );
         // A confirmation dialog's card is at the bottom, as an action sheet is.
         this.open(if (bottom) scrim.alignXY(AxisAlign.Center, AxisAlign.End).pb(24.0) else scrim.center());
-        var card = Style.column().directed().idHash(ids.card).bg(
+        let card = Style.column().directed().idHash(ids.card).bg(
             this.tone(SLATE_900),
         ).rounded(Radius.Xl).p(20.0).gap(12.0)
-            .border(1.0, this.line(SLATE_700)).shadow(ShadowSize.Xl).maxW((screen.w - 32.0).max(width))
-            .maxH((screen.h - 32.0).max(80.0));
-        card = if (fixed) card.w(Size.fixed(width)) else card.minW(width);
+            .border(1.0, this.line(SLATE_700)).shadow(ShadowSize.Xl).minW(width)
+            .maxW((screen.w - 32.0).min(most ?? screen.w).max(width)).maxH((screen.h - 32.0).max(80.0));
         this.open(card);
         let _ = this.access(ids.card, AccessRole.Dialog, name.bytes());
         this.wantBack();
@@ -941,7 +943,7 @@ fn presentSheet<region u>(ui: borrow mut Ui<u>, h: u32, content: borrow mut fn(b
 /// The card of the sheet `h`; whether something closed it.
 fn drawSheet<region u>(ui: borrow mut Ui<u>, h: u32, content: borrow mut fn(borrow mut Ui<u>)) -> bool {
     let saved = ui.aroundBegin(false, false);
-    let ids = ui.openModal(h, SHEET_Z, 320.0, false, "", false);
+    let ids = ui.openModal(h, SHEET_Z, 320.0, null, "", false);
     content(mut ui);
     let closing = ui.closeModal(ids);
     return ui.aroundEnd(saved) || closing;
@@ -979,7 +981,7 @@ fn drawAlert<region u>(
     icon: SymbolView?,
     actions: borrow mut fn(borrow mut Ui<u>),
 ) -> bool {
-    let ids = ui.openModal(h, ALERT_Z, 300.0, true, title, false);
+    let ids = ui.openModal(h, ALERT_Z, 300.0, Some(ALERT_MOST), title, false);
     match (icon) {
         Some(symbol) => {
             ui.open(Style.row().directed().w(Size.grow()).alignXY(AxisAlign.Start, AxisAlign.Center).gap(10.0));
@@ -1088,7 +1090,7 @@ fn drawConfirmation<region u>(
     icon: SymbolView?,
     actions: borrow mut fn(borrow mut Ui<u>),
 ) -> bool {
-    let ids = ui.openModal(h, ALERT_Z, 320.0, true, title, true);
+    let ids = ui.openModal(h, ALERT_Z, 320.0, Some(ALERT_MOST), title, true);
     match (icon) {
         Some(symbol) => {
             ui.open(Style.box().directed().w(Size.grow()).center());
