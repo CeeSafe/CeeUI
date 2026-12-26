@@ -3,6 +3,9 @@
 // text in the order of its own first letter: "1024 للعميل, paid" alone reads from right to left, though in a line that
 // starts with "Invoice" it does not. So a line with both directions is cut where its direction changes too (UAX #9's
 // levels, on the whole line), and the pieces, each of one direction, are put side by side in the line's order.
+//
+// Letters that join, as Arabic ones do, join across a change of look too. A part cut from inside a word is therefore
+// shaped as a copy with a joiner (ZWJ) at the end where its neighbour was: `measurePart` and the functions after it.
 
 /// The most characters of a line that is cut, and the most pieces. A longer line's looks each take their own order.
 const MOST_PIECE_LETTERS: usize = 512;
@@ -131,4 +134,152 @@ fn cutLine(text: Slice<u8>, rtl: bool, ends: Slice<usize>) -> LineCut? {
         cut.pieces[cut.count - 1].turned = (levels[k] & 1) == 1 && !strong && signs > 1;
     }
     return Some(cut);
+}
+
+/// U+200D, the zero width joiner: it is not seen, and a letter beside it takes the form that joins.
+const JOINER: [u8; 3] = [0xE2, 0x80, 0x8D];
+
+/// The most bytes of a part that is shaped with joiners: a longer one is shaped by itself.
+const MOST_JOINED: usize = 2048;
+
+/// Whether the letters of `text` on both sides of byte `at` join, marks between them left out.
+fn joinsAt(text: Slice<u8>, at: usize) -> bool {
+    var before = at.min(text.length);
+    var found = false;
+    while (before > 0 && !found) {
+        if (text[before - 1] < 0x80) {
+            return false;
+        }
+        before = utf8Start(text, before);
+        let jt = joiningType(decodeUtf8(text, before)[0]);
+        if (jt != JT_T) {
+            if (jt != JT_D && jt != JT_L && jt != JT_C) {
+                return false;
+            }
+            found = true;
+        }
+    }
+    if (!found) {
+        return false;
+    }
+    var after = at;
+    while (after < text.length) {
+        let c = decodeUtf8(text, after);
+        let jt = joiningType(c[0]);
+        if (jt != JT_T) {
+            return jt == JT_D || jt == JT_R || jt == JT_C;
+        }
+        after += (c[1] as usize).max(1);
+    }
+    return false;
+}
+
+/// A part of a line as it is shaped: a copy between joiners, when `length` is not 0.
+struct JoinedPart {
+    bytes: [u8; 2054];
+    length: usize;
+    /// Where the part starts in the copy: after a joiner, or at 0.
+    lead: usize;
+    /// How long the part is itself.
+    own: usize;
+}
+
+impl JoinedPart {
+    /// Where byte `at` of the part is in the copy; its end is the copy's, so that the caret there is past the joiner.
+    fn into(borrow this, at: usize) -> usize => if (at == 0) 0 else if (at >= this.own) this.length else this.lead + at;
+
+    /// Where byte `at` of the copy is in the part.
+    fn out(borrow this, at: usize) -> usize => if (at <= this.lead) 0 else (at - this.lead).min(this.own);
+}
+
+/// Whether bytes [`from`, `to`) of the line `text` are shaped as a copy, `joinedPart`'s.
+fn partJoins(text: Slice<u8>, from: usize, to: usize) -> bool =>
+    from < to && to - from <= MOST_JOINED && (joinsAt(text, from) || joinsAt(text, to));
+
+/// The copy of bytes [`from`, `to`) of the line `text`, for which `partJoins` holds.
+fn joinedPart(text: Slice<u8>, from: usize, to: usize) -> JoinedPart {
+    var part = JoinedPart { bytes: [0u8; 2054], length: 0, lead: 0, own: to - from };
+    if (joinsAt(text, from)) {
+        for (b in JOINER) {
+            part.bytes[part.length] = b;
+            part.length += 1;
+        }
+        part.lead = part.length;
+    }
+    for (b in text[from..to]) {
+        part.bytes[part.length] = b;
+        part.length += 1;
+    }
+    if (joinsAt(text, to)) {
+        for (b in JOINER) {
+            part.bytes[part.length] = b;
+            part.length += 1;
+        }
+    }
+    return part;
+}
+
+/// The size of bytes [`from`, `to`) of the line `text`, drawn by themselves in look `config`.
+fn measurePart<M: TextMetrics>(
+    metrics: borrow M,
+    text: Slice<u8>,
+    from: usize,
+    to: usize,
+    config: TextConfig,
+) -> Dims {
+    if (!partJoins(text, from, to)) {
+        return metrics.measure(text[from..to], config);
+    }
+    let part = joinedPart(text, from, to);
+    return metrics.measure(part.bytes[0..part.length], config);
+}
+
+/// Where the caret before byte `at` of the part is, from the part's left edge.
+fn partCaretX<M: TextMetrics>(
+    metrics: borrow M,
+    text: Slice<u8>,
+    from: usize,
+    to: usize,
+    config: TextConfig,
+    at: usize,
+) -> f32 {
+    if (!partJoins(text, from, to)) {
+        return metrics.caretX(text[from..to], config, at);
+    }
+    let part = joinedPart(text, from, to);
+    return metrics.caretX(part.bytes[0..part.length], config, part.into(at));
+}
+
+/// The caret of the part nearest `x`, from the part's first byte.
+fn partOffsetAt<M: TextMetrics>(
+    metrics: borrow M,
+    text: Slice<u8>,
+    from: usize,
+    to: usize,
+    config: TextConfig,
+    x: f32,
+) -> usize {
+    if (!partJoins(text, from, to)) {
+        return offsetAtIn(metrics, text[from..to], config, x);
+    }
+    let part = joinedPart(text, from, to);
+    return part.out(offsetAtIn(metrics, part.bytes[0..part.length], config, x));
+}
+
+/// Where bytes [`a`, `b`) of the part are drawn, into `out`: how many spans.
+fn partSpans<M: TextMetrics>(
+    metrics: borrow M,
+    text: Slice<u8>,
+    from: usize,
+    to: usize,
+    config: TextConfig,
+    a: usize,
+    b: usize,
+    out: SliceMut<TextSpan>,
+) -> usize {
+    if (!partJoins(text, from, to)) {
+        return metrics.spans(text[from..to], config, a, b, out);
+    }
+    let part = joinedPart(text, from, to);
+    return metrics.spans(part.bytes[0..part.length], config, part.into(a), part.into(b), out);
 }

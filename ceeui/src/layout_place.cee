@@ -243,7 +243,7 @@ fn placeStyledLine<M: TextMetrics>(
                 for (k in 0..cut.count) {
                     let p = cut.pieces[k];
                     let config = styleAt(l, node, line.start + p.from);
-                    cut.pieces[k].w = metrics.measure(l.bytes.items[line.start + p.from..line.start + p.to], config).w;
+                    cut.pieces[k].w = measurePart(metrics, l.bytes.items[line.start..end], p.from, p.to, config).w;
                 }
                 cut.place();
                 for (k in 0..cut.count) {
@@ -252,6 +252,7 @@ fn placeStyledLine<M: TextMetrics>(
                     if (!placePiece(
                         mut l,
                         node,
+                        line,
                         line.start + p.from,
                         line.start + p.to,
                         p.turned,
@@ -274,16 +275,20 @@ fn placeStyledLine<M: TextMetrics>(
         from = line.start;
         while (from < end) {
             let to = styleEnd(l, node, from, end);
-            x += metrics.measure(l.bytes.items[from..to], styleAt(l, node, from)).w;
+            x += measurePart(
+                metrics, text, from - line.start, to - line.start, styleAt(l, node, from),
+            ).w;
             from = to;
         }
     }
     from = line.start;
     while (from < end) {
         let to = styleEnd(l, node, from, end);
-        let w = metrics.measure(l.bytes.items[from..to], styleAt(l, node, from)).w;
+        let w = measurePart(
+            metrics, l.bytes.items[line.start..end], from - line.start, to - line.start, styleAt(l, node, from),
+        ).w;
         let drawn = Rect { x: if (rtl) x - w else x, y: at.y, w: w, h: line.height };
-        if (!placePiece(mut l, node, from, to, false, drawn, lineBase, metrics)) {
+        if (!placePiece(mut l, node, line, from, to, false, drawn, lineBase, metrics)) {
             return false;
         }
         x += if (rtl) -w else w;
@@ -292,11 +297,12 @@ fn placeStyledLine<M: TextMetrics>(
     return true;
 }
 
-/// The text command of bytes [`from`, `to`) of the frame's text, a piece of one look of `node`, in `area` but for its
+/// The text command of bytes [`from`, `to`) of the frame's text, a piece of one look of `node`'s `line`, in `area` but for its
 /// baseline, which goes on the line's, `lineBase`. `turned` is LinePiece's.
 fn placePiece<M: TextMetrics>(
     l: borrow mut LayoutTree,
     node: Node,
+    line: TextLine,
     from: usize,
     to: usize,
     turned: bool,
@@ -307,8 +313,19 @@ fn placePiece<M: TextMetrics>(
     let config = styleAt(l, node, from);
     var start = from;
     var length = to - from;
-    if (turned) {
-        // A copy after the frame's text, behind a mark that turns it.
+    let text = l.bytes.items[line.start..line.start + line.length];
+    if (partJoins(text, from - line.start, to - line.start)) {
+        // A copy after the frame's text, between the joiners that stand for its neighbours.
+        let part = joinedPart(text, from - line.start, to - line.start);
+        start = l.bytes.length();
+        length = part.length;
+        for (k in 0..length) {
+            if (!l.bytes.push(part.bytes[k])) {
+                return false;
+            }
+        }
+    } else if (turned) {
+        // A copy too, behind a mark that turns it.
         start = l.bytes.length();
         for (b in RIGHT_TO_LEFT_MARK) {
             if (!l.bytes.push(b)) {

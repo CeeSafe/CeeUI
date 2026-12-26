@@ -357,7 +357,7 @@ engine.
 |---|---|
 | Fonts | TrueType and OpenType (CFF), single fonts and collections (`.ttc`), CID-keyed CJK fonts included |
 | OpenType shaping | The font's GSUB and GPOS lookups for the run's script: ligatures, contextual alternates, kerning, combining marks placed by the font's anchors |
-| Arabic | Joining forms (isolated, final, medial, initial), ZWJ and ZWNJ honoured, and cursive attachment as Nastaliq uses |
+| Arabic | Joining forms (isolated, final, medial, initial), ZWJ and ZWNJ honoured, also where the look changes inside a word, and cursive attachment as Nastaliq uses |
 | Indic scripts | Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada and Malayalam: syllables, reordering, half, below and post-base forms, conjuncts, two-part vowels |
 | Bidirectional text | The Unicode Bidirectional Algorithm (UAX #9) on each line: right-to-left text inside a left-to-right line, mirrored brackets. A line reads in the same order whichever of its words have a look of their own, up to 512 characters and 96 pieces |
 | Colour emoji | Bitmap emoji fonts (sbix, with a Mac's PNG pictures or an iPhone's emjc ones; CBDT) and COLR fonts, versions 0 and 1; emoji sequences (ZWJ families, skin tones, flags, keycaps) |
