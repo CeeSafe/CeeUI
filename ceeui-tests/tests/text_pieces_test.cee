@@ -903,11 +903,12 @@ fn aRealFontsTextIsRedrawnWhereItGoesInPieces() -> Result<void, TestFailure> {
     return Check.isFalse(ui.needsFrame(), "settled");
 }
 
-/// fonts/plain.ttf with an "A" 2.4 em tall over an ascent of 0.8 em.
-fn tallFont() -> Vector<u8> {
+/// fonts/plain.ttf, whose ascent is 0.8 em, with an "A" `height` thousandths of an em tall; it says that none of its
+/// letters is taller than `tallest`.
+fn fontWithA(height: u32, tallest: u32) -> Vector<u8> {
     var data = readFile("fixtures/fonts/plain.ttf");
     // The first letter's glyph (the segment's delta), then its height: its outline's, its own box's and the font's.
-    let values: [[u32; 2]; 4] = [[182, 0xFFC0], [222, 2400], [200, 2400], [342, 2400]];
+    let values: [[u32; 2]; 4] = [[182, 0xFFC0], [222, height], [200, height], [342, tallest]];
     for (v in values) {
         data[v[0] as usize] = truncate<u8>(v[1] >> 8);
         data[v[0] as usize + 1] = truncate<u8>(v[1]);
@@ -923,7 +924,7 @@ fn aSignTallerThanItsLineLeavesNothingBehind() -> Result<void, TestFailure> => t
 fn aTallLeaningSignLeavesNothingBehind() -> Result<void, TestFailure> => tallSignMoves(0.5);
 
 fn tallSignMoves(slant: f32) -> Result<void, TestFailure> {
-    let font = tallFont();
+    let font = fontWithA(2400, 2400);
     var storage = heap(67108864);
     let memory = FixedBufferAllocator.over(mut storage.viewMut());
     var ras = Raster.create(memory, RasterCapacity.of(300, 200));
@@ -961,4 +962,45 @@ fn tallSignMoves(slant: f32) -> Result<void, TestFailure> {
         drawn = drawn || p != ras.pixels()[0];
     }
     return Check.isTrue(drawn, "the letter is that tall");
+}
+
+/// A font that comes after the layout is drawn at once, in boxes as wide as the text was without it. In the next frame
+/// the text has its own place, and nothing of the first is left.
+fn lateFont(tallest: u32) -> Result<void, TestFailure> {
+    let font = fontWithA(800, tallest);
+    var storage = heap(67108864);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = Raster.create(memory, RasterCapacity.of(300, 200));
+    Check.isTrue(ras.resize(300, 200), "fits")?;
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var damage = Damage.create(memory, 64);
+    var part = Vector<u32>.create();
+    var platform = platformAt(300.0, 200.0, -1.0, -1.0);
+    let clear = Color.hex(0xFFFFFFFF);
+    for (step in 0..2) {
+        ui.begin(mut platform);
+        ui.open(Style.column().id("page").w(Size.fixed(300.0)).h(Size.fixed(200.0)).pt(100.0).items(Items.Center));
+        ui.label("AAAA", TextStyle.inherit().size(30.0).color(0x000000FF));
+        ui.close();
+        Check.isTrue(ui.endFrame(mut platform, ras).isOk(), "frame fits")?;
+        if (step == 0) {
+            Check.isTrue(ras.loadFont(0, font.view()), "loads")?;
+        }
+        let _ = damage.plan(ui, ras, clear, 300, 200, 1.0);
+        Check.equalText(if (step == 0) "whole" else "part", if (damage.isWhole()) "whole" else "part")?;
+        damage.draw(mut ras, ui, clear);
+    }
+    for (p in ras.pixels()) {
+        part.push(p);
+    }
+    damage.invalidate();
+    let _ = damage.plan(ui, ras, clear, 300, 200, 1.0);
+    damage.draw(mut ras, ui, clear);
+    return Check.isTrue(samePixels(part.view(), ras.pixels()), "nothing is left of the first frame");
+}
+
+@test
+fn aTextWiderThanItWasMeasuredLeavesNothingBehind() -> Result<void, TestFailure> {
+    lateFont(800)?;
+    return lateFont(2400);
 }

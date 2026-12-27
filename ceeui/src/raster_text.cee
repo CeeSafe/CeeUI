@@ -890,10 +890,12 @@ impl<region r> Raster<r> {
         return width;
     }
 
-    /// How far beyond its box, `height` high, the ink of `run`'s text `utf8` goes on the side where it goes farthest;
+    /// How far beyond its box `area` the ink of `run`'s text `utf8` goes on the side where it goes farthest. The box can be
+    /// narrower than the text: when a font came after the layout, it is as wide as the text was without it. It is
     /// `usual`, or less, when that is as far as its fonts say that their glyphs reach above and below. A colour glyph is
     /// taken to stay within `usual`.
-    fn inkReach(borrow this, utf8: Slice<u8>, run: TextRun, height: f32, usual: f32) -> f32 {
+    fn inkReach(borrow this, utf8: Slice<u8>, run: TextRun, area: Rect, usual: f32) -> f32 {
+        let height = area.h;
         let primary = match (this.slotIndex(run.fontId)) {
             Some(k) => k,
             null => { return 0.0; }
@@ -903,9 +905,10 @@ impl<region r> Raster<r> {
         let own = (if (run.fontSize > 0.0) run.fontSize else 16.0) / info.unitsPerEm;
         let tame = (info.highest - info.ascent) * own <= usual && (info.ascent - info.lowest) * own - height <= usual;
         if (tame && info.highest != 0.0 && !beyondAscii(utf8)) {
-            return 0.0;
+            return this.measureWidth(utf8, run.fontId, run.fontSize, run.letterSpacing) - area.w;
         }
-        let hash = (textHash(utf8, run.fontId, run.fontSize, run.letterSpacing) ^ (height.bits() as u64) << 11) | 1;
+        let box = (area.h.bits() as u64) << 11 ^ (area.w.bits() as u64) << 29;
+        let hash = (textHash(utf8, run.fontId, run.fontSize, run.letterSpacing) ^ box) | 1;
         let place = truncate<usize>((hash >> 7) & (REACHES as u64 - 1));
         {
             var guard = this.widths.write();
@@ -920,7 +923,7 @@ impl<region r> Raster<r> {
                 return known.reaches[place];
             }
         }
-        let reach = this.lookedForReach(utf8, primary, run, height, usual);
+        let reach = this.lookedForReach(utf8, primary, run, area, usual);
         var guard = this.widths.write();
         let known = guard.data();
         known.reachHashes[place] = hash;
@@ -934,9 +937,10 @@ impl<region r> Raster<r> {
         utf8: Slice<u8>,
         primary: usize,
         run: TextRun,
-        height: f32,
+        area: Rect,
         usual: f32,
     ) -> f32 {
+        let height = area.h;
         let size = if (run.fontSize > 0.0) run.fontSize else 16.0;
         let info = this.fonts.get(primary).info;
         let scale = size / info.unitsPerEm;
@@ -983,7 +987,7 @@ impl<region r> Raster<r> {
             }
             done += n;
             if (n == 0 || done >= totals.glyphs) {
-                return reach.max(right - totals.pen * scale);
+                return reach.max(right.max(totals.pen * scale) - area.w);
             }
         }
     }
