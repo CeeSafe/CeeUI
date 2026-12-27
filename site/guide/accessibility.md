@@ -293,13 +293,19 @@ write, and the next frame's field does it as an edit by the user: `.onEdit` runs
     ui.accessInsert(hashId("remark"), "Dear".bytes()); // in their place
 ```
 
-`runApp` passes a window's writes on (`takeAccessActions` of `ceeui_desktop`, for a loop of your own); it needs
-ceesafec 0.95.127, which has `Window.takeAccessWrite`. On macOS a "set value", a selected range and a selected text
-from an accessibility client in another process arrive so. That was tried with the accessibility API's own calls;
-VoiceOver itself and Voice Control are not tried yet.
+`runApp` passes a window's writes on (`takeAccessActions` of `ceeui_desktop`, for a loop of your own). What arrives
+from another program depends on the system and on the ceesafec that built the app:
 
-**Not done yet:** Windows, Linux and Android. UI Automation's and AT-SPI's "set value" on a real window there
-still changes nothing. iOS gives an element no way to be written.
+| System | A client can write | Needs ceesafec |
+|---|---|---|
+| macOS | The whole text, the selection, a text in its place | 0.95.127 |
+| Windows | The whole text. Not a selection: UI Automation takes one through a text pattern, which the window does not have | 0.95.131 |
+| Linux, FreeBSD | The whole text, the caret and the selection, a text put in or taken out at a place | 0.95.131 |
+| Android | The whole text, the selection | 0.95.131 |
+| iOS | Nothing: it gives an element no way to be written | |
+
+This was tried in a CeeUI window with each system's own accessibility calls, but not on FreeBSD. No screen reader and no
+voice control was tried writing by itself yet.
 
 ## Keyboard access
 
