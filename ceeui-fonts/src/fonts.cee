@@ -114,6 +114,10 @@ fn i8f(b: u8) -> f32 => if (b >= 0x80) round<f32>(b as u32) - 256.0 else round<f
 
 fn u32be(d: Slice<u8>, at: usize) -> u32 => (u16be(d, at) << 16) | u16be(d, at + 2);
 
+/// Whether `name` is the file of macOS's LastResort font. It maps every character, each to a box, so it would be taken for
+/// the font that covers the most, before those that have the characters.
+fn isLastResort(name: StringView) -> bool => name.startsWith("LastResort");
+
 /// Whether `name` ends in a font file extension: .ttf, .ttc, .otf or .otc, in any case.
 fn fontFile(name: StringView) -> bool {
     let b = name.bytes();
@@ -664,7 +668,7 @@ impl SystemFonts {
             Err(_) => { return; }
         };
         for (name in names) {
-            if (name.length == 0 || name[0] == '.') {
+            if (name.length == 0 || name[0] == '.' || isLastResort(name.view())) {
                 continue;
             }
             let path = match (joined(dir, name.view())) {
