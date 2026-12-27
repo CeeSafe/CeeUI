@@ -287,6 +287,8 @@ public struct Voucher {
 - A key that also types or edits, such as `delete` or a letter alone, works only while no control has the focus. F1 to
   F12, Escape, and a key with Control, Command or Alt work anywhere.
 - Of two buttons with one shortcut, the first that is not disabled is pressed.
+- With Control, Command or Alt, the key does nothing else: `secondary-enter` on a Send button puts no new line into the
+  editor above it.
 - An action bound to the same keystroke is triggered too. Use one or the other.
 - A text that is no keystroke does nothing.
 

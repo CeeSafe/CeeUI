@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: MIT
+// A key that an action or a button's shortcut has: what else it does (actions.cee). Uses ui_test.cee's FakePlatform,
+// platformAt and finish, and presentation_test.cee's sheetKey.
+
+import ceeui;
+
+struct Letter {
+    text: EditorText;
+    sent: i32;
+    button: bool;
+}
+
+@builder fn letterView(app: borrow mut Letter, ui: borrow mut Ui) {
+    VStack {
+        TextEditor("Text", mut app.text).id("text").frame(204.0, 100.0);
+        if (app.button) {
+            Button("Send") { app.sent += 1; }.id("send").keyboardShortcut("secondary-enter");
+        }
+    }
+}
+
+/// One frame with the keystrokes `strokes` and the characters `typed`; the named key of a keystroke is pressed too.
+fn letterFrame(
+    app: borrow mut Letter,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    strokes: Slice<Keystroke>,
+    typed: Slice<u32>,
+) -> Result<void, TestFailure> {
+    platform.pressed = 0;
+    for (k in 0..strokes.length) {
+        platform.strokes[k] = strokes[k];
+        match (strokes[k].key) {
+            Some(named) => { sheetKey(mut platform, named); }
+            null => {}
+        }
+    }
+    platform.strokeCount = strokes.length;
+    platform.strokeRead = 0;
+    for (k in 0..typed.length) {
+        platform.typed[k] = typed[k];
+    }
+    platform.typedCount = typed.length;
+    platform.typedRead = 0;
+    ui.begin(mut platform);
+    ui.setFocus(hashId("text"));
+    letterView(mut app, mut ui);
+    return finish(mut ui, mut platform);
+}
+
+fn named(key: Key, command: bool, alt: bool) -> Keystroke => Keystroke {
+    key: key,
+    character: 0,
+    modifiers: Modifiers { shift: false, control: false, alt: alt, command: command },
+};
+
+fn lettered(c: u32, alt: bool) -> Keystroke => Keystroke {
+    key: null,
+    character: c,
+    modifiers: Modifiers { shift: false, control: false, alt: alt, command: false },
+};
+
+@test
+fn aNamedKeyWithAnActionDoesNotEditToo() -> Result<void, TestFailure> {
+    var storage = heap(2097152);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var app = Letter { text: EditorText.of(""), sent: 0, button: false };
+    ui.setSecondaryIsCommand(true);
+    Check.isTrue(ui.bind("secondary-enter", "send", "") && ui.bind("f5", "again", ""), "binds")?;
+    let quiet = [lettered(0, false); 1];
+    let send = [named(Key.Enter, true, false); 1];
+    let enter = [named(Key.Enter, false, false); 1];
+    let again = [named(Key.F5, false, false); 1];
+    letterFrame(mut app, mut ui, mut platform, quiet[0..0], [][..])?;
+    letterFrame(mut app, mut ui, mut platform, quiet[0..0], [][..])?;
+    letterFrame(mut app, mut ui, mut platform, send[..], [][..])?;
+    Check.isTrue(ui.action("send"), "Command and Enter runs the action")?;
+    Check.isTrue(!ui.keyHit(Key.Enter), "and is no Enter for a control")?;
+    Check.equalText("", app.text.view())?;
+    letterFrame(mut app, mut ui, mut platform, enter[..], [][..])?;
+    Check.equalText("\n", app.text.view())?;
+    letterFrame(mut app, mut ui, mut platform, again[..], [][..])?;
+    return Check.isTrue(ui.action("again") && ui.keyHit(Key.F5), "without a modifier the key is still told");
+}
+
+@test
+fn aButtonsShortcutDoesNotEditToo() -> Result<void, TestFailure> {
+    var storage = heap(2097152);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var app = Letter { text: EditorText.of(""), sent: 0, button: true };
+    ui.setSecondaryIsCommand(true);
+    let send = [named(Key.Enter, true, false); 1];
+    letterFrame(mut app, mut ui, mut platform, send[0..0], [][..])?;
+    letterFrame(mut app, mut ui, mut platform, send[0..0], [][..])?;
+    letterFrame(mut app, mut ui, mut platform, send[..], [][..])?;
+    Check.equalI64(1, app.sent as i64)?;
+    Check.equalText("", app.text.view())?;
+    // Without the button the key is the editor's again, a frame later.
+    app.button = false;
+    letterFrame(mut app, mut ui, mut platform, send[0..0], [][..])?;
+    letterFrame(mut app, mut ui, mut platform, send[..], [][..])?;
+    Check.equalI64(1, app.sent as i64)?;
+    return Check.equalText("\n", app.text.view());
+}
+
+@test
+fn aLetterWithAltAndAnActionIsNotTyped() -> Result<void, TestFailure> {
+    var storage = heap(2097152);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var app = Letter { text: EditorText.of(""), sent: 0, button: false };
+    Check.isTrue(ui.bind("alt-f", "format", ""), "binds")?;
+    let strokes = [lettered('a', false), lettered('f', true), lettered('g', true), lettered('b', false)];
+    letterFrame(mut app, mut ui, mut platform, strokes[0..0], [][..])?;
+    letterFrame(mut app, mut ui, mut platform, strokes[0..0], [][..])?;
+    // Typed fast, all in one frame; Alt and F gives "ƒ" on macOS, Alt and G "©".
+    letterFrame(mut app, mut ui, mut platform, strokes[..], ['a', 'ƒ', '©', 'b'][..])?;
+    Check.isTrue(ui.action("format"), "the action runs")?;
+    Check.equalText("a©b", app.text.view())?;
+    // A dead key gave no character: whose the others are is not known, so none is lost.
+    letterFrame(mut app, mut ui, mut platform, strokes[..], ['c', 'd'][..])?;
+    return Check.equalText("a©bcd", app.text.view());
+}
+
+@test
+fn anAppGivesUpAKey() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(16));
+    ui.setSecondaryIsCommand(true);
+    Check.isTrue(ui.bindingFor("toggle-inspector") != null, "the inspector has a key")?;
+    Check.isTrue(ui.unbind("cmd-alt-i", ""), "another spelling of it is the same keystroke")?;
+    Check.isTrue(ui.bindingFor("toggle-inspector") == null, "it has none now")?;
+    Check.isTrue(!ui.unbind("secondary-alt-i", ""), "nothing is left to take")?;
+    Check.isTrue(!ui.unbind("hyper-q", ""), "no keystroke")?;
+    Check.isTrue(ui.bind("f5", "run", "console") && !ui.unbind("f5", ""), "a context's binding is not everywhere's")?;
+    return Check.isTrue(ui.unbind("f5", "console") && ui.bindingFor("copy") != null, "the others stay");
+}
+
+@test
+fn redoShowsCommandShiftZOnMacOS() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(16));
+    let elsewhere = ui.bindingFor("redo")!;
+    Check.isTrue(elsewhere.character == 'y' && elsewhere.modifiers.control, "Control-Y elsewhere")?;
+    ui.setSecondaryIsCommand(true);
+    let mac = ui.bindingFor("redo")!;
+    Check.isTrue(mac.character == 'z' && mac.modifiers.command && mac.modifiers.shift, "Command-Shift-Z on macOS")?;
+    Check.isTrue(ui.unbind("secondary-shift-z", ""), "taken away")?;
+    let left = ui.bindingFor("redo")!;
+    return Check.isTrue(left.character == 'y' && left.modifiers.control, "Control-Y when it is the only one");
+}

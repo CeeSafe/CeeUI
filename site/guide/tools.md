@@ -152,7 +152,7 @@ as defaults.
 ## The inspector
 
 The layout inspector is in every app. Secondary-Alt-I turns it on and off: Command-Option-I on macOS, Control-Alt-I
-elsewhere. `ui.setInspecting(true)` does the same from code.
+elsewhere. `ui.setInspecting(true)` does the same from code, and `ui.unbind("secondary-alt-i", "")` takes the key away.
 
 While it is on:
 
