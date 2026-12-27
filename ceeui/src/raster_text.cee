@@ -892,7 +892,7 @@ impl<region r> Raster<r> {
 
     /// How far beyond its box `area` the ink of `run`'s text `utf8` goes on the side where it goes farthest. The box can be
     /// narrower than the text: when a font came after the layout, it is as wide as the text was without it. It is
-    /// `usual`, or less, when that is as far as its fonts say that their glyphs reach above and below. A colour glyph is
+    /// `usual`, or less, when that is as far as its fonts say that their glyphs reach. A colour glyph is
     /// taken to stay within `usual`.
     fn inkReach(borrow this, utf8: Slice<u8>, run: TextRun, area: Rect, usual: f32) -> f32 {
         let height = area.h;
@@ -962,10 +962,13 @@ impl<region r> Raster<r> {
                 let says = slot.info.highest != 0.0 || slot.info.lowest != 0.0;
                 let above = slot.info.highest * own - y;
                 let below = y - slot.info.lowest * own - height;
-                if (slot.strikeCount > 0 || (says && above <= usual && below <= usual)) {
+                let x = g.pen * scale;
+                let before = 0.0 - x - slot.info.leftmost * own;
+                let after = x + slot.info.rightmost * own - area.w;
+                let near = above <= usual && below <= usual && before <= usual && after <= usual;
+                if (slot.strikeCount > 0 || (says && near)) {
                     continue;
                 }
-                let x = g.pen * scale;
                 let d = this.fontPool[slot.offset..slot.offset + slot.size];
                 match (glyphBox(d, slot.info, g.glyph)) {
                     Some(box) => {
