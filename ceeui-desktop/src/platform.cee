@@ -50,6 +50,10 @@ public struct DesktopPlatform {
     down: u64;
     pressed: u64;
     repeated: u64;
+    /// Whether an event of this frame told which modifier keys are held; and whether those changed since, so that the
+    /// next frame must not wait for an event.
+    modifiersCame: bool;
+    public wantsFrame: bool;
     typed: [u32; 64];
     typedCount: usize;
     typedRead: usize;
@@ -90,6 +94,8 @@ public struct DesktopPlatform {
         down: 0,
         pressed: 0,
         repeated: 0,
+        modifiersCame: false,
+        wantsFrame: false,
         typed: [0u32; 64],
         typedCount: 0,
         typedRead: 0,
@@ -182,10 +188,47 @@ public struct DesktopPlatform {
                         _ => { this.apply(e.event, e.held); }
                     }
                 }
-                null => { return false; }
+                null => { break; }
             }
             event = null;
         }
+        // macOS tells the window of no modifier key that goes down or up by itself, but such a key ends its wait.
+        if (this.controlClicks) {
+            let held = heldNow();
+            if (held >= 0) {
+                this.setModifiers(
+                    WindowModifiers {
+                        shift: held % 2 == 1,
+                        control: held / 2 % 2 == 1,
+                        alt: held / 4 % 2 == 1,
+                        command: held / 8 % 2 == 1,
+                    },
+                );
+            }
+        }
+        return false;
+    }
+
+    /// The modifier keys that are held now, where the system can be asked at any time. An event's own go first: a click
+    /// with Shift is one also when Shift was let go right after it, so a frame that has such an event leaves the keys as
+    /// they are, and asks for the next (`wantsFrame`). `takeWindow` calls this on macOS.
+    public fn setModifiers(borrow mut this, held: WindowModifiers) {
+        if (!this.focused) {
+            return;
+        }
+        let before = this.down;
+        this.holdModifiers(held);
+        if ((this.modifiersCame || this.order.waits()) && this.down != before) {
+            this.down = before;
+            this.wantsFrame = true;
+        }
+    }
+
+    fn holdModifiers(borrow mut this, m: WindowModifiers) {
+        this.hold(Key.LeftShift, m.shift);
+        this.hold(Key.LeftControl, m.control);
+        this.hold(Key.LeftAlt, m.alt);
+        this.hold(Key.LeftCommand, m.command);
     }
 
     fn foldTouch(borrow mut this, t: WindowTouch) {
@@ -238,6 +281,8 @@ public struct DesktopPlatform {
         this.pointerState.wheel = Vec2.zero();
         this.pressed = 0;
         this.repeated = 0;
+        this.modifiersCame = false;
+        this.wantsFrame = false;
         this.typedCount = 0;
         this.typedRead = 0;
         this.strokeCount = 0;
@@ -354,9 +399,8 @@ public struct DesktopPlatform {
             WindowEvent.PointerButton(_, _, _, _) | WindowEvent.Wheel(_, _) => {
                 match (held) {
                     Some(m) => {
-                        this.hold(Key.LeftShift, m.shift);
-                        this.hold(Key.LeftControl, m.control);
-                        this.hold(Key.LeftAlt, m.alt);
+                        this.modifiersCame = true;
+                        this.holdModifiers(m);
                     }
                     null => {}
                 }
@@ -389,10 +433,8 @@ public struct DesktopPlatform {
             }
             WindowEvent.Wheel(_, dy) => { this.pointerState.wheel.y += dy * WHEEL_UNITS; }
             WindowEvent.Key(key, down, repeat, modifiers) => {
-                // A modifier key alone sends nothing on every system, so the held modifiers come with each key.
-                this.hold(Key.LeftShift, modifiers.shift);
-                this.hold(Key.LeftControl, modifiers.control);
-                this.hold(Key.LeftAlt, modifiers.alt);
+                this.modifiersCame = true;
+                this.holdModifiers(afterKey(key, down, modifiers));
                 // Each key pressed (or repeated), with its modifiers, for the Ui's key bindings.
                 if (down && this.strokeCount < 16) {
                     let m = Modifiers {
@@ -472,6 +514,26 @@ public struct DesktopPlatform {
         let bit = 1u64 << (keyIndex(key) as u64);
         this.down = if (held) this.down | bit else this.down & (bit ^ 0xFFFFFFFFFFFFFFFF);
     }
+}
+
+/// The modifiers held once `key` went down or up, of those that came with it. X11 and Wayland tell what was held before a
+/// modifier key: it is `Other` there, with the number of its X11 keysym. Windows tells what is held after it, and its
+/// numbers for them are others.
+fn afterKey(key: WindowKey, down: bool, m: WindowModifiers) -> WindowModifiers {
+    var after = m;
+    match (key) {
+        WindowKey.Other(code) => {
+            match (code) {
+                0xffe1 | 0xffe2 => { after.shift = down; }
+                0xffe3 | 0xffe4 => { after.control = down; }
+                0xffe9 | 0xffea => { after.alt = down; }
+                0xffeb | 0xffec => { after.command = down; }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+    return after;
 }
 
 /// What an event is to the order of the input.
