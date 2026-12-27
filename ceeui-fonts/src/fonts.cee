@@ -577,14 +577,21 @@ impl SystemFonts {
         for (f in this.faces) {
             most = most.max(f.coverage[block] as u32);
         }
-        var tried = Vector<usize>.create();
-        for (attempt in 0..8) {
+        // Until one has the character: on macOS dozens of fonts cover more of the arrows' block than those with the long
+        // ones. A character that none has is asked for once (hopeless).
+        var tried = Vector<bool>.create();
+        for (k in 0..this.faces.length) {
+            if (tried.push(this.faces[k].coverage[block] == 0).isErr()) {
+                return null;
+            }
+        }
+        loop {
             var best: usize? = null;
             for (k in 0..this.faces.length) {
-                let f = borrow this.faces[k];
-                if (f.coverage[block] == 0 || contains(tried, k)) {
+                if (tried[k]) {
                     continue;
                 }
+                let f = borrow this.faces[k];
                 match (best) {
                     Some(b) => {
                         if (better(f, borrow this.faces[b], block, most, emoji, weight)) {
@@ -601,9 +608,8 @@ impl SystemFonts {
             if (this.maps(k, cp)) {
                 return k;
             }
-            let ignored = tried.push(k);
+            tried[k] = true;
         }
-        return null;
     }
 
     /// Whether catalog face `k`'s cmap maps `cp`.
@@ -801,15 +807,6 @@ fn readCmap(file: borrow File, face: u32, out: borrow mut Vector<u8>) -> usize? 
         return null;
     }
     return t.length;
-}
-
-fn contains(v: borrow Vector<usize>, x: usize) -> bool {
-    for (y in v) {
-        if (y == x) {
-            return true;
-        }
-    }
-    return false;
 }
 
 /// Whether face `a` is a better choice for `block` than face `b`, when the best covers `most` of its code points:
