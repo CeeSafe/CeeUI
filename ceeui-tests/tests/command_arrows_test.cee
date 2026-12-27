@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: MIT
+// Command with an arrow on macOS, in each kind of text (Ui.endPressed): where the caret is, a letter typed after it tells.
+// Uses ui_test.cee's FakePlatform, platformAt and finish.
+
+import ceeui;
+
+struct Texts {
+    view: FieldText;
+    editor: EditorText;
+    call: [u8; 64];
+    callLength: usize;
+    callEdit: TextEdit;
+}
+
+@builder fn textsView(app: borrow mut Texts, ui: borrow mut Ui) {
+    VStack {
+        TextField("View", mut app.view).id("view");
+        TextEditor("Editor", mut app.editor).id("editor").frame(204.0, 100.0);
+    }
+}
+
+fn textsFrame(app: borrow mut Texts, ui: borrow mut Ui, platform: borrow mut FakePlatform, name: StringView) -> Result<
+    void,
+    TestFailure
+> {
+    let metrics = ClayMeasure { unused: 0 };
+    ui.begin(mut platform);
+    ui.setFocus(hashId(name));
+    ui.open(Style.column().w(Size.fixed(300.0)));
+    textsView(mut app, mut ui);
+    let _ = Controls.textField(mut ui, metrics, "call", mut app.call[..], mut app.callLength, mut app.callEdit);
+    ui.close();
+    finish(mut ui, mut platform)?;
+    platform.pressed = 0;
+    platform.down = 0;
+    platform.strokeCount = 0;
+    platform.typedCount = 0;
+    return Ok();
+}
+
+/// Command (and Shift) with `key`, then `letter` typed, in the text `name`.
+fn jumpAndType(
+    app: borrow mut Texts,
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    name: StringView,
+    key: Key,
+    shift: bool,
+    letter: u32,
+) -> Result<void, TestFailure> {
+    platform.pressed = 1u64 << (keyIndex(key) as u64);
+    platform.down = if (shift) 1u64 << (keyIndex(Key.LeftShift) as u64) else 0;
+    platform.strokes[0] = Keystroke {
+        key: key,
+        character: 0,
+        modifiers: Modifiers { shift: shift, control: false, alt: false, command: true },
+    };
+    platform.strokeCount = 1;
+    platform.strokeRead = 0;
+    textsFrame(mut app, mut ui, mut platform, name)?;
+    platform.typed[0] = letter;
+    platform.typedCount = 1;
+    platform.typedRead = 0;
+    return textsFrame(mut app, mut ui, mut platform, name);
+}
+
+fn someTexts(line: StringView, lines: StringView) -> Texts {
+    var app = Texts {
+        view: FieldText.of(line),
+        editor: EditorText.of(lines),
+        call: [0u8; 64],
+        callLength: line.length,
+        callEdit: TextEdit.at(line.length),
+    };
+    let b = line.bytes();
+    for (i in 0..b.length) {
+        app.call[i] = b[i];
+    }
+    return app;
+}
+
+fn called(app: borrow Texts) -> StringView => StringView.fromUtf8(app.call[0..app.callLength]) ?? "";
+
+@test
+fn commandWithAnArrowGoesToTheEndsOnMacOS() -> Result<void, TestFailure> {
+    var storage = heap(2097152);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.setSecondaryIsCommand(true);
+    var app = someTexts("line", "one\ntwo\nthree");
+    for (name in ["view", "call"]) {
+        textsFrame(mut app, mut ui, mut platform, name)?;
+        textsFrame(mut app, mut ui, mut platform, name)?;
+        jumpAndType(mut app, mut ui, mut platform, name, Key.Left, false, '1')?;
+        jumpAndType(mut app, mut ui, mut platform, name, Key.Right, false, '2')?;
+        jumpAndType(mut app, mut ui, mut platform, name, Key.Up, false, '3')?;
+        jumpAndType(mut app, mut ui, mut platform, name, Key.Down, false, '4')?;
+    }
+    Check.equalText("31line24", app.view.view())?;
+    Check.equalText("31line24", called(app))?;
+    // Shift selects up to there, and typing replaces it.
+    jumpAndType(mut app, mut ui, mut platform, "view", Key.Left, true, 'x')?;
+    jumpAndType(mut app, mut ui, mut platform, "call", Key.Left, true, 'x')?;
+    Check.equalText("x", app.view.view())?;
+    Check.equalText("x", called(app))?;
+    // Lines have ends of their own.
+    textsFrame(mut app, mut ui, mut platform, "editor")?;
+    textsFrame(mut app, mut ui, mut platform, "editor")?;
+    jumpAndType(mut app, mut ui, mut platform, "editor", Key.Up, false, '1')?;
+    jumpAndType(mut app, mut ui, mut platform, "editor", Key.Right, false, '2')?;
+    jumpAndType(mut app, mut ui, mut platform, "editor", Key.Left, false, '3')?;
+    jumpAndType(mut app, mut ui, mut platform, "editor", Key.Down, false, '4')?;
+    jumpAndType(mut app, mut ui, mut platform, "editor", Key.Left, false, '5')?;
+    Check.equalText("31one2\ntwo\n5three4", app.editor.view())?;
+    jumpAndType(mut app, mut ui, mut platform, "editor", Key.Up, true, 'x')?;
+    return Check.equalText("xthree4", app.editor.view());
+}
+
+@test
+fn commandLeftIsTheEndOfARightToLeftLine() -> Result<void, TestFailure> {
+    var storage = heap(2097152);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.setSecondaryIsCommand(true);
+    var app = someTexts("אב", "אב\nגד");
+    for (name in ["view", "call", "editor"]) {
+        textsFrame(mut app, mut ui, mut platform, name)?;
+        textsFrame(mut app, mut ui, mut platform, name)?;
+        jumpAndType(mut app, mut ui, mut platform, name, Key.Up, false, 'ש')?;
+        jumpAndType(mut app, mut ui, mut platform, name, Key.Left, false, 'ת')?;
+        jumpAndType(mut app, mut ui, mut platform, name, Key.Right, false, 'ר')?;
+    }
+    Check.equalText("רשאבת", app.view.view())?;
+    Check.equalText("רשאבת", called(app))?;
+    return Check.equalText("רשאבת\nגד", app.editor.view());
+}
+
+@test
+fn anActionKeepsCommandAndAnArrow() -> Result<void, TestFailure> {
+    var storage = heap(2097152);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.setSecondaryIsCommand(true);
+    Check.isTrue(ui.bind("cmd-left", "back", ""), "binds")?;
+    var app = someTexts("line", "line");
+    for (name in ["view", "call"]) {
+        textsFrame(mut app, mut ui, mut platform, name)?;
+        jumpAndType(mut app, mut ui, mut platform, name, Key.Down, false, '1')?;
+        jumpAndType(mut app, mut ui, mut platform, name, Key.Left, false, '2')?;
+    }
+    Check.equalText("line12", app.view.view())?;
+    return Check.equalText("line12", called(app));
+}

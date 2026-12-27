@@ -53,6 +53,8 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.8.0 wh
 - **In 0.8.0 and before, Tab always moves the focus.** After it, a control keeps one with `ui.takeTab()`.
 - **In 0.8.0 and before, a `Ui` has room for 128 key bindings**, and `ui.bind` only gives false for one more. After it,
   there is room for 512.
+- **In 0.8.0 and before, Command with an arrow moves the caret by one place on macOS**, and Command with Up does nothing in a
+  field. After it, they go to the ends of the line and of the text.
 - **The wheel's sideways part is dropped.**
 - **Copy and paste through a control end at 16 KiB.** For more, use the window's own `clipboardText`.
 - **`borderR` then `borderB` leaves only the line below.** Use `borderSides` for both.

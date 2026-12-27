@@ -156,6 +156,14 @@ fn parseKeystroke(text: Slice<u8>) -> Binding? {
 /// Whether `b` has Control, Command or Alt. Without one, a key is also what a control under the focus reads.
 fn withModifier(b: Binding) -> bool => b.control || b.command || b.secondary || b.alt;
 
+/// Where Command with an arrow takes a text's caret on macOS.
+enum TextEnd {
+    LineLeft,
+    LineRight,
+    Start,
+    End,
+}
+
 /// The built-in actions, which become the Ui's edit commands.
 fn builtinCommand(action: u32) -> EditCommand? {
     if (action == hashId("copy")) {
@@ -305,6 +313,16 @@ impl<region r> Ui<r> {
         this.nextFocusContextCount = this.contextCount;
     }
 
+    /// Where Command with an arrow takes the caret of a text of one line, `length` bytes long, on macOS; null when it was
+    /// not pressed, or an action has it. In a right-to-left line the left end is the last.
+    fn endPressed(borrow this, length: usize, rtl: bool) -> usize? => match (this.textEnd) {
+        Some(TextEnd.LineLeft) => Some(if (rtl) length else 0),
+        Some(TextEnd.LineRight) => Some(if (rtl) 0 else length),
+        Some(TextEnd.Start) => Some(0),
+        Some(TextEnd.End) => Some(length),
+        null => null,
+    };
+
     /// Whether binding `b` is keystroke `s`.
     fn bindingMatches(borrow this, b: Binding, s: Keystroke) -> bool {
         if (this.needsCommand(b) != s.modifiers.command || this.needsControl(b) != s.modifiers.control ||
@@ -327,6 +345,7 @@ impl<region r> Ui<r> {
         this.keystrokes.clear();
         this.shortcutsTaken = 0;
         this.triggered.clear();
+        this.textEnd = null;
         for (k in 0..this.nextFocusContextCount) {
             this.focusContexts[k] = this.nextFocusContexts[k];
         }
@@ -384,6 +403,16 @@ impl<region r> Ui<r> {
                     }
                 }
                 null => {}
+            }
+            let ends = this.secondaryIsCommand && s.modifiers.command && !s.modifiers.control && !s.modifiers.alt;
+            if (ends && !used) {
+                this.textEnd = match (s.key) {
+                    Some(Key.Left) => TextEnd.LineLeft,
+                    Some(Key.Right) => TextEnd.LineRight,
+                    Some(Key.Up) => TextEnd.Start,
+                    Some(Key.Down) => TextEnd.End,
+                    _ => this.textEnd,
+                };
             }
             if (used) {
                 match (s.key) {

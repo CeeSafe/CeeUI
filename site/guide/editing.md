@@ -76,6 +76,7 @@ public fn selectAll(app: borrow mut Search) {
 | Shift and a press | Extends the selection to the press |
 | Left, Right | Move the caret a grapheme cluster |
 | Home, End | Move the caret to the text's ends |
+| Command with an arrow (macOS) | Moves the caret to the text's ends |
 | Shift with these | Extends the selection |
 | Option (macOS) or Control with Left, Right | Move by words |
 | Backspace, Delete | Remove the selection, or a grapheme cluster |
@@ -358,6 +359,8 @@ public fn viewerFrame<M: TextMetrics>(ui: borrow mut Ui, app: borrow mut Viewer,
 | A double click, a triple click | Selects a word; a line |
 | Left, Right, Up, Down | Move the caret, across lines too |
 | Home, End | Go to the line's ends |
+| Command with Left, Right (macOS) | Go to the line's ends |
+| Command with Up, Down (macOS) | Go to the text's ends |
 | Page Up, Page Down | Move a view's height |
 | Option (macOS) or Control with the arrows | Move by words |
 | Shift with these | Extends the selection |
