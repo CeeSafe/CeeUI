@@ -1299,8 +1299,9 @@ fn drawText(r: borrow mut Raster, area: Rect, run: TextRun, utf8: Slice<u8>) {
     var chunk = [emptyStep(); STEPS];
     var done: usize = 0;
     let paint = solidPaint(run.color);
+    // Letters that are kept from frame to frame, and make one shape; or else they are one path.
     let keeps = keepsGlyphs(r, size);
-    var placed = PlacedGlyphs.none();
+    var shape = textShape(mut r) ?? { return; };
     loop {
         let totals = r.shapeLine(primary, utf8, spacing, done, mut chunk[..]);
         let n = (totals.glyphs - done).min(STEPS);
@@ -1313,7 +1314,7 @@ fn drawText(r: borrow mut Raster, area: Rect, run: TextRun, utf8: Slice<u8>) {
             if (slot.strikeCount > 0) {
                 match (r.colorBitmap(truncate<u32>(g.slot), g.glyph, size, r.ratio)) {
                     Some(c) => {
-                        fillPlaced(mut r, mut placed, paint);
+                        fillShape(mut r, mut shape, paint);
                         fillPath(mut r, paint, FillTarget.Layer);
                         drawImage(
                             mut r,
@@ -1329,7 +1330,7 @@ fn drawText(r: borrow mut Raster, area: Rect, run: TextRun, utf8: Slice<u8>) {
                 continue;
             }
             if (slot.info.colr != 0 && isColr(r.fontPool[slot.offset..slot.offset + slot.size], slot.info, g.glyph)) {
-                fillPlaced(mut r, mut placed, paint);
+                fillShape(mut r, mut shape, paint);
                 fillPath(mut r, paint, FillTarget.Layer);
                 let drawn = drawColrGlyph(
                     mut r,
@@ -1343,16 +1344,8 @@ fn drawText(r: borrow mut Raster, area: Rect, run: TextRun, utf8: Slice<u8>) {
                 beginPath(mut r);
                 continue;
             }
-            if (keeps && placeGlyph(
-                mut r,
-                mut placed,
-                paint,
-                g.slot,
-                g.glyph,
-                glyphX,
-                glyphY,
-                size / slot.info.unitsPerEm,
-            )) {
+            if (keeps) {
+                addGlyph(mut r, mut shape, g.slot, g.glyph, glyphX, glyphY, size / slot.info.unitsPerEm);
                 continue;
             }
             clearOutline(mut outline);
@@ -1386,6 +1379,6 @@ fn drawText(r: borrow mut Raster, area: Rect, run: TextRun, utf8: Slice<u8>) {
             break;
         }
     }
-    fillPlaced(mut r, mut placed, paint);
+    fillShape(mut r, mut shape, paint);
     fillPath(mut r, paint, FillTarget.Layer);
 }

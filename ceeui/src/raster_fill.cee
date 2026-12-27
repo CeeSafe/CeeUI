@@ -493,15 +493,24 @@ fn fillPath(r: borrow mut Raster, paint: Paint, target: FillTarget) {
             accumulateLine(mut r.acc, stride, bh, maxRel, a.x - ox, a.y - oy, b.x - ox, b.y - oy);
         }
     }
-    sweep(mut r, paint, target, bx0, by0, bw, bh);
+    sweep(mut r, paint, target, bx0, by0, bw, bh, 0, stride);
 }
 
-/// Paints the shape whose edges are in the coverage buffer, `bh` rows of `bw` pixels and 2 more from device pixel
-/// (`bx0`, `by0`) on, and clears the buffer.
-fn sweep(r: borrow mut Raster, paint: borrow Paint, target: FillTarget, bx0: i32, by0: i32, bw: usize, bh: usize) {
+/// Paints the shape whose edges are in the coverage buffer: `bh` rows of `bw` pixels, from device pixel (`bx0`, `by0`)
+/// on. Its rows start at `from` in the buffer, `stride` apart, and each has 2 numbers more. Clears them.
+fn sweep(
+    r: borrow mut Raster,
+    paint: borrow Paint,
+    target: FillTarget,
+    bx0: i32,
+    by0: i32,
+    bw: usize,
+    bh: usize,
+    from: usize,
+    stride: usize,
+) {
     let clip = r.clips.last();
     let layer = r.layers.last();
-    let stride = bw + 2;
     // Running sums are the coverage; reset the buffer as it is read.
     let layerStride = idx(layer.x1 - layer.x0);
     // Solid paints skip per-pixel evaluation; fully covered opaque pixels are a plain store.
@@ -520,7 +529,7 @@ fn sweep(r: borrow mut Raster, paint: borrow Paint, target: FillTarget, bx0: i32
     var lastDst: u32 = 0;
     var last: u32 = 0;
     for (y in 0..bh) {
-        let row = y * stride;
+        let row = from + y * stride;
         let dy = by0 + truncate<i32>(y);
         var sum: f32 = 0.0;
         var x: usize = 0;

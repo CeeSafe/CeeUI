@@ -139,3 +139,38 @@ fn drawA(ras: borrow mut Raster) {
     ras.draw(Command.Text(Rect { x: 10.0, y: 10.0, w: 30.0, h: 30.0 }, run), "A".bytes());
     ras.finish();
 }
+
+/// 300 letters over one another, half clear, are one shape: as dark as one letter, whatever room there is to keep them.
+@test
+fn lettersOverOneAnotherAreOneShape() -> Result<void, TestFailure> {
+    var font = fontWithA(800, 800);
+    // The letter's advance: 40 thousandths of an em, for ink 800 wide.
+    font[396] = 0;
+    font[397] = 40;
+    var storage = heap(33554432);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var text = [0u8; 300];
+    text[..].fill('A');
+    // None is kept; one at a time, for each takes about 650; and all.
+    for (cells in [0usize, 700, 262144]) {
+        var ras = Raster.create(memory, keptRoom(cells));
+        Check.isTrue(ras.loadFont(0, font.view()), "loads")?;
+        ras.begin(Color.hex(0xFFFFFFFF));
+        let run = TextRun {
+            start: 0,
+            length: 300,
+            color: Color.hex(0x00000080),
+            fontId: 0,
+            fontSize: 30.0,
+            letterSpacing: 0.0,
+            lineHeight: 30.0,
+        };
+        ras.draw(Command.Text(Rect { x: 4.0, y: 10.0, w: 360.0, h: 30.0 }, run), text[..]);
+        ras.finish();
+        // Within the letters, from the first to the last.
+        for (x in 10..370usize) {
+            Check.equalU64(0xFF7F7F7F, ras.pixels()[25 * 400 + x] as u64)?;
+        }
+    }
+    return Ok();
+}
