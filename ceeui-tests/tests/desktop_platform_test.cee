@@ -163,6 +163,46 @@ fn aModifierKeyOfItsOwnCounts() -> Result<void, TestFailure> {
 }
 
 @test
+fn aModifierIsHeldUntilBothOfItsKeysAreUp() -> Result<void, TestFailure> {
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    let left = WindowKey.Other(0xffe1); // X11's Shift_L and Shift_R
+    let right = WindowKey.Other(0xffe2);
+    platform.apply(WindowEvent.Key(left, true, false, held(false, false)));
+    platform.apply(WindowEvent.Key(right, true, false, held(true, false)));
+    platform.apply(WindowEvent.Key(left, false, false, held(true, false)));
+    Check.isTrue(platform.keyDown(Key.LeftShift), "the right one is down still")?;
+    platform.apply(WindowEvent.Key(right, false, false, held(true, false)));
+    Check.isFalse(platform.keyDown(Key.LeftShift), "both are up")?;
+    // The left one went up while another window had the keys.
+    platform.apply(WindowEvent.Key(left, true, false, held(false, false)));
+    platform.apply(WindowEvent.Focus(false));
+    platform.apply(WindowEvent.Focus(true));
+    platform.apply(WindowEvent.Key(right, true, false, held(false, false)));
+    platform.apply(WindowEvent.Key(right, false, false, held(true, false)));
+    return Check.isFalse(platform.keyDown(Key.LeftShift), "none is down");
+}
+
+/// Shift and an arrow select also when both come and go before the frame, and an arrow before Shift moves.
+@test
+fn aModifierKeyDoesNotChangeTheKeyBeforeIt() -> Result<void, TestFailure> {
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    let shift = WindowKey.Other(0xffe1);
+    platform.apply(WindowEvent.Key(shift, true, false, held(false, false)));
+    platform.apply(WindowEvent.Key(WindowKey.Right, true, false, held(true, false)));
+    platform.apply(WindowEvent.Key(shift, false, false, held(true, false)));
+    Check.isTrue(platform.keyPressed(Key.Right) && platform.keyDown(Key.LeftShift), "Shift and the arrow")?;
+    platform.endFrame();
+    Check.isFalse(platform.keyDown(Key.LeftShift), "Shift went up in the next frame")?;
+    platform.apply(WindowEvent.Key(WindowKey.Right, false, false, held(false, false)));
+    platform.endFrame();
+    platform.apply(WindowEvent.Key(WindowKey.Right, true, false, held(false, false)));
+    platform.apply(WindowEvent.Key(shift, true, false, held(false, false)));
+    Check.isTrue(platform.keyPressed(Key.Right) && !platform.keyDown(Key.LeftShift), "the arrow alone")?;
+    platform.endFrame();
+    return Check.isTrue(platform.keyDown(Key.LeftShift), "Shift went down in the next frame");
+}
+
+@test
 fn theSecondaryModifierIsTheSystems() -> Result<void, TestFailure> {
     var storage = zeros(PANE_BYTES);
     let memory = FixedBufferAllocator.over(mut storage.viewMut());

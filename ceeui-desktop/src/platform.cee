@@ -51,8 +51,11 @@ public struct DesktopPlatform {
     pressed: u64;
     repeated: u64;
     /// Whether an event of this frame told which modifier keys are held; and whether those changed since, so that the
-    /// next frame must not wait for an event.
+    /// next frame must not wait for an event: `Pane.begin` asks the `Ui` for it, and a loop without a `Pane` does so after
+    /// `ui.begin`.
     modifiersCame: bool;
+    /// The modifier keys that are down, each its `modifierBit`, by the events so far, also those that wait.
+    modifierKeys: u32;
     public wantsFrame: bool;
     typed: [u32; 64];
     typedCount: usize;
@@ -95,6 +98,7 @@ public struct DesktopPlatform {
         pressed: 0,
         repeated: 0,
         modifiersCame: false,
+        modifierKeys: 0,
         wantsFrame: false,
         typed: [0u32; 64],
         typedCount: 0,
@@ -375,8 +379,41 @@ public struct DesktopPlatform {
             }
             _ => {}
         }
-        this.order.push(stepOf(e), HeldEvent { event: e, held: held, touch: null });
+        let told = this.withItsOwn(e);
+        this.order.push(stepOf(told), HeldEvent { event: told, held: held, touch: null });
         this.takeInput();
+    }
+
+    /// The event with the modifiers that are held once it happened. X11 and Wayland tell what was held before a modifier
+    /// key went down or up; the other of its pair may be held still.
+    fn withItsOwn(borrow mut this, e: WindowEvent) -> WindowEvent {
+        match (e) {
+            WindowEvent.Focus(_) => { this.modifierKeys = 0; }
+            WindowEvent.Key(key, down, repeat, before) => {
+                // A key that is held no more, though nothing told of it.
+                let held: u32 = (if (before.shift) 3u32 else 0) | (if (before.control) 12u32 else 0) |
+                    (if (before.alt) 48u32 else 0) | (if (before.command) 192u32 else 0);
+                this.modifierKeys &= held;
+                let bit = match (key) {
+                    WindowKey.Other(code) => modifierBit(code),
+                    _ => 0,
+                };
+                if (bit == 0) {
+                    return e;
+                }
+                this.modifierKeys = if (down) this.modifierKeys | bit else this.modifierKeys & ~bit;
+                let keys = this.modifierKeys;
+                let after = WindowModifiers {
+                    shift: if (bit < 4) (keys & 3) != 0 else before.shift,
+                    control: if (bit >= 4 && bit < 16) (keys & 12) != 0 else before.control,
+                    alt: if (bit >= 16 && bit < 64) (keys & 48) != 0 else before.alt,
+                    command: if (bit >= 64) (keys & 192) != 0 else before.command,
+                };
+                return WindowEvent.Key(key, down, repeat, after);
+            }
+            _ => {}
+        }
+        return e;
     }
 
     /// Folds the events that belong to this frame.
@@ -434,7 +471,7 @@ public struct DesktopPlatform {
             WindowEvent.Wheel(_, dy) => { this.pointerState.wheel.y += dy * WHEEL_UNITS; }
             WindowEvent.Key(key, down, repeat, modifiers) => {
                 this.modifiersCame = true;
-                this.holdModifiers(afterKey(key, down, modifiers));
+                this.holdModifiers(modifiers);
                 // Each key pressed (or repeated), with its modifiers, for the Ui's key bindings.
                 if (down && this.strokeCount < 16) {
                     let m = Modifiers {
@@ -516,25 +553,19 @@ public struct DesktopPlatform {
     }
 }
 
-/// The modifiers held once `key` went down or up, of those that came with it. X11 and Wayland tell what was held before a
-/// modifier key: it is `Other` there, with the number of its X11 keysym. Windows tells what is held after it, and its
-/// numbers for them are others.
-fn afterKey(key: WindowKey, down: bool, m: WindowModifiers) -> WindowModifiers {
-    var after = m;
-    match (key) {
-        WindowKey.Other(code) => {
-            match (code) {
-                0xffe1 | 0xffe2 => { after.shift = down; }
-                0xffe3 | 0xffe4 => { after.control = down; }
-                0xffe9 | 0xffea => { after.alt = down; }
-                0xffeb | 0xffec => { after.command = down; }
-                _ => {}
-            }
-        }
-        _ => {}
-    }
-    return after;
-}
+/// The modifier key that `code` is on X11 and Wayland, where it is the number of an X11 keysym: a bit of its own for each,
+/// the two of a pair next to each other. 0 for another key, and on other systems, whose numbers are lower.
+fn modifierBit(code: u32) -> u32 => match (code) {
+    0xffe1 => 1, // Shift
+    0xffe2 => 2,
+    0xffe3 => 4, // Control
+    0xffe4 => 8,
+    0xffe9 => 16, // Alt
+    0xffea => 32,
+    0xffeb => 64, // Super
+    0xffec => 128,
+    _ => 0,
+};
 
 /// What an event is to the order of the input.
 fn stepOf(e: WindowEvent) -> InputStep => match (e) {
@@ -559,7 +590,9 @@ fn stepOf(e: WindowEvent) -> InputStep => match (e) {
                     else InputStep.Letter,
                 WindowKey.Space => if (m.command || (m.control && !m.alt)) InputStep.Key(KEY_COUNT + 32, held, repeat)
                     else InputStep.Letter,
-                _ => InputStep.Free,
+                // A modifier key, or one without a name: like a key that goes up, it must not change the modifiers of a
+                // key that this frame has.
+                _ => InputStep.Up(held),
             },
         };
     },
