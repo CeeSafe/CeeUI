@@ -272,12 +272,14 @@ write, and the next frame's field does it as an edit by the user: `.onEdit` runs
 - The same text again is no edit.
 - `TextField`, `SecureField`, `TextEditor`, and `Controls.textField`, `textInput` and `textInputEx` take them.
   `textInputEx` keeps a caret and no selection, and `textInput` edits at its end.
-- A `SearchPicker`'s field takes them too. While it has no focus, a whole text chooses the item it means (its code, its
-  text, or the only item that it finds), and one that means none, or many, changes nothing. While it has the focus, the
-  text is as typed, and its list opens.
+- A `SearchPicker`'s field takes them too. A whole text chooses the item it means (its code, its text, or the only item
+  that it finds). One that means none, or many, changes nothing while the field has no focus. While it has the focus,
+  that text is as typed, and the list opens. Windows gives a field the focus before it writes, when the window is in
+  front.
 - Each cell of an `EditableTable` that can be edited is told as a text field in its cell, named by its column,
   except a check box. An item's code is a text of its own beside it. A whole text is given to the app at once, as if the user typed and
-  kept it. The cell stays as it was when its column does not take the text, or the app refuses it. A selection or an
+  kept it, also while the cell is edited, whose edit ends with it. The cell stays as it was when its column does not take
+  the text, or the app refuses it. A selection or an
   inserted text begins to edit the cell, and the app gets the text when the edit is kept.
 - A `TextEditor` undoes a write as it undoes typing when it had the focus. What was written while it had none is not
   in its history.

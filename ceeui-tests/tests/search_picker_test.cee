@@ -607,6 +607,34 @@ fn aReaderWritesIntoAPicker() -> Result<void, TestFailure> {
         voucherKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
         Check.isTrue((if (first) app.account else app.other) == Some(7), "and taken")?;
     }
+    // Windows gives it the focus first, all in one frame or some frames before: what means an item is chosen at once.
+    for (later in [false, true]) {
+        for (i in 0..4) {
+            Check.isTrue(ui.accessAct(hashId("account"), AccessAction.Focus), "asked")?;
+            if (later) {
+                voucherFrame(mut app, mut ui, mut platform, "", null)?;
+            }
+            let _ = ui.accessSetValue(hashId("account"), texts[i].bytes());
+            for (_ in 0..3) {
+                voucherFrame(mut app, mut ui, mut platform, "", null)?;
+            }
+            Check.isTrue(app.account == means[i], texts[i])?;
+            // "Riyadh" is a part of three: with the focus it is as typed, and the list shows them.
+            Check.isTrue(rowsOf(ui) == (if (i == 1) 3 else 0), "its list")?;
+            Check.isTrue(ui.hasFocus(hashId("account")), "with the focus")?;
+        }
+    }
+    // The text that is typed already, and one of many items, which stays as typed with its list.
+    voucherType(mut app, mut ui, mut platform, "301")?;
+    let _ = ui.accessSetValue(hashId("account"), "301".bytes());
+    voucherFrame(mut app, mut ui, mut platform, "", null)?;
+    Check.isTrue(app.account == Some(4), "the same text")?;
+    let _ = ui.accessSetValue(hashId("account"), "a".bytes());
+    for (_ in 0..3) {
+        voucherFrame(mut app, mut ui, mut platform, "", null)?;
+    }
+    Check.isTrue(app.account == Some(4) && rowsOf(ui) > 1 && shownIn(ui, "account") == "a", "one of many")?;
+    voucherKeys(mut app, mut ui, mut platform, [Key.Escape][..])?;
     app.required = true;
     let _ = ui.accessSetValue(hashId("account"), "".bytes());
     for (_ in 0..3) {

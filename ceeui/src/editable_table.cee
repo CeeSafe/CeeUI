@@ -570,8 +570,8 @@ fn tableTakeNumber(
     return had == Some(n) || items.change(row, column, CellValue.Number(n));
 }
 
-/// Gives the app the whole text that a screen reader wrote into a cell that is not edited, as if it was typed and kept.
-/// A text that is not what the column takes, and one that the app refuses, change nothing.
+/// Gives the app the whole text that a screen reader wrote into a cell, as if it was typed and kept: whether it
+/// was taken. A text that is not what the column takes, and one that the app refuses, change nothing.
 @outOfLine
 fn tableGiveWhole(
     ui: borrow Ui,
@@ -579,46 +579,45 @@ fn tableGiveWhole(
     items: borrow mut dyn EditableCells,
     at: CellPlace,
     write: PendingWrite,
-) {
+) -> bool {
     let col = shape.columns[at.column];
     var bytes = [0u8; TABLE_TEXT];
     var length: usize = 0;
     var edit = TextEdit.at(0);
     let _ = replaceSelection(mut bytes[..], mut length, mut edit, ui.accessWriteText(write)); // as a field takes it
     let text = bytes[0..length];
-    match (col.kind) {
-        CellKind.Check => {}
-        CellKind.Text => { let _ = tableTakeText(mut items, at.row, at.column, text); }
-        CellKind.Number => { let _ = tableTakeNumber(mut items, at.row, at.column, text, col.decimals); }
+    return match (col.kind) {
+        CellKind.Check => false,
+        CellKind.Text => tableTakeText(mut items, at.row, at.column, text),
+        CellKind.Number => tableTakeNumber(mut items, at.row, at.column, text, col.decimals),
         CellKind.Choice => {
             let had: usize? = match (items.value(at.row, at.column)) { CellValue.Item(i) => Some(i), _ => null };
             var chosen: usize? = null;
             if (!isBlank(text)) {
-                let choices = items.choices(at.row, at.column) ?? { return; };
+                let choices = items.choices(at.row, at.column) ?? { return false; };
                 let meant = searchMeaning(choices, text);
                 if (meant == SEARCH_NONE) {
-                    return;
+                    return false;
                 }
                 chosen = Some(meant);
             }
-            let _ = tableGive(mut items, at.row, at.column, had, chosen);
+            tableGive(mut items, at.row, at.column, had, chosen)
         }
         CellKind.Day => {
             let had = dayOf(items.value(at.row, at.column));
             if (isBlank(text)) {
-                let _ = had == null || items.change(at.row, at.column, CellValue.Empty);
-                return;
+                return had == null || items.change(at.row, at.column, CellValue.Empty);
             }
-            let today = col.today ?? { return; };
+            let today = col.today ?? { return false; };
             let gregorian = GregorianCalendar {};
-            let read = readDate(text, col.system ?? borrow gregorian, had ?? today) ?? { return; };
-            let _ = had == Some(read) || items.change(at.row, at.column, CellValue.Day(read));
+            let read = readDate(text, col.system ?? borrow gregorian, had ?? today) ?? { return false; };
+            had == Some(read) || items.change(at.row, at.column, CellValue.Day(read))
         }
-    }
+    };
 }
 
-/// What a screen reader wrote into the field of a cell in view that is not edited: a whole text is the app's at once, and
-/// takes no focus; a selection, or a text in place of one, edits the cell first and is written into its field.
+/// What a screen reader wrote into the field of a cell in view: a whole text is the app's at once, and takes no focus, also
+/// where the cell is edited (Windows gives it the focus before it writes); a selection, or a text in place of one, edits the cell first and is written into its field.
 @outOfLine
 fn tableWrites(
     ui: borrow mut Ui,
@@ -638,7 +637,11 @@ fn tableWrites(
         whole = whole && ui.accessWriteAt(i).kind == AccessWrite.Value;
     }
     if (whole) {
-        tableGiveWhole(ui, shape, mut items, at, ui.accessWriteAt(count - 1));
+        let edited = ui.table.table == h && ui.table.row == at.row && ui.table.column == at.column;
+        if (tableGiveWhole(ui, shape, mut items, at, ui.accessWriteAt(count - 1)) && edited) {
+            let focused = ui.hasFocus(ui.table.editor);
+            tableEnd(mut ui, h, focused); // the text is the app's: nothing is left to keep
+        }
         return;
     }
     if (ui.table.table == h) {

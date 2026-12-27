@@ -1380,6 +1380,39 @@ fn aReaderWritesIntoCells() -> Result<void, TestFailure> {
     return Check.isTrue(noteOf(app, 1) == "Rent", "nor a write");
 }
 
+/// Windows gives a field the focus before it writes into it: all in one frame, or the text some frames later.
+@test
+fn aReaderFocusesACellAndWrites() -> Result<void, TestFailure> {
+    var storage = heap(16777216);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(1024));
+    var platform = platformAt(760.0, 600.0, -1.0, -1.0);
+    for (later in [false, true]) {
+        var app = billPage();
+        billFrames(mut app, mut ui, mut platform)?;
+        let texts = ["102", "abc", "12.5", "7", "32/1", "3/2/2026"];
+        let columns = [0usize, 3, 3, 4, 5, 5];
+        for (i in 0..6) {
+            let field = fieldId(0, columns[i]);
+            Check.isTrue(ui.accessAct(field, AccessAction.Focus), "asked")?;
+            if (later) {
+                billFrames(mut app, mut ui, mut platform)?;
+                Check.isTrue(ui.hasFocus(editId()), "edited")?;
+            }
+            Check.isTrue(ui.accessSetValue(field, texts[i].bytes()), "taken")?;
+            billFrames(mut app, mut ui, mut platform)?;
+            Check.isTrue(!app.wrong, "none is left to be corrected")?;
+        }
+        let line = app.bill.lines[0];
+        Check.isTrue(line.account == Some(1) && line.amount == Some(1250) && line.rate == 7, "kept at once")?;
+        Check.isTrue(line.day == Some(calendarDate(2026, 2, 3)) && app.bill.changes == 4, "each once")?;
+        ui.clearFocus();
+        billFrames(mut app, mut ui, mut platform)?;
+        Check.isTrue(app.bill.changes == 4 && editShown(ui, app) == "none", "and nothing after")?;
+    }
+    return Ok();
+}
+
 /// A selection, or a text in place of one, edits the cell, whose field stays the same element to the reader.
 @test
 fn aReaderSelectsInACell() -> Result<void, TestFailure> {
@@ -1407,10 +1440,14 @@ fn aReaderSelectsInACell() -> Result<void, TestFailure> {
     billFrames(mut app, mut ui, mut platform)?;
     Check.isTrue(noteOf(app, 1) == "Roof" && editShown(ui, app) == "Old Rent" && isAtCell(app, 2, 1), "each in its cell")?;
     Check.isTrue(noteOf(app, 0) == "whole" && noteOf(app, 2) == "Rent", "a whole text beside the edit")?;
-    // A whole text for the cell that is edited is typed there, and kept with the edit.
+    // A whole text for the cell that is edited is the app's at once too, and ends the edit. One that is refused leaves it.
+    let _ = ui.accessSetValue(fieldId(2, 1), "no".bytes());
+    billFrames(mut app, mut ui, mut platform)?;
+    Check.isTrue(editShown(ui, app) == "Old Rent" && !app.wrong && noteOf(app, 2) == "Rent", "refused")?;
     let _ = ui.accessSetValue(fieldId(2, 1), "new".bytes());
     billFrames(mut app, mut ui, mut platform)?;
-    Check.isTrue(editShown(ui, app) == "new" && noteOf(app, 2) == "Rent", "typed")?;
+    Check.isTrue(editShown(ui, app) == "none" && noteOf(app, 2) == "new", "taken")?;
+    Check.isTrue(ui.hasFocus(hashId("lines")), "and the table has the focus")?;
     // A text with no selection first, into the other table: this one keeps its edit.
     let there = ControlId.hashed(hashId("more~r0c1")).part("text", -1);
     let _ = ui.accessInsert(there, "al".bytes());
