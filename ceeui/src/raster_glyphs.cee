@@ -1,0 +1,368 @@
+// SPDX-License-Identifier: MIT
+// Letters kept as drawn, from one frame to the next.
+//
+// Most of the time that a text takes goes into its letters' outlines: they are read from the font, their curves cut
+// into lines, and the lines' areas added up (raster_fill.cee). The sums of a letter are kept here, and drawing it again
+// adds them to the shape being filled. The rest of a fill stays as it is, so letters that touch or overlap are one
+// shape, as if their outlines were filled together.
+//
+// A letter is kept for its font, its size and where it stands within a pixel, in eighths of one: it is drawn at most a
+// sixteenth of a pixel from its place. When there is no more room, all are let go but those of the text being drawn, so
+// that a text is filled the same way whatever was kept before it.
+
+/// The largest letter that is kept, in cells: 64 pixels a side.
+const LARGEST_KEPT: usize = 66 * 64;
+
+/// How many places after its own a letter is looked for.
+const KEPT_NEAR: usize = 8;
+
+/// A letter's sums: `h` rows of `w` pixels and 2 more, its box's corner at (`x`, `y`) from the pixel its origin is in.
+struct KeptGlyph {
+    /// Its size, font, number and place within a pixel; 0 for none.
+    key: u64;
+    offset: usize;
+    x: i32;
+    y: i32;
+    w: usize;
+    h: usize;
+
+    fn none() -> KeptGlyph => KeptGlyph { key: 0, offset: 0, x: 0, y: 0, w: 0, h: 0 };
+}
+
+/// A kept letter in the text being drawn: the device pixel that its origin is in.
+struct PlacedGlyph {
+    glyph: KeptGlyph;
+    x: i32;
+    y: i32;
+}
+
+/// How many letters are filled together: more of a text are filled after them.
+const PLACED: usize = 256;
+
+/// The letters of a text that are not filled yet.
+struct PlacedGlyphs {
+    items: [PlacedGlyph; PLACED];
+    count: usize;
+
+    fn none() -> PlacedGlyphs => PlacedGlyphs {
+        items: [PlacedGlyph { glyph: KeptGlyph.none(), x: 0, y: 0 }; PLACED],
+        count: 0,
+    };
+}
+
+/// Whether letters of `size` are kept under the current transform: it only moves and scales, and they fit.
+fn keepsGlyphs(r: borrow Raster, size: f32) -> bool {
+    let m = r.transforms.last();
+    return r.glyphs.length > 0 && m.b == 0.0 && m.c == 0.0 && m.a == m.d && m.a > 0.0 && size * m.a <= 64.0;
+}
+
+/// Adds glyph `glyph` of the font in slot `k` with its origin at (`x`, `y`), `scale` for each of its units, to `placed`:
+/// kept, or drawn and kept. False when it is too large to keep. What was in `placed` may be filled with `paint` first.
+fn placeGlyph(
+    r: borrow mut Raster,
+    placed: borrow mut PlacedGlyphs,
+    paint: borrow Paint,
+    k: usize,
+    glyph: u32,
+    x: f32,
+    y: f32,
+    scale: f32,
+) -> bool {
+    let m = r.transforms.last();
+    // The origin in eighths of a device pixel.
+    let dx = Math.clamp((m.a * x + m.e) * 8.0 + 0.5, -400000.0, 800000.0).floor();
+    let dy = Math.clamp((m.d * y + m.f) * 8.0 + 0.5, -400000.0, 800000.0).floor();
+    let px = (dx / 8.0).floor();
+    let py = (dy / 8.0).floor();
+    let partX = truncate<u32>(dx - px * 8.0);
+    let partY = truncate<u32>(dy - py * 8.0);
+    let device = scale * m.a;
+    let key = (device.bits() as u64) << 32 | ((glyph & 0xFFFF) as u64) << 16 | truncate<u64>(k & 0xFF) << 8 |
+        0x80 | ((partX << 3 | partY) as u64);
+    if (r.glyphClock != r.fontClock) {
+        forgetGlyphs(mut r);
+    }
+    if (placed.count == PLACED) {
+        fillPlaced(mut r, mut placed, paint);
+    }
+    var found = findGlyph(r, key);
+    // Kept as it is; or after the others are let go; or after this text's own are filled and let go too.
+    for (attempt in 0..3) {
+        if (found.isSome()) {
+            break;
+        }
+        match (keepGlyph(mut r, key, k, glyph, partX, partY, device)) {
+            Kept.Here(g) => { found = g; }
+            Kept.TooLarge => { return false; }
+            Kept.NoRoom => {
+                if (attempt == 1) {
+                    fillPlaced(mut r, mut placed, paint);
+                }
+                keepOnly(mut r, mut placed);
+            }
+        }
+    }
+    let kept = found ?? { return false; };
+    if (kept.h > 0) {
+        placed.items[placed.count] = PlacedGlyph { glyph: kept, x: truncate<i32>(px), y: truncate<i32>(py) };
+        placed.count += 1;
+    }
+    return true;
+}
+
+fn forgetGlyphs(r: borrow mut Raster) {
+    r.glyphs.fill(KeptGlyph.none());
+    r.glyphTop = 0;
+    r.glyphClock = r.fontClock;
+}
+
+/// Lets go of every letter but those in `placed`, whose cells are moved together to the start.
+fn keepOnly(r: borrow mut Raster, placed: borrow mut PlacedGlyphs) {
+    forgetGlyphs(mut r);
+    var from: usize = 0;
+    loop {
+        // The next by where its cells are: they only move towards the start, over none that is still to come.
+        var g = KeptGlyph.none();
+        for (p in placed.items[0..placed.count]) {
+            if (p.glyph.offset >= from && (g.key == 0 || p.glyph.offset < g.offset)) {
+                g = p.glyph;
+            }
+        }
+        if (g.key == 0) {
+            return;
+        }
+        let old = g.offset;
+        let cells = g.h * (g.w + 2);
+        for (i in 0..cells) {
+            r.glyphCells[r.glyphTop + i] = r.glyphCells[old + i];
+        }
+        g.offset = r.glyphTop;
+        r.glyphTop += cells;
+        from = old + cells;
+        for (n in 0..placed.count) {
+            if (placed.items[n].glyph.key == g.key) {
+                placed.items[n].glyph.offset = g.offset;
+            }
+        }
+        let place = freePlace(r, g.key);
+        r.glyphs[place] = g;
+    }
+}
+
+/// Where to put a letter: the first free place near its own, or its own, whose letter then goes.
+fn freePlace(r: borrow Raster, key: u64) -> usize {
+    let first = glyphPlace(r, key);
+    for (n in 0..KEPT_NEAR) {
+        let place = (first + n) & (r.glyphs.length - 1);
+        if (r.glyphs[place].key == 0) {
+            return place;
+        }
+    }
+    return first;
+}
+
+/// The first place for `key`.
+fn glyphPlace(r: borrow Raster, key: u64) -> usize {
+    let mixed = (key ^ key >> 29).wrappingMul(0x9E3779B97F4A7C15u64);
+    return truncate<usize>(mixed >> 40) & (r.glyphs.length - 1);
+}
+
+fn findGlyph(r: borrow Raster, key: u64) -> KeptGlyph? {
+    let first = glyphPlace(r, key);
+    for (n in 0..KEPT_NEAR) {
+        let g = r.glyphs[(first + n) & (r.glyphs.length - 1)];
+        if (g.key == key) {
+            return g;
+        }
+        if (g.key == 0) {
+            return null;
+        }
+    }
+    return null;
+}
+
+enum Kept {
+    Here(KeptGlyph),
+    TooLarge,
+    NoRoom,
+}
+
+/// Draws a glyph `scale` device pixels for each of its units, its origin (`partX`, `partY`) eighths into a pixel, and
+/// keeps its sums as `key`. The path being built stays as it is.
+fn keepGlyph(
+    r: borrow mut Raster,
+    key: u64,
+    k: usize,
+    glyph: u32,
+    partX: u32,
+    partY: u32,
+    scale: f32,
+) -> Kept {
+    var outline = emptyOutline();
+    let slot = r.fonts.get(k);
+    {
+        let d = r.fontPool[slot.offset..slot.offset + slot.size];
+        let _ = decodeGlyph(d, slot.info, glyph, 0.0, 0.0, 1, mut outline);
+        slantOutline(mut outline, slot.info.slant);
+    }
+    let points = r.pointCount;
+    let contours = r.contourCount;
+    let overflowed = r.overflowed;
+    r.overflowed = false;
+    if (!r.transforms.push(Affine2.identity())) {
+        r.overflowed = overflowed;
+        return Kept.TooLarge;
+    }
+    appendOutline(mut r, outline, round<f32>(partX) / 8.0, round<f32>(partY) / 8.0, scale);
+    r.transforms.pop();
+    let whole = !r.overflowed;
+    r.overflowed = overflowed;
+    let kept = if (whole) sumGlyph(mut r, key, points, contours) else Kept.TooLarge;
+    r.pointCount = points;
+    r.contourCount = contours;
+    match (kept) {
+        Kept.Here(g) => {
+            let place = freePlace(r, key);
+            r.glyphs[place] = g;
+        }
+        _ => {}
+    }
+    return kept;
+}
+
+/// The sums of the path's part from point `points` and contour `contours` on, put after those kept.
+fn sumGlyph(r: borrow mut Raster, key: u64, points: usize, contours: usize) -> Kept {
+    if (r.pointCount < points + 3) {
+        return Kept.Here(KeptGlyph { key: key, offset: 0, x: 0, y: 0, w: 0, h: 0 });
+    }
+    var minX = r.points[points].x;
+    var minY = r.points[points].y;
+    var maxX = minX;
+    var maxY = minY;
+    for (i in points + 1..r.pointCount) {
+        let p = r.points[i];
+        minX = minX.min(p.x);
+        minY = minY.min(p.y);
+        maxX = maxX.max(p.x);
+        maxY = maxY.max(p.y);
+    }
+    if (minX < -10000.0 || minY < -10000.0 || maxX > 10000.0 || maxY > 10000.0) {
+        return Kept.TooLarge;
+    }
+    let ox = minX.floor();
+    let oy = minY.floor();
+    let w = truncate<usize>(maxX.ceil() - ox);
+    let h = truncate<usize>(maxY.ceil() - oy);
+    let stride = w + 2;
+    let cells = stride * h;
+    if (cells > LARGEST_KEPT || cells > r.glyphCells.length) {
+        return Kept.TooLarge;
+    }
+    if (r.glyphTop + cells > r.glyphCells.length) {
+        return Kept.NoRoom;
+    }
+    let at = r.glyphTop;
+    r.glyphTop += cells;
+    r.glyphCells[at..at + cells].fill(0.0);
+    for (c in contours..r.contourCount) {
+        let start = r.contourStarts[c];
+        let end = if (c + 1 < r.contourCount) r.contourStarts[c + 1] else r.pointCount;
+        if (end <= start + 1) {
+            continue;
+        }
+        for (i in start..end) {
+            let a = r.points[i];
+            let b = if (i + 1 < end) r.points[i + 1] else r.points[start];
+            accumulateLine(
+                mut r.glyphCells[at..at + cells], stride, h, round<f32>(w), a.x - ox, a.y - oy, b.x - ox, b.y - oy,
+            );
+        }
+    }
+    // The running sums in whole parts of 4096: adding them up is exact then, in any order, so a part of a frame has the
+    // pixels of the whole.
+    for (row in 0..h) {
+        var sum: f32 = 0.0;
+        var before: f32 = 0.0;
+        for (i in at + row * stride..at + (row + 1) * stride) {
+            sum += r.glyphCells[i];
+            let now = (sum * 4096.0 + 0.5).floor();
+            r.glyphCells[i] = (now - before) / 4096.0;
+            before = now;
+        }
+    }
+    return Kept.Here(
+        KeptGlyph { key: key, offset: at, x: truncate<i32>(ox), y: truncate<i32>(oy), w: w, h: h },
+    );
+}
+
+/// Fills the letters in `placed` with `paint` as one shape, and empties it.
+fn fillPlaced(r: borrow mut Raster, placed: borrow mut PlacedGlyphs, paint: borrow Paint) {
+    let count = placed.count;
+    placed.count = 0;
+    if (count == 0) {
+        return;
+    }
+    let clip = r.clips.last();
+    let limit = r.currentLimit();
+    let cx0 = imax(clip.x0, limit.x0);
+    let cy0 = imax(clip.y0, limit.y0);
+    let cx1 = imin(clip.x1, limit.x1);
+    let cy1 = imin(clip.y1, limit.y1);
+    var box = DrawnBox.none();
+    for (p in placed.items[0..count]) {
+        let x0 = p.x + p.glyph.x;
+        let y0 = p.y + p.glyph.y;
+        let x1 = x0 + truncate<i32>(p.glyph.w);
+        let y1 = y0 + truncate<i32>(p.glyph.h);
+        box = box.with(DrawnBox { x0: imax(x0, cx0), y0: imax(y0, cy0), x1: imin(x1, cx1), y1: imin(y1, cy1) });
+    }
+    if (box.x1 <= box.x0 || box.y1 <= box.y0) {
+        return;
+    }
+    let bw = idx(box.x1 - box.x0);
+    let bh = idx(box.y1 - box.y0);
+    let stride = bw + 2;
+    if (stride * bh > r.acc.length) {
+        r.overflowed = true;
+        return;
+    }
+    r.drew(box);
+    for (p in placed.items[0..count]) {
+        let g = p.glyph;
+        let gx = p.x + g.x - box.x0;
+        let gy = p.y + g.y - box.y0;
+        let gw = truncate<i32>(g.w) + 1;
+        // The columns from the box's left side to its right one, which has a sum of its own.
+        let from = imax(0 - gx, 0);
+        let to = imin(gw, truncate<i32>(bw) + 1 - gx);
+        if (to <= 0) {
+            continue;
+        }
+        for (row in imax(0 - gy, 0)..imin(truncate<i32>(g.h), truncate<i32>(bh) - gy)) {
+            let source = g.offset + idx(row) * (g.w + 2);
+            let line = idx(gy + row) * stride;
+            // What is left of the box covers every pixel of the row.
+            if (from > 0) {
+                var before: f32 = 0.0;
+                for (v in r.glyphCells[source..source + idx(imin(from, gw))]) {
+                    before += v;
+                }
+                r.acc[line] += before;
+            }
+            if (to > from) {
+                addCells(
+                    mut r.acc[line + idx(gx + from)..line + idx(gx + to)],
+                    r.glyphCells[source + idx(from)..source + idx(to)],
+                );
+            }
+        }
+    }
+    sweep(mut r, paint, FillTarget.Layer, box.x0, box.y0, bw, bh);
+}
+
+fn addCells(out: SliceMut<f32>, cells: Slice<f32>) {
+    let n = out.length.min(cells.length);
+    for (i in 0..n) {
+        out[i] += cells[i];
+    }
+}

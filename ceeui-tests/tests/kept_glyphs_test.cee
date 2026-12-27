@@ -1,0 +1,141 @@
+import ceeui;
+
+// Letters kept as drawn (raster_glyphs.cee): a frame is the same whether they were kept before or not.
+
+/// Draws lines of text in several sizes and colours, one clear in part, from `left` and `top` on.
+fn drawLines(ras: borrow mut Raster, left: f32, top: f32) {
+    let texts = ["The quick brown fox", "jumps over", "ÀÉÎ, the lazy dog; 0123456789"];
+    let colors = [Color.hex(0x000000FF), Color.hex(0xCC000080), Color.hex(0x0044AAFF)];
+    var y = top;
+    for (n in 0..12usize) {
+        let size: f32 = 11.0 + round<f32>(n % 4) * 3.5;
+        let text = texts[n % 3];
+        let run = TextRun {
+            start: 0,
+            length: text.length,
+            color: colors[n % 3],
+            fontId: 0,
+            fontSize: size,
+            letterSpacing: 0.0,
+            lineHeight: size,
+        };
+        ras.draw(Command.Text(Rect { x: left, y: y, w: 400.0, h: size }, run), text.bytes());
+        y += size;
+    }
+}
+
+fn keptRoom(cells: usize) -> RasterCapacity {
+    var room = RasterCapacity.of(400, 240);
+    room.imagePixels = 4;
+    room.fontBytes = 1048576;
+    room.glyphCells = cells;
+    return room;
+}
+
+/// The most that a channel of a pixel differs between two pictures.
+fn largestDifference(a: Slice<u32>, b: Slice<u32>) -> u32 {
+    var most: u32 = 0;
+    for (i in 0..a.length) {
+        for (shift in [0u32, 8, 16, 24]) {
+            let x = (a[i] >> shift) & 0xFF;
+            let y = (b[i] >> shift) & 0xFF;
+            most = most.max(if (x > y) x - y else y - x);
+        }
+    }
+    return most;
+}
+
+@test
+fn keptLettersLookAsDrawnAnew() -> Result<void, TestFailure> {
+    let font = readFile(arialPath());
+    if (font.length == 0) {
+        return Ok();
+    }
+    var storage = heap(33554432);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var none = Raster.create(memory, keptRoom(0));
+    var all = Raster.create(memory, keptRoom(262144));
+    // Room for about a line's letters: they are let go and kept anew within a frame.
+    var few = Raster.create(memory, keptRoom(12000));
+    Check.isTrue(none.loadFont(0, font.view()) && all.loadFont(0, font.view()) && few.loadFont(0, font.view()), "loads")?;
+    let white = Color.hex(0xFFFFFFFF);
+    for (frame in 0..6usize) {
+        let left = 3.0 + round<f32>(frame % 3) * 0.37;
+        let top = round<f32>(frame) * -2.0;
+        none.begin(white);
+        drawLines(mut none, left, top);
+        none.finish();
+        all.begin(white);
+        drawLines(mut all, left, top);
+        all.finish();
+        few.begin(white);
+        drawLines(mut few, left, top);
+        few.finish();
+        // A letter is up to a sixteenth of a pixel from its place, both ways.
+        let far = largestDifference(none.pixels(), all.pixels());
+        Check.isTrue(far > 0 && far <= 34, "letters are kept, and look the same")?;
+        Check.isTrue(samePixels(all.pixels(), few.pixels()), "with little room too")?;
+    }
+    return Ok();
+}
+
+@test
+fn aPartOfKeptLettersIsThatOfTheWhole() -> Result<void, TestFailure> {
+    let font = readFile(arialPath());
+    if (font.length == 0) {
+        return Ok();
+    }
+    var storage = heap(33554432);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = Raster.create(memory, keptRoom(262144));
+    Check.isTrue(ras.loadFont(0, font.view()), "loads")?;
+    let white = Color.hex(0xFFFFFFFF);
+    ras.begin(white);
+    drawLines(mut ras, 3.0, 0.0);
+    ras.finish();
+    var whole = Vector<u32>.create();
+    for (p in ras.pixels()) {
+        whole.push(p);
+    }
+    // Boxes whose sides go through letters at each place within them.
+    for (n in 0..40usize) {
+        ras.beginRegion(white, 5 + n, 3 + n, 60 + n * 3, 50 + n * 2);
+        drawLines(mut ras, 3.0, 0.0);
+        ras.finish();
+        Check.isTrue(samePixels(whole.view(), ras.pixels()), "the part is as it was")?;
+    }
+    return Ok();
+}
+
+@test
+fn lettersThatLeanAreNotTakenForThoseKept() -> Result<void, TestFailure> {
+    let font = fontWithA(800, 800);
+    var storage = heap(33554432);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = Raster.create(memory, keptRoom(262144));
+    var fresh = Raster.create(memory, keptRoom(262144));
+    Check.isTrue(ras.loadFont(0, font.view()) && fresh.loadFont(0, font.view()), "loads")?;
+    drawA(mut ras);
+    Check.isTrue(ras.setFontSlant(0, 0.5) && fresh.setFontSlant(0, 0.5), "leans")?;
+    let upright = ras.pixels()[25 * 400 + 20];
+    drawA(mut ras);
+    drawA(mut fresh);
+    Check.isTrue(upright != 0xFFFFFFFF, "it is drawn")?;
+    return Check.isTrue(samePixels(ras.pixels(), fresh.pixels()), "as if it had always leant");
+}
+
+/// A frame with an "A" of 30 pixels at (10, 10).
+fn drawA(ras: borrow mut Raster) {
+    ras.begin(Color.hex(0xFFFFFFFF));
+    let run = TextRun {
+        start: 0,
+        length: 1,
+        color: Color.hex(0x000000FF),
+        fontId: 0,
+        fontSize: 30.0,
+        letterSpacing: 0.0,
+        lineHeight: 30.0,
+    };
+    ras.draw(Command.Text(Rect { x: 10.0, y: 10.0, w: 30.0, h: 30.0 }, run), "A".bytes());
+    ras.finish();
+}

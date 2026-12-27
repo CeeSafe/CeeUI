@@ -280,6 +280,11 @@ fonts. `Raster.over` makes the raster over them, with its small parts from `memo
 allocator alone, `Raster.create(memory, capacity)`, with `capacity.bytes()` of memory. That is for a program without a
 heap: it writes all of the memory as it starts, so all of it is in use from then on.
 
+The raster keeps letters as it drew them, so that the next frame need not draw them anew. `RasterCapacity.glyphCells` is
+the room for them, 262,144 numbers of 4 bytes at most by default. A letter of 13 points on a Retina display takes about
+400, once for each eighth of a pixel that it starts at. More room can help an app that shows many fonts, sizes or Chinese
+characters at once; with 0 no letter is kept.
+
 ### Fonts
 
 ```ceesafe skip
