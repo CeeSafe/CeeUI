@@ -902,3 +902,63 @@ fn aRealFontsTextIsRedrawnWhereItGoesInPieces() -> Result<void, TestFailure> {
     Check.isTrue(parts >= 9, "drawn in part")?;
     return Check.isFalse(ui.needsFrame(), "settled");
 }
+
+/// fonts/plain.ttf with an "A" 2.4 em tall over an ascent of 0.8 em.
+fn tallFont() -> Vector<u8> {
+    var data = readFile("fixtures/fonts/plain.ttf");
+    // The first letter's glyph (the segment's delta), then its height: its outline's, its own box's and the font's.
+    let values: [[u32; 2]; 4] = [[182, 0xFFC0], [222, 2400], [200, 2400], [342, 2400]];
+    for (v in values) {
+        data[v[0] as usize] = truncate<u8>(v[1] >> 8);
+        data[v[0] as usize + 1] = truncate<u8>(v[1]);
+    }
+    return data;
+}
+
+@test
+fn aSignTallerThanItsLineLeavesNothingBehind() -> Result<void, TestFailure> => tallSignMoves(0.0);
+
+/// Leaning, its ink is found from its outline, not from the box that the font gives.
+@test
+fn aTallLeaningSignLeavesNothingBehind() -> Result<void, TestFailure> => tallSignMoves(0.5);
+
+fn tallSignMoves(slant: f32) -> Result<void, TestFailure> {
+    let font = tallFont();
+    var storage = heap(67108864);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = Raster.create(memory, RasterCapacity.of(300, 200));
+    Check.isTrue(ras.loadFont(0, font.view()), "loads")?;
+    ras.setFontSlant(0, slant);
+    Check.isTrue(ras.resize(300, 200), "fits")?;
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var damage = Damage.create(memory, 64);
+    var part = Vector<u32>.create();
+    var platform = platformAt(300.0, 200.0, -1.0, -1.0);
+    let clear = Color.hex(0xFFFFFFFF);
+    for (step in 0..3) {
+        ui.begin(mut platform);
+        let left: f32 = if (step == 0) 20.0 else 27.0;
+        ui.open(Style.column().id("page").w(Size.fixed(300.0)).h(Size.fixed(200.0)).pt(100.0).pl(left));
+        ui.label("A", TextStyle.inherit().size(30.0).color(if (step == 2) 0xFF0000FF else 0x000000FF));
+        ui.close();
+        Check.isTrue(ui.endFrame(mut platform, ras).isOk(), "frame fits")?;
+        let _ = damage.plan(ui, ras, clear, 300, 200, 1.0);
+        Check.equalText(if (step == 0) "whole" else "part", if (damage.isWhole()) "whole" else "part")?;
+        damage.draw(mut ras, ui, clear);
+        part.clear();
+        for (p in ras.pixels()) {
+            part.push(p);
+        }
+        damage.invalidate();
+        let _ = damage.plan(ui, ras, clear, 300, 200, 1.0);
+        damage.draw(mut ras, ui, clear);
+        Check.isTrue(samePixels(part.view(), ras.pixels()), "the changed part is all that changed")?;
+    }
+    // It is drawn, and as tall as said: 72 pixels from the baseline up.
+    let row: usize = (100 + 24 - 70) * 300;
+    var drawn = false;
+    for (p in ras.pixels()[row..row + 300]) {
+        drawn = drawn || p != ras.pixels()[0];
+    }
+    return Check.isTrue(drawn, "the letter is that tall");
+}

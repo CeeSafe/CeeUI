@@ -231,6 +231,8 @@ fn emptyBidiBuffer() -> BidiBuffer => BidiBuffer {
 /// How many widths are kept, a power of two, and of texts of how many bytes at most.
 const WIDTHS: usize = 2048;
 const LONGEST_WIDTH: usize = 1024;
+/// How many texts' reaches are kept, a power of two.
+const REACHES: usize = 512;
 
 /// The widths of texts by the hash of the text, its font, size and spacing, as Raster.fontClock `clock` had them. The
 /// lengths are one more than the texts', 0 where nothing is kept.
@@ -239,6 +241,30 @@ struct WidthCache {
     lengths: [u32; WIDTHS];
     widths: [f32; WIDTHS];
     clock: u32;
+    /// Of the texts whose ink was looked for (Raster.inkReach): their hashes, 0 where nothing is kept, and the results.
+    reachHashes: [u64; REACHES];
+    reaches: [f32; REACHES];
+    reachClock: u32;
+}
+
+/// Whether `utf8` has more than ASCII.
+fn beyondAscii(utf8: Slice<u8>) -> bool {
+    for (b in utf8) {
+        if (b >= 0x80) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Of a text in a font at a size, with its letter spacing.
+fn textHash(utf8: Slice<u8>, fontId: u32, fontSize: f32, letterSpacing: f32) -> u64 {
+    var hash = (fontId as u64) << 32 ^ fontSize.bits() as u64 ^ (letterSpacing.bits() as u64) << 20;
+    for (b in utf8) {
+        hash = (hash ^ b as u64).wrappingMul(0x100000001B3u64);
+        hash ^= hash >> 29;
+    }
+    return hash;
 }
 
 fn emptyWidthCache() -> WidthCache => WidthCache {
@@ -246,6 +272,9 @@ fn emptyWidthCache() -> WidthCache => WidthCache {
     lengths: [0u32; WIDTHS],
     widths: [0.0f32; WIDTHS],
     clock: 0,
+    reachHashes: [0u64; REACHES],
+    reaches: [0.0f32; REACHES],
+    reachClock: 0,
 };
 
 /// Whether `utf8` has right-to-left text or controls (R, AL, RLE, RLO, RLI, FSI), without which every level is even
@@ -837,11 +866,7 @@ impl<region r> Raster<r> {
         if (utf8.length > LONGEST_WIDTH) {
             return this.shapedWidth(utf8, fontId, fontSize, letterSpacing);
         }
-        var hash = (fontId as u64) << 32 ^ fontSize.bits() as u64 ^ (letterSpacing.bits() as u64) << 20;
-        for (b in utf8) {
-            hash = (hash ^ b as u64).wrappingMul(0x100000001B3u64);
-            hash ^= hash >> 29;
-        }
+        let hash = textHash(utf8, fontId, fontSize, letterSpacing);
         let place = truncate<usize>((hash >> 7) & (WIDTHS as u64 - 1));
         {
             var guard = this.widths.write();
@@ -863,6 +888,104 @@ impl<region r> Raster<r> {
         known.lengths[place] = truncate<u32>(utf8.length + 1);
         known.widths[place] = width;
         return width;
+    }
+
+    /// How far beyond its box, `height` high, the ink of `run`'s text `utf8` goes on the side where it goes farthest;
+    /// `usual`, or less, when that is as far as its fonts say that their glyphs reach above and below. A colour glyph is
+    /// taken to stay within `usual`.
+    fn inkReach(borrow this, utf8: Slice<u8>, run: TextRun, height: f32, usual: f32) -> f32 {
+        let primary = match (this.slotIndex(run.fontId)) {
+            Some(k) => k,
+            null => { return 0.0; }
+        };
+        // Plain ASCII has no marks over one another: the font's word is enough, and most texts end here.
+        let info = this.fonts.get(primary).info;
+        let own = (if (run.fontSize > 0.0) run.fontSize else 16.0) / info.unitsPerEm;
+        let tame = (info.highest - info.ascent) * own <= usual && (info.ascent - info.lowest) * own - height <= usual;
+        if (tame && info.highest != 0.0 && !beyondAscii(utf8)) {
+            return 0.0;
+        }
+        let hash = (textHash(utf8, run.fontId, run.fontSize, run.letterSpacing) ^ (height.bits() as u64) << 11) | 1;
+        let place = truncate<usize>((hash >> 7) & (REACHES as u64 - 1));
+        {
+            var guard = this.widths.write();
+            let known = guard.data();
+            if (known.reachClock != this.fontClock) {
+                for (k in 0..REACHES) {
+                    known.reachHashes[k] = 0;
+                }
+                known.reachClock = this.fontClock;
+            }
+            if (known.reachHashes[place] == hash) {
+                return known.reaches[place];
+            }
+        }
+        let reach = this.lookedForReach(utf8, primary, run, height, usual);
+        var guard = this.widths.write();
+        let known = guard.data();
+        known.reachHashes[place] = hash;
+        known.reaches[place] = reach;
+        return reach;
+    }
+
+    /// `inkReach`, always from the glyphs.
+    fn lookedForReach(
+        borrow this,
+        utf8: Slice<u8>,
+        primary: usize,
+        run: TextRun,
+        height: f32,
+        usual: f32,
+    ) -> f32 {
+        let size = if (run.fontSize > 0.0) run.fontSize else 16.0;
+        let info = this.fonts.get(primary).info;
+        let scale = size / info.unitsPerEm;
+        let baseline = info.ascent * scale;
+        let spacing = this.spacingFactor(primary, utf8, size, run.letterSpacing);
+        var outline = emptyOutline();
+        var chunk = [emptyStep(); STEPS];
+        var done: usize = 0;
+        var reach: f32 = 0.0;
+        var right: f32 = 0.0;
+        loop {
+            let totals = this.shapeLine(primary, utf8, spacing, done, mut chunk[..]);
+            let n = (totals.glyphs - done).min(STEPS);
+            for (k in 0..n) {
+                let g = chunk[k];
+                let slot = this.fonts.get(g.slot);
+                let own = size / slot.info.unitsPerEm;
+                let y = baseline - g.rise * scale;
+                let says = slot.info.highest != 0.0 || slot.info.lowest != 0.0;
+                let above = slot.info.highest * own - y;
+                let below = y - slot.info.lowest * own - height;
+                if (slot.strikeCount > 0 || (says && above <= usual && below <= usual)) {
+                    continue;
+                }
+                let x = g.pen * scale;
+                let d = this.fontPool[slot.offset..slot.offset + slot.size];
+                match (glyphBox(d, slot.info, g.glyph)) {
+                    Some(box) => {
+                        reach = reach.max(box[3] * own - y).max(y - box[1] * own - height).max(0.0 - x - box[0] * own);
+                        right = right.max(x + box[2] * own);
+                        continue;
+                    }
+                    null => {}
+                }
+                clearOutline(mut outline);
+                let _ = decodeGlyph(d, slot.info, g.glyph, 0.0, 0.0, 1, mut outline);
+                slantOutline(mut outline, slot.info.slant);
+                for (p in 0..outline.ptCount) {
+                    let py = y + outline.ys[p] * own;
+                    let px = x + outline.xs[p] * own;
+                    reach = reach.max(0.0 - py).max(py - height).max(0.0 - px);
+                    right = right.max(px);
+                }
+            }
+            done += n;
+            if (n == 0 || done >= totals.glyphs) {
+                return reach.max(right - totals.pen * scale);
+            }
+        }
     }
 
     /// `measureWidth`, always from the text itself.
