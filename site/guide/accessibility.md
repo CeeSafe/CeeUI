@@ -272,6 +272,13 @@ write, and the next frame's field does it as an edit by the user: `.onEdit` runs
 - The same text again is no edit.
 - `TextField`, `SecureField`, `TextEditor`, and `Controls.textField`, `textInput` and `textInputEx` take them.
   `textInputEx` keeps a caret and no selection, and `textInput` edits at its end.
+- A `SearchPicker`'s field takes them too. While it has no focus, a whole text chooses the item it means (its code, its
+  text, or the only item that it finds), and one that means none, or many, changes nothing. While it has the focus, the
+  text is as typed, and its list opens.
+- Each cell of an `EditableTable` that can be edited is told as a text field in its cell, named by its column (and by
+  the code of the item in it), except a check box. A whole text is given to the app at once, as if the user typed and
+  kept it. The cell stays as it was when its column does not take the text, or the app refuses it. A selection or an
+  inserted text begins to edit the cell, and the app gets the text when the edit is kept.
 - A `TextEditor` undoes a write as it undoes typing when it had the focus. What was written while it had none is not
   in its history.
 - A frame does the writes of one field, in their order, and those of the next field wait for the frame after it. A
@@ -327,6 +334,6 @@ On every system:
   columns with its column headers.
 - A data grid's rows hold a cell for each column. UI Automation, AT-SPI, AppKit and a web page have each cell at its
   row and column under the column's title. A reader's focus is the row, which says its name.
-- Dragging is not there, and a reader cannot set a field's text itself.
+- Dragging is not there.
 - Reading by character in a field works on macOS, and on the web, where a field is a text input of the page. It is
   not there on the other systems.

@@ -167,6 +167,8 @@ struct TableTyping {
     /// The table, 0 for none, and its editor.
     table: u32;
     editor: u32;
+    /// What a screen reader knows the edited cell's field by (`TableShape.field`), 0 for none.
+    field: u32;
     row: usize;
     column: usize;
     /// The editor comes with the next frame: the key or the press that began the edit is not for it.
@@ -188,6 +190,7 @@ struct TableTyping {
     fn none() -> TableTyping => TableTyping {
         table: 0,
         editor: 0,
+        field: 0,
         row: 0,
         column: 0,
         begun: false,
@@ -199,6 +202,9 @@ struct TableTyping {
         was: 0,
         drawn: false,
     };
+
+    /// The element that a screen reader's `id` is: the editor, for the field of the cell that is edited.
+    fn typedIn(borrow this, id: u32) -> u32 => if (id != 0 && id == this.field) this.editor else id;
 }
 
 /// A table as it is drawn: its columns with their widths.
@@ -222,6 +228,10 @@ struct TableShape<region r> {
         w.byte('c');
         return this.id.part(StringView.fromUtf8(w.written()) ?? "", truncate<i64>(column));
     }
+
+    /// The field that a screen reader finds in the cell, whether it is edited or not.
+    fn field(borrow this, row: usize, column: usize) -> u32 =>
+        ControlId.hashed(this.cell(row, column)).part("text", -1);
 
     fn canEdit(borrow this, items: borrow dyn EditableCells, row: usize, column: usize) -> bool =>
         !this.readOnly && column < this.count && !this.columns[column].shut && row < items.rows() &&
@@ -467,6 +477,7 @@ fn tableBegin(
     ui.fieldMarks.owner = 0; // the caret comes at the end
     ui.table.table = shape.id.hash;
     ui.table.editor = editor;
+    ui.table.field = shape.field(at.row, at.column);
     ui.table.row = at.row;
     ui.table.column = at.column;
     ui.table.begun = true;
@@ -490,6 +501,7 @@ fn tableEnd(ui: borrow mut Ui, h: u32, stay: bool) {
     let editor = ui.table.editor;
     ui.table.table = 0;
     ui.table.editor = 0;
+    ui.table.field = 0;
     ui.table.begun = false;
     ui.table.wrong = false;
     searchClose(mut ui, editor);
@@ -527,27 +539,145 @@ fn tableTake(ui: borrow mut Ui, shape: borrow TableShape, items: borrow mut dyn 
         CellKind.Choice => { good = tableTakeChoice(mut ui, mut items, row, column, leaving); }
         CellKind.Day => { good = tableTakeDay(mut ui, col, mut items, row, column); }
         CellKind.Text => {
-            let text = StringView.fromUtf8(ui.table.text[0..ui.table.length]) ?? "";
-            let same = match (items.value(row, column)) { CellValue.Text(t) => t == text, _ => false };
-            if (ui.table.typed && !same) {
-                good = items.change(row, column, CellValue.Text(text));
-            }
+            good = !ui.table.typed || tableTakeText(mut items, row, column, ui.table.text[0..ui.table.length]);
         }
         CellKind.Number => {
-            let text = ui.table.text[0..ui.table.length];
-            let had = numberOf(items.value(row, column));
-            if (isBlank(text)) {
-                good = had == null || items.change(row, column, CellValue.Empty);
-            } else {
-                match (readFixed(text, col.decimals)) {
-                    Some(n) => { good = had == Some(n) || items.change(row, column, CellValue.Number(n)); }
-                    null => { good = false; }
-                }
-            }
+            good = tableTakeNumber(mut items, row, column, ui.table.text[0..ui.table.length], col.decimals);
         }
     }
     ui.table.wrong = !good;
     return good;
+}
+
+fn tableTakeText(items: borrow mut dyn EditableCells, row: usize, column: usize, utf8: Slice<u8>) -> bool {
+    let text = StringView.fromUtf8(utf8) ?? "";
+    let same = match (items.value(row, column)) { CellValue.Text(t) => t == text, _ => false };
+    return same || items.change(row, column, CellValue.Text(text));
+}
+
+fn tableTakeNumber(
+    items: borrow mut dyn EditableCells,
+    row: usize,
+    column: usize,
+    text: Slice<u8>,
+    decimals: u32,
+) -> bool {
+    let had = numberOf(items.value(row, column));
+    if (isBlank(text)) {
+        return had == null || items.change(row, column, CellValue.Empty);
+    }
+    let n = readFixed(text, decimals) ?? { return false; };
+    return had == Some(n) || items.change(row, column, CellValue.Number(n));
+}
+
+/// Gives the app the whole text that a screen reader wrote into a cell that is not edited, as if it was typed and kept.
+/// A text that is not what the column takes, and one that the app refuses, change nothing.
+@outOfLine
+fn tableGiveWhole(
+    ui: borrow Ui,
+    shape: borrow TableShape,
+    items: borrow mut dyn EditableCells,
+    at: CellPlace,
+    write: PendingWrite,
+) {
+    let col = shape.columns[at.column];
+    var bytes = [0u8; TABLE_TEXT];
+    var length: usize = 0;
+    var edit = TextEdit.at(0);
+    let _ = replaceSelection(mut bytes[..], mut length, mut edit, ui.accessWriteText(write)); // as a field takes it
+    let text = bytes[0..length];
+    match (col.kind) {
+        CellKind.Check => {}
+        CellKind.Text => { let _ = tableTakeText(mut items, at.row, at.column, text); }
+        CellKind.Number => { let _ = tableTakeNumber(mut items, at.row, at.column, text, col.decimals); }
+        CellKind.Choice => {
+            let had: usize? = match (items.value(at.row, at.column)) { CellValue.Item(i) => Some(i), _ => null };
+            var chosen: usize? = null;
+            if (!isBlank(text)) {
+                let choices = items.choices(at.row, at.column) ?? { return; };
+                let meant = searchMeaning(choices, text);
+                if (meant == SEARCH_NONE) {
+                    return;
+                }
+                chosen = Some(meant);
+            }
+            let _ = tableGive(mut items, at.row, at.column, had, chosen);
+        }
+        CellKind.Day => {
+            let had = dayOf(items.value(at.row, at.column));
+            if (isBlank(text)) {
+                let _ = had == null || items.change(at.row, at.column, CellValue.Empty);
+                return;
+            }
+            let today = col.today ?? { return; };
+            let gregorian = GregorianCalendar {};
+            let read = readDate(text, col.system ?? borrow gregorian, had ?? today) ?? { return; };
+            let _ = had == Some(read) || items.change(at.row, at.column, CellValue.Day(read));
+        }
+    }
+}
+
+/// What a screen reader wrote into the field of a cell in view that is not edited: a whole text is the app's at once, and
+/// takes no focus; a selection, or a text in place of one, edits the cell first and is written into its field.
+@outOfLine
+fn tableWrites(
+    ui: borrow mut Ui,
+    shape: borrow TableShape,
+    place: borrow mut CellPlace,
+    items: borrow mut dyn EditableCells,
+) {
+    let h = shape.id.hash;
+    let count = ui.accessWriteCount();
+    let id = ui.accessWriteAt(0).id;
+    let at = tableFieldAt(ui, shape, items.rows(), id) ?? { return; };
+    if (!shape.canEdit(items, at.row, at.column) || shape.columns[at.column].kind == CellKind.Check) {
+        return;
+    }
+    var whole = true;
+    for (i in 0..count) {
+        whole = whole && ui.accessWriteAt(i).kind == AccessWrite.Value;
+    }
+    if (whole) {
+        tableGiveWhole(ui, shape, mut items, at, ui.accessWriteAt(count - 1));
+        return;
+    }
+    if (ui.table.table == h) {
+        if (!tableTake(mut ui, shape, mut items, true)) {
+            ui.setFocus(ui.table.editor); // the one that is to be corrected first
+            return;
+        }
+        tableEnd(mut ui, h, false);
+    }
+    ui.setFocus(h);
+    if (ui.table.table != 0) {
+        if (!ui.table.wrong) {
+            ui.holdWrites(); // another table's cell is edited: that one keeps it first, when it is drawn
+        }
+        return;
+    }
+    if (!shape.canEdit(items, at.row, at.column)) {
+        return; // the app took it away with what it was given
+    }
+    tableMove(mut ui, shape, mut place, at.row, at.column);
+    let nothing = [0u8; 1];
+    tableBegin(mut ui, shape, items, at, nothing[0..0]);
+    if (ui.table.table == h) {
+        ui.holdWrites();
+    }
+}
+
+/// The cell in view whose field a screen reader knows as `id`.
+fn tableFieldAt(ui: borrow Ui, shape: borrow TableShape, rows: usize, id: u32) -> CellPlace? {
+    let viewH = match (ui.boxOfHash(shape.id.hash)) { Some(b) => b.h, null => { return null; } };
+    let view = visibleLines(ui.scrollOffsetHash(shape.id.hash).y, viewH, shape.row, rows, 4);
+    for (r in view[0]..view[1]) {
+        for (c in 0..shape.count) {
+            if (shape.field(r, c) == id) {
+                return Some(CellPlace { row: r, column: c });
+            }
+        }
+    }
+    return null;
 }
 
 @outOfLine
@@ -713,6 +843,9 @@ fn tableInput(
         }
     } else if (ui.hasFocus(h)) {
         tableKeys(mut ui, shape, mut place, mut items);
+    }
+    if (ui.accessWriteCount() > 0) {
+        tableWrites(mut ui, shape, mut place, mut items);
     }
     let p = ui.pointer();
     if (!above && (p.pressed || p.released || p.secondaryPressed || ui.accessActed())) {
@@ -932,7 +1065,8 @@ fn tablePress(
     for (r in view[0]..view[1]) {
         for (c in 0..shape.count) {
             let cell = shape.cell(r, c);
-            let read = ui.accessPressed(cell) || ui.accessPressed(ControlId.hashed(cell).part("check", -1));
+            let read = ui.accessPressed(cell) || ui.accessPressed(ControlId.hashed(cell).part("check", -1)) ||
+                ui.accessEntered(shape.field(r, c));
             let clicked = read || ui.clickedHash(cell);
             let pressed = ui.pressedOn(cell) || ui.secondaryPressedOn(cell);
             if (!clicked && !pressed) {
@@ -1252,8 +1386,9 @@ fn tableContent(
     typed: bool,
 ) {
     let col = shape.columns[c];
-    let ink = TextStyle.of().color(ui.tone(if (shape.canEdit(items, r, c)) SLATE_100 else SLATE_400))
-        .wrap(TextWrap.None);
+    let edits = shape.canEdit(items, r, c);
+    let field = if (edits && col.kind != CellKind.Check) shape.field(r, c) else 0;
+    let ink = TextStyle.of().color(ui.tone(if (edits) SLATE_100 else SLATE_400)).wrap(TextWrap.None);
     var bytes = [0u8; 512];
     if (typed) {
         var length: usize = 0;
@@ -1263,6 +1398,7 @@ fn tableContent(
             _ => { length = copyInto(mut bytes[..], ui.table.text[0..ui.table.length]); }
         }
         if (ui.table.typed || ui.table.wrong) {
+            tableTell(mut ui, field, col.title, "", bytes[0..length]);
             ui.open(Style.row().directed().px(space(3.0)));
             ui.labelBytes(bytes[0..length], ink);
             ui.close();
@@ -1272,23 +1408,47 @@ fn tableContent(
     }
     var w = TextWriter.create(mut bytes[..]);
     match (items.value(r, c)) {
-        CellValue.Empty => {}
-        CellValue.Text(t) => { ui.label(t, ink); }
+        CellValue.Empty => { tableTell(mut ui, field, col.title, "", "".bytes()); }
+        CellValue.Text(t) => {
+            tableTell(mut ui, field, col.title, "", t.bytes());
+            ui.label(t, ink);
+        }
         CellValue.Number(n) => {
             writeFixed(mut w, n, col.decimals);
+            tableTell(mut ui, field, col.title, "", w.written());
             ui.labelBytes(w.written(), ink);
         }
         CellValue.Checked(on) => { tableCheck(mut ui, shape, r, c, on); }
-        CellValue.Item(i) => { tableItem(mut ui, items, r, c, i, ink); }
+        CellValue.Item(i) => { tableItem(mut ui, items, r, c, i, ink, field, col.title); }
         CellValue.Day(d) => {
             let gregorian = GregorianCalendar {};
             writeNumbers(mut w, col.system ?? borrow gregorian, d);
+            tableTell(mut ui, field, col.title, "", w.written());
             ui.labelBytes(w.written(), ink);
         }
     }
     if (typed) {
         ui.close();
     }
+}
+
+/// Tells a screen reader the cell being drawn as a text field, `field`, which it can write into: named by the column's
+/// title, and the `code` of the item in it. Nothing for 0: then it reads the cell's texts.
+@outOfLine
+fn tableTell(ui: borrow mut Ui, field: u32, title: StringView, code: StringView, value: Slice<u8>) {
+    if (field == 0) {
+        return;
+    }
+    var bytes = [0u8; 256];
+    let name = title.bytes();
+    var length = copyInto(mut bytes[..], name[0..if (name.length > 200) utf8Start(name, 200) else name.length]);
+    if (code.length > 0 && length + 2 + code.length <= 256) {
+        length += copyInto(mut bytes[length..], ", ".bytes());
+        length += copyInto(mut bytes[length..], code.bytes());
+    }
+    let node = ui.access(field, AccessRole.TextField, bytes[0..length]);
+    ui.accessValue(node, value);
+    ui.accessCaret(node, value.length, value.length);
 }
 
 @outOfLine
@@ -1307,12 +1467,23 @@ fn tableCheck(ui: borrow mut Ui, shape: borrow TableShape, r: usize, c: usize, o
 }
 
 @outOfLine
-fn tableItem(ui: borrow mut Ui, items: borrow dyn EditableCells, r: usize, c: usize, i: usize, ink: TextStyle) {
+fn tableItem(
+    ui: borrow mut Ui,
+    items: borrow dyn EditableCells,
+    r: usize,
+    c: usize,
+    i: usize,
+    ink: TextStyle,
+    field: u32,
+    title: StringView,
+) {
     let choices = items.choices(r, c) ?? { return; };
     if (i >= choices.count()) {
+        tableTell(mut ui, field, title, "", "".bytes());
         return;
     }
     let code = choices.code(i);
+    tableTell(mut ui, field, title, code, choices.text(i).bytes());
     if (code.length > 0) {
         ui.label(code, TextStyle.of().size(12.0).color(ui.tone(SLATE_400)).wrap(TextWrap.None));
     }
@@ -1338,6 +1509,7 @@ fn tableEditor(
         _ => { tableField(mut ui, id.hash, col); }
     }
     ui.fieldsBare = false;
+    ui.accessAs(id.hash, ui.table.field);
     if (ui.leavingId == id.hash && ui.overHash(shape.cell(r, c))) {
         ui.setFocus(id.hash); // the release of the press that began it, when the field was not there yet
     }

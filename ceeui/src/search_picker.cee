@@ -142,7 +142,6 @@ struct SearchState<region r> {
         }
         var wanted = [0u32; SEARCH_TEXT];
         let typed = if (this.typing) foldInto(this.text[0..this.length], mut wanted[..], 0) else 0;
-        let whole = lettersTrimmed(wanted[0..typed]);
         var same = SEARCH_NONE;
         var sames: usize = 0;
         var last = SEARCH_NONE;
@@ -150,24 +149,16 @@ struct SearchState<region r> {
         for (i in 0..count) {
             var first = true;
             if (typed > 0) {
-                var n = foldInto(items.code(i).bytes(), mut letters[..], 0);
-                var equal = isWhole(letters[0..n], wanted[0..whole]);
-                if (n > 0 && n < SEARCH_LETTERS) {
-                    letters[n] = 32;
-                    n += 1;
-                }
-                let end = foldInto(items.text(i).bytes(), mut letters[..], n);
-                if (!hasWords(letters[0..end], wanted[0..typed])) {
+                let answer = itemMatch(items, i, wanted[0..typed], mut letters[..]);
+                if (!answer.found) {
                     continue;
                 }
-                equal = equal || isWhole(letters[n..end], wanted[0..whole]);
-                if (equal) {
+                if (answer.equal) {
                     same = i;
                     sames += 1;
                 }
                 last = i;
-                let word = lettersEnd(wanted[0..typed], 0);
-                first = isAt(letters[0..end], wanted[0..word], 0) || isAt(letters[0..end], wanted[0..word], n);
+                first = answer.first;
             }
             let bit = 1u64 << ((i % 64) as u64);
             if (first) {
@@ -180,6 +171,63 @@ struct SearchState<region r> {
         }
         this.meant = if (sames == 1) same else if (this.found() == 1) last else SEARCH_NONE;
     }
+}
+
+/// How an item answers what is typed.
+struct ItemMatch {
+    /// Each word is in its code or its text.
+    found: bool;
+    /// Its code or its text is the whole of what is typed.
+    equal: bool;
+    /// Its code or its text begins with the first word.
+    first: bool;
+}
+
+/// Item `i` against the folded letters `wanted`, which are not none; `letters` is room for the item's.
+fn itemMatch(items: borrow dyn PickerItems, i: usize, wanted: Slice<u32>, letters: SliceMut<u32>) -> ItemMatch {
+    let whole = lettersTrimmed(wanted);
+    var n = foldInto(items.code(i).bytes(), letters, 0);
+    var equal = isWhole(letters[0..n], wanted[0..whole]);
+    if (n > 0 && n < letters.length) {
+        letters[n] = 32;
+        n += 1;
+    }
+    let end = foldInto(items.text(i).bytes(), letters, n);
+    equal = equal || isWhole(letters[n..end], wanted[0..whole]);
+    let word = lettersEnd(wanted, 0);
+    return ItemMatch {
+        found: hasWords(letters[0..end], wanted),
+        equal: equal,
+        first: isAt(letters[0..end], wanted[0..word], 0) || isAt(letters[0..end], wanted[0..word], n),
+    };
+}
+
+/// The item that `text` means, as `SearchState.meant` says it, for a text that is given whole and not typed: a screen
+/// reader's. SEARCH_NONE for none.
+@outOfLine
+fn searchMeaning(items: borrow dyn PickerItems, text: Slice<u8>) -> usize {
+    var wanted = [0u32; SEARCH_TEXT];
+    let typed = foldInto(text, mut wanted[..], 0);
+    if (typed == 0) {
+        return SEARCH_NONE;
+    }
+    var letters = [0u32; SEARCH_LETTERS];
+    var same = SEARCH_NONE;
+    var sames: usize = 0;
+    var last = SEARCH_NONE;
+    var founds: usize = 0;
+    for (i in 0..items.count().min(SEARCH_ITEMS_MOST)) {
+        let answer = itemMatch(items, i, wanted[0..typed], mut letters[..]);
+        if (answer.found) {
+            last = i;
+            founds += 1;
+            if (answer.equal) {
+                same = i;
+                sames += 1;
+            }
+        }
+    }
+    return if (sames == 1) same else if (founds == 1) last else SEARCH_NONE;
 }
 
 /// How many bits of `v` are set.
@@ -562,6 +610,16 @@ fn searchField(
     );
     if (chose) {
         ui.setFocus(h); // Enter took an item, and the field is not left
+    }
+    if (did.changed && !ui.hasFocus(h) && ui.search.owner != h) {
+        // A screen reader gave it a text, and the focus is elsewhere: it means an item at once, and what is typed in
+        // another picker stays.
+        let meant = searchMeaning(items, text[0..length]);
+        if (length == 0 || meant != SEARCH_NONE) {
+            searchLeave(meant, must, mut selection, items.count());
+        }
+        ui.requestFrame();
+        return;
     }
     if (did.changed) {
         ui.search.owner = h;

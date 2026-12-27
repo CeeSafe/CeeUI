@@ -1955,6 +1955,8 @@ Any of them can be `CellValue.Empty`. There are 32 columns at most.
   in a date give each day.
 - A press anywhere else keeps the edit at once, so a Save button above the table finds it. A shortcut that saves takes the
   focus from the table first (`ui.clearFocus()`) and saves a frame later.
+- A screen reader or an automation tool finds a text field in each cell that is edited by typing, and
+  [writes into it](./accessibility.md#a-readers-writes-into-a-text-field).
 - A text that is no number or no date stays in its cell, which gets a red border. So does a value that `change` refused.
   The user corrects it, or drops it with Escape.
 - Numbers are typed in Latin, Arabic or Persian digits, with `.` or `٫` for the decimals, and `,` or `٬` for thousands: then
