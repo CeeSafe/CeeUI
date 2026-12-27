@@ -1398,7 +1398,7 @@ fn tableContent(
             _ => { length = copyInto(mut bytes[..], ui.table.text[0..ui.table.length]); }
         }
         if (ui.table.typed || ui.table.wrong) {
-            tableTell(mut ui, field, col.title, "", bytes[0..length]);
+            tableTell(mut ui, field, col.title, bytes[0..length]);
             ui.open(Style.row().directed().px(space(3.0)));
             ui.labelBytes(bytes[0..length], ink);
             ui.close();
@@ -1408,14 +1408,14 @@ fn tableContent(
     }
     var w = TextWriter.create(mut bytes[..]);
     match (items.value(r, c)) {
-        CellValue.Empty => { tableTell(mut ui, field, col.title, "", "".bytes()); }
+        CellValue.Empty => { tableTell(mut ui, field, col.title, "".bytes()); }
         CellValue.Text(t) => {
-            tableTell(mut ui, field, col.title, "", t.bytes());
+            tableTell(mut ui, field, col.title, t.bytes());
             ui.label(t, ink);
         }
         CellValue.Number(n) => {
             writeFixed(mut w, n, col.decimals);
-            tableTell(mut ui, field, col.title, "", w.written());
+            tableTell(mut ui, field, col.title, w.written());
             ui.labelBytes(w.written(), ink);
         }
         CellValue.Checked(on) => { tableCheck(mut ui, shape, r, c, on); }
@@ -1423,7 +1423,7 @@ fn tableContent(
         CellValue.Day(d) => {
             let gregorian = GregorianCalendar {};
             writeNumbers(mut w, col.system ?? borrow gregorian, d);
-            tableTell(mut ui, field, col.title, "", w.written());
+            tableTell(mut ui, field, col.title, w.written());
             ui.labelBytes(w.written(), ink);
         }
     }
@@ -1432,21 +1432,13 @@ fn tableContent(
     }
 }
 
-/// Tells a screen reader the cell being drawn as a text field, `field`, which it can write into: named by the column's
-/// title, and the `code` of the item in it. Nothing for 0: then it reads the cell's texts.
-@outOfLine
-fn tableTell(ui: borrow mut Ui, field: u32, title: StringView, code: StringView, value: Slice<u8>) {
+/// Tells a screen reader the cell being drawn as a text field, `field`, which it can write into, named by the column's
+/// title. Nothing for 0: then it reads the cell's texts.
+fn tableTell(ui: borrow mut Ui, field: u32, title: StringView, value: Slice<u8>) {
     if (field == 0) {
         return;
     }
-    var bytes = [0u8; 256];
-    let name = title.bytes();
-    var length = copyInto(mut bytes[..], name[0..if (name.length > 200) utf8Start(name, 200) else name.length]);
-    if (code.length > 0 && length + 2 + code.length <= 256) {
-        length += copyInto(mut bytes[length..], ", ".bytes());
-        length += copyInto(mut bytes[length..], code.bytes());
-    }
-    let node = ui.access(field, AccessRole.TextField, bytes[0..length]);
+    let node = ui.access(field, AccessRole.TextField, title.bytes());
     ui.accessValue(node, value);
     ui.accessCaret(node, value.length, value.length);
 }
@@ -1479,14 +1471,14 @@ fn tableItem(
 ) {
     let choices = items.choices(r, c) ?? { return; };
     if (i >= choices.count()) {
-        tableTell(mut ui, field, title, "", "".bytes());
+        tableTell(mut ui, field, title, "".bytes());
         return;
     }
     let code = choices.code(i);
-    tableTell(mut ui, field, title, code, choices.text(i).bytes());
     if (code.length > 0) {
         ui.label(code, TextStyle.of().size(12.0).color(ui.tone(SLATE_400)).wrap(TextWrap.None));
     }
+    tableTell(mut ui, field, title, choices.text(i).bytes()); // the code before it is a text of its own in the cell
     ui.label(choices.text(i), ink);
 }
 
