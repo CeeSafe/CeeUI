@@ -385,6 +385,19 @@ fn cellId(row: usize, column: usize) -> u32 {
 
 fn editId() -> u32 => hashId("lines~edit");
 fn editPart(part: StringView, k: i64) -> u32 => ControlId.hashed(editId()).part(part, k);
+/// What a screen reader knows the field of a cell by, edited or not.
+fn fieldId(row: usize, column: usize) -> u32 => ControlId.hashed(cellId(row, column)).part("text", -1);
+/// The value of the field that edits a cell, as a screen reader hears it; "none" while no cell is edited.
+fn editShown(ui: borrow Ui, app: borrow BillPage) -> borrow(ui) StringView {
+    if (!ui.hasFocus(editId())) {
+        return "none";
+    }
+    return fieldShown(ui, app.at.row, app.at.column);
+}
+fn fieldShown(ui: borrow Ui, row: usize, column: usize) -> borrow(ui) StringView {
+    let i = billNode(ui, fieldId(row, column)) ?? { return "none"; };
+    return StringView.fromUtf8(ui.accessValueOf(ui.accessAt(i))) ?? "?";
+}
 fn isAtCell(app: borrow BillPage, row: usize, column: usize) -> bool => app.at.row == row && app.at.column == column;
 fn noteOf(app: borrow BillPage, row: usize) -> borrow(app) StringView =>
     StringView.fromUtf8(app.bill.lines[row].note[0..app.bill.lines[row].noted]) ?? "?";
@@ -526,7 +539,7 @@ fn aTableThatIsTypedIn() -> Result<void, TestFailure> {
     // Typing replaces, Enter keeps it and goes on.
     billGo(mut app, mut ui, mut platform, 0, 1)?;
     billType(mut app, mut ui, mut platform, "Oil")?;
-    Check.isTrue(shownIn(ui, "lines~edit") == "Oil" && noteOf(app, 0) == "Rent", "typed and not given yet")?;
+    Check.isTrue(editShown(ui, app) == "Oil" && noteOf(app, 0) == "Rent", "typed and not given yet")?;
     billKey(mut app, mut ui, mut platform, Key.Enter)?;
     Check.isTrue(noteOf(app, 0) == "Oil" && isAtCell(app, 0, 3), "given, and on to the next cell")?;
     Check.isTrue(ui.hasFocus(hashId("lines")) && app.saved == 0 && app.bill.changes == 1, "once, and no Save")?;
@@ -534,10 +547,10 @@ fn aTableThatIsTypedIn() -> Result<void, TestFailure> {
     billGo(mut app, mut ui, mut platform, 0, 1)?;
     billKey(mut app, mut ui, mut platform, Key.F2)?;
     billType(mut app, mut ui, mut platform, "y")?;
-    Check.isTrue(shownIn(ui, "lines~edit") == "Oily", "after what was there")?;
+    Check.isTrue(editShown(ui, app) == "Oily", "after what was there")?;
     billKey(mut app, mut ui, mut platform, Key.Left)?;
     billType(mut app, mut ui, mut platform, "-")?;
-    Check.isTrue(shownIn(ui, "lines~edit") == "Oil-y" && isAtCell(app, 0, 1), "the arrows are the text's")?;
+    Check.isTrue(editShown(ui, app) == "Oil-y" && isAtCell(app, 0, 1), "the arrows are the text's")?;
     billKey(mut app, mut ui, mut platform, Key.Escape)?;
     Check.isTrue(noteOf(app, 0) == "Oil" && app.canceled == 0 && ui.hasFocus(hashId("lines")), "dropped")?;
     billKey(mut app, mut ui, mut platform, Key.Enter)?;
@@ -572,7 +585,7 @@ fn aTableThatIsTypedIn() -> Result<void, TestFailure> {
     billFrames(mut app, mut ui, mut platform)?;
     Check.isTrue(app.wrong && isAtCell(app, 0, 1) && ui.hasFocus(editId()), "refused")?;
     billType(mut app, mut ui, mut platform, "w")?;
-    Check.isTrue(!app.wrong && shownIn(ui, "lines~edit") == "now", "typed on")?;
+    Check.isTrue(!app.wrong && editShown(ui, app) == "now", "typed on")?;
     billKey(mut app, mut ui, mut platform, Key.Tab)?;
     Check.isTrue(noteOf(app, 0) == "now" && isAtCell(app, 0, 3), "and taken")?;
     // A locked cell, and a table that is read only.
@@ -689,7 +702,7 @@ fn aTablesNumbers() -> Result<void, TestFailure> {
         billGo(mut app, mut ui, mut platform, 0, 3)?;
         billType(mut app, mut ui, mut platform, no)?;
         billKey(mut app, mut ui, mut platform, Key.Enter)?;
-        if (!app.wrong || app.bill.lines[0].amount != Some(77) || shownIn(ui, "lines~edit") != no) {
+        if (!app.wrong || app.bill.lines[0].amount != Some(77) || editShown(ui, app) != no) {
             return Check.fail(no);
         }
         billKey(mut app, mut ui, mut platform, Key.Escape)?;
@@ -701,7 +714,7 @@ fn aTablesNumbers() -> Result<void, TestFailure> {
     platform.down = (1u64 << (keyIndex(Key.LeftControl) as u64)) | (1u64 << (keyIndex(Key.RightAlt) as u64));
     billType(mut app, mut ui, mut platform, "4")?;
     platform.down = 0;
-    Check.isTrue(shownIn(ui, "lines~edit") == "4" && app.bill.changes == changed, "typed")?;
+    Check.isTrue(editShown(ui, app) == "4" && app.bill.changes == changed, "typed")?;
     billKey(mut app, mut ui, mut platform, Key.Escape)?;
     // The least there is, and one the app refuses.
     billType(mut app, mut ui, mut platform, "-3")?;
@@ -736,7 +749,7 @@ fn aTablesNumbers() -> Result<void, TestFailure> {
         app.bill.lines[1].amount = had[i];
         billGo(mut app, mut ui, mut platform, 1, 3)?;
         billKey(mut app, mut ui, mut platform, Key.F2)?;
-        if (shownIn(ui, "lines~edit") != shown[i]) {
+        if (editShown(ui, app) != shown[i]) {
             return Check.fail(shown[i]);
         }
         billKey(mut app, mut ui, mut platform, Key.Escape)?;
@@ -765,7 +778,7 @@ fn aTablesChoices() -> Result<void, TestFailure> {
     // Enter opens the list on the choice, and takes the row that the arrows are on; Tab too.
     billGo(mut app, mut ui, mut platform, 0, 0)?;
     billKey(mut app, mut ui, mut platform, Key.Enter)?;
-    Check.isTrue(rowsOf(ui) == 8 && shownIn(ui, "lines~edit") == "Bank of Riyadh", "all of them")?;
+    Check.isTrue(rowsOf(ui) == 8 && editShown(ui, app) == "Bank of Riyadh", "all of them")?;
     billKey(mut app, mut ui, mut platform, Key.Down)?;
     billKey(mut app, mut ui, mut platform, Key.Tab)?;
     Check.isTrue(app.bill.lines[0].account == Some(2) && isAtCell(app, 0, 1), "the next one")?;
@@ -779,7 +792,7 @@ fn aTablesChoices() -> Result<void, TestFailure> {
     billType(mut app, mut ui, mut platform, "xyz")?;
     billKey(mut app, mut ui, mut platform, Key.Enter)?;
     Check.isTrue(app.wrong && isAtCell(app, 1, 0) && app.bill.lines[1].account == Some(1), "no such account")?;
-    Check.isTrue(shownIn(ui, "lines~edit") == "xyz" && ui.boxOfHash(editPart("pop", -1)) != null, "as it was typed")?;
+    Check.isTrue(editShown(ui, app) == "xyz" && ui.boxOfHash(editPart("pop", -1)) != null, "as it was typed")?;
     Check.isTrue(hasText(ui, "Nothing") && !hasText(ui, "No lines"), "and its list says that nothing was found")?;
     for (_ in 0..3) {
         billKey(mut app, mut ui, mut platform, Key.Backspace)?;
@@ -850,7 +863,7 @@ fn aTablesChoices() -> Result<void, TestFailure> {
     billKey(mut app, mut ui, mut platform, Key.F2)?;
     Check.isTrue(ui.accessAct(editPart("", 1), AccessAction.Press), "pressed")?;
     billFrames(mut app, mut ui, mut platform)?;
-    return Check.isTrue(app.bill.lines[2].account == Some(1) && shownIn(ui, "lines~edit") == "none", "and drawn anew");
+    return Check.isTrue(app.bill.lines[2].account == Some(1) && editShown(ui, app) == "none", "and drawn anew");
 }
 
 @test
@@ -873,11 +886,11 @@ fn aTablesDates() -> Result<void, TestFailure> {
     billGo(mut app, mut ui, mut platform, 0, 5)?;
     billType(mut app, mut ui, mut platform, "32")?;
     billKey(mut app, mut ui, mut platform, Key.Tab)?;
-    Check.isTrue(app.wrong && isAtCell(app, 0, 5) && shownIn(ui, "lines~edit") == "32", "no such day")?;
+    Check.isTrue(app.wrong && isAtCell(app, 0, 5) && editShown(ui, app) == "32", "no such day")?;
     billKey(mut app, mut ui, mut platform, Key.Enter)?;
     Check.isTrue(app.wrong && ui.hasFocus(editId()) && app.saved == 0, "nor the second time")?;
     billType(mut app, mut ui, mut platform, "4")?;
-    Check.isTrue(!app.wrong && shownIn(ui, "lines~edit") == "4", "typing replaces it, as in a DateField")?;
+    Check.isTrue(!app.wrong && editShown(ui, app) == "4", "typing replaces it, as in a DateField")?;
     billKey(mut app, mut ui, mut platform, Key.Tab)?;
     Check.isTrue(app.bill.lines[0].day == Some(calendarDate(2026, 2, 4)), "the 4th")?;
     // Up is a day later, as in a DateField; Escape goes back to the table.
@@ -912,7 +925,7 @@ fn aTablesDates() -> Result<void, TestFailure> {
     billType(mut app, mut ui, mut platform, "9")?;
     billKey(mut app, mut ui, mut platform, Key.Escape)?;
     billKey(mut app, mut ui, mut platform, Key.F2)?;
-    Check.isTrue(shownIn(ui, "lines~edit") == "20/02/2026", "the date")?;
+    Check.isTrue(editShown(ui, app) == "20/02/2026", "the date")?;
     billKey(mut app, mut ui, mut platform, Key.F4)?;
     billClick(mut app, mut ui, mut platform, hashId("save"))?;
     Check.isTrue(app.saved == 1 && !ui.hasFocus(editPart("days", -1)), "the calendar has the focus no more")?;
@@ -927,7 +940,7 @@ fn aTablesDates() -> Result<void, TestFailure> {
     app.here = true;
     billGo(mut app, mut ui, mut platform, 0, 5)?;
     billKey(mut app, mut ui, mut platform, Key.F2)?;
-    Check.isTrue(!app.wrong && shownIn(ui, "lines~edit") == "20/02/2026", "nor when the table was away")?;
+    Check.isTrue(!app.wrong && editShown(ui, app) == "20/02/2026", "nor when the table was away")?;
     billKey(mut app, mut ui, mut platform, Key.Escape)?;
     billKey(mut app, mut ui, mut platform, Key.Delete)?;
     return Check.isTrue(app.bill.lines[0].day == null, "none");
@@ -957,12 +970,12 @@ fn aTableByThePointer() -> Result<void, TestFailure> {
     billClick(mut app, mut ui, mut platform, cellId(1, 1))?;
     Check.isTrue(isAtCell(app, 1, 1) && !ui.hasFocus(editId()), "one press later is no double click")?;
     billType(mut app, mut ui, mut platform, "3")?;
-    Check.isTrue(shownIn(ui, "lines~edit") == "3", "in place of what was there")?;
+    Check.isTrue(editShown(ui, app) == "3", "in place of what was there")?;
     billKey(mut app, mut ui, mut platform, Key.Escape)?;
     platform.clock += 2.0;
     billClick(mut app, mut ui, mut platform, cellId(1, 1))?;
     billClick(mut app, mut ui, mut platform, cellId(1, 1))?;
-    Check.isTrue(ui.hasFocus(editId()) && shownIn(ui, "lines~edit") == "Rent", "two edit it")?;
+    Check.isTrue(ui.hasFocus(editId()) && editShown(ui, app) == "Rent", "two edit it")?;
     billType(mut app, mut ui, mut platform, "ed")?;
     billClick(mut app, mut ui, mut platform, editId())?;
     Check.isTrue(ui.hasFocus(editId()) && noteOf(app, 1) == "Rent", "a press in it is the text's")?;
@@ -1113,7 +1126,7 @@ fn aTableIsReadWhenItIsLeft() -> Result<void, TestFailure> {
     billType(mut app, mut ui, mut platform, "7/5")?;
     billGo(mut app, mut ui, mut platform, 0, 5)?;
     billKey(mut app, mut ui, mut platform, Key.F2)?;
-    Check.isTrue(app.due == Some(calendarDate(2026, 5, 7)) && shownIn(ui, "lines~edit") == "04/05/2026", "each its own")?;
+    Check.isTrue(app.due == Some(calendarDate(2026, 5, 7)) && editShown(ui, app) == "04/05/2026", "each its own")?;
     billKey(mut app, mut ui, mut platform, Key.Escape)?;
     billGo(mut app, mut ui, mut platform, 0, 0)?;
     billType(mut app, mut ui, mut platform, "302")?;
@@ -1143,7 +1156,7 @@ fn aTableWhoseRowsChange() -> Result<void, TestFailure> {
     app.bill.lines[0].amount = 12345;
     billFrames(mut app, mut ui, mut platform)?;
     billType(mut app, mut ui, mut platform, "y")?;
-    Check.isTrue(shownIn(ui, "lines~edit") == "Pay", "typed on")?;
+    Check.isTrue(editShown(ui, app) == "Pay", "typed on")?;
     // The cell itself does: what was typed in it goes, and is not written over the new value.
     app.bill.lines[0].noted = billCopy(mut app.bill.lines[0].note[..], "New".bytes());
     billFrames(mut app, mut ui, mut platform)?;
@@ -1223,7 +1236,7 @@ fn aTableOfThousands() -> Result<void, TestFailure> {
     Check.isTrue(isGone(mut app, mut ui, mut platform, cellId(1, 1))?, "out of view")?;
     billType(mut app, mut ui, mut platform, "b")?;
     billType(mut app, mut ui, mut platform, "c")?;
-    Check.isTrue(ui.boxOfHash(cellId(1, 1)) != null && shownIn(ui, "lines~edit") == "abc", "and back")?;
+    Check.isTrue(ui.boxOfHash(cellId(1, 1)) != null && editShown(ui, app) == "abc", "and back")?;
     // The app goes to a row, and has it shown.
     billKey(mut app, mut ui, mut platform, Key.Escape)?;
     app.at.row = 2000;
@@ -1302,4 +1315,115 @@ fn aTableBesideAnother() -> Result<void, TestFailure> {
     billClick(mut app, mut ui, mut platform, cellId(2, 1))?;
     let other = StringView.fromUtf8(app.more.lines[0].note[0..app.more.lines[0].noted]) ?? "?";
     return Check.isTrue(other == "z" && ui.hasFocus(hashId("lines")) && isAtCell(app, 2, 1), "kept too");
+}
+
+/// Each editable cell is a text field to a screen reader, and a whole text written into it is the app's at once.
+@test
+fn aReaderWritesIntoCells() -> Result<void, TestFailure> {
+    var storage = heap(16777216);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(1024));
+    var platform = platformAt(760.0, 600.0, -1.0, -1.0);
+    var app = billPage();
+    billFrames(mut app, mut ui, mut platform)?;
+    let node = ui.accessAt(billNode(ui, fieldId(0, 0)) ?? { return Check.fail("a field"); });
+    Check.isTrue(node.role == AccessRole.TextField && node.parent == cellId(0, 0), "a field in its cell")?;
+    Check.isTrue(labelIs(ui.accessLabel(node), "Account, 101"), "named by its column and its code")?;
+    Check.isTrue(fieldShown(ui, 0, 0) == "Cash in Riyadh" && fieldShown(ui, 0, 1) == "Rent", "their texts")?;
+    Check.isTrue(fieldShown(ui, 0, 3) == "1.00" && fieldShown(ui, 0, 5) == "", "a number, and no date")?;
+    Check.isTrue(billNode(ui, fieldId(0, 2)) == null && billNode(ui, fieldId(0, 6)) == null, "not the locked, nor a check")?;
+    let cell = ui.accessBox(ui.accessAt(billNode(ui, cellId(0, 5)) ?? 0)) ?? { return Check.fail("a box"); };
+    let box = ui.accessBox(ui.accessAt(billNode(ui, fieldId(0, 5)) ?? 0)) ?? { return Check.fail("a box"); };
+    Check.isTrue(box.x == cell.x && box.w == cell.w && box.h == cell.h, "an empty one is as big as its cell")?;
+    // One of each kind, with the focus elsewhere: it stays there.
+    ui.setFocus(hashId("after"));
+    let texts = ["102", "Öl für 3 € 😀", "", "١٢٫٥", "7", "3/2/2026"];
+    for (c in 0usize..6) {
+        if (c != 2) {
+            Check.isTrue(ui.accessSetValue(fieldId(0, c), texts[c].bytes()), "taken")?;
+            billFrames(mut app, mut ui, mut platform)?;
+        }
+    }
+    let line = app.bill.lines[0];
+    Check.isTrue(line.account == Some(1) && noteOf(app, 0) == texts[1], "an account by its code, and a text")?;
+    Check.isTrue(line.amount == Some(1250) && line.rate == 7, "numbers")?;
+    Check.isTrue(line.day == Some(calendarDate(2026, 2, 3)) && app.bill.changes == 5, "a day, each once")?;
+    Check.isTrue(ui.hasFocus(hashId("after")) && editShown(ui, app) == "none" && isAtCell(app, 0, 0), "nothing else")?;
+    Check.isTrue(fieldShown(ui, 0, 3) == "12.50", "as the cell shows it")?;
+    // What the column does not take, what the app refuses, and a name of many: the cell is as before.
+    let no = [CellPlace { row: 0, column: 0 }, CellPlace { row: 0, column: 0 }, CellPlace { row: 0, column: 1 },
+        CellPlace { row: 0, column: 3 }, CellPlace { row: 0, column: 3 }, CellPlace { row: 0, column: 5 }];
+    let bad = ["Riyadh", "Salaries", "no", "12,5", "-4", "32/1"];
+    for (i in 0..6) {
+        let _ = ui.accessSetValue(fieldId(0, no[i].column), bad[i].bytes());
+        billFrames(mut app, mut ui, mut platform)?;
+    }
+    let same = app.bill.lines[0];
+    Check.isTrue(same.account == Some(1) && noteOf(app, 0) == texts[1] && same.amount == Some(1250), "kept")?;
+    Check.isTrue(same.day == line.day && !app.wrong && editShown(ui, app) == "none", "and nothing is edited")?;
+    // An empty text clears.
+    for (c in [0usize, 1, 3, 5]) {
+        let _ = ui.accessSetValue(fieldId(0, c), "".bytes());
+        billFrames(mut app, mut ui, mut platform)?;
+    }
+    let none = app.bill.lines[0];
+    Check.isTrue(none.account == null && noteOf(app, 0) == "" && none.amount == null && none.day == null, "cleared")?;
+    // Not into a table that is only read, whose cells are texts.
+    app.shut = true;
+    billFrames(mut app, mut ui, mut platform)?;
+    Check.isTrue(billNode(ui, fieldId(1, 1)) == null, "no field")?;
+    let _ = ui.accessSetValue(fieldId(1, 1), "x".bytes());
+    billFrames(mut app, mut ui, mut platform)?;
+    return Check.isTrue(noteOf(app, 1) == "Rent", "nor a write");
+}
+
+/// A selection, or a text in place of one, edits the cell, whose field stays the same element to the reader.
+@test
+fn aReaderSelectsInACell() -> Result<void, TestFailure> {
+    var storage = heap(16777216);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(1024));
+    var platform = platformAt(760.0, 800.0, -1.0, -1.0);
+    var app = billPage();
+    app.two = true;
+    billFrames(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.accessSelect(fieldId(1, 1), 4, 1), "taken")?;
+    billFrames(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.hasFocus(editId()) && isAtCell(app, 1, 1) && editShown(ui, app) == "Rent", "edited")?;
+    let node = ui.accessAt(billNode(ui, fieldId(1, 1)) ?? { return Check.fail("the same field"); });
+    Check.isTrue(node.caret == 4 && node.anchor == 1 && node.has(ACCESS_FOCUSED), "selected")?;
+    Check.isTrue(billNode(ui, editId()) == null, "and told once")?;
+    Check.isTrue(ui.accessInsert(fieldId(1, 1), "oof".bytes()), "taken")?;
+    billFrames(mut app, mut ui, mut platform)?;
+    Check.isTrue(editShown(ui, app) == "Roof" && noteOf(app, 1) == "Rent", "as typed")?;
+    // Both at once into another cell, all before a frame: the first cell's text is kept.
+    let _ = ui.accessSelect(fieldId(2, 1), 0, 0);
+    let _ = ui.accessInsert(fieldId(2, 1), "Old ".bytes());
+    let _ = ui.accessSetValue(fieldId(0, 1), "whole".bytes());
+    billFrames(mut app, mut ui, mut platform)?;
+    billFrames(mut app, mut ui, mut platform)?;
+    Check.isTrue(noteOf(app, 1) == "Roof" && editShown(ui, app) == "Old Rent" && isAtCell(app, 2, 1), "each in its cell")?;
+    Check.isTrue(noteOf(app, 0) == "whole" && noteOf(app, 2) == "Rent", "a whole text beside the edit")?;
+    // A whole text for the cell that is edited is typed there, and kept with the edit.
+    let _ = ui.accessSetValue(fieldId(2, 1), "new".bytes());
+    billFrames(mut app, mut ui, mut platform)?;
+    Check.isTrue(editShown(ui, app) == "new" && noteOf(app, 2) == "Rent", "typed")?;
+    // A text with no selection first, into the other table: this one keeps its edit.
+    let there = ControlId.hashed(hashId("more~r0c1")).part("text", -1);
+    let _ = ui.accessInsert(there, "al".bytes());
+    billFrames(mut app, mut ui, mut platform)?;
+    billFrames(mut app, mut ui, mut platform)?;
+    Check.isTrue(noteOf(app, 2) == "new" && ui.hasFocus(hashId("more~edit")), "kept, and the other is edited")?;
+    let i = billNode(ui, there) ?? { return Check.fail("its field"); };
+    Check.isTrue(StringView.fromUtf8(ui.accessValueOf(ui.accessAt(i))) == Some("al"), "at its end")?;
+    billKey(mut app, mut ui, mut platform, Key.Escape)?;
+    // A press or the focus asked of a cell's field is the cell's.
+    Check.isTrue(ui.accessAct(fieldId(0, 3), AccessAction.Focus), "asked")?;
+    billFrames(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.hasFocus(editId()) && isAtCell(app, 0, 3), "edited")?;
+    // An edit that is wrong is corrected first.
+    billType(mut app, mut ui, mut platform, "x")?;
+    let _ = ui.accessInsert(fieldId(0, 1), "y".bytes());
+    billFrames(mut app, mut ui, mut platform)?;
+    return Check.isTrue(app.wrong && ui.hasFocus(editId()) && noteOf(app, 0) == "whole", "not left");
 }

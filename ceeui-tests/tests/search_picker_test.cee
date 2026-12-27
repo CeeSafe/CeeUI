@@ -569,3 +569,48 @@ fn aButtonAboveFindsWhatWasTypedInASearchPicker() -> Result<void, TestFailure> {
     voucherFrame(mut app, mut ui, mut platform, "", null)?;
     return Check.isTrue(app.other == Some(4), "the app's");
 }
+
+/// A screen reader's text for a picker without the focus means an item at once, and leaves another picker's typing alone.
+@test
+fn aReaderWritesIntoAPicker() -> Result<void, TestFailure> {
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(800.0, 600.0, -1.0, -1.0);
+    var app = voucher();
+    for (_ in 0..2) {
+        voucherFrame(mut app, mut ui, mut platform, "", null)?;
+    }
+    let texts = ["102", "Riyadh", "Salaries", ""];
+    let means: [usize?; 4] = [Some(1), Some(1), Some(7), null];
+    for (i in 0..4) {
+        Check.isTrue(ui.accessSetValue(hashId("account"), texts[i].bytes()), "taken")?;
+        for (_ in 0..3) {
+            voucherFrame(mut app, mut ui, mut platform, "", null)?;
+            Check.isTrue(rowsOf(ui) == 0, "its list stays closed")?;
+        }
+        Check.isTrue(app.account == means[i], texts[i])?;
+    }
+    Check.isTrue(app.chosen == 3 && shownIn(ui, "account") == "", "the app hears of each")?;
+    // Typed in one, written into the other: the typing goes on, before or after it on the page.
+    for (first in [true, false]) {
+        let typed = if (first) "account" else "other";
+        let written = if (first) "other" else "account";
+        ui.setFocus(hashId(typed));
+        voucherType(mut app, mut ui, mut platform, "Sala")?;
+        let _ = ui.accessSetValue(hashId(written), "301".bytes());
+        for (_ in 0..3) {
+            voucherFrame(mut app, mut ui, mut platform, "", null)?;
+        }
+        Check.isTrue((if (first) app.other else app.account) == Some(4), "written")?;
+        Check.isTrue(ui.hasFocus(hashId(typed)) && shownIn(ui, typed) == "Sala" && rowsOf(ui) == 1, "typed still")?;
+        voucherKeys(mut app, mut ui, mut platform, [Key.Enter][..])?;
+        Check.isTrue((if (first) app.account else app.other) == Some(7), "and taken")?;
+    }
+    app.required = true;
+    let _ = ui.accessSetValue(hashId("account"), "".bytes());
+    for (_ in 0..3) {
+        voucherFrame(mut app, mut ui, mut platform, "", null)?;
+    }
+    return Check.isTrue(app.account == Some(4), "one that must have a choice keeps it");
+}
