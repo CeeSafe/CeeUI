@@ -29,7 +29,8 @@ fn windowRole(role: AccessRole) -> WindowAccessRole => match (role) {
     AccessRole.Dialog => WindowAccessRole.Dialog,
 };
 
-/// The reader's requests waiting in `window`, into `ui`: its next frame's controls see them.
+/// The reader's requests and its writes into text fields waiting in `window`, into `ui`: its next frame's controls
+/// see them.
 public fn takeAccessActions(ui: borrow mut Ui, window: borrow mut Window) {
     loop {
         match (window.takeAccessAction()) {
@@ -41,6 +42,25 @@ public fn takeAccessActions(ui: borrow mut Ui, window: borrow mut Window) {
                     WindowAccessAction.Decrement => AccessAction.Decrement,
                 };
                 let _ = ui.accessAct(truncate<u32>(request.id), action);
+            }
+            null => { break; }
+        }
+    }
+    // What the reader wrote into a text field, after its requests: a focus, then a selection, then a text. What `ui`
+    // has no room for stays in the window, which gives it again before the next frame.
+    while (ui.accessWriteRoom() > 0) {
+        match (window.takeAccessWrite()) {
+            Some(write) => {
+                let id = truncate<u32>(write.id);
+                let _ = match (write.kind) {
+                    WindowAccessWriteKind.Value => ui.accessSetValue(id, window.accessWriteText().bytes()),
+                    WindowAccessWriteKind.Selection => ui.accessSelect(
+                        id,
+                        write.caret as usize,
+                        write.anchor as usize,
+                    ),
+                    WindowAccessWriteKind.Insert => ui.accessInsert(id, window.accessWriteText().bytes()),
+                };
             }
             null => { break; }
         }
