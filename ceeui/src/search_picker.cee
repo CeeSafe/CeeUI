@@ -611,15 +611,23 @@ fn searchField(
     if (chose) {
         ui.setFocus(h); // Enter took an item, and the field is not left
     }
-    if (did.changed && !ui.hasFocus(h) && ui.search.owner != h) {
-        // A screen reader gave it a text, and the focus is elsewhere: it means an item at once, and what is typed in
-        // another picker stays.
+    let elsewhere = !ui.hasFocus(h) && ui.search.owner != h;
+    if ((did.changed && elsewhere) || (ui.accessGave(h) && (did.changed || (owned && ui.search.typing)))) {
+        // A screen reader gave it a text: it means an item at once. With the focus elsewhere, what is typed in another
+        // picker stays. With the focus here (Windows gives it before it writes), one that means none is as typed.
         let meant = searchMeaning(items, text[0..length]);
-        if (length == 0 || meant != SEARCH_NONE) {
+        let means = length == 0 || meant != SEARCH_NONE;
+        if (means) {
             searchLeave(meant, must, mut selection, items.count());
         }
-        ui.requestFrame();
-        return;
+        if (elsewhere || means) {
+            if (!elsewhere) {
+                searchClose(mut ui, h);
+                searchOwn(mut ui, h);
+            }
+            ui.requestFrame();
+            return;
+        }
     }
     if (did.changed) {
         ui.search.owner = h;
