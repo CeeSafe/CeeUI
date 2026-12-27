@@ -27,6 +27,9 @@ public struct RasterCapacity {
     public colorGlyphs: usize;
     /// Bytes for loaded fonts (default 4 MB: about five Latin TrueType faces).
     public fontBytes: usize;
+    /// Numbers, of 4 bytes each, for the letters kept as drawn, so that the next frame need not draw them anew: about 400
+    /// for one of 13 points on a Retina display (default: at most 262144). 0 for a raster that keeps none.
+    public glyphCells: usize;
 
     /// At most the bytes `Raster.create` takes from its allocator for this capacity: what to give it, and no more
     /// (each array at its element's 64-bit size, with room to align it; the text buffers' 256 KiB as 384 KiB).
@@ -39,9 +42,9 @@ public struct RasterCapacity {
     /// `RasterBuffers` brings.
     public fn restBytes(this) -> usize {
         let side = this.width.max(this.height);
-        let arrays: usize = 13 * 16; // alignment
+        let arrays: usize = 15 * 16; // alignment
         return side * 4 + this.pathPoints * 8 + (this.pathPoints / 2 + 1) * 8 + 32 * 64 + 64 * 64 + 64 * 24 +
-            this.images * 56 + 393216 + arrays;
+            this.images * 56 + 393216 + this.glyphCells * 4 + this.glyphPlaces() * 40 + arrays;
     }
 
     /// How many pixels `RasterBuffers.pool` holds for this capacity: a frame, and the layers above it.
@@ -49,6 +52,15 @@ public struct RasterCapacity {
 
     /// How many numbers `RasterBuffers.coverage` holds for this capacity.
     public fn coverageCells(this) -> usize => (this.width + 3) * (this.height + 1);
+
+    /// How many letters are kept at most, a power of two; 0 when there is no room for any.
+    fn glyphPlaces(this) -> usize {
+        var places: usize = 0;
+        while (places < 4096 && places * 128 < this.glyphCells) {
+            places = if (places == 0) 16 else places * 2;
+        }
+        return places;
+    }
 
     public fn of(width: usize, height: usize) -> RasterCapacity => RasterCapacity {
         width: width,
@@ -60,6 +72,7 @@ public struct RasterCapacity {
         images: 64,
         colorGlyphs: 256,
         fontBytes: 4194304,
+        glyphCells: (width * height / 8).min(262144),
     };
 }
 
@@ -216,6 +229,12 @@ public struct Raster<region r> {
     bidi: borrow(r) RefCell<BidiBuffer>;
     /// The widths of texts measured before (raster_text.cee): a frame asks for each several times, and the next again.
     widths: borrow(r) RefCell<WidthCache>;
+    /// Letters kept as drawn (raster_glyphs.cee): their cells, how many of them are taken, where each letter's are, and
+    /// the fontClock they are of.
+    glyphCells: SliceMut<r, f32>;
+    glyphTop: usize;
+    glyphs: SliceMut<r, KeptGlyph>;
+    glyphClock: u32;
     width: i32;
     height: i32;
     /// The largest frame `create` made room for; `resize` stays within it.
@@ -314,6 +333,8 @@ public struct Raster<region r> {
             32,
             FontSlot { id: 0, offset: 0, size: 0, info: noFont, strikes: [0u32; 16], strikeCount: 0 },
         )?;
+        let glyphCells = memory.allocArray(capacity.glyphCells, 0.0f32)?;
+        let glyphs = memory.allocArray(capacity.glyphPlaces(), KeptGlyph.none())?;
         let bitmaps = memory.allocArray(capacity.colorGlyphs, emptyColorBitmapRecord())?;
         return Ok(Raster {
             pool: pool,
@@ -347,6 +368,10 @@ public struct Raster<region r> {
             layout: layout,
             bidi: bidi,
             widths: widths,
+            glyphCells: glyphCells,
+            glyphTop: 0,
+            glyphs: glyphs,
+            glyphClock: 0,
             width: truncate<i32>(capacity.width),
             height: truncate<i32>(capacity.height),
             capacityWidth: truncate<i32>(capacity.width),
@@ -956,13 +981,13 @@ public struct Raster<region r> {
 
 // ---- pixel arithmetic ------------------------------------------------------------------------------------------
 
-fn pack(r: f32, g: f32, b: f32, a: f32) -> u32 {
-    let ri = truncate<u32>(Math.clamp(r * 255.0 + 0.5, 0.0, 255.0));
-    let gi = truncate<u32>(Math.clamp(g * 255.0 + 0.5, 0.0, 255.0));
-    let bi = truncate<u32>(Math.clamp(b * 255.0 + 0.5, 0.0, 255.0));
-    let ai = truncate<u32>(Math.clamp(a * 255.0 + 0.5, 0.0, 255.0));
-    return ri | (gi << 8) | (bi << 16) | (ai << 24);
+/// A channel, 0 to 1, in 255 steps. (Not Math.clamp, which looks for what is no number: this is run for every pixel.)
+fn level(v: f32) -> u32 {
+    let steps = v * 255.0 + 0.5;
+    return if (steps >= 255.0) 255 else if (steps > 0.0) truncate<u32>(steps) else 0;
 }
+
+fn pack(r: f32, g: f32, b: f32, a: f32) -> u32 => level(r) | (level(g) << 8) | (level(b) << 16) | (level(a) << 24);
 
 fn chan(p: u32, shift: u32) -> f32 => round<f32>((p >> shift) & 0xFF) / 255.0;
 
