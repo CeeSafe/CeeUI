@@ -146,8 +146,9 @@ public fn editorFrame(ui: borrow mut Ui, app: borrow mut Editor) {
 }
 ```
 
-Bind once, on the first frame. `ui.bind(keystroke, action, context)` is false when the keystroke does not parse or
-the bindings are full. A later binding of the same keystroke in the same context replaces the earlier one.
+Bind once, on the first frame. There is room for 512 bindings. `ui.bind(keystroke, action, context)` is false when the
+keystroke does not parse or the bindings are full. A later binding of the same keystroke in the same context replaces
+the earlier one.
 `ui.unbind(keystroke, context)` takes one away, and is false when there was none.
 
 A keystroke with Control, Command or Alt that runs an action does nothing else: with `secondary-enter` bound, an editor

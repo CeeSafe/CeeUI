@@ -156,3 +156,21 @@ fn redoShowsCommandShiftZOnMacOS() -> Result<void, TestFailure> {
     let left = ui.bindingFor("redo")!;
     return Check.isTrue(left.character == 'y' && left.modifiers.control, "Control-Y when it is the only one");
 }
+
+@test
+fn aLargeAppHasRoomForItsKeys() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(16));
+    ui.setSecondaryIsCommand(true);
+    var bound: u32 = 0;
+    for (k in 0u32..600) {
+        var letter = [0u8; 4];
+        let n = encodeUtf8(0x4E00 + k, mut letter); // a key of its own for each
+        if (ui.bind(StringView.fromUtf8(letter[0..n]) ?? "", if (k == 499) "the last" else "another", "")) {
+            bound += 1;
+        }
+    }
+    Check.isTrue(bound >= 500 && bound < 600, "500 fit beside CeeUI's own, and one too many is refused")?;
+    return Check.isTrue(ui.bindingFor("the last") != null && ui.bindingFor("copy") != null, "each is kept");
+}
