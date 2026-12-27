@@ -275,8 +275,8 @@ write, and the next frame's field does it as an edit by the user: `.onEdit` runs
 - A `SearchPicker`'s field takes them too. While it has no focus, a whole text chooses the item it means (its code, its
   text, or the only item that it finds), and one that means none, or many, changes nothing. While it has the focus, the
   text is as typed, and its list opens.
-- Each cell of an `EditableTable` that can be edited is told as a text field in its cell, named by its column (and by
-  the code of the item in it), except a check box. A whole text is given to the app at once, as if the user typed and
+- Each cell of an `EditableTable` that can be edited is told as a text field in its cell, named by its column,
+  except a check box. An item's code is a text of its own beside it. A whole text is given to the app at once, as if the user typed and
   kept it. The cell stays as it was when its column does not take the text, or the app refuses it. A selection or an
   inserted text begins to edit the cell, and the app gets the text when the edit is kept.
 - A `TextEditor` undoes a write as it undoes typing when it had the focus. What was written while it had none is not
