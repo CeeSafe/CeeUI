@@ -65,6 +65,54 @@ fn aLastResortFontIsLeftOut() -> Result<void, TestFailure> {
     return Check.equalU64((before + 1) as u64, facesFound(mut ras) as u64);
 }
 
+/// fonts/plain.ttf as the file `path`, with the characters `first` and `second`, each from and to, in place of its own.
+fn putFontWith(path: StringView, first: [u32; 2], second: [u32; 2]) -> Result<void, TestFailure> {
+    var data = readFile("fixtures/fonts/plain.ttf");
+    Check.isTrue(data.length > 190 && data[169] == 0x4C && data[177] == 0x41, "the fixture's cmap is where it was")?;
+    // Its two segments: where they end, where they start, and what makes the first character of the second glyph 4.
+    let values: [[u32; 2]; 5] = [
+        [166, first[1]], [168, second[1]], [174, first[0]], [176, second[0]], [182, 0x10000 + 4 - second[0]],
+    ];
+    for (v in values) {
+        data[v[0] as usize] = truncate<u8>(v[1] >> 8);
+        data[v[0] as usize + 1] = truncate<u8>(v[1]);
+    }
+    var file = File.create(path)!;
+    return Check.isTrue(file.write(data.view()).isOk(), "the test can write a font");
+}
+
+/// Twelve fonts have all of U+2F00 to U+2FFF but U+2FE0, which is no character, and go before the one that has it, which
+/// has less. A system may have a font with a box for it, as GNU Unifont does.
+@test
+fn aCharacterIsFoundBehindManyFontsWithoutIt() -> Result<void, TestFailure> {
+    let folder = Directory.temporary()!;
+    let set = Environment.setVariable(
+        OsStringView.fromBytes("CEEUI_FONT_PATH".bytes()),
+        OsStringView.fromBytes(folder.view().bytes()),
+    );
+    Check.isTrue(set.isOk(), "the search has the test's folder")?;
+    for (k in 0u32..12) {
+        var path = String.from(folder.view());
+        path.append("/without");
+        path.appendNumber(k as i64);
+        path.append(".ttf");
+        putFontWith(path.view(), [0x2F00, 0x2FDF], [0x2FE1, 0x2FFF])?;
+    }
+    var path = String.from(folder.view());
+    path.append("/with.ttf");
+    putFontWith(path.view(), [0x2F10, 0x2FDF], [0x2FE0, 0x2FFF])?;
+    var storage = heap(134217728);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var c = RasterCapacity.of(40, 40);
+    c.fontBytes = 100663296;
+    var ras = Raster.create(memory, c);
+    let font = readFile("fixtures/fonts/plain.ttf");
+    Check.isTrue(ras.loadFont(0, font.view()), "the first font loads")?;
+    var fonts = SystemFonts.create();
+    Check.equalU64(1, fonts.supply(mut ras, "\u{2FE0}".bytes(), 0) as u64)?;
+    return Check.isTrue(ras.covers(0, 0x2FE0), "a font has it");
+}
+
 @test
 fn emojiComeInColourFromTheSystemsEmojiFont() -> Result<void, TestFailure> {
     let arial = readFile(arialPath());
