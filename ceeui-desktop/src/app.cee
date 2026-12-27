@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT
+// What an app asks macOS for about itself (c/app.c).
+
+extern "C" {
+    @effects(alloc)
+    fn ceeui_app_to_front(window: u64) -> i32;
+    @effects(alloc)
+    fn ceeui_letters_repeat() -> i32;
+}
+
+/// Makes the app the one in use on macOS, with `window` in front, as after files were dropped on it: the drop leaves the
+/// app that they came from in use. The system does it a little later, and `ui.windowFocused` tells when. Call it only for
+/// what the user did, as it takes the keys from the app that has them.
+/// False, and nothing done, on other systems.
+/// Safety: the handle is that of a window that is open. Only the thread that opened the window has it.
+public fn bringToFront(window: borrow Window) -> bool => match (window.nativeHandle()) {
+    WindowHandle.AppKit(own, _) => unsafe { ceeui_app_to_front(own) } == 1,
+    _ => false,
+};
+
+/// Lets a held letter repeat on macOS, as on other systems, where it would offer accents for the letter: for an app whose
+/// letters are keys, as in a game or an editor with Vim's. Call it before the window is opened, first in `main`. What the
+/// user has set goes before it.
+/// False, and nothing done, on other systems, where letters repeat anyway.
+/// Safety: the C function takes nothing and keeps nothing.
+public fn repeatHeldLetters() -> bool => unsafe { ceeui_letters_repeat() } == 1;

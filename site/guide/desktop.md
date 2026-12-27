@@ -612,6 +612,32 @@ It is about one window. An app with several is in use when one of them has the k
 them (`pages.hasKeys`) takes them from its window. In a browser it is about the page. A window counts as the one in use from
 the start, until the system says otherwise.
 
+When files are dropped on a window, macOS leaves the app that they came from in use. An app that goes on with them, as one
+that opens them, may come to the front:
+
+```ceesafe skip
+let _ = bringToFront(window); // after a drop that the app took
+```
+
+`bringToFront(window)` takes the keys from the app that has them, so call it only for what the user did. The system does it a
+little later. On other systems it does nothing and gives false.
+
+## Held letters
+
+On macOS a held letter offers its accents, or does nothing, where other systems repeat it. An app whose letters are keys, as
+a game or an editor with Vim's, wants them repeated. It says so first in `main`, before the window is opened:
+
+```ceesafe skip
+fn main() -> i32 {
+    let _ = repeatHeldLetters();
+    var app = App.create();
+    return runApp("Snake", 720, 560, mut app);
+}
+```
+
+It is for the whole app, its text fields too, which then offer no accents. What the user has set for the app or for all apps
+goes before it. On other systems it does nothing and gives false.
+
 ## Light and dark mode
 
 The theme is a flag on the `Ui`. The host sets it at startup, and the app may change it in a frame.

@@ -32,6 +32,39 @@ fn systemFontsSupplyWhatTheLoadedOnesLack() -> Result<void, TestFailure> {
     return Check.isTrue(!ras.covers(0, 0xE000), "private use stays the missing-glyph box");
 }
 
+/// How many faces the search finds, for a character that the raster's font lacks.
+fn facesFound(raster: borrow mut Raster) -> usize {
+    var fonts = SystemFonts.create();
+    let _ = fonts.supply(mut raster, "中".bytes(), 0);
+    return fonts.faceCount();
+}
+
+/// macOS's LastResort maps every character to a box, and would go before the fonts that have it.
+@test
+fn aLastResortFontIsLeftOut() -> Result<void, TestFailure> {
+    let folder = Directory.temporary()!;
+    let set = Environment.setVariable(
+        OsStringView.fromBytes("CEEUI_FONT_PATH".bytes()),
+        OsStringView.fromBytes(folder.view().bytes()),
+    );
+    Check.isTrue(set.isOk(), "the search has the test's folder")?;
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var c = RasterCapacity.of(40, 40);
+    c.fontBytes = 65536;
+    var ras = Raster.create(memory, c);
+    let font = readFile("fixtures/fonts/plain.ttf");
+    Check.isTrue(ras.loadFont(0, font.view()), "the first font loads")?;
+    let before = facesFound(mut ras);
+    for (name in ["/LastResort.otf", "/Letters.ttf"]) {
+        var path = String.from(folder.view());
+        path.append(name);
+        var file = File.create(path.view())!;
+        Check.isTrue(file.write(font.view()).isOk(), "the test can write a font")?;
+    }
+    return Check.equalU64((before + 1) as u64, facesFound(mut ras) as u64);
+}
+
 @test
 fn emojiComeInColourFromTheSystemsEmojiFont() -> Result<void, TestFailure> {
     let arial = readFile(arialPath());
