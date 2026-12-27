@@ -32,7 +32,8 @@ public struct KeyBinding {
 
 impl<region r> Ui<r> {
     /// The keystroke bound to action `name` everywhere (a binding in no key context), the latest bound if several, or
-    /// null when none is: what a menu shows as the item's shortcut.
+    /// null when none is: what a menu shows as the item's shortcut. On macOS the default Control-Y for "redo" gives way
+    /// to another key, as no Mac app shows it.
     public fn bindingFor(borrow this, name: StringView) -> KeyBinding? => this.bindingForHash(hashId(name));
 
     /// Whether the platform's "secondary" modifier is Command (macOS), as setSecondaryIsCommand set it.
@@ -46,14 +47,18 @@ impl<region r> Ui<r> {
             if (b.action != h || b.context != 0) {
                 continue;
             }
+            if (found != null && this.secondaryIsCommand && h == hashId("redo") && b.character == 'y' && b.control &&
+                !b.shift && !b.alt && !b.command) {
+                continue;
+            }
             found = KeyBinding {
                 key: if (b.key == 0) null else keyAt(b.key - 1),
                 character: b.character,
                 modifiers: Modifiers {
                     shift: b.shift,
-                    control: b.control || (b.secondary && !this.secondaryIsCommand),
+                    control: this.needsControl(b),
                     alt: b.alt,
-                    command: b.command || (b.secondary && this.secondaryIsCommand),
+                    command: this.needsCommand(b),
                 },
             };
         }

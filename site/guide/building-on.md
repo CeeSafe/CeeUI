@@ -48,13 +48,15 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.8.0 wh
 - **`absolute()` or `fixed()` together with `clip()`** clips everything declared after it. Put the clip on an inner element.
 - **`keyContext` comes before `registerFocusable`** for the same element. The other way round its keys do nothing.
 - **Before 0.8.0 the space bar reaches no key binding.** From it, `ctrl-space` works.
-- **A binding with Alt also types its letter** on Linux.
+- **In 0.8.0 and before, a key with an action also does what it does without.** A binding with Alt types its letter, and
+  one with Command or Control and Enter puts a new line into an editor. After it, neither does.
 - **In 0.8.0 and before, Tab always moves the focus.** After it, a control keeps one with `ui.takeTab()`.
 - **The wheel's sideways part is dropped.**
 - **Copy and paste through a control end at 16 KiB.** For more, use the window's own `clipboardText`.
 - **`borderR` then `borderB` leaves only the line below.** Use `borderSides` for both.
 - **A list forgets its place** in the first frame that does not show it.
-- **Every program has the layout inspector on Ctrl+Alt+I**, or Cmd+Option+I.
+- **Every program has the layout inspector on Ctrl+Alt+I**, or Cmd+Option+I. After 0.8.0, `ui.unbind` takes the
+  key away.
 - **Before 0.8.0 an app cannot ask whether the system is light or dark.** From it, `followsSystemLook` and
   [`LookWatch`](./desktop.md#light-and-dark-mode) tell.
 - **Before 0.8.0 an app cannot ask whether its window is the one in use.** From it, `ui.windowFocused()` tells.

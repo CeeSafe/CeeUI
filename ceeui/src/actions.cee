@@ -149,6 +149,9 @@ fn parseKeystroke(text: Slice<u8>) -> Binding? {
     return if (b.key == 0 && b.character == 0) null else b;
 }
 
+/// Whether `b` has Control, Command or Alt. Without one, a key is also what a control under the focus reads.
+fn withModifier(b: Binding) -> bool => b.control || b.command || b.secondary || b.alt;
+
 /// The built-in actions, which become the Ui's edit commands.
 fn builtinCommand(action: u32) -> EditCommand? {
     if (action == hashId("copy")) {
@@ -202,6 +205,34 @@ impl<region r> Ui<r> {
         return this.bindings.push(b);
     }
 
+    /// Takes away what `keystroke` does in key context `context` ("" for everywhere), one of CeeUI's own bindings too:
+    /// `ui.unbind("secondary-alt-i", "")` leaves an app without the layout inspector's key. False when nothing was
+    /// bound to it there. Another spelling of the same keys is the same keystroke, as "cmd-s" and "secondary-s" are on macOS.
+    public fn unbind(borrow mut this, keystroke: StringView, context: StringView) -> bool {
+        let gone = parseKeystroke(keystroke.bytes()) ?? { return false; };
+        let inside = if (context.length == 0) 0 else hashId(context);
+        let had = this.bindings.length();
+        var kept: usize = 0;
+        for (k in 0..had) {
+            let b = this.bindings.get(k);
+            if (b.context == inside && b.key == gone.key && b.character == gone.character && b.shift == gone.shift &&
+                b.alt == gone.alt && this.needsControl(b) == this.needsControl(gone) &&
+                this.needsCommand(b) == this.needsCommand(gone)) {
+                continue;
+            }
+            this.bindings.set(kept, b);
+            kept += 1;
+        }
+        this.bindings.truncate(kept);
+        return kept < had;
+    }
+
+    /// Whether `b` needs Control on this platform.
+    fn needsControl(borrow this, b: Binding) -> bool => b.control || (b.secondary && !this.secondaryIsCommand);
+
+    /// Whether `b` needs Command on this platform.
+    fn needsCommand(borrow this, b: Binding) -> bool => b.command || (b.secondary && this.secondaryIsCommand);
+
     /// Whether action `name` was triggered this frame (by a keystroke bound to it, in a key context around the
     /// focused element or everywhere).
     public fn action(borrow this, name: StringView) -> bool {
@@ -216,14 +247,21 @@ impl<region r> Ui<r> {
 
     /// Whether a button's shortcut `keys` was pressed this frame, for the button drawn now; the first that asks has it.
     fn shortcutPressed(borrow mut this, keys: ShortcutKeystroke) -> bool {
-        if (this.keystrokes.length() == 0 || this.hiddenDepth != 0 ||
-            this.presenting.lastTopCard != this.presenting.currentCard) {
+        if (this.hiddenDepth != 0 || this.presenting.lastTopCard != this.presenting.currentCard) {
             return false;
         }
         let b = keys.binding ?? { return false; };
+        // For the next frame's `takeKeystrokes`, which keeps the key from what is drawn before the button.
+        if (withModifier(b) && this.shortcutCount < this.shortcuts.length) {
+            this.shortcuts[this.shortcutCount] = b;
+            this.shortcutCount += 1;
+        }
+        if (this.keystrokes.length() == 0) {
+            return false;
+        }
         // A key that a text field, a grid or an open list may have a use for is theirs: all but F1 to F12, Escape and those with a
         // modifier.
-        let plain = !(b.control || b.command || b.secondary || b.alt) && b.key != keyIndex(Key.Escape) + 1 &&
+        let plain = !withModifier(b) && b.key != keyIndex(Key.Escape) + 1 &&
             !(b.key > keyIndex(Key.F1) && b.key <= keyIndex(Key.F12) + 1);
         if (plain && (this.focusedId != 0 || this.presenting.openList != 0)) {
             return false;
@@ -265,10 +303,8 @@ impl<region r> Ui<r> {
 
     /// Whether binding `b` is keystroke `s`.
     fn bindingMatches(borrow this, b: Binding, s: Keystroke) -> bool {
-        let command = b.command || (b.secondary && this.secondaryIsCommand);
-        let control = b.control || (b.secondary && !this.secondaryIsCommand);
-        if (command != s.modifiers.command || control != s.modifiers.control || b.alt != s.modifiers.alt ||
-            b.shift != s.modifiers.shift) {
+        if (this.needsCommand(b) != s.modifiers.command || this.needsControl(b) != s.modifiers.control ||
+            b.alt != s.modifiers.alt || b.shift != s.modifiers.shift) {
             return false;
         }
         return match (s.key) {
@@ -281,7 +317,8 @@ impl<region r> Ui<r> {
     }
 
     /// At `begin`: this frame's keystrokes, each resolved to the binding in the innermost key context around last
-    /// frame's focused element, else a global one; built-in actions become edit commands.
+    /// frame's focused element, else a global one; built-in actions become edit commands. A keystroke with Control,
+    /// Command or Alt that a binding or a button's shortcut has does nothing else.
     fn takeKeystrokes(borrow mut this, platform: borrow mut dyn Platform) {
         this.keystrokes.clear();
         this.shortcutsTaken = 0;
@@ -291,6 +328,10 @@ impl<region r> Ui<r> {
         }
         this.focusContextCount = this.nextFocusContextCount;
         this.nextFocusContextCount = 0;
+        let shortcutCount = this.shortcutCount;
+        this.shortcutCount = 0;
+        var typing: usize = 0; // how many of the keystrokes type a character
+        var unwanted: u32 = 0; // which of those have an action, a bit each
         if (this.focusedId == 0) {
             this.focusContextCount = 0;
         }
@@ -324,8 +365,14 @@ impl<region r> Ui<r> {
                     bestRank = rank;
                 }
             }
+            let types = s.key == null && s.character != 0 && !s.modifiers.command && !s.modifiers.control;
+            var used = false;
+            for (k in 0..shortcutCount) {
+                used = used || this.bindingMatches(this.shortcuts[k], s);
+            }
             match (best) {
                 Some(b) => {
+                    used = used || withModifier(b);
                     let pushed = this.triggered.push(b.action);
                     match (builtinCommand(b.action)) {
                         Some(c) => { this.editCommand(c); }
@@ -334,7 +381,21 @@ impl<region r> Ui<r> {
                 }
                 null => {}
             }
+            if (used) {
+                match (s.key) {
+                    Some(k) => { this.dropKey(k); }
+                    null => {
+                        if (types && typing < 32) {
+                            unwanted |= 1u32 << truncate<u32>(typing);
+                        }
+                    }
+                }
+            }
+            if (types) {
+                typing += 1;
+            }
         }
+        this.dropTyped(typing, unwanted);
         // Actions dispatched during the last frame (a drawn menu's items), then those chosen outside the frame (a
         // native menu's), trigger as their bindings would.
         for (k in 0..this.queuedCount) {
@@ -349,6 +410,24 @@ impl<region r> Ui<r> {
             this.inputSeen = true;
             this.dispatchHash(chosen);
         }
+    }
+
+    /// Leaves out the characters of the keystrokes in `unwanted`, a bit for each of the `typing` keystrokes that type:
+    /// Alt with a letter types on every system, another letter on macOS. The characters come without their keys, so
+    /// where there are not as many as keys, as after a dead key, nobody can tell whose they are, and they stay.
+    fn dropTyped(borrow mut this, typing: usize, unwanted: u32) {
+        let count = this.chars.length();
+        if (unwanted == 0 || count != typing) {
+            return;
+        }
+        var kept: usize = 0;
+        for (k in 0..count) {
+            if (k >= 32 || (unwanted & (1u32 << truncate<u32>(k))) == 0) {
+                this.chars.set(kept, this.chars.get(k));
+                kept += 1;
+            }
+        }
+        this.chars.truncate(kept);
     }
 
     /// Triggers action `name` on the next frame as its key binding would (a drawn menu's item, a command palette, a

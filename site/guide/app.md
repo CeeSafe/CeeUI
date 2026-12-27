@@ -148,6 +148,11 @@ public fn editorFrame(ui: borrow mut Ui, app: borrow mut Editor) {
 
 Bind once, on the first frame. `ui.bind(keystroke, action, context)` is false when the keystroke does not parse or
 the bindings are full. A later binding of the same keystroke in the same context replaces the earlier one.
+`ui.unbind(keystroke, context)` takes one away, and is false when there was none.
+
+A keystroke with Control, Command or Alt that runs an action does nothing else: with `secondary-enter` bound, an editor
+gets no new line, and with `alt-f` bound, no letter. A key without them, such as `f5` or `escape`, is still told to
+the controls by `ui.keyPressed`.
 
 `ui.action(name)` is true whatever triggered the action: its keystroke, a menu item, or `ui.dispatch`. Code that
 handles an action is written once.
@@ -185,7 +190,8 @@ These are bound by default, and a focused text field or editor acts on them:
 | `redo` | `secondary-shift-z`, and `ctrl-y` |
 | `delete` | None |
 
-One more default, `secondary-alt-i`, is bound to `toggle-inspector`.
+One more default, `secondary-alt-i`, is bound to `toggle-inspector`. An app that wants the key for itself binds it, and
+one that is not to open the inspector calls `ui.unbind("secondary-alt-i", "")`.
 
 An app may bind them to other keys. A menu item or a `dispatch` that names one of them works on the focused field
 too. [Editing](./editing.md) covers the text controls.
@@ -249,7 +255,8 @@ there is none.
 ### Showing a shortcut
 
 `ui.bindingFor(name)` gives the keystroke bound to an action everywhere, or null. Bindings in a key context are
-not returned. The result has `secondary` resolved to Command or Control for this platform.
+not returned. Of several it is the one bound last, but for `redo` on macOS, where Command-Shift-Z goes before the
+default Control-Y. The result has `secondary` resolved to Command or Control for this platform.
 
 ```ceesafe frame
 match (ui.bindingFor("save")) {
