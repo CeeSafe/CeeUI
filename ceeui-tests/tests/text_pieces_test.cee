@@ -902,3 +902,122 @@ fn aRealFontsTextIsRedrawnWhereItGoesInPieces() -> Result<void, TestFailure> {
     Check.isTrue(parts >= 9, "drawn in part")?;
     return Check.isFalse(ui.needsFrame(), "settled");
 }
+
+/// fonts/plain.ttf, whose ascent is 0.8 em, with an "A" `height` thousandths of an em tall; it says that none of its
+/// letters is taller than `tallest`.
+fn fontWithA(height: u32, tallest: u32) -> Vector<u8> {
+    var data = readFile("fixtures/fonts/plain.ttf");
+    // The first letter's glyph (the segment's delta), then its height: its outline's, its own box's and the font's.
+    let values: [[u32; 2]; 4] = [[182, 0xFFC0], [222, height], [200, height], [342, tallest]];
+    for (v in values) {
+        data[v[0] as usize] = truncate<u8>(v[1] >> 8);
+        data[v[0] as usize + 1] = truncate<u8>(v[1]);
+    }
+    return data;
+}
+
+@test
+fn aSignTallerThanItsLineLeavesNothingBehind() -> Result<void, TestFailure> =>
+    signMoves(fontWithA(2400, 2400), "A", 0.0, 54);
+
+/// Leaning, its ink is found from its outline, not from the box that the font gives.
+@test
+fn aTallLeaningSignLeavesNothingBehind() -> Result<void, TestFailure> =>
+    signMoves(fontWithA(2400, 2400), "A", 0.5, 54);
+
+/// The same "A" as "À", 0.8 em tall, whose ink goes 1.4 em farther to the right than the letter is wide.
+@test
+fn aSignThatLeansOutOfItsBoxLeavesNothingBehind() -> Result<void, TestFailure> {
+    var font = fontWithA(800, 800);
+    // The segment's end, start and delta; the outline's width, there and back; its own box's and the font's.
+    let values: [[u32; 2]; 7] = [
+        [168, 0xC0], [176, 0xC0], [182, 0x10000 + 1 - 0xC0], [212, 2300], [216, 0x10000 - 2300], [198, 2400], [340, 2400],
+    ];
+    for (v in values) {
+        font[v[0] as usize] = truncate<u8>(v[1] >> 8);
+        font[v[0] as usize + 1] = truncate<u8>(v[1]);
+    }
+    return signMoves(font, "À", 0.0, 114);
+}
+
+/// `text` in `font`, leaning by `slant`, moves and changes its colour, and each frame is as if drawn anew. It has ink in
+/// the row of pixels `inked`.
+fn signMoves(font: Vector<u8>, text: StringView, slant: f32, inked: usize) -> Result<void, TestFailure> {
+    var storage = heap(67108864);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = Raster.create(memory, RasterCapacity.of(300, 200));
+    Check.isTrue(ras.loadFont(0, font.view()), "loads")?;
+    ras.setFontSlant(0, slant);
+    Check.isTrue(ras.resize(300, 200), "fits")?;
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var damage = Damage.create(memory, 64);
+    var part = Vector<u32>.create();
+    var platform = platformAt(300.0, 200.0, -1.0, -1.0);
+    let clear = Color.hex(0xFFFFFFFF);
+    for (step in 0..3) {
+        ui.begin(mut platform);
+        let left: f32 = if (step == 0) 20.0 else 27.0;
+        ui.open(Style.column().id("page").w(Size.fixed(300.0)).h(Size.fixed(200.0)).pt(100.0).pl(left));
+        ui.label(text, TextStyle.inherit().size(30.0).color(if (step == 2) 0xFF0000FF else 0x000000FF));
+        ui.close();
+        Check.isTrue(ui.endFrame(mut platform, ras).isOk(), "frame fits")?;
+        let _ = damage.plan(ui, ras, clear, 300, 200, 1.0);
+        Check.equalText(if (step == 0) "whole" else "part", if (damage.isWhole()) "whole" else "part")?;
+        damage.draw(mut ras, ui, clear);
+        part.clear();
+        for (p in ras.pixels()) {
+            part.push(p);
+        }
+        damage.invalidate();
+        let _ = damage.plan(ui, ras, clear, 300, 200, 1.0);
+        damage.draw(mut ras, ui, clear);
+        Check.isTrue(samePixels(part.view(), ras.pixels()), "the changed part is all that changed")?;
+    }
+    let row = inked * 300;
+    var drawn = false;
+    for (p in ras.pixels()[row..row + 300]) {
+        drawn = drawn || p != ras.pixels()[0];
+    }
+    return Check.isTrue(drawn, "the letter is drawn there");
+}
+
+/// A font that comes after the layout is drawn at once, in boxes as wide as the text was without it. In the next frame
+/// the text has its own place, and nothing of the first is left.
+fn lateFont(tallest: u32) -> Result<void, TestFailure> {
+    let font = fontWithA(800, tallest);
+    var storage = heap(67108864);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = Raster.create(memory, RasterCapacity.of(300, 200));
+    Check.isTrue(ras.resize(300, 200), "fits")?;
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var damage = Damage.create(memory, 64);
+    var part = Vector<u32>.create();
+    var platform = platformAt(300.0, 200.0, -1.0, -1.0);
+    let clear = Color.hex(0xFFFFFFFF);
+    for (step in 0..2) {
+        ui.begin(mut platform);
+        ui.open(Style.column().id("page").w(Size.fixed(300.0)).h(Size.fixed(200.0)).pt(100.0).items(Items.Center));
+        ui.label("AAAA", TextStyle.inherit().size(30.0).color(0x000000FF));
+        ui.close();
+        Check.isTrue(ui.endFrame(mut platform, ras).isOk(), "frame fits")?;
+        if (step == 0) {
+            Check.isTrue(ras.loadFont(0, font.view()), "loads")?;
+        }
+        let _ = damage.plan(ui, ras, clear, 300, 200, 1.0);
+        Check.equalText(if (step == 0) "whole" else "part", if (damage.isWhole()) "whole" else "part")?;
+        damage.draw(mut ras, ui, clear);
+    }
+    for (p in ras.pixels()) {
+        part.push(p);
+    }
+    damage.invalidate();
+    let _ = damage.plan(ui, ras, clear, 300, 200, 1.0);
+    damage.draw(mut ras, ui, clear);
+    return Check.isTrue(samePixels(part.view(), ras.pixels()), "nothing is left of the first frame");
+}
+
+@test
+fn aTextWiderThanItWasMeasuredLeavesNothingBehind() -> Result<void, TestFailure> {
+    lateFont(800)?;
+    return lateFont(2400);
+}

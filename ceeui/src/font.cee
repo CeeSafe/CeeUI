@@ -16,6 +16,13 @@ public struct FontInfo {
     public ascent: f32;
     public descent: f32;
     public lineGap: f32;
+    /// How far its glyphs reach above and below (negative) the baseline, by its own word (head); 0 and 0 when it says
+    /// nothing.
+    highest: f32;
+    lowest: f32;
+    /// How far they reach to the left (negative) and to the right of where they start, by the same word.
+    leftmost: f32;
+    rightmost: f32;
     /// How heavy the face is: OS/2's weight class (400 regular, 700 bold), else 700 or 400 by head's bold bit.
     public weight: u32;
     locaFormat: u32;
@@ -255,6 +262,10 @@ public fn parseFontFace(d: Slice<u8>, face: u32) -> FontInfo? {
         ascent: round<f32>(i16at(d, hhea + 4)),
         descent: round<f32>(i16at(d, hhea + 6)),
         lineGap: round<f32>(i16at(d, hhea + 8)),
+        highest: round<f32>(i16at(d, head + 42)),
+        lowest: round<f32>(i16at(d, head + 38)),
+        leftmost: round<f32>(i16at(d, head + 36)),
+        rightmost: round<f32>(i16at(d, head + 40)),
         locaFormat: u16at(d, head + 50),
         numHmtx: hmtxs,
         cmap: cmap,
@@ -649,6 +660,25 @@ fn outlineOffset(d: Slice<u8>, f: FontInfo, glyph: u32) -> usize {
         next = u32at(d, base + 4) as usize;
     }
     return if (cur == next) 0 else f.glyf + cur;
+}
+
+/// The box of `glyph`'s outline in font units (y up) as the font says it, its left, bottom, right and top edge; all 0 for
+/// one without an outline. Null when only the outline itself says it: in a CFF font, off a variable font's default, and
+/// for one that leans.
+fn glyphBox(d: Slice<u8>, f: FontInfo, glyph: u32) -> [f32; 4]? {
+    if (f.glyf == 0 || f.loca == 0 || f.axes != 0 || f.slant != 0.0) {
+        return null;
+    }
+    let at = outlineOffset(d, f, glyph);
+    if (at == 0 || !valid(d, at, 10)) {
+        return [0.0f32; 4];
+    }
+    return [
+        round<f32>(i16at(d, at + 2)),
+        round<f32>(i16at(d, at + 4)),
+        round<f32>(i16at(d, at + 6)),
+        round<f32>(i16at(d, at + 8)),
+    ];
 }
 
 /// TtfReader::convert: appends the glyph's outline, offset by (ox, oy) font units, to `out`.
