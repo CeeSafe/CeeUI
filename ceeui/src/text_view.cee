@@ -826,9 +826,19 @@ impl Controls {
             let rowMarks = marksIn(marks, lineStart + range[0], lineStart + range[1]);
             let rowRtl = bidiParagraphRtl(rowText);
             let inRow = local - range[0];
-            var target: usize? = null;
+            // On macOS, Command with an arrow: to the line's ends as Home and End, and to the text's.
+            let toEnd: usize? = match (ui.textEnd) {
+                Some(TextEnd.Start) => Some(0),
+                Some(TextEnd.End) => Some(text.length),
+                Some(_) => {
+                    let at = ui.endPressed(lineText.length, bidiParagraphRtl(lineText)) ?? 0;
+                    Some(lineStart + at)
+                }
+                null => null,
+            };
+            var target = toEnd;
             for (right in [false, true]) {
-                if (!ui.keyHit(if (right) Key.Right else Key.Left)) {
+                if (toEnd != null || !ui.keyHit(if (right) Key.Right else Key.Left)) {
                     continue;
                 }
                 if (ui.wordModifierDown()) {
@@ -862,7 +872,9 @@ impl Controls {
             let page = truncate<usize>((viewH / lineH).floor().max(1.0));
             var steps: usize = 0;
             var down = false;
-            if (ui.keyHit(Key.Up)) {
+            if (toEnd != null) {
+                // The arrow is used.
+            } else if (ui.keyHit(Key.Up)) {
                 steps = 1;
             } else if (ui.keyHit(Key.Down)) {
                 steps = 1;
