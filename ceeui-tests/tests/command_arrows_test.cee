@@ -10,11 +10,14 @@ struct Texts {
     call: [u8; 64];
     callLength: usize;
     callEdit: TextEdit;
+    secret: FieldText;
+    masked: bool;
 }
 
 @builder fn textsView(app: borrow mut Texts, ui: borrow mut Ui) {
     VStack {
         TextField("View", mut app.view).id("view");
+        SecureField("Secret", mut app.secret).id("secret");
         TextEditor("Editor", mut app.editor).id("editor").frame(204.0, 100.0);
     }
 }
@@ -28,7 +31,14 @@ fn textsFrame(app: borrow mut Texts, ui: borrow mut Ui, platform: borrow mut Fak
     ui.setFocus(hashId(name));
     ui.open(Style.column().w(Size.fixed(300.0)));
     textsView(mut app, mut ui);
-    let _ = Controls.textField(mut ui, metrics, "call", mut app.call[..], mut app.callLength, mut app.callEdit);
+    let _ = if (app.masked) Controls.passwordField(
+        mut ui,
+        metrics,
+        "call",
+        mut app.call[..],
+        mut app.callLength,
+        mut app.callEdit,
+    ) else Controls.textField(mut ui, metrics, "call", mut app.call[..], mut app.callLength, mut app.callEdit);
     ui.close();
     finish(mut ui, mut platform)?;
     platform.pressed = 0;
@@ -71,6 +81,8 @@ fn someTexts(line: StringView, lines: StringView) -> Texts {
         call: [0u8; 64],
         callLength: line.length,
         callEdit: TextEdit.at(line.length),
+        secret: FieldText.of(line),
+        masked: false,
     };
     let b = line.bytes();
     for (i in 0..b.length) {
@@ -135,6 +147,26 @@ fn commandLeftIsTheEndOfARightToLeftLine() -> Result<void, TestFailure> {
     Check.equalText("רשאבת", app.view.view())?;
     Check.equalText("רשאבת", called(app))?;
     return Check.equalText("רשאבת\nגד", app.editor.view());
+}
+
+/// A password is drawn as dots, from the left, whatever its letters are.
+@test
+fn commandLeftIsTheStartOfAPassword() -> Result<void, TestFailure> {
+    var storage = heap(2097152);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(128));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.setSecondaryIsCommand(true);
+    var app = someTexts("אב", "");
+    app.masked = true;
+    for (name in ["secret", "call"]) {
+        textsFrame(mut app, mut ui, mut platform, name)?;
+        textsFrame(mut app, mut ui, mut platform, name)?;
+        jumpAndType(mut app, mut ui, mut platform, name, Key.Left, false, 'ש')?;
+        jumpAndType(mut app, mut ui, mut platform, name, Key.Right, false, 'ת')?;
+    }
+    Check.equalText("שאבת", app.secret.view())?;
+    return Check.equalText("שאבת", called(app));
 }
 
 @test
