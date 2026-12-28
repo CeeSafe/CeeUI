@@ -86,3 +86,58 @@ fn droppingATaskWaitsForAJobWaitingToSend() -> Result<void, TestFailure> {
     })!)!;
     return Ok(); // the Task's drop cancels, closes, and joins: the test ends instead of hanging
 }
+
+@test
+fn aTaskIsIdleOnceItsCancelledJobsHaveReturned() -> Result<void, TestFailure> {
+    var task = Task<u64>.create(1, null);
+    Check.isTrue(task.idle(), "no job yet")?;
+    // Two jobs that go on after they were cancelled, until the gate opens.
+    let gate = Arc<AtomicU32>.create(AtomicU32.create(0));
+    for (_ in 0..2) {
+        let open = gate.clone();
+        task.start(Box.create(move (_out: borrow TaskSender<u64>) => {
+            while (open.get().load() == 0) {
+                Thread.sleep(1);
+            }
+        })!)!;
+    }
+    Check.isTrue(task.running() && !task.idle(), "they run")?;
+    task.cancel();
+    Check.isTrue(!task.running() && !task.idle(), "cancelled, but not over")?;
+    gate.get().store(1);
+    while (!task.idle()) {
+        Thread.sleep(1);
+    }
+    return Ok();
+}
+
+@test
+fn aCancelledJobWaitingToSendBecomesIdle() -> Result<void, TestFailure> {
+    var task = Task<u64>.create(1, null);
+    let sent = Arc<AtomicU64>.create(AtomicU64.create(0));
+    let count = sent.clone();
+    // Room for one value and nobody polling: the job waits on its second send.
+    task.start(Box.create(move (out: borrow TaskSender<u64>) => {
+        while (out.send(1)) {
+            count.get().fetchAdd(1);
+        }
+    })!)!;
+    while (sent.get().load() == 0) {}
+    Thread.sleep(20);
+    task.cancel();
+    while (!task.idle()) {
+        Thread.sleep(1);
+    }
+    return Ok();
+}
+
+@test
+fn anIdleTaskKeepsWhatItsJobSent() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(16));
+    var task = Task<u64>.create(4, null);
+    task.start(Box.create(move (out: borrow TaskSender<u64>) => { out.send(7); })!)!;
+    while (!task.idle()) {}
+    return Check.isTrue(task.poll(mut ui) == Some(7), "the value is still there to take");
+}

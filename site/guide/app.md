@@ -577,13 +577,18 @@ In the frame, take every value that has arrived:
 | `Task<T>.create(capacity, waker)` | A task whose jobs can send `capacity` values ahead of the UI |
 | `start(job)` | Runs `job` on a new thread, and cancels the job before it |
 | `cancel()` | Cancels the running job: it sends nothing more, and what it sent is dropped |
-| `running()` | Whether the latest job is still running |
+| `running()` | Whether the latest job is still running. False at once after `cancel()` |
+| `idle()` | Whether every job has returned, the cancelled ones too, so that dropping the task waits for nothing |
 | `poll(mut ui)` | The next value the latest job sent, or null. A value asks for another frame |
 | `out.send(value)` | In a job: sends a value and wakes the window. False once the job was cancelled |
 | `out.cancelled()` | In a job: whether to stop |
 
 A job is not stopped from outside. It must check `send`'s result or `cancelled()` often and return. Dropping the
 `Task` cancels its jobs and waits for them, so no thread outlives it.
+
+That wait holds the window up when a job is slow to stop, as in a read from a network drive. To let go of such a task,
+`cancel()` it and keep it, for example in a list of tasks to drop. Drop it in a frame where `idle()` is true. A job wakes the
+window when it returns, so that frame comes by itself.
 
 The UI sees only the latest job's values. Starting a search again as the user types needs no bookkeeping: the
 earlier job's results never arrive.
