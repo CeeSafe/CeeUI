@@ -99,7 +99,7 @@ ui.close();
 | `roundedT(r)`, `roundedB(r)`, `roundedL(r)`, `roundedR(r)` | The two corners of one side |
 | `corners(c)` | Each corner's radius in points, from a `Corners` |
 | `border(width, color)` | A border on all sides |
-| `borderT`, `borderB`, `borderL`, `borderR` `(width, color)` | A border on one side |
+| `borderT`, `borderB`, `borderL`, `borderR` `(width, color)` | A border on one side; the other sides keep theirs, and the last colour counts for all |
 | `divide(width, color)` | Lines between the element's children; a colour of 0 keeps the border's colour |
 | `ring(width, color, offset)` | A ring around the element, `offset` points out from it |
 
