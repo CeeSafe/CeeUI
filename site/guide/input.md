@@ -137,7 +137,7 @@ The keys of `Key`:
 
 | Group | Keys |
 |---|---|
-| Editing | `Escape`, `Enter`, `Tab`, `Backspace`, `Delete` |
+| Editing | `Escape`, `Enter`, `Tab`, `Backspace`, `Delete`, `Insert` (Help on a Mac's own keyboard) |
 | Moving | `Left`, `Right`, `Up`, `Down`, `Home`, `End`, `PageUp`, `PageDown` |
 | Modifiers | `LeftShift`, `RightShift`, `LeftControl`, `RightControl`, `LeftAlt`, `RightAlt`, `LeftCommand`, `RightCommand` |
 | Function keys | `F1` to `F12` |
