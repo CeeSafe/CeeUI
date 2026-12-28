@@ -6,13 +6,13 @@ which commit to take, what is worth knowing first, and how to propose a change w
 ## What to take
 
 Name one commit or [release](https://github.com/CeeSafe/CeeUI/releases) for every CeeUI package, the same in each line. The
-newest release is 0.10.0.
+newest release is 0.11.0.
 
 ```toml
 [dependencies]
-ceeui = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.10.0", dir = "ceeui" }
-ceeui_fonts = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.10.0", dir = "ceeui-fonts" }
-ceeui_desktop = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.10.0", dir = "ceeui-desktop" }
+ceeui = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.11.0", dir = "ceeui" }
+ceeui_fonts = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.11.0", dir = "ceeui-fonts" }
+ceeui_desktop = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.11.0", dir = "ceeui-desktop" }
 ```
 
 Name `ceeui-svg`, `ceeui-webview` and `ceeui-pdf` the same way if you use them. A project that needs what came after the newest release
@@ -40,7 +40,7 @@ A project that will change CeeUI too can keep a clone beside its packages, and n
 
 ## Known traps
 
-Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.10.0 where it does not say otherwise.
+Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.11.0 where it does not say otherwise.
 
 - **A loop of your own from before 0.7.0 takes far more memory.** Give the raster its buffers with
   [`RasterStorage`](./desktop.md#the-raster), as `runApp` does: one program went from about 400 MB to 95 MB on Linux.
@@ -48,8 +48,8 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.10.0 w
 - **Before 0.9.0 `absolute()` or `fixed()` together with `clip()`**, inside a panel that clips or scrolls, leaves the
   panel's clip in force for everything declared after the panel. Put the clip on an inner element. From it, that is not
   needed.
-- **In 0.10.0 and before, `keyContext` comes before `registerFocusable`** for the same element. The other way round its keys
-  do nothing. After it, the order does not matter.
+- **Before 0.11.0 `keyContext` comes before `registerFocusable`** for the same element. The other way round its keys
+  do nothing. From it, the order does not matter.
 - **Before 0.8.0 the space bar reaches no key binding.** From it, `ctrl-space` works.
 - **Before 0.9.0 a key with an action also does what it does without.** A binding with Alt types its letter, and
   one with Command or Control and Enter puts a new line into an editor. From it, neither does.
@@ -65,7 +65,7 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.10.0 w
 - **Before 0.9.0 `ui.scrollTo` does nothing for a list that is not open yet**, so one that was hidden shows its top
   for a frame. From it, the list opens where it was told.
 - **Before 0.9.1 the wheel scrolls 2.5 times as far on macOS** as in the system's own panels. From it, as far.
-- **In 0.10.0 and before the mouse's middle button reaches no app.** After it, `ui.middlePressedOn(id)` tells of it, to
+- **Before 0.11.0 the mouse's middle button reaches no app.** From it, `ui.middlePressedOn(id)` tells of it, to
   close a tab with. A program that writes a whole `Pointer { … }` itself gives it three more fields, or begins with `Pointer.at`.
 - **On macOS, while a web page has the keys, `ui.windowFocused()` is false**, as a page is a window of its own there. From
   0.9.1, the modifier keys count as held all the same.
@@ -79,34 +79,34 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.10.0 w
 - **Before 0.10.0 no text has a line through it or under it.** From it, a look has `strikethrough()` and
   `underline()`. A program that makes a `TextRun` itself gives it `struck` and `underlined`, and a `Backend` that draws text
   itself draws the lines, at `run.lineBox`.
-- **In 0.10.0 and before, `ceeui-svg` leaves out a picture's text** without a word: an icon that is a letter in a box is an empty
-  box. After it, text is drawn. A program that draws the shapes itself has the texts from `icon.textAt(k)`,
+- **Before 0.11.0 `ceeui-svg` leaves out a picture's text** without a word: an icon that is a letter in a box is an empty
+  box. From it, text is drawn. A program that draws the shapes itself has the texts from `icon.textAt(k)`,
   in a box `icon.boxWidth` by `icon.boxHeight`.
-- **In 0.10.0 and before, `Items.Baseline` puts texts on one line only where their line heights are as large as their
-  letters.** After it, with any `leading`.
-- **In 0.10.0 and before, monospaced text on macOS is in Courier New**, whose letters are thin. After it, it is in Menlo, whose
+- **Before 0.11.0 `Items.Baseline` puts texts on one line only where their line heights are as large as their
+  letters.** From it, with any `leading`.
+- **Before 0.11.0 monospaced text on macOS is in Courier New**, whose letters are thin. From it, it is in Menlo, whose
   letters are taller and 0.3% wider.
-- **Dropping a `Task` waits for its jobs**, also for a cancelled one in a slow read. In 0.10.0 and before nothing says when that
-  is over. After it, `cancel()` the task and drop it once it is [`idle()`](./app.md#background-work).
+- **Dropping a `Task` waits for its jobs**, also for a cancelled one in a slow read. Before 0.11.0 nothing says when that
+  is over. From it, `cancel()` the task and drop it once it is [`idle()`](./app.md#background-work).
 - **Copy and paste through a control have an end**: 256 KiB in a `runApp` app, `UiCapacity.clipboardBytes`. A longer text is
   not copied or cut, and a longer paste is cut short. For more, use the window's own `clipboardText`. **Before 0.10.0**
   the end is 16 KiB, a multi-line editor pastes 4 KiB at most, and a longer Cut loses the rest.
-- **Icons of a shell's prompt are boxes**, as they are characters for private use. In 0.10.0 and before, load a font with them
-  yourself and add it with `raster.addFallback`. After it, use `raster.addPrivateFallback`, which leaves other text alone. A
+- **Icons of a shell's prompt are boxes**, as they are characters for private use. Before 0.11.0 load a font with them
+  yourself and add it with `raster.addFallback`. From it, use `raster.addPrivateFallback`, which leaves other text alone. A
   program with its own loop can name the fonts instead: [`SystemFonts.privateUseFrom`](./text.md#system-fonts-as-fallbacks).
-- **Key bindings have a key before the app does.** In 0.10.0 and before, an app that wants it first needs a
-  `Platform` of its own around the window's. After it, [`takesKey`](./input.md#keys-before-the-frame) gives it each key first.
-- **Icons from a font stand on the baseline**, which looks too high beside letters. In 0.10.0 and before they cannot be moved.
-  After it, [`raster.setFontRise`](./text.md#icons-beside-letters) moves them.
+- **Key bindings have a key before the app does.** Before 0.11.0 an app that wants it first needs a
+  `Platform` of its own around the window's. From it, [`takesKey`](./input.md#keys-before-the-frame) gives it each key first.
+- **Icons from a font stand on the baseline**, which looks too high beside letters. Before 0.11.0 they cannot be moved.
+  From it, [`raster.setFontRise`](./text.md#icons-beside-letters) moves them.
 - **A border has one colour**, that of the last call. **Before 0.9.0 `borderR` then `borderB` leaves only the line
   below**: use `borderSides` for both. From it, each keeps the sides given before.
-- **A frame with too many elements is lost whole.** In 0.10.0 and before nothing tells how much room is left. After it,
+- **A frame with too many elements is lost whole.** Before 0.11.0 nothing tells how much room is left. From it,
   [`ui.roomLeft()`](./frame.md#capacity) does, while the frame is made.
 - **A list forgets its place** in the first frame that does not show it.
 - **Before 0.9.0 a held letter does not repeat on macOS**, and an app cannot come to the front after a drop. From
   it, there are [`repeatHeldLetters`](./desktop.md#held-letters) and [`bringToFront`](./desktop.md#the-window-in-use).
-- **In 0.10.0 and before, a rare sign can change the look of all Arabic or Hebrew** until the program ends: the font found for
-  the sign has such letters too, and keeps them. After it, each script has [the font that is best for
+- **Before 0.11.0 a rare sign can change the look of all Arabic or Hebrew** until the program ends: the font found for
+  the sign has such letters too, and keeps them. From it, each script has [the font that is best for
   it](./text.md#system-fonts-as-fallbacks).
 - **Before 0.9.0 a few signs are empty boxes on macOS**, such as the long arrow ⟷: they came from its LastResort
   font. From it, they come from a font that has them.
