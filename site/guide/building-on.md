@@ -6,13 +6,13 @@ which commit to take, what is worth knowing first, and how to propose a change w
 ## What to take
 
 Name one commit or [release](https://github.com/CeeSafe/CeeUI/releases) for every CeeUI package, the same in each line. The
-newest release is 0.8.0.
+newest release is 0.9.0.
 
 ```toml
 [dependencies]
-ceeui = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.8.0", dir = "ceeui" }
-ceeui_fonts = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.8.0", dir = "ceeui-fonts" }
-ceeui_desktop = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.8.0", dir = "ceeui-desktop" }
+ceeui = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.9.0", dir = "ceeui" }
+ceeui_fonts = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.9.0", dir = "ceeui-fonts" }
+ceeui_desktop = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.9.0", dir = "ceeui-desktop" }
 ```
 
 Name `ceeui-svg` and `ceeui-webview` the same way if you use them. A project that needs what came after the newest release
@@ -40,38 +40,41 @@ A project that will change CeeUI too can keep a clone beside its packages, and n
 
 ## Known traps
 
-Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.8.0 where it does not say otherwise.
+Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.9.0 where it does not say otherwise.
 
 - **A loop of your own from before 0.7.0 takes far more memory.** Give the raster its buffers with
   [`RasterStorage`](./desktop.md#the-raster), as `runApp` does: one program went from about 400 MB to 95 MB on Linux.
 - **A frame with more elements than `AppRoom.elements` is not laid out at all.** Ask for more room at the start.
-- **In 0.8.0 and before, `absolute()` or `fixed()` together with `clip()`**, inside a panel that clips or scrolls, leaves the
-  panel's clip in force for everything declared after the panel. Put the clip on an inner element. After it, that is not
+- **Before 0.9.0 `absolute()` or `fixed()` together with `clip()`**, inside a panel that clips or scrolls, leaves the
+  panel's clip in force for everything declared after the panel. Put the clip on an inner element. From it, that is not
   needed.
 - **`keyContext` comes before `registerFocusable`** for the same element. The other way round its keys do nothing.
 - **Before 0.8.0 the space bar reaches no key binding.** From it, `ctrl-space` works.
-- **In 0.8.0 and before, a key with an action also does what it does without.** A binding with Alt types its letter, and
-  one with Command or Control and Enter puts a new line into an editor. After it, neither does.
-- **In 0.8.0 and before, Tab always moves the focus.** After it, a control keeps one with `ui.takeTab()`.
-- **In 0.8.0 and before, a `Ui` has room for 128 key bindings**, and `ui.bind` only gives false for one more. After it,
+- **Before 0.9.0 a key with an action also does what it does without.** A binding with Alt types its letter, and
+  one with Command or Control and Enter puts a new line into an editor. From it, neither does.
+- **Before 0.9.0 Tab always moves the focus.** From it, a control keeps one with `ui.takeTab()`.
+- **Before 0.9.0 a `Ui` has room for 128 key bindings**, and `ui.bind` only gives false for one more. From it,
   there is room for 512.
-- **In 0.8.0 and before, Command with an arrow moves the caret by one place on macOS**, and Command with Up does nothing in a
-  field. After it, they go to the ends of the line and of the text.
-- **In 0.8.0 and before, the wheel's sideways part is dropped**, and a panel that scrolls only sideways keeps the wheel from
-  the list it stands in. After it, neither is so.
-- **In 0.8.0 and before, the wheel scrolls 2.5 times as far on macOS** as in the system's own panels. After it, as far.
-- **In 0.8.0 and before, a list's rows that are drag sources take the list along** when the mouse drags one. After it, the
+- **Before 0.9.0 Command with an arrow moves the caret by one place on macOS**, and Command with Up does nothing in a
+  field. From it, they go to the ends of the line and of the text.
+- **Before 0.9.0 the wheel's sideways part is dropped**, and a panel that scrolls only sideways keeps the wheel from
+  the list it stands in. From it, neither is so.
+- **Before 0.9.0 a list's rows that are drag sources take the list along** when the mouse drags one. From it, the
   list stays, and the wheel scrolls it.
-- **In 0.8.0 and before, `ui.scrollTo` does nothing for a list that is not open yet**, so one that was hidden shows its top
-  for a frame. After it, the list opens where it was told.
+- **Before 0.9.0 `ui.scrollTo` does nothing for a list that is not open yet**, so one that was hidden shows its top
+  for a frame. From it, the list opens where it was told.
+- **In 0.9.0 and before, the wheel scrolls 2.5 times as far on macOS** as in the system's own panels. After it, as far.
 - **Copy and paste through a control end at 16 KiB.** For more, use the window's own `clipboardText`.
-- **`borderR` then `borderB` leaves only the line below.** Use `borderSides` for both.
+- **A border has one colour**, that of the last call. **Before 0.9.0 `borderR` then `borderB` leaves only the line
+  below**: use `borderSides` for both. From it, each keeps the sides given before.
 - **A list forgets its place** in the first frame that does not show it.
-- **In 0.8.0 and before, a held letter does not repeat on macOS**, and an app cannot come to the front after a drop. After
+- **Before 0.9.0 a held letter does not repeat on macOS**, and an app cannot come to the front after a drop. From
   it, there are [`repeatHeldLetters`](./desktop.md#held-letters) and [`bringToFront`](./desktop.md#the-window-in-use).
-- **In 0.8.0 and before, a few signs are empty boxes on macOS**, such as the long arrow ⟷: they came from its LastResort
-  font. After it, they come from a font that has them.
-- **Every program has the layout inspector on Ctrl+Alt+I**, or Cmd+Option+I. After 0.8.0, `ui.unbind` takes the
+- **Before 0.9.0 a few signs are empty boxes on macOS**, such as the long arrow ⟷: they came from its LastResort
+  font. From it, they come from a font that has them.
+- **Before 0.9.0 an Android app closes when the phone's colours change**, as with a new wallpaper. From it, an app
+  packed with Android's SDK 36 or later stays open.
+- **Every program has the layout inspector on Ctrl+Alt+I**, or Cmd+Option+I. From 0.9.0, `ui.unbind` takes the
   key away.
 - **Before 0.8.0 an app cannot ask whether the system is light or dark.** From it, `followsSystemLook` and
   [`LookWatch`](./desktop.md#light-and-dark-mode) tell.
