@@ -637,3 +637,29 @@ Found while giving a Button a style (2026-12-24, ceesafec 0.95.121):
   ```
 
   A program that asks `isOk()` whether a file is there takes it for missing. `moveToTrash` asks Windows in C instead.
+
+## T. Found while scrolling sideways (2026-12-28, ceesafec 0.95.127)
+
+- **On X11 a sideways turn of the wheel has the other sign.** `WindowEvent.Wheel(dx, dy)` has `dx` above 0 for a turn to the
+  right there (button 7), and for one to the left on macOS, Windows and Wayland, as `dy` above 0 is a turn up on all four.
+  Read in `runtime/hosted/ceesafe_rt_window.c`, where only X11 does not turn the system's sign; its documentation says
+  nothing of `dx`. A program that prints it:
+
+  ```ceesafe
+  fn main() -> i32 {
+      var window = match (Window.open("Wheel", 300, 200)) {
+          Ok(w) => w,
+          Err(_) => { return 1; }
+      };
+      loop {
+          match (window.nextEvent()) {
+              Some(WindowEvent.Wheel(dx, _)) => { Console.writeLine($"{dx}"); }
+              Some(WindowEvent.Closed) => { return 0; }
+              Some(_) => {}
+              null => { window.waitEvent(1000); }
+          }
+      }
+  }
+  ```
+
+  `ceeui-desktop` turns it for X11 (`DesktopPlatform.wheelToRight`). When this is fixed, that goes in the same change.

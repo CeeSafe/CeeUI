@@ -69,7 +69,7 @@ A screen reader's activation of an element counts as a click and as a press on i
 | `down` | The primary button is held |
 | `pressed`, `released` | It went down, or came up, this frame |
 | `secondaryDown`, `secondaryPressed` | The same for the secondary button |
-| `wheel` | The wheel's movement this frame |
+| `wheel` | The wheel's movement this frame, up and down (`y`) and sideways (`x`) |
 
 `ui.pressCount()` counts presses in quick succession: 2 for a double click, 3 for a triple.
 
@@ -319,7 +319,7 @@ The user scrolls it in these ways:
 
 | Input | What it does |
 |---|---|
-| The wheel | Scrolls the deepest scroll container under the pointer that can move |
+| The wheel, or two fingers on a trackpad | Scrolls the deepest scroll container under the pointer that has more to show in that direction: over a wide table in a list, up and down scroll the list, and sideways the table |
 | A drag with the mouse | Drags the content, and its release carries on with momentum |
 | The scroll bar | A thumb is drawn along the right edge while the content is taller; dragging it scrolls |
 | A finger's pan | Scrolls along the pan's axis, and its release flings the content |

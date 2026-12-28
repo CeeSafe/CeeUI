@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: MIT
+// The wheel: each way it turns goes to the deepest container under the pointer that has more to show that way.
+
+import ceeui;
+import ceeui_desktop;
+
+/// A list of 60 by 50 points, 200 high in all, that begins with a table 160 wide which scrolls only sideways.
+fn listWithATable(ui: borrow mut Ui) {
+    ui.open(Style.column().id("list").w(Size.fixed(60.0)).h(Size.fixed(50.0)).scroll(ScrollAxis.Vertical));
+    ui.open(Style.row().id("table").w(Size.fixed(60.0)).h(Size.fixed(40.0)).shrink0().scroll(ScrollAxis.Horizontal));
+    ui.open(Style.box().w(Size.fixed(160.0)).h(Size.fixed(40.0)).shrink0());
+    ui.close();
+    ui.close();
+    ui.open(Style.box().w(Size.fixed(60.0)).h(Size.fixed(160.0)).shrink0());
+    ui.close();
+    ui.close();
+}
+
+fn turned(x: f32, y: f32) -> Result<[f32; 2], TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, 10.0, 10.0); // over the table
+    for (frame in 0..3) {
+        platform.pointerState.wheel = if (frame == 2) Vec2 { x: x, y: y } else Vec2.zero();
+        ui.begin(mut platform);
+        listWithATable(mut ui);
+        ui.endFrame(mut platform, ClayMeasure { unused: 0 })!;
+    }
+    return Ok([ui.scrollOffset("table").x, ui.scrollOffset("list").y]);
+}
+
+@test
+fn aTableThatScrollsSidewaysLeavesTheListItsWheel() -> Result<void, TestFailure> {
+    let down = turned(0.0, -3.0)?;
+    expect("the list moves", down[1], -30.0)?;
+    expect("the table does not", down[0], 0.0)?;
+    let right = turned(-3.0, 0.0)?;
+    expect("sideways the table moves", right[0], -30.0)?;
+    expect("and the list does not", right[1], 0.0)?;
+    let far = turned(-100.0, -90.0)?;
+    expect("both at once, to the table's end", far[0], -100.0)?;
+    return expect("and the list's", far[1], -150.0);
+}
+
+/// Two fingers that move down also move a little to a side.
+@test
+fn aListDoesNotSwayAsItScrolls() -> Result<void, TestFailure> {
+    let down = turned(-1.0, -3.0)?;
+    expect("down only", down[0], 0.0)?;
+    let right = turned(-3.0, -1.0)?;
+    return expect("sideways only", right[1], 0.0);
+}
+
+@test
+fn theWindowsWheelTurnsBothWays() -> Result<void, TestFailure> {
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    platform.apply(WindowEvent.Wheel(1.0, 2.0));
+    Check.isTrue(platform.pointer().wheel.x == 2.5 && platform.pointer().wheel.y == 5.0, "in its units")?;
+    platform.endFrame();
+    platform.wheelToRight = true; // as X11 tells it
+    platform.apply(WindowEvent.Wheel(1.0, 0.0));
+    return Check.isTrue(platform.pointer().wheel.x == -2.5, "to the right is below 0");
+}
