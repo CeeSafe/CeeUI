@@ -117,3 +117,105 @@ fn theUiKnowsWhetherItsWindowIsInUse() -> Result<void, TestFailure> {
     ui.begin(mut platform);
     return Check.isTrue(ui.windowFocused(), "and came back");
 }
+
+/// macOS tells of no modifier key by itself: the platform asks for those held now.
+@test
+fn aModifierKeyByItselfIsSeen() -> Result<void, TestFailure> {
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    platform.setModifiers(WindowModifiers { shift: false, control: false, alt: true, command: true });
+    Check.isTrue(platform.keyDown(Key.LeftAlt) && platform.keyDown(Key.LeftCommand), "both went down")?;
+    Check.isFalse(platform.keyDown(Key.LeftShift) || platform.keyDown(Key.LeftControl), "and no other")?;
+    platform.endFrame();
+    platform.setModifiers(held(false, false));
+    Check.isFalse(platform.keyDown(Key.LeftAlt) || platform.keyDown(Key.LeftCommand), "both went up")?;
+    // Another window has the keys now.
+    platform.apply(WindowEvent.Focus(false));
+    platform.setModifiers(held(true, false));
+    return Check.isFalse(platform.keyDown(Key.LeftShift), "a window not in use has no keys");
+}
+
+@test
+fn aModifierLetGoRightAfterTheClickIsTheClicks() -> Result<void, TestFailure> {
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    platform.apply(WindowEvent.PointerButton(WindowButton.Primary, true, 10.0, 10.0), held(true, false));
+    platform.setModifiers(held(false, false));
+    Check.isTrue(platform.keyDown(Key.LeftShift), "Shift was held at the click")?;
+    Check.isTrue(platform.wantsFrame, "the next frame is to come at once")?;
+    platform.endFrame();
+    platform.setModifiers(held(false, false));
+    return Check.isFalse(platform.keyDown(Key.LeftShift) || platform.wantsFrame, "and has it up");
+}
+
+/// X11 and Wayland tell of a modifier key with the modifiers from before it, and Windows with those after it.
+@test
+fn aModifierKeyOfItsOwnCounts() -> Result<void, TestFailure> {
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    let left = WindowKey.Other(0xffe3); // X11's Control_L
+    platform.apply(WindowEvent.Key(left, true, false, held(true, false)));
+    Check.isTrue(platform.keyDown(Key.LeftControl) && platform.keyDown(Key.LeftShift), "Control came to Shift")?;
+    platform.endFrame();
+    platform.apply(WindowEvent.Key(left, false, false, held(true, true)));
+    Check.isFalse(platform.keyDown(Key.LeftControl), "Control went up")?;
+    Check.isTrue(platform.keyDown(Key.LeftShift), "Shift did not")?;
+    platform.endFrame();
+    platform.apply(WindowEvent.Key(WindowKey.Other(17), true, false, held(false, true))); // Windows' VK_CONTROL
+    return Check.isTrue(platform.keyDown(Key.LeftControl), "Windows tells it as it is");
+}
+
+@test
+fn aModifierIsHeldUntilBothOfItsKeysAreUp() -> Result<void, TestFailure> {
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    let left = WindowKey.Other(0xffe1); // X11's Shift_L and Shift_R
+    let right = WindowKey.Other(0xffe2);
+    platform.apply(WindowEvent.Key(left, true, false, held(false, false)));
+    platform.apply(WindowEvent.Key(right, true, false, held(true, false)));
+    platform.apply(WindowEvent.Key(left, false, false, held(true, false)));
+    Check.isTrue(platform.keyDown(Key.LeftShift), "the right one is down still")?;
+    platform.apply(WindowEvent.Key(right, false, false, held(true, false)));
+    Check.isFalse(platform.keyDown(Key.LeftShift), "both are up")?;
+    // The left one went up while another window had the keys.
+    platform.apply(WindowEvent.Key(left, true, false, held(false, false)));
+    platform.apply(WindowEvent.Focus(false));
+    platform.apply(WindowEvent.Focus(true));
+    platform.apply(WindowEvent.Key(right, true, false, held(false, false)));
+    platform.apply(WindowEvent.Key(right, false, false, held(true, false)));
+    return Check.isFalse(platform.keyDown(Key.LeftShift), "none is down");
+}
+
+/// Shift and an arrow select also when both come and go before the frame, and an arrow before Shift moves.
+@test
+fn aModifierKeyDoesNotChangeTheKeyBeforeIt() -> Result<void, TestFailure> {
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    let shift = WindowKey.Other(0xffe1);
+    platform.apply(WindowEvent.Key(shift, true, false, held(false, false)));
+    platform.apply(WindowEvent.Key(WindowKey.Right, true, false, held(true, false)));
+    platform.apply(WindowEvent.Key(shift, false, false, held(true, false)));
+    Check.isTrue(platform.keyPressed(Key.Right) && platform.keyDown(Key.LeftShift), "Shift and the arrow")?;
+    platform.endFrame();
+    Check.isFalse(platform.keyDown(Key.LeftShift), "Shift went up in the next frame")?;
+    platform.apply(WindowEvent.Key(WindowKey.Right, false, false, held(false, false)));
+    platform.endFrame();
+    platform.apply(WindowEvent.Key(WindowKey.Right, true, false, held(false, false)));
+    platform.apply(WindowEvent.Key(shift, true, false, held(false, false)));
+    Check.isTrue(platform.keyPressed(Key.Right) && !platform.keyDown(Key.LeftShift), "the arrow alone")?;
+    platform.endFrame();
+    return Check.isTrue(platform.keyDown(Key.LeftShift), "Shift went down in the next frame");
+}
+
+@test
+fn theSecondaryModifierIsTheSystems() -> Result<void, TestFailure> {
+    var storage = zeros(PANE_BYTES);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    platform.setModifiers(WindowModifiers { shift: false, control: false, alt: false, command: true });
+    ui.setSecondaryIsCommand(true);
+    ui.begin(mut platform);
+    Check.isTrue(ui.secondaryModifierDown(), "Command on macOS")?;
+    ui.setSecondaryIsCommand(false);
+    ui.begin(mut platform);
+    Check.isFalse(ui.secondaryModifierDown(), "and not elsewhere")?;
+    platform.setModifiers(held(false, true));
+    ui.begin(mut platform);
+    return Check.isTrue(ui.secondaryModifierDown(), "but Control");
+}

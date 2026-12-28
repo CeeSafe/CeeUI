@@ -126,7 +126,12 @@ The built-in slider, scroll bars and text selection capture in this way. See [Co
 | `ui.keyRepeated(key)` | The system's key repeat fired this frame |
 | `ui.keyHit(key)` | Pressed or repeated this frame |
 | `ui.shiftDown()` | Either Shift key is held |
+| `ui.secondaryModifierDown()` | The key that `secondary-` stands for in a binding is held: Command on macOS, Control elsewhere |
 | `ui.wordModifierDown()` | The key that makes an arrow move by words is held: Option on macOS, Control elsewhere |
+
+A modifier key counts from when it goes down to when it goes up, also when no other key is pressed with it, and only while
+the window is in use. Of a pair the platforms set the left one, whichever was pressed. Where either will do, use the
+queries above, or ask for both.
 
 The keys of `Key`:
 
@@ -134,7 +139,7 @@ The keys of `Key`:
 |---|---|
 | Editing | `Escape`, `Enter`, `Tab`, `Backspace`, `Delete` |
 | Moving | `Left`, `Right`, `Up`, `Down`, `Home`, `End`, `PageUp`, `PageDown` |
-| Modifiers | `LeftShift`, `RightShift`, `LeftControl`, `RightControl`, `LeftAlt`, `RightAlt` |
+| Modifiers | `LeftShift`, `RightShift`, `LeftControl`, `RightControl`, `LeftAlt`, `RightAlt`, `LeftCommand`, `RightCommand` |
 | Function keys | `F1` to `F12` |
 
 ```ceesafe
