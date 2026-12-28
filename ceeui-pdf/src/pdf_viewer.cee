@@ -1,0 +1,391 @@
+// SPDX-License-Identifier: MIT
+// A PDF file in a window: its pages in CeeUI's page view (fitted to the width, scrolled, zoomed by two fingers or a double
+// tap), and a bar of Print, Share and Save. The system draws the pages (the standard library's PdfDocument, CeeSafe
+// ADR 0418), into the raster's images: only those near the screen, as wide as the view shows them, and one a frame, so
+// that no frame waits for more than one.
+//
+// The program owns a PdfViewer:
+//   - `open` a file, and `close` lets it go;
+//   - in a frame, `bar` and `show`;
+//   - after the frame, `after`: it draws the pages, and does what a button asked for;
+//   - `outcome` says what came of the last button, for the program to tell in its own words.
+
+import ceeui;
+
+/// The most pages one PDF shows.
+public const PDF_MOST_PAGES: usize = 500;
+
+/// The most pixels one page is drawn with: a page zoomed further is drawn larger from them.
+const PAGE_MOST_PIXELS: usize = 6000000;
+/// A page with less room than this many pixels across is not drawn.
+const PAGE_LEAST_WIDTH: usize = 64;
+
+/// Whether this system draws a PDF's pages (false on Linux and FreeBSD): a program with pictures of its own pages can
+/// show those instead.
+public fn systemDrawsPdf() -> bool => match (PdfDocument.open("")) {
+    Err(PdfError.Unsupported) => false,
+    _ => true,
+};
+
+/// What the viewer's bar asks for.
+public enum PdfAction {
+    /// The system's print dialog for the file.
+    Print,
+    /// The system's share sheet with the file (iOS, Android, macOS).
+    Share,
+    /// The system's save dialog (on a phone, its picker of where to keep the file).
+    Save,
+}
+
+/// What came of a button.
+public enum PdfOutcome {
+    /// Printed (sent to the printer), saved, or the share sheet shown.
+    Done(PdfAction),
+    /// The dialog was cancelled.
+    Cancelled(PdfAction),
+    /// This system has no such dialog (no share sheet on Windows and Linux): the button is not offered again.
+    Unsupported(PdfAction),
+    /// The system refused or failed.
+    Failed(PdfAction),
+}
+
+/// The names of the viewer's buttons, in the program's language: what a screen reader says for each icon.
+public struct PdfBarText<region r> {
+    public print: StringView<r>;
+    public share: StringView<r>;
+    public save: StringView<r>;
+}
+
+/// One PDF in a page view, the raster images its pages are drawn in, and its bar's buttons.
+public struct PdfViewer {
+    /// The first page's image handle; page i's is this plus i.
+    base: u32;
+    /// The file asked for (empty for none), and how many times one was asked for: the same path opened again (a new
+    /// report written over the last) is read again.
+    file: String;
+    opens: u64;
+    /// The open whose pages the raster holds.
+    loaded: u64;
+    document: PdfDocument?;
+    pages: Vector<PageImage>;
+    /// The width each page's image was drawn at (0 for none).
+    drawn: Vector<usize>;
+    pageView: PageView;
+    /// The file was read (or could not be).
+    opened: bool;
+    failed: PdfError?;
+    /// A button pressed, for `run`; what came of the last one.
+    asked: PdfAction?;
+    last: PdfOutcome?;
+    /// The system has no share sheet: Share is not offered.
+    noShare: bool;
+    /// How many images from `base` on are of a file no longer shown.
+    stale: usize;
+    /// The pages near the screen when a page was last drawn small for want of room, and whether one was.
+    tight: bool;
+    tightFirst: usize;
+    tightEnd: usize;
+
+    /// A viewer with nothing open, its pages' images from handle `base` on.
+    public fn create(base: u32) -> PdfViewer => PdfViewer {
+        base: base,
+        file: String.create(),
+        opens: 0,
+        loaded: 0,
+        document: null,
+        pages: Vector<PageImage>.create(),
+        drawn: Vector<usize>.create(),
+        pageView: PageView.create(),
+        opened: false,
+        failed: null,
+        asked: null,
+        last: null,
+        noShare: false,
+        stale: 0,
+        tight: false,
+        tightFirst: 0,
+        tightEnd: 0,
+    };
+
+    /// Shows the PDF at `path`: read at the next `update`, from its first page, unzoomed.
+    public fn open(borrow mut this, path: StringView) {
+        this.file = String.from(path);
+        this.opens += 1;
+        this.opened = false;
+        this.failed = null;
+        this.asked = null;
+        this.last = null;
+        this.pages = Vector<PageImage>.create();
+        this.pageView = PageView.create();
+    }
+
+    /// Shows nothing: the pages' images go at the next `update`.
+    public fn close(borrow mut this) {
+        this.open("");
+    }
+
+    /// The file shown; empty when none.
+    public fn path(borrow this) -> StringView => this.file.view();
+
+    /// A file is open (it may still be being read, or have failed).
+    public fn isOpen(borrow this) -> bool => this.file.length > 0;
+
+    /// The file is read and its pages can be shown.
+    public fn ready(borrow this) -> bool => this.file.length > 0 && this.opened && this.failed == null;
+
+    /// Still to be read (the next `update` reads it).
+    public fn reading(borrow this) -> bool => this.file.length > 0 && !this.opened;
+
+    /// Why the file is not shown, once it was tried.
+    public fn failure(borrow this) -> PdfError? => this.failed;
+
+    /// How many pages it shows.
+    public fn pageCount(borrow this) -> usize => this.pages.length;
+
+    /// The page view's state: how far it is zoomed, which pages the last frame showed.
+    public fn view(borrow this) -> PageView => this.pageView;
+
+    /// What came of the last button, once `run` ran it; null before (or after `clearOutcome`).
+    public fn outcome(borrow this) -> PdfOutcome? => this.last;
+
+    /// Forgets the last outcome (the program has told it).
+    public fn clearOutcome(borrow mut this) {
+        this.last = null;
+    }
+
+    /// The bar: Print, Share (where the system has a share sheet) and Save as symbols, in a row that follows the layout's
+    /// direction and wraps in a narrow window. `text` names them for a screen reader; their ids are made from `name`.
+    /// Nothing until the file is ready. `after` does what was pressed.
+    public fn bar(borrow mut this, ui: borrow mut Ui, name: StringView, text: PdfBarText) {
+        if (!this.ready()) {
+            return;
+        }
+        let h = hashId(name);
+        ui.open(Style.row().directed().wrap().gap(8.0).gapY(8.0));
+        if (Controls.symbolButtonHash(mut ui, h ^ 0x5052494E, "printer", text.print)) {
+            this.press(PdfAction.Print);
+        }
+        if (!this.noShare && Controls.symbolButtonHash(mut ui, h ^ 0x53484152, "square.and.arrow.up", text.share)) {
+            this.press(PdfAction.Share);
+        }
+        if (Controls.symbolButtonHash(mut ui, h ^ 0x53415645, "square.and.arrow.down", text.save)) {
+            this.press(PdfAction.Save);
+        }
+        ui.close();
+    }
+
+    /// Asks for `action` as its button does (a program's own key or menu): run by `run` after the frame.
+    public fn press(borrow mut this, action: PdfAction) {
+        if (this.ready()) {
+            this.asked = Some(action);
+            this.last = null;
+        }
+    }
+
+    /// The button pressed and not yet run, if any.
+    public fn pending(borrow this) -> PdfAction? => this.asked;
+
+    /// Shows `pages`, which the program has drawn itself, for the open file: where the system draws none (Linux), or in a
+    /// test. Their images are the program's: `update` neither draws them nor lets them go.
+    public fn takePages(borrow mut this, pages: Vector<PageImage>) {
+        this.stale = this.stale.max(this.drawn.length);
+        this.drawn.clear();
+        this.document = null;
+        this.pages = pages;
+        this.opened = true;
+        this.failed = null;
+        this.loaded = this.opens;
+    }
+
+    /// The pages in the page view `name`, filling what holds it. Shows nothing until the file is ready: the program
+    /// says what it likes while `reading()` or on `failure()`.
+    public fn show(borrow mut this, ui: borrow mut Ui, name: StringView) {
+        if (!this.ready()) {
+            return;
+        }
+        ui.pageView(mut this.pageView, name, this.pages.view());
+    }
+
+    /// After a frame, the button pressed in it: the system's dialog for the file, `title` the save dialog's title and
+    /// `fileName` the name it is saved under and the print job's name. Returns when the dialog does (at once
+    /// where the system does not wait); whether a button was run (`outcome` says what came of it).
+    public fn run(borrow mut this, window: borrow mut Window, title: StringView, fileName: StringView) -> bool {
+        let action = match (this.asked) {
+            Some(a) => a,
+            null => { return false; }
+        };
+        this.asked = null;
+        let file = this.file.view();
+        this.last = Some(match (action) {
+            PdfAction.Print => match (FileDialog.printFile(mut window, fileName, file)) {
+                Ok(true) => PdfOutcome.Done(action),
+                Ok(false) => PdfOutcome.Cancelled(action),
+                Err(WindowError.Unsupported) => PdfOutcome.Unsupported(action),
+                Err(_) => PdfOutcome.Failed(action),
+            },
+            PdfAction.Share => match (ShareSheet.share(mut window, [file][0..1], "")) {
+                Ok() => PdfOutcome.Done(action),
+                Err(WindowError.Unsupported) => PdfOutcome.Unsupported(action),
+                Err(_) => PdfOutcome.Failed(action),
+            },
+            PdfAction.Save => match (FileDialog.exportFile(mut window, title, file, fileName)) {
+                Ok(true) => PdfOutcome.Done(action),
+                Ok(false) => PdfOutcome.Cancelled(action),
+                Err(WindowError.Unsupported) => PdfOutcome.Unsupported(action),
+                Err(_) => PdfOutcome.Failed(action),
+            },
+        });
+        match (this.last) {
+            Some(PdfOutcome.Unsupported(PdfAction.Share)) => { this.noShare = true; }
+            _ => {}
+        }
+        return true;
+    }
+
+    /// After each frame, in an app's `after`: `update`, with another frame when it changed something, and then `run`.
+    /// `title` is the save dialog's, and `fileName` the name the file is saved and printed under.
+    public fn after(
+        borrow mut this,
+        ui: borrow mut Ui,
+        window: borrow mut Window,
+        raster: borrow mut Raster,
+        title: StringView,
+        fileName: StringView,
+    ) {
+        let changed = this.update(mut raster, ui.screenSize());
+        if (this.run(mut window, title, fileName) || changed) {
+            ui.requestFrame();
+        }
+    }
+
+    /// The work with the raster, which `after` does: it lets the last file's images go and reads the new file, or draws
+    /// one page that the view shows and that is not drawn at its width. `screen` is the size the frame was laid out in.
+    /// Whether anything changed, so that another frame is wanted.
+    public fn update(borrow mut this, raster: borrow mut Raster, screen: Dims) -> bool {
+        if (this.loaded != this.opens) {
+            this.stale = this.stale.max(this.drawn.length);
+            this.document = null;
+            this.drawn.clear();
+            this.loaded = this.opens;
+            this.tight = false;
+            this.dropStale(mut raster);
+            if (this.file.length == 0) {
+                return true;
+            }
+        }
+        this.dropStale(mut raster);
+        if (this.reading()) {
+            this.read();
+            return true;
+        }
+        // What the raster let go for room, and the last frame drew: to be drawn again.
+        for (handle in raster.missingImages()) {
+            if (handle >= this.base && ((handle - this.base) as usize) < this.drawn.length) {
+                this.drawn[(handle - this.base) as usize] = 0;
+            }
+        }
+        let view = this.pageView;
+        if (view.zooming || view.pageWidth <= 0.0 || screen.w <= 0.0) {
+            return false;
+        }
+        let document = match (borrow this.document) {
+            Some(d) => d,
+            null => { return false; }
+        };
+        // Other pages are near the screen: one that had too little room may have more now.
+        if (this.tight && (view.first != this.tightFirst || view.end != this.tightEnd)) {
+            this.tight = false;
+            for (i in view.first..view.end.min(this.drawn.length)) {
+                this.drawn[i] = 0;
+            }
+        }
+        let perPoint = round<f32>(raster.frameWidth()) / screen.w;
+        for (i in view.first..view.end.min(this.drawn.length)) {
+            let page = this.pages[i];
+            let wanted = truncate<usize>(saturatingTruncate<i64>((view.pageWidth * perPoint).round()).max(1));
+            if (this.drawn[i] == wanted) {
+                continue;
+            }
+            this.drawn[i] = wanted;
+            let shape = if (page.width > 0.0 && page.height > 0.0) page.height / page.width else 1.4142;
+            var w = wanted;
+            var h = truncate<usize>(saturatingTruncate<i64>((round<f32>(w) * shape).round()).max(1));
+            while (w > 1 && w * h > PAGE_MOST_PIXELS) {
+                w = (w * 3 / 4).max(1);
+                h = (h * 3 / 4).max(1);
+            }
+            // With too little room a page is drawn from fewer pixels, and with none at all it stays white: asking for
+            // another frame would only find the same.
+            var fits = raster.addImage(page.handle, w, h);
+            if (!fits) {
+                // The raster keeps what the last two frames drew: pages that have just left are let go here.
+                for (k in 0..this.drawn.length) {
+                    if (k < view.first || k >= view.end) {
+                        let _ = raster.removeImage(this.pages[k].handle);
+                        this.drawn[k] = 0;
+                    }
+                }
+                fits = raster.addImage(page.handle, w, h);
+            }
+            while (!fits && w > PAGE_LEAST_WIDTH) {
+                this.tight = true;
+                this.tightFirst = view.first;
+                this.tightEnd = view.end;
+                w = (w * 3 / 4).max(1);
+                h = (h * 3 / 4).max(1);
+                fits = raster.addImage(page.handle, w, h);
+            }
+            if (!fits) {
+                continue;
+            }
+            match (raster.imagePixelsMut(page.handle)) {
+                Some(pixels) => {
+                    if (document.render(i, truncate<u32>(w), truncate<u32>(h), pixels).isErr()) {
+                        for (k in 0..pixels.length) {
+                            pixels[k] = 0xFFFFFFFF;
+                        }
+                    }
+                }
+                null => {}
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /// Lets go of the images of a file no longer shown, but for those the program has drawn its own pages in.
+    fn dropStale(borrow mut this, raster: borrow mut Raster) {
+        for (k in 0..this.stale) {
+            let handle = this.base + truncate<u32>(k);
+            var taken = false;
+            for (page in this.pages[..]) {
+                taken = taken || page.handle == handle;
+            }
+            if (!taken) {
+                let _ = raster.removeImage(handle);
+            }
+        }
+        this.stale = 0;
+    }
+
+    fn read(borrow mut this) {
+        this.opened = true;
+        match (PdfDocument.open(this.file.view())) {
+            Ok(document) => {
+                var pages = Vector<PageImage>.create();
+                for (i in 0..document.pageCount().min(PDF_MOST_PAGES)) {
+                    let size = document.pageSize(i).ok() ?? PdfPageSize { width: 0.0, height: 0.0 };
+                    pages.push(PageImage {
+                        width: round<f32>(size.width),
+                        height: round<f32>(size.height),
+                        handle: this.base + truncate<u32>(i),
+                    });
+                    this.drawn.push(0);
+                }
+                this.pages = pages;
+                this.document = Some(document);
+            }
+            Err(e) => { this.failed = Some(e); }
+        }
+    }
+}

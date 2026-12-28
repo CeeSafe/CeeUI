@@ -15,7 +15,7 @@ ceeui_fonts = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.10.0", d
 ceeui_desktop = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.10.0", dir = "ceeui-desktop" }
 ```
 
-Name `ceeui-svg` and `ceeui-webview` the same way if you use them. A project that needs what came after the newest release
+Name `ceeui-svg`, `ceeui-webview` and `ceeui-pdf` the same way if you use them. A project that needs what came after the newest release
 takes `branch = "main"`, whose newest commit `ceesafec fetch` writes into `ceesafe.lock`, until the next one. Commit the lock.
 Move on with a change of its own, run your tests, and read what was merged since.
 

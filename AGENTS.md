@@ -20,6 +20,7 @@ The root is no package. Each directory with a `ceesafe.toml` is one, and command
 | The window, the clipboard, a screen reader | `ceeui-desktop/` |
 | Icons from SVG files | `ceeui-svg/` |
 | Web pages in a window | `ceeui-webview/` |
+| PDF files in a window | `ceeui-pdf/` |
 | A new app's files | `ceeui-pack/template/` |
 | The guide | `site/guide/*.md` |
 
