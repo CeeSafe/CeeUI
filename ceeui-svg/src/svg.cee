@@ -7,6 +7,8 @@ import ceeui;
 /// The most bytes of paths and the most shapes an icon has: a frame's room for paths is limited, and an icon is small.
 const MOST_PATH_BYTES: usize = 32768;
 const MOST_SHAPES: usize = 96;
+/// The most texts it has: one more is left out, and the icon is drawn without it.
+const MOST_TEXTS: usize = 32;
 /// How deep groups may be, and the most elements read: `<use>` can make a short file a long one.
 const MOST_DEPTH: usize = 32;
 const MOST_ELEMENTS: usize = 4096;
@@ -34,6 +36,25 @@ struct SvgShape {
     evenOdd: bool;
 }
 
+/// A text of an icon, on one line.
+struct SvgText {
+    text: String;
+    paint: Paint;
+    /// Where its baseline is, in the view box's units, and which part of it is at `x`.
+    x: f32;
+    y: f32;
+    anchor: SvgAnchor;
+    size: f32;
+    bold: bool;
+    italic: bool;
+    mono: bool;
+    /// How many of the icon's shapes are under it.
+    over: usize;
+}
+
+/// Which part of a text is at its `x`: SVG's `text-anchor`.
+public enum SvgAnchor { Start, Middle, End }
+
 /// An icon read from an SVG file, to draw with `Svg(icon)`. Read it once and keep it: a frame only draws it.
 public struct SvgIcon {
     /// The size the file gives it, in points: its `width` and `height`, else its view box's.
@@ -43,7 +64,8 @@ public struct SvgIcon {
     boxWidth: f32;
     boxHeight: f32;
     shapes: Vector<SvgShape>;
-    /// What the paths and gradients take of a frame's room.
+    texts: Vector<SvgText>;
+    /// What the paths, gradients and texts take of a frame's room.
     bytes: usize;
 }
 
@@ -63,6 +85,14 @@ struct Brush {
     /// one inside can undo.
     gone: bool;
     unseen: bool;
+    /// `font-size`, in the units of where it is said, and the rest of a text's look.
+    letters: f32;
+    bold: bool;
+    italic: bool;
+    mono: bool;
+    anchor: SvgAnchor;
+    /// How far a text's baseline is under its `y`, as a part of its size: `dominant-baseline`.
+    drop: f32;
     place: Affine2;
 }
 
@@ -123,6 +153,25 @@ public struct SvgIconShape<region r> {
     public gradient: PathGradient?;
 }
 
+/// One text of an SvgIcon (`textAt`), for a program that draws icons itself.
+public struct SvgIconText<region r> {
+    public text: StringView<r>;
+    /// Where its baseline is, in the icon's units, and which part of it is at `x`.
+    public x: f32;
+    public y: f32;
+    public anchor: SvgAnchor;
+    /// The letters' size, in the icon's units.
+    public size: f32;
+    public bold: bool;
+    public italic: bool;
+    public mono: bool;
+    public color: Color;
+    /// The file draws it in `currentColor`, as SvgIconShape's `ink`.
+    public ink: bool;
+    /// How many of the icon's shapes are drawn before it: the others lie over it.
+    public over: usize;
+}
+
 fn black() -> Paint => Paint { color: 255, ink: false, gradient: null };
 
 fn firstBrush() -> Brush => Brush {
@@ -136,6 +185,12 @@ fn firstBrush() -> Brush => Brush {
     part: 1.0,
     gone: false,
     unseen: false,
+    letters: 16.0,
+    bold: false,
+    italic: false,
+    mono: false,
+    anchor: SvgAnchor.Start,
+    drop: 0.0,
     place: Affine2.identity(),
 };
 
@@ -390,6 +445,20 @@ impl Brush {
             this.gone = this.gone || value != "normal";
         } else if (name == "visibility") {
             this.unseen = value != "visible";
+        } else if (name == "font-weight") {
+            let all = numbersOf(value);
+            this.bold = if (all.length > 0) all[0] >= 600.0 else value.startsWith("bold");
+        } else if (name == "font-style") {
+            this.italic = value != "normal";
+        } else if (name == "font-family") {
+            this.mono = value.contains("mono") || value.contains("Mono") || value.contains("Courier");
+        } else if (name == "text-anchor") {
+            this.anchor = if (value == "middle") SvgAnchor.Middle else if (value == "end") SvgAnchor.End
+                else SvgAnchor.Start;
+        } else if (name == "dominant-baseline") {
+            // The usual shares of a font's size: half a small letter, half a capital, and a whole one.
+            this.drop = if (value == "middle") 0.26 else if (value == "central") 0.35 else if (value == "hanging") 0.72
+                else 0.0;
         } else {
             let all = numbersOf(value);
             if (all.length == 0) {
@@ -404,6 +473,8 @@ impl Brush {
                 this.fillPart = number;
             } else if (name == "stroke-opacity") {
                 this.linePart = number;
+            } else if (name == "font-size" && number > 0.0) {
+                this.letters = if (value.endsWith("%") || value.endsWith("em")) this.letters * number else number;
             }
         }
     }
@@ -426,7 +497,8 @@ impl Brush {
         var brush = this;
         for (name in [
             "color", "fill", "stroke", "fill-rule", "stroke-width", "opacity", "fill-opacity", "stroke-opacity",
-            "display", "visibility",
+            "display", "visibility", "font-size", "font-weight", "font-style", "font-family", "text-anchor",
+            "dominant-baseline",
         ]) {
             brush.take(name, tag.value(name), known);
         }
@@ -604,6 +676,25 @@ fn putCoordinate(bytes: borrow mut Vector<u8>, at: usize, value: f32) {
     }
 }
 
+/// Where the text of `tag` begins: at its `x` and `y`, which are else those of `usual`, and `dx` and `dy` from there.
+fn textPlace(tag: borrow SvgTag, usual: Vec2, letters: f32, area: Rect) -> Vec2 {
+    let x = textLength(tag.value("x"), letters, area.w) ?? usual.x;
+    let y = textLength(tag.value("y"), letters, area.h) ?? usual.y;
+    let dx = textLength(tag.value("dx"), letters, area.w) ?? 0.0;
+    let dy = textLength(tag.value("dy"), letters, area.h) ?? 0.0;
+    return Vec2 { x: x + dx, y: y + dy };
+}
+
+/// The first length of a text's `x` or `dy`, which may be a part of the picture (`50%`) or of the letters' size (`1em`).
+fn textLength(text: StringView, letters: f32, whole: f32) -> f32? {
+    let all = numbersOf(text);
+    if (all.length == 0) {
+        return null;
+    }
+    return Some(if (text.contains("%")) all[0] / 100.0 * whole else if (text.contains("em")) all[0] * letters
+        else all[0]);
+}
+
 /// Whether an element holds others that are drawn where it stands.
 fn isGroup(name: StringView) -> bool => name == "g" || name == "svg" || name == "a" || name == "switch";
 
@@ -658,6 +749,9 @@ impl<region r> Drawing<r> {
             }
             return this.children(mut reader, brush, area, depth + 1);
         }
+        if (tag.name == "text" && !tag.empty) {
+            return this.texts(mut reader, tag, brush, area);
+        }
         reader.skip(tag);
         return brush.unseen || this.shape(tag, brush, area);
     }
@@ -709,6 +803,94 @@ impl<region r> Drawing<r> {
         }
     }
 
+    /// Adds what is written in the `<text>` element `tag`, which `reader` just began, and passes its end. A `<tspan>` with a
+    /// place of its own is a text of its own; another one goes on in the look before it.
+    fn texts(borrow mut this, reader: borrow mut SvgReader<r>, tag: SvgTag<r>, outer: Brush, area: Rect) -> bool {
+        var brushes = Vector<Brush>.create();
+        brushes.push(outer);
+        var brush = outer;
+        var at = textPlace(tag, Vec2 { x: 0.0, y: 0.0 }, outer.letters, area);
+        var written = String.create();
+        while (brushes.length > 0) {
+            let inside = brushes[brushes.length - 1];
+            // What is not painted takes no room: how wide it would be is not known here.
+            let seen = !inside.gone && !inside.unseen && inside.fill != null;
+            appendInside(mut written, mut reader, seen);
+            let next = reader.next() ?? { break; };
+            if (next.closes) {
+                let _ = brushes.pop();
+                if (written.length == 0 && brushes.length > 0) {
+                    brush = brushes[brushes.length - 1];
+                }
+                continue;
+            }
+            this.elements += 1;
+            if (this.elements > MOST_ELEMENTS || brushes.length > MOST_DEPTH) {
+                return false;
+            }
+            if (next.name != "tspan" && next.name != "a") {
+                reader.skip(next); // a title, or a text along a path
+                continue;
+            }
+            let own = inside.inside(next, this.known);
+            let placed = next.value("x").length > 0 || next.value("y").length > 0;
+            if (placed && !this.addText(written.view(), brush, at, area)) {
+                return false;
+            }
+            if (placed || written.length == 0) {
+                written = String.create();
+                brush = own;
+                at = textPlace(next, at, own.letters, area);
+            }
+            if (!next.empty) {
+                brushes.push(own);
+            }
+        }
+        return this.addText(written.view(), brush, at, area);
+    }
+
+    /// Adds `text` at `at`, if it has a letter. One that is turned or slanted is left out.
+    fn addText(borrow mut this, text: StringView, brush: Brush, at: Vec2, area: Rect) -> bool {
+        let words = text.trim();
+        let place = brush.place;
+        let scale = place.d;
+        let turned = place.b.abs() > scale * 0.001 || place.c.abs() > scale * 0.001;
+        let whole = brush.fill ?? { return true; };
+        var paint = thinned(whole, brush.part * brush.fillPart);
+        let size = brush.letters * scale;
+        if (words.length == 0 || turned || !(size > 0.0) || place.a <= 0.0 || paint.color & 0xFF == 0) {
+            return true;
+        }
+        match (paint.gradient) {
+            Some(index) => {
+                // Letters have one colour: the first of the gradient's.
+                let box = Rect { x: at.x, y: at.y, w: 1.0, h: 1.0 };
+                let g = this.known.gradientOver(index, box, area, place, paint.color & 0xFF) ?? { return true; };
+                paint = Paint { color: g.stops[0].color.packed(), ink: false, gradient: null };
+            }
+            null => {}
+        }
+        if (this.icon.texts.length == MOST_TEXTS) {
+            return true;
+        }
+        let y = at.y + brush.letters * brush.drop;
+        this.icon.texts.push(
+            SvgText {
+                text: String.from(words),
+                paint: paint,
+                x: place.a * at.x + place.c * y + place.e,
+                y: place.b * at.x + place.d * y + place.f,
+                anchor: brush.anchor,
+                size: size,
+                bold: brush.bold,
+                italic: brush.italic,
+                mono: brush.mono,
+                over: this.icon.shapes.length,
+            },
+        );
+        return true;
+    }
+
     /// Adds the shape of `tag`, filled and then along its line. True too for an element that is no shape.
     fn shape(borrow mut this, tag: borrow SvgTag, brush: Brush, area: Rect) -> bool {
         var path = pathOf(tag);
@@ -758,8 +940,9 @@ impl<region r> Drawing<r> {
 
 impl SvgIcon {
     /// The icon in the text of an SVG file. Null when it is no SVG, has nothing in it that is drawn, or has more than
-    /// an icon has: over 96 shapes, 32 KiB of paths and gradients or 4096 elements. It allocates, and a frame should not: read an
-    /// icon where the app starts, or when its file changes.
+    /// an icon has: over 96 shapes, 32 KiB of paths and gradients or 4096 elements. Of its texts it has the first 32, as far
+    /// as those 32 KiB have room for them. It allocates, and a frame should not: read an icon where the app starts, or when
+    /// its file changes.
     public fn read(text: StringView) -> SvgIcon? => SvgIcon.readWithin(text, MOST_PATH_BYTES);
 
     /// `read`, but null too for an icon whose `byteCount` would be more than `most`: for files of others, where a frame
@@ -787,6 +970,7 @@ impl SvgIcon {
                 boxWidth: box.w,
                 boxHeight: box.h,
                 shapes: Vector<SvgShape>.create(),
+                texts: Vector<SvgText>.create(),
                 bytes: 0,
             },
             most: most.min(MOST_PATH_BYTES),
@@ -794,18 +978,54 @@ impl SvgIcon {
         };
         let shown = Rect { x: 0.0, y: 0.0, w: box.w, h: box.h };
         let brush = firstBrush().inside(root, drawing.known).fitted(box, shown);
-        if (brush.gone || !drawing.children(mut reader, brush, box, 1) || drawing.icon.shapes.length == 0) {
+        if (brush.gone || !drawing.children(mut reader, brush, box, 1) ||
+            (drawing.icon.shapes.length == 0 && drawing.icon.texts.length == 0)) {
+            return null;
+        }
+        // The texts take what room the shapes leave, so that no icon is lost for what is written in it.
+        var kept: usize = 0;
+        while (kept < drawing.icon.texts.length &&
+            drawing.icon.bytes + drawing.icon.texts[kept].text.length <= drawing.most) {
+            drawing.icon.bytes += drawing.icon.texts[kept].text.length;
+            kept += 1;
+        }
+        while (drawing.icon.texts.length > kept) {
+            let _ = drawing.icon.texts.pop();
+        }
+        if (kept == 0 && drawing.icon.shapes.length == 0) {
             return null;
         }
         return Some(drawing.icon);
     }
 
-    /// How many shapes it is drawn with: each takes an element of the frame, and the icon one more.
+    /// How many shapes it is drawn with: each takes an element of the frame, each text four, and the icon one more. None
+    /// for an icon that has only texts.
     public fn shapeCount(borrow this) -> usize => this.shapes.length;
 
     /// How many bytes of a frame's room for texts and paths it is drawn with, whatever its size there: 32 for each of
     /// an app's `AppRoom.elements` are for all of the frame's.
     public fn byteCount(borrow this) -> usize => this.bytes;
+
+    /// How many texts it is drawn with, beside its shapes.
+    public fn textCount(borrow this) -> usize => this.texts.length;
+
+    /// Text `k` of `textCount()`, in the order they are drawn.
+    public fn textAt(borrow this, k: usize) -> SvgIconText {
+        let one = borrow this.texts[k];
+        return SvgIconText {
+            text: one.text.view(),
+            x: one.x,
+            y: one.y,
+            anchor: one.anchor,
+            size: one.size,
+            bold: one.bold,
+            italic: one.italic,
+            mono: one.mono,
+            color: Color.hex(one.paint.color),
+            ink: one.paint.ink,
+            over: one.over,
+        };
+    }
 
     /// Shape `k` of `shapeCount()`, in the order they are drawn.
     public fn shapeAt(borrow this, k: usize) -> SvgIconShape {
@@ -874,7 +1094,9 @@ public struct SvgView<region r> {
             null => { ui.accessHide(); }
         }
         let shape = Style.box().w(Size.fixed(this.icon.boxWidth * scale)).h(Size.fixed(this.icon.boxHeight * scale));
+        var written: usize = 0; // how many texts are drawn
         for (k in 0..this.icon.shapeCount()) {
+            written = this.textsUnder(mut ui, k, written, scale, ink);
             let one = this.icon.shapeAt(k);
             var drawn = one.look;
             if (this.alike || one.ink) {
@@ -893,7 +1115,60 @@ public struct SvgView<region r> {
                 null => { ui.path(shape, one.path, drawn); }
             }
         }
+        let _ = this.textsUnder(mut ui, this.icon.shapeCount(), written, scale, ink);
         ui.close();
+    }
+
+    /// Draws the texts from `from` on that lie under shape `k`, at `scale` points a unit; the first one that does not.
+    fn textsUnder<region u>(this, ui: borrow mut Ui<u>, k: usize, from: usize, scale: f32, ink: Color) -> usize {
+        var next = from;
+        while (next < this.icon.textCount() && this.icon.textAt(next).over <= k) {
+            let one = this.icon.textAt(next);
+            next += 1;
+            // A row larger than the icon on all sides, in its middle, so that what reaches out of the icon keeps its place.
+            // Beside the text stands an empty box that ends at its baseline, which the row puts all of its own on; there is
+            // room for the letters over it.
+            let w = this.icon.boxWidth * scale;
+            let h = this.icon.boxHeight * scale;
+            let x = one.x * scale;
+            let y = one.y * scale;
+            let size = one.size * scale;
+            let aside = w + x.abs();
+            let above = h + size * 2.0 + y.abs();
+            let before = aside + x;
+            let after = aside + w - x;
+            let align = match (one.anchor) {
+                SvgAnchor.Start => AxisAlign.Start,
+                SvgAnchor.Middle => AxisAlign.Center,
+                SvgAnchor.End => AxisAlign.End,
+            };
+            let left = match (one.anchor) {
+                SvgAnchor.Start => before,
+                SvgAnchor.Middle => before - before.min(after),
+                SvgAnchor.End => 0.0,
+            };
+            let right = match (one.anchor) {
+                SvgAnchor.Start => 0.0,
+                SvgAnchor.Middle => after - before.min(after),
+                SvgAnchor.End => after,
+            };
+            let row = Style.row().w(Size.fixed(w + aside * 2.0)).h(Size.fixed(h + above * 2.0));
+            ui.open(row.alignXY(align, AxisAlign.Baseline).pl(left).pr(right).passthrough());
+            ui.accessHide();
+            ui.open(Style.box().w(Size.fixed(0.0)).h(Size.fixed(above + y)));
+            ui.close();
+            let color = if (this.alike || one.ink) inkOver(ink, one.color) else one.color;
+            var look = TextStyle.of().size(size).leading(size * 1.4).wrap(TextWrap.None).color(color.packed());
+            if (one.mono) {
+                look = look.mono();
+            }
+            if (one.bold) {
+                look = look.bold();
+            }
+            ui.label(one.text, look.italic(one.italic));
+            ui.close();
+        }
+        return next;
     }
 }
 

@@ -341,3 +341,145 @@ fn aProgramMayDrawAnIconItself() -> Result<void, TestFailure> {
     Check.isTrue(SvgIcon.readWithin(text, taken).isSome(), "as much as it may be")?;
     return Check.isTrue(SvgIcon.readWithin(text, taken - 1).isNull(), "and no more");
 }
+
+/// The texts of `text`: each one's words, place, anchor, size and look, and how many shapes are under it.
+fn writes(text: StringView, wanted: StringView) -> Result<void, TestFailure> {
+    let one = icon(text)?;
+    var out = String.create();
+    for (k in 0..one.textCount()) {
+        let t = one.textAt(k);
+        let color = t.color.packed();
+        out.format($"[{t.text}] {t.x},{t.y} {t.size} {color:08x} over {t.over}");
+        out.append(match (t.anchor) {
+            SvgAnchor.Start => "",
+            SvgAnchor.Middle => " middle",
+            SvgAnchor.End => " end",
+        });
+        out.append(if (t.bold) " bold" else "");
+        out.append(if (t.italic) " italic" else "");
+        out.append(if (t.mono) " mono" else "");
+        out.append(if (t.ink) " ink" else "");
+        out.append("\n");
+    }
+    return Check.equalText(wanted, out.view());
+}
+
+@test
+fn anIconsTextsAreRead() -> Result<void, TestFailure> {
+    return writes(
+        """
+        <svg viewBox="0 0 40 20" font-family="Menlo, monospace"><style>.b{font-weight:700;font-size:10px}</style>
+        <text x="50%" y="15" text-anchor="middle" class="b" fill="#123456">
+          A &amp; <!-- no --> <tspan fill="red">&#66;</tspan>&#x43; &no;
+        </text>
+        <path d="M0 0h1v1z"/>
+        <g transform="translate(1 2) scale(2)" font-size="4"><text x="3" y="5" font-style="italic" fill="currentColor">one<tspan
+            x="4" dy="1em" text-anchor="end">two</tspan></text></g>
+        <text y="9"> </text><text x="1" y="9" visibility="hidden">h</text><text x="1" y="9" fill="none">n</text>
+        <text x="2" y="9">a<!-- <b> -->b<![CDATA[<&]]>c</text>
+        <text y="9">A<tspan x="6" fill="none">B</tspan>C<tspan visibility="hidden">D</tspan></text>
+        <text transform="rotate(20)">turned</text><text x="8" y="10" dominant-baseline="hanging" style="font:x">d</text>
+        </svg>
+        """,
+        """
+        [A & BC &no;] 20,15 10 123456ff over 0 middle bold mono
+        [one] 7,12 8 000000ff over 1 italic mono ink
+        [two] 9,20 8 000000ff over 1 end italic mono ink
+        [ab<&c] 2,9 16 000000ff over 1 mono
+        [A] 0,9 16 000000ff over 1 mono
+        [C] 6,9 16 000000ff over 1 mono
+        [d] 8,21.52 16 000000ff over 1 mono
+
+        """,
+    );
+}
+
+@test
+fn anIconsTextStandsOnItsBaseline() -> Result<void, TestFailure> {
+    // Ten points a letter, in a picture drawn at twice its size, in the window's top left corner.
+    for (anchor in ["start", "middle", "end"]) {
+        var storage = heap(4194304);
+        let memory = FixedBufferAllocator.over(mut storage.viewMut());
+        let one = icon(
+            String.format($"<svg viewBox='0 0 20 20'><path d='M0 0h9v9z'/><text x='10' y='16' text-anchor='{anchor}' font-size='10'>M</text><path d='M0 0h9v9z'/></svg>")!.view(),
+        )?;
+        var ui = Ui.create(memory, UiCapacity.of(64));
+        var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+        ui.begin(mut platform);
+        framedView(one, mut ui);
+        finish(mut ui, mut platform)?;
+        var order = String.create();
+        for (k in 0..ui.commandCount()) {
+            match (ui.commandAt(k)) {
+                Command.Path(_, _) => { order.append("path "); }
+                Command.Text(area, run) => {
+                    let left = if (anchor == "start") 20.0 else if (anchor == "middle") 20.0 - area.w / 2.0
+                        else 20.0 - area.w;
+                    let x = area.x;
+                    let y = area.y;
+                    let high = area.h;
+                    let size = run.fontSize;
+                    order.format($"text {size} {high} at {y} ");
+                    Check.isTrue((x - left).abs() < 0.01, anchor)?;
+                }
+                _ => {}
+            }
+        }
+        // The line's baseline is 20 of its 28 points down, on 32, and its letters, 16 high here, are in its middle.
+        Check.equalText("path text 20 28 at 18 path ", order.view())?;
+    }
+    return Ok();
+}
+
+@test
+fn aTextLargerThanItsIconKeepsItsPlace() -> Result<void, TestFailure> {
+    // Letters twice as high as the picture, and out of it, in a view of twice its size.
+    for (at in ["x='-3' y='1'", "x='55' y='1'", "x='10' y='90'"]) {
+        let one = icon(
+            String.format($"<svg viewBox='0 0 20 20'><path d='M0 0h9'/><text {at} font-size='40'>M</text></svg>")!.view(),
+        )?;
+        let text = one.textAt(0);
+        var storage = heap(4194304);
+        let memory = FixedBufferAllocator.over(mut storage.viewMut());
+        var ui = Ui.create(memory, UiCapacity.of(64));
+        var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+        ui.begin(mut platform);
+        framedView(one, mut ui);
+        finish(mut ui, mut platform)?;
+        var drawn = false;
+        for (k in 0..ui.commandCount()) {
+            match (ui.commandAt(k)) {
+                Command.Text(area, _) => {
+                    // The line, of 112 points, begins 16 + 64 above its baseline; the letters, 16 high here, are in its middle.
+                    expect(at, area.x, text.x * 2.0)?;
+                    expect(at, area.y, text.y * 2.0 - 80.0 + 48.0)?;
+                    drawn = true;
+                }
+                _ => {}
+            }
+        }
+        Check.isTrue(drawn, at)?;
+    }
+    return Ok();
+}
+
+@test
+fn anIconIsNotLostForItsTexts() -> Result<void, TestFailure> {
+    var many = String.from("<svg viewBox='0 0 9 9'>");
+    for (k in 0..40) {
+        many.append(String.format($"<text x='{k}' y='8'>t{k}</text>")!.view());
+    }
+    many.append("<path d='M0 0h1v1z'/></svg>");
+    let one = icon(many.view())?;
+    Check.isTrue(one.textCount() == 32 && one.shapeCount() == 1, "the first 32 texts, and the shape after them")?;
+    Check.isTrue(one.textAt(31).text == "t31", "in their order")?;
+    // The shapes have the room first, and the texts what is left of it.
+    let small = "<svg viewBox='0 0 9 9'><text y='8'>four</text><text y='8'>more</text><path d='M0 0h1v1z'/></svg>";
+    let room = icon("<svg viewBox='0 0 9 9'><path d='M0 0h1v1z'/></svg>")?.byteCount();
+    for (left in [0usize, 4, 7, 8]) {
+        let some = SvgIcon.readWithin(small, room + left)!;
+        Check.isTrue(some.shapeCount() == 1 && some.textCount() == left / 4, "as many as there is room for")?;
+        Check.isTrue(some.byteCount() <= room + left, "and no more")?;
+    }
+    return Check.isTrue(SvgIcon.readWithin("<svg viewBox='0 0 9 9'><text y='8'>four</text></svg>", 3).isNull(), "nothing left");
+}

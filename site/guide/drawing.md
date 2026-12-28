@@ -119,24 +119,33 @@ ceeui_svg = { git = "https://github.com/CeeSafe/CeeUI.git", branch = "main", dir
 For the modifiers that every view has, put the icon in a stack. `icon.width` and `icon.height` are the size the file gives.
 
 It reads `path`, `rect`, `circle`, `ellipse`, `line`, `polyline` and `polygon`, `g`, `use`, `symbol` and nested `svg`,
-transforms, view boxes, `fill`, `stroke` and their opacity, the colours CSS names, and style sheets by class.
+`text`, transforms, view boxes, `fill`, `stroke` and their opacity, the colours CSS names, and style sheets by class.
 
 - **Gradients** are drawn as the file has them, linear and radial, with their units, transforms, spread and links. Two things
   differ: a radial one spreads from its centre, whatever `fx` and `fy` say, and of more than 32 stops the first 31 and the
   last are drawn. `template()` keeps only how see-through each stop is.
 - **Lines have round ends and joins**, whatever the file says, as every CeeUI path has. Dashes are drawn as a whole line.
-- **Left out:** text, pictures, clips, masks, patterns, markers and filters, and what `mix-blend-mode` blends with the rest.
+- **Text** is drawn in the app's own fonts, whatever `font-family` says but for a monospaced one, so it may be wider or
+  narrower than in a browser. Its size, weight, slant, colour, `text-anchor` and `dominant-baseline` are read. A `<tspan>`
+  with an `x` or `y` is a text of its own; another one looks like the text before it.
+- **What a text does not have:** an outline, more than the first colour of a gradient, and letters stretched by a transform
+  that stretches the picture one way. One that a transform turns or slants is left out, as is one along a path.
+- **Left out:** pictures, clips, masks, patterns, markers and filters, and what `mix-blend-mode` blends with the rest.
   A blurred shadow is drawn with a hard edge.
 - **A view box is always shown whole, in the middle**: `preserveAspectRatio` is not read.
 
 `read` gives null for a file that is no SVG or draws nothing, and for one with more than 96 shapes, 32 KiB of paths and
-gradients or 4096 elements. In a frame each shape takes one element. Its paths share the room for the frame's texts, 32 bytes for each
+gradients or 4096 elements. Of its texts an icon has the first 32, as far as those 32 KiB have room for them; the others are left
+out. In a frame each shape takes one element, and each text four. Its paths share the room for the frame's texts, 32 bytes for each
 of `AppRoom.elements`: 128 KiB in a new app. Many detailed icons at once need more.
-`icon.shapeCount()` and `icon.byteCount()` say what one icon takes of both. `SvgIcon.readWithin(text, most)` gives null for
+`icon.shapeCount()`, `icon.textCount()` and `icon.byteCount()` say what one icon takes of both. An icon of only text has no shape,
+so ask before `shapeAt(0)`. `SvgIcon.readWithin(text, most)` gives null for
 one that takes more than `most` bytes, for files you did not make.
 
 To draw an icon yourself, go through its shapes: `icon.shapeAt(k)` has the path's bytes, its `PathLook`, whether it is in
 `currentColor` (`ink`), and its gradient. They go to `ui.path` and `ui.pathInGradient` as they are, in a box of any size.
+`icon.textAt(k)`, for `icon.textCount()` texts, has the words, where their baseline is, their size and look, and how many shapes
+are drawn before them (`over`).
 
 ### Fill and stroke
 
