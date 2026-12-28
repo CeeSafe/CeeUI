@@ -265,6 +265,29 @@ fn rgbColor(text: StringView) -> u32? {
     return Some(color << 8 | byteOf(alpha * 255.0));
 }
 
+/// Passes over the text up to the next element's beginning or end, and adds it if it is `seen`: what stands between
+/// comments, and what a CDATA section holds as it is.
+fn appendInside<region r>(out: borrow mut String, reader: borrow mut SvgReader<r>, seen: bool) {
+    loop {
+        let rest = reader.text[reader.at..];
+        let stop = rest.indexOf("<") ?? rest.length;
+        if (seen) {
+            appendWords(mut out, rest[..stop]);
+        }
+        reader.at += stop;
+        let next = rest[stop..];
+        let data = next.startsWith("<![CDATA[");
+        if (!data && !next.startsWith("<!--")) {
+            return;
+        }
+        let end = next.indexOf(if (data) "]]>" else "-->") ?? { return; };
+        if (data && seen) {
+            out.append(next[9..end]);
+        }
+        reader.at += end + 3;
+    }
+}
+
 /// Adds what `text`, from between two tags, says: a space for each run of blanks, and for `&amp;` its sign.
 fn appendWords(out: borrow mut String, text: StringView) {
     var at: usize = 0;

@@ -376,6 +376,8 @@ fn anIconsTextsAreRead() -> Result<void, TestFailure> {
         <g transform="translate(1 2) scale(2)" font-size="4"><text x="3" y="5" font-style="italic" fill="currentColor">one<tspan
             x="4" dy="1em" text-anchor="end">two</tspan></text></g>
         <text y="9"> </text><text x="1" y="9" visibility="hidden">h</text><text x="1" y="9" fill="none">n</text>
+        <text x="2" y="9">a<!-- <b> -->b<![CDATA[<&]]>c</text>
+        <text y="9">A<tspan x="6" fill="none">B</tspan>C<tspan visibility="hidden">D</tspan></text>
         <text transform="rotate(20)">turned</text><text x="8" y="10" dominant-baseline="hanging" style="font:x">d</text>
         </svg>
         """,
@@ -383,6 +385,9 @@ fn anIconsTextsAreRead() -> Result<void, TestFailure> {
         [A & BC &no;] 20,15 10 123456ff over 0 middle bold mono
         [one] 7,12 8 000000ff over 1 italic mono ink
         [two] 9,20 8 000000ff over 1 end italic mono ink
+        [ab<&c] 2,9 16 000000ff over 1 mono
+        [A] 0,9 16 000000ff over 1 mono
+        [C] 6,9 16 000000ff over 1 mono
         [d] 8,21.52 16 000000ff over 1 mono
 
         """,
@@ -422,6 +427,38 @@ fn anIconsTextStandsOnItsBaseline() -> Result<void, TestFailure> {
         }
         // The line's baseline is 20 of its 28 points down, on 32, and its letters, 16 high here, are in its middle.
         Check.equalText("path text 20 28 at 18 path ", order.view())?;
+    }
+    return Ok();
+}
+
+@test
+fn aTextLargerThanItsIconKeepsItsPlace() -> Result<void, TestFailure> {
+    // Letters twice as high as the picture, and out of it, in a view of twice its size.
+    for (at in ["x='-3' y='1'", "x='55' y='1'", "x='10' y='90'"]) {
+        let one = icon(
+            String.format($"<svg viewBox='0 0 20 20'><path d='M0 0h9'/><text {at} font-size='40'>M</text></svg>")!.view(),
+        )?;
+        let text = one.textAt(0);
+        var storage = heap(4194304);
+        let memory = FixedBufferAllocator.over(mut storage.viewMut());
+        var ui = Ui.create(memory, UiCapacity.of(64));
+        var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+        ui.begin(mut platform);
+        framedView(one, mut ui);
+        finish(mut ui, mut platform)?;
+        var drawn = false;
+        for (k in 0..ui.commandCount()) {
+            match (ui.commandAt(k)) {
+                Command.Text(area, _) => {
+                    // The line, of 112 points, begins 16 + 64 above its baseline; the letters, 16 high here, are in its middle.
+                    expect(at, area.x, text.x * 2.0)?;
+                    expect(at, area.y, text.y * 2.0 - 80.0 + 48.0)?;
+                    drawn = true;
+                }
+                _ => {}
+            }
+        }
+        Check.isTrue(drawn, at)?;
     }
     return Ok();
 }

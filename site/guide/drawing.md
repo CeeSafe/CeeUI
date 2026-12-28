@@ -125,10 +125,11 @@ It reads `path`, `rect`, `circle`, `ellipse`, `line`, `polyline` and `polygon`, 
   differ: a radial one spreads from its centre, whatever `fx` and `fy` say, and of more than 32 stops the first 31 and the
   last are drawn. `template()` keeps only how see-through each stop is.
 - **Lines have round ends and joins**, whatever the file says, as every CeeUI path has. Dashes are drawn as a whole line.
-- **Text** is drawn in the app's own fonts, whatever `font-family` says but for a monospaced one, so it may be wider or narrower
-  than in a browser. Its size, weight, slant, colour, `text-anchor` and `dominant-baseline` are read. A `<tspan>` with an `x`
-  or `y` is a text of its own; another one looks like the text before it. A text has no outline, and one that is
-  turned or slanted by a transform is left out, as is one along a path. Of a gradient a text has the first colour.
+- **Text** is drawn in the app's own fonts, whatever `font-family` says but for a monospaced one, so it may be wider or
+  narrower than in a browser. Its size, weight, slant, colour, `text-anchor` and `dominant-baseline` are read. A `<tspan>`
+  with an `x` or `y` is a text of its own; another one looks like the text before it.
+- **What a text does not have:** an outline, more than the first colour of a gradient, and letters stretched by a transform
+  that stretches the picture one way. One that a transform turns or slants is left out, as is one along a path.
 - **Left out:** pictures, clips, masks, patterns, markers and filters, and what `mix-blend-mode` blends with the rest.
   A blurred shadow is drawn with a hard edge.
 - **A view box is always shown whole, in the middle**: `preserveAspectRatio` is not read.

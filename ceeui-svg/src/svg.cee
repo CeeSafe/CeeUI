@@ -812,14 +812,16 @@ impl<region r> Drawing<r> {
         var at = textPlace(tag, Vec2 { x: 0.0, y: 0.0 }, outer.letters, area);
         var written = String.create();
         while (brushes.length > 0) {
-            let rest = this.text[reader.at..];
             let inside = brushes[brushes.length - 1];
-            if (!inside.gone && !inside.unseen) {
-                appendWords(mut written, rest[..rest.indexOf("<") ?? rest.length]);
-            }
+            // What is not painted takes no room: how wide it would be is not known here.
+            let seen = !inside.gone && !inside.unseen && inside.fill != null;
+            appendInside(mut written, mut reader, seen);
             let next = reader.next() ?? { break; };
             if (next.closes) {
                 let _ = brushes.pop();
+                if (written.length == 0 && brushes.length > 0) {
+                    brush = brushes[brushes.length - 1];
+                }
                 continue;
             }
             this.elements += 1;
@@ -1110,33 +1112,39 @@ public struct SvgView<region r> {
         while (next < this.icon.textCount() && this.icon.textAt(next).over <= k) {
             let one = this.icon.textAt(next);
             next += 1;
-            // A row three times as large as the icon, in its middle, so that what reaches out of the icon keeps its place.
-            // Beside the text stands an empty box that ends at its baseline, which the row puts all of its own on.
+            // A row larger than the icon on all sides, in its middle, so that what reaches out of the icon keeps its place.
+            // Beside the text stands an empty box that ends at its baseline, which the row puts all of its own on; there is
+            // room for the letters over it.
             let w = this.icon.boxWidth * scale;
             let h = this.icon.boxHeight * scale;
             let x = one.x * scale;
+            let y = one.y * scale;
+            let size = one.size * scale;
+            let aside = w + x.abs();
+            let above = h + size * 2.0 + y.abs();
+            let before = aside + x;
+            let after = aside + w - x;
             let align = match (one.anchor) {
                 SvgAnchor.Start => AxisAlign.Start,
                 SvgAnchor.Middle => AxisAlign.Center,
                 SvgAnchor.End => AxisAlign.End,
             };
             let left = match (one.anchor) {
-                SvgAnchor.Start => w + x,
-                SvgAnchor.Middle => (x * 2.0 - w).max(0.0),
+                SvgAnchor.Start => before,
+                SvgAnchor.Middle => before - before.min(after),
                 SvgAnchor.End => 0.0,
             };
             let right = match (one.anchor) {
                 SvgAnchor.Start => 0.0,
-                SvgAnchor.Middle => (w - x * 2.0).max(0.0),
-                SvgAnchor.End => w * 2.0 - x,
+                SvgAnchor.Middle => after - before.min(after),
+                SvgAnchor.End => after,
             };
-            let row = Style.row().w(Size.fixed(w * 3.0)).h(Size.fixed(h * 3.0)).alignXY(align, AxisAlign.Baseline);
-            ui.open(row.pl(left.max(0.0)).pr(right.max(0.0)).passthrough());
+            let row = Style.row().w(Size.fixed(w + aside * 2.0)).h(Size.fixed(h + above * 2.0));
+            ui.open(row.alignXY(align, AxisAlign.Baseline).pl(left).pr(right).passthrough());
             ui.accessHide();
-            ui.open(Style.box().w(Size.fixed(0.0)).h(Size.fixed((h + one.y * scale).max(0.0))));
+            ui.open(Style.box().w(Size.fixed(0.0)).h(Size.fixed(above + y)));
             ui.close();
             let color = if (this.alike || one.ink) inkOver(ink, one.color) else one.color;
-            let size = one.size * scale;
             var look = TextStyle.of().size(size).leading(size * 1.4).wrap(TextWrap.None).color(color.packed());
             if (one.mono) {
                 look = look.mono();
