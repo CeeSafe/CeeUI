@@ -7,7 +7,7 @@ import ceeui;
 /// The most bytes of paths and the most shapes an icon has: a frame's room for paths is limited, and an icon is small.
 const MOST_PATH_BYTES: usize = 32768;
 const MOST_SHAPES: usize = 96;
-/// The most texts it has.
+/// The most texts it has: one more is left out, and the icon is drawn without it.
 const MOST_TEXTS: usize = 32;
 /// How deep groups may be, and the most elements read: `<use>` can make a short file a long one.
 const MOST_DEPTH: usize = 32;
@@ -870,9 +870,8 @@ impl<region r> Drawing<r> {
             }
             null => {}
         }
-        this.icon.bytes += words.length;
-        if (this.icon.texts.length == MOST_TEXTS || this.icon.bytes > this.most) {
-            return false;
+        if (this.icon.texts.length == MOST_TEXTS) {
+            return true;
         }
         let y = at.y + brush.letters * brush.drop;
         this.icon.texts.push(
@@ -941,8 +940,9 @@ impl<region r> Drawing<r> {
 
 impl SvgIcon {
     /// The icon in the text of an SVG file. Null when it is no SVG, has nothing in it that is drawn, or has more than
-    /// an icon has: over 96 shapes, 32 texts, 32 KiB of paths, gradients and texts or 4096 elements. It allocates, and a frame should not: read an
-    /// icon where the app starts, or when its file changes.
+    /// an icon has: over 96 shapes, 32 KiB of paths and gradients or 4096 elements. Of its texts it has the first 32, as far
+    /// as those 32 KiB have room for them. It allocates, and a frame should not: read an icon where the app starts, or when
+    /// its file changes.
     public fn read(text: StringView) -> SvgIcon? => SvgIcon.readWithin(text, MOST_PATH_BYTES);
 
     /// `read`, but null too for an icon whose `byteCount` would be more than `most`: for files of others, where a frame
@@ -982,11 +982,24 @@ impl SvgIcon {
             (drawing.icon.shapes.length == 0 && drawing.icon.texts.length == 0)) {
             return null;
         }
+        // The texts take what room the shapes leave, so that no icon is lost for what is written in it.
+        var kept: usize = 0;
+        while (kept < drawing.icon.texts.length &&
+            drawing.icon.bytes + drawing.icon.texts[kept].text.length <= drawing.most) {
+            drawing.icon.bytes += drawing.icon.texts[kept].text.length;
+            kept += 1;
+        }
+        while (drawing.icon.texts.length > kept) {
+            let _ = drawing.icon.texts.pop();
+        }
+        if (kept == 0 && drawing.icon.shapes.length == 0) {
+            return null;
+        }
         return Some(drawing.icon);
     }
 
-    /// How many shapes it is drawn with: each takes an element of the frame, each text four, and
-    /// the icon one more.
+    /// How many shapes it is drawn with: each takes an element of the frame, each text four, and the icon one more. None
+    /// for an icon that has only texts.
     public fn shapeCount(borrow this) -> usize => this.shapes.length;
 
     /// How many bytes of a frame's room for texts and paths it is drawn with, whatever its size there: 32 for each of

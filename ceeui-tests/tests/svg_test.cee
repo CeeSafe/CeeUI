@@ -462,3 +462,24 @@ fn aTextLargerThanItsIconKeepsItsPlace() -> Result<void, TestFailure> {
     }
     return Ok();
 }
+
+@test
+fn anIconIsNotLostForItsTexts() -> Result<void, TestFailure> {
+    var many = String.from("<svg viewBox='0 0 9 9'>");
+    for (k in 0..40) {
+        many.append(String.format($"<text x='{k}' y='8'>t{k}</text>")!.view());
+    }
+    many.append("<path d='M0 0h1v1z'/></svg>");
+    let one = icon(many.view())?;
+    Check.isTrue(one.textCount() == 32 && one.shapeCount() == 1, "the first 32 texts, and the shape after them")?;
+    Check.isTrue(one.textAt(31).text == "t31", "in their order")?;
+    // The shapes have the room first, and the texts what is left of it.
+    let small = "<svg viewBox='0 0 9 9'><text y='8'>four</text><text y='8'>more</text><path d='M0 0h1v1z'/></svg>";
+    let room = icon("<svg viewBox='0 0 9 9'><path d='M0 0h1v1z'/></svg>")?.byteCount();
+    for (left in [0usize, 4, 7, 8]) {
+        let some = SvgIcon.readWithin(small, room + left)!;
+        Check.isTrue(some.shapeCount() == 1 && some.textCount() == left / 4, "as many as there is room for")?;
+        Check.isTrue(some.byteCount() <= room + left, "and no more")?;
+    }
+    return Check.isTrue(SvgIcon.readWithin("<svg viewBox='0 0 9 9'><text y='8'>four</text></svg>", 3).isNull(), "nothing left");
+}
