@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT
+// Which key contexts are around the focused element, in whatever order it is registered and they are named.
+
+import ceeui;
+
+/// One frame with Control and K: an element "inner", registered before it names its context, in one that does too, and a
+/// closed one beside it with a context of its own.
+fn contextFrame(ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<void, TestFailure> {
+    platform.strokes[0] = stroke('k', false, true, false);
+    platform.strokeCount = 1;
+    platform.strokeRead = 0;
+    ui.begin(mut platform);
+    ui.setFocus(hashId("inner"));
+    ui.open(Style.column().w(Size.fixed(200.0)).h(Size.fixed(100.0)));
+    ui.keyContext("outer");
+    ui.open(Style.box().id("inner").w(Size.fixed(50.0)).h(Size.fixed(20.0)));
+    ui.registerFocusable(hashId("inner"));
+    ui.keyContext("inner");
+    ui.open(Style.box());
+    ui.keyContext("child");
+    ui.close();
+    ui.close();
+    ui.open(Style.box().w(Size.fixed(50.0)).h(Size.fixed(20.0)));
+    ui.keyContext("beside");
+    ui.close();
+    ui.close();
+    return finish(mut ui, mut platform);
+}
+
+@test
+fn aContextNamedAfterTheFocusableCounts() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, 10.0, 10.0);
+    // The innermost context has the key: inner, not outer. Neither its child nor its neighbour is around it.
+    for (name in ["outer", "inner", "child", "beside"]) {
+        Check.isTrue(ui.bind("ctrl-k", name, name), "binds")?;
+    }
+    contextFrame(mut ui, mut platform)?;
+    contextFrame(mut ui, mut platform)?;
+    Check.isTrue(ui.action("inner"), "its own context's action runs")?;
+    return Check.isTrue(!ui.action("outer") && !ui.action("child") && !ui.action("beside"), "and no other");
+}
