@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: MIT
+// ceeui-fonts: an installed font found by its family's name, and its four faces loaded. The fonts are fixtures/fonts/var.ttf
+// with names, a weight, a width and a slant put in.
+
+import ceeui;
+import ceeui_fonts;
+
+/// What a test's font says of itself.
+struct FaceLook {
+    weight: u32;
+    width: u32;
+    italic: bool;
+    /// The names are in a Mac's old letters, not in UTF-16.
+    old: bool;
+    /// It has the one weight, not an axis with all.
+    fixed: bool;
+}
+
+fn faceLook(weight: u32, italic: bool) -> FaceLook =>
+    FaceLook { weight: weight, width: 5, italic: italic, old: false, fixed: false };
+
+fn pushBig(out: borrow mut Vector<u8>, value: usize, bytes: usize) {
+    for (k in 0..bytes) {
+        out.push(truncate<u8>(value >> truncate<u32>(8 * (bytes - 1 - k))));
+    }
+}
+
+/// The text of a name as the table has it.
+fn nameBytes(text: StringView, old: bool) -> Vector<u8> {
+    var out = Vector<u8>.create();
+    var i: usize = 0;
+    while (i < text.length) {
+        let cp = decodeUtf8(text.bytes(), i);
+        i += cp[1] as usize;
+        if (old) {
+            out.push(truncate<u8>(cp[0]));
+        } else if (cp[0] >= 0x10000) {
+            pushBig(mut out, (0xD800 + ((cp[0] - 0x10000) >> 10)) as usize, 2);
+            pushBig(mut out, (0xDC00 + ((cp[0] - 0x10000) & 0x3FF)) as usize, 2);
+        } else {
+            pushBig(mut out, cp[0] as usize, 2);
+        }
+    }
+    return out;
+}
+
+/// The fixture as the file `name` in `folder`, with these `kinds` of names (1 the family, 4 the whole name, 6
+/// PostScript's, 16 the family with all its weights), whose texts are `texts`.
+fn putFace(
+    folder: StringView,
+    name: StringView,
+    look: FaceLook,
+    kinds: Slice<u32>,
+    texts: Slice<StringView>,
+) -> Result<void, TestFailure> {
+    let plain = readFile("fixtures/fonts/var.ttf");
+    let tables = plain[5] as usize;
+    let begins = 12 + tables * 16;
+    var strings = Vector<u8>.create();
+    var table = Vector<u8>.create();
+    pushBig(mut table, 0, 2);
+    pushBig(mut table, kinds.length, 2);
+    pushBig(mut table, 6 + kinds.length * 12, 2);
+    for (k in 0..kinds.length) {
+        let text = nameBytes(texts[k], look.old);
+        pushBig(mut table, if (look.old) 1 else 3, 2);
+        pushBig(mut table, if (look.old) 0 else 1, 2);
+        pushBig(mut table, if (look.old) 0 else 0x409, 2);
+        pushBig(mut table, kinds[k] as usize, 2);
+        pushBig(mut table, text.length, 2);
+        pushBig(mut table, strings.length, 2);
+        strings.extend(text.view());
+    }
+    table.extend(strings.view());
+    // Two tables more: every table moves by the room that their records take.
+    var data = Vector<u8>.create();
+    data.extend(plain.view()[0..begins]);
+    data[5] = truncate<u8>(tables + 2);
+    for (t in 0..tables) {
+        let at = 12 + t * 16 + 8;
+        let moved = ((plain[at + 2] as usize) << 8 | plain[at + 3] as usize) + 32;
+        data[at + 2] = truncate<u8>(moved >> 8);
+        data[at + 3] = truncate<u8>(moved);
+    }
+    if (look.fixed) {
+        for (t in 0..tables) {
+            if (data.view()[12 + t * 16..16 + t * 16].startsWith("fvar".bytes())) {
+                data[12 + t * 16] = 'x';
+            }
+        }
+    }
+    let end = plain.length + 32;
+    data.extend("OS/2".bytes());
+    pushBig(mut data, 0, 4);
+    pushBig(mut data, end, 4);
+    pushBig(mut data, 78, 4);
+    data.extend("name".bytes());
+    pushBig(mut data, 0, 4);
+    pushBig(mut data, end + 78, 4);
+    pushBig(mut data, table.length, 4);
+    data.extend(plain.view()[begins..plain.length]);
+    for (at in 0usize..39) {
+        let value = match (at) {
+            2 => look.weight,
+            3 => look.width,
+            31 => if (look.italic) 1u32 else 0u32,
+            _ => 0u32,
+        };
+        pushBig(mut data, value as usize, 2);
+    }
+    data.extend(table.view());
+    var path = String.from(folder);
+    path.append(name);
+    var file = File.create(path.view())!;
+    return Check.isTrue(file.write(data.view()).isOk(), "the test can write a font");
+}
+
+/// A new folder that the search looks in first.
+fn searchedFolder() -> Result<String, TestFailure> {
+    let folder = Directory.temporary()!;
+    let set = Environment.setVariable(
+        OsStringView.fromBytes("CEEUI_FONT_PATH".bytes()),
+        OsStringView.fromBytes(folder.view().bytes()),
+    );
+    Check.isTrue(set.isOk(), "the search has the test's folder")?;
+    return Ok(folder);
+}
+
+/// Whether the family's face that was found is the file `file`.
+fn finds(
+    fonts: borrow mut SystemFonts,
+    name: StringView,
+    weight: u32,
+    italic: bool,
+    file: StringView,
+) -> Result<void, TestFailure> {
+    let found = fonts.findFamily(name, weight, italic) ?? { return Check.fail(name); };
+    return Check.isTrue(found.path.view().endsWith(file), found.path.view());
+}
+
+@test
+fn aFamilyIsFoundByItsName() -> Result<void, TestFailure> {
+    let folder = searchedFolder()?;
+    let f = folder.view();
+    putFace(f, "/a.ttf", faceLook(400, false), [1u32, 4][..], ["Test Sërif 𝔸", "Test Sërif 𝔸"][..])?;
+    putFace(f, "/b.ttf", faceLook(700, false), [1u32, 4, 6][..], ["Test Sërif 𝔸", "Test Sërif 𝔸 Bold", "TestSerif-Bold"][..])?;
+    putFace(f, "/c.ttf", faceLook(400, true), [1u32, 4][..], ["Test Sërif 𝔸", "Test Sërif 𝔸 Italic"][..])?;
+    // A weight of its own: the old name of the family has it, the newer one does not.
+    putFace(f, "/d.ttf", faceLook(300, false), [1u32, 16][..], ["Test Sërif 𝔸 Light", "Test Sërif 𝔸"][..])?;
+    // Narrow, and as near in every other way.
+    putFace(
+        f,
+        "/0.ttf",
+        FaceLook { weight: 600, width: 3, italic: false, old: false, fixed: false },
+        [1u32, 16][..],
+        ["Test Sërif 𝔸 Narrow", "Test Sërif 𝔸"][..],
+    )?;
+    putFace(f, "/old.ttf", FaceLook { weight: 400, width: 5, italic: false, old: true, fixed: false }, [1u32][..], ["Test Old"][..])?;
+    var fonts = SystemFonts.create();
+    finds(mut fonts, "Test Sërif 𝔸", 400, false, "/a.ttf")?;
+    finds(mut fonts, " tEST sërif 𝔸 ", 700, false, "/b.ttf")?;
+    finds(mut fonts, "Test Sërif 𝔸", 400, true, "/c.ttf")?;
+    finds(mut fonts, "Test Sërif 𝔸", 100, false, "/d.ttf")?;
+    // Two as near: the lighter for text, the heavier for bold text. Then the names of one face.
+    finds(mut fonts, "Test Sërif 𝔸", 350, false, "/d.ttf")?;
+    finds(mut fonts, "Test Sërif 𝔸", 550, false, "/b.ttf")?;
+    finds(mut fonts, "Test Sërif 𝔸", 600, false, "/b.ttf")?;
+    finds(mut fonts, "testserif-bold", 400, false, "/b.ttf")?;
+    finds(mut fonts, "Test Sërif 𝔸 Narrow", 400, false, "/0.ttf")?;
+    finds(mut fonts, "Test Old", 400, false, "/old.ttf")?;
+    let bold = fonts.findFamily("Test Sërif 𝔸", 700, true)!;
+    Check.isTrue(bold.weight == 400 && bold.italic && bold.face == 0, "slanted goes before bold")?;
+    for (name in ["", " ", "Test", "Test Sërif", "Test Sërif 𝔸 Bol", "Test Sërif 𝔸 Bolder", "Test Serif 𝔸", "Test Ol"]) {
+        Check.isTrue(fonts.findFamily(name).isNull(), name)?;
+    }
+    return Ok();
+}
+
+@test
+fn aFamilysFacesAreLoaded() -> Result<void, TestFailure> {
+    let folder = searchedFolder()?;
+    let f = folder.view();
+    putFace(f, "/four1.ttf", faceLook(400, false), [1u32][..], ["Test Four"][..])?;
+    putFace(f, "/four2.ttf", faceLook(700, false), [1u32][..], ["Test Four"][..])?;
+    putFace(f, "/four3.ttf", faceLook(400, true), [1u32][..], ["Test Four"][..])?;
+    putFace(f, "/four4.ttf", faceLook(700, true), [1u32][..], ["Test Four"][..])?;
+    putFace(f, "/one.ttf", faceLook(400, false), [1u32][..], ["Test One"][..])?;
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = smallRaster(memory, 65536);
+    let plain = readFile("fixtures/fonts/plain.ttf");
+    Check.isTrue(ras.loadFont(FONT_18, plain.view()), "the app's font")?;
+    var fonts = SystemFonts.create();
+    let four: [u32; 4] = [10, 11, 12, 13];
+    let one: [u32; 4] = [20, 21, 22, 23];
+    Check.isTrue(!fonts.loadFamily(mut ras, "Test None", four) && ras.fontCount() == 1, "no such family")?;
+    Check.isTrue(!fonts.loadFamily(mut ras, "Test Four", [10u32, 11, 12, FONT_18]), "a number is taken")?;
+    Check.isTrue(ras.fontCount() == 1 && fonts.loaded == 0, "and nothing was loaded")?;
+    Check.isTrue(fonts.loadFamily(mut ras, "Test Four", four), "four faces")?;
+    Check.isTrue(ras.fontCount() == 5 && fonts.loadedFileCount() == 4, "each from its file")?;
+    for (k in 0..4) {
+        let ends: [StringView; 4] = ["/four1.ttf", "/four2.ttf", "/four3.ttf", "/four4.ttf"];
+        Check.isTrue(fonts.loadedFile(k).endsWith(ends[k]), ends[k])?;
+        Check.equalU64(if (k % 2 == 1) 700 else 400, ras.fontWeight(four[k]) as u64)?;
+        // The file's own slanted face does not lean once more.
+        Check.isTrue(middleAt(mut ras, four[k], 30) == middleAt(mut ras, four[k], 70), "as the file has it")?;
+    }
+    // One file with every weight, and none slanted.
+    Check.isTrue(fonts.loadFamily(mut ras, "test one", one, 500) && fonts.loadedFileCount() == 5, "one file")?;
+    Check.isTrue(ras.fontWeight(20) == 500 && ras.fontWeight(21) == 700, "at the weights")?;
+    Check.isTrue(ras.fontWeight(22) == 500 && ras.fontWeight(23) == 700, "slanted too")?;
+    Check.isTrue(middleAt(mut ras, 20, 30) == middleAt(mut ras, 20, 70), "upright")?;
+    for (id in [22u32, 23]) {
+        Check.isTrue(middleAt(mut ras, id, 30) - middleAt(mut ras, id, 70) > 6.0, "it leans")?;
+    }
+    return Ok();
+}
+
+@test
+fn aFamilyWithoutRoomForAllFacesHasTheRegularOne() -> Result<void, TestFailure> {
+    let folder = searchedFolder()?;
+    let f = folder.view();
+    putFace(f, "/r.ttf", faceLook(400, false), [1u32][..], ["Test Room"][..])?;
+    putFace(f, "/b.ttf", faceLook(700, false), [1u32][..], ["Test Room"][..])?;
+    var path = String.from(f);
+    path.append("/r.ttf");
+    let size = readFile(path.view()).length;
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = smallRaster(memory, size + 8);
+    var fonts = SystemFonts.create();
+    Check.isTrue(fonts.loadFamily(mut ras, "Test Room", [10u32, 11, 12, 13]), "the regular one fits")?;
+    Check.isTrue(ras.fontCount() == 4 && ras.hasFont(13) && fonts.loadedFileCount() == 1, "it serves all four")?;
+    Check.equalU64(700, ras.fontWeight(11) as u64)?;
+    Check.isTrue(middleAt(mut ras, 13, 30) - middleAt(mut ras, 13, 70) > 6.0, "and leans")?;
+    var none = heap(8388608);
+    let little = FixedBufferAllocator.over(mut none.viewMut());
+    var full = smallRaster(little, 100);
+    return Check.isTrue(!fonts.loadFamily(mut full, "Test Room", [10u32, 11, 12, 13]) && full.fontCount() == 0, "no room");
+}
+
+@test
+fn aFamilyWithoutABoldFaceIsThickened() -> Result<void, TestFailure> {
+    let folder = searchedFolder()?;
+    let f = folder.view();
+    let look = FaceLook { weight: 400, width: 5, italic: false, old: false, fixed: true };
+    putFace(f, "/thin.ttf", look, [1u32][..], ["Test Thin"][..])?;
+    let heavy = FaceLook { weight: 700, width: 5, italic: false, old: false, fixed: true };
+    putFace(f, "/h1.ttf", look, [1u32][..], ["Test Heavy"][..])?;
+    putFace(f, "/h2.ttf", heavy, [1u32][..], ["Test Heavy"][..])?;
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = smallRaster(memory, 65536);
+    var fonts = SystemFonts.create();
+    let ids: [u32; 4] = [10, 11, 12, 13];
+    Check.isTrue(fonts.loadFamily(mut ras, "Test Thin", ids), "loads")?;
+    let thin = edgesAt(mut ras, 10, 50);
+    // Of 100 pixels to the em, 0.04 is two on either side.
+    let thick = edgesAt(mut ras, 11, 50);
+    Check.isTrue((thin[0] - thick[0] - 2.0).abs() <= 1.0 && (thick[1] - thin[1] - 2.0).abs() <= 1.0, "bolder")?;
+    let leaning = edgesAt(mut ras, 12, 50);
+    let both = edgesAt(mut ras, 13, 50);
+    Check.isTrue(both[1] - both[0] > leaning[1] - leaning[0] + 2.0, "slanted too")?;
+    // Another font in its place. Its bold face is as it is made.
+    for (id in ids) {
+        Check.isTrue(ras.unloadFont(id), "let go of")?;
+    }
+    Check.isTrue(fonts.loadFamily(mut ras, "Test Heavy", ids) && ras.fontCount() == 4, "another")?;
+    let own = edgesAt(mut ras, 11, 50);
+    return Check.isTrue(own[0] == thin[0] && own[1] == thin[1], "not thickened");
+}
+
+@test
+fn aFamilyThatHasNoPlaceForAFaceLeavesNone() -> Result<void, TestFailure> {
+    let folder = searchedFolder()?;
+    putFace(folder.view(), "/a.ttf", faceLook(400, false), [1u32][..], ["Test Place"][..])?;
+    putFace(folder.view(), "/b.ttf", faceLook(700, false), [1u32][..], ["Test Place"][..])?;
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = smallRaster(memory, 65536);
+    let plain = readFile("fixtures/fonts/plain.ttf");
+    Check.isTrue(ras.loadFont(20, plain.view()), "the app's font")?;
+    // Until three places are left.
+    var id: u32 = 100;
+    // The last value is written out for ceesafec 0.95.127, which stops without it (CEESAFE-FINDINGS.md, U).
+    while (ras.shareFont(id, 20, null)) {
+        id += 1;
+    }
+    for (k in 1u32..4) {
+        Check.isTrue(ras.unloadFont(id - k), "a place is free")?;
+    }
+    let before = ras.fontCount();
+    var fonts = SystemFonts.create();
+    let ids: [u32; 4] = [10, 11, 12, 13];
+    Check.isTrue(!fonts.loadFamily(mut ras, "Test Place", ids), "three are too few")?;
+    Check.isTrue(ras.fontCount() == before && !ras.hasFont(10) && !ras.hasFont(12), "none stays")?;
+    Check.isTrue(fonts.loaded == 0 && fonts.loadedFileCount() == 0, "nor is one counted")?;
+    Check.isTrue(ras.unloadFont(id - 4), "a fourth")?;
+    return Check.isTrue(fonts.loadFamily(mut ras, "Test Place", ids) && ras.hasFont(13), "four are enough");
+}

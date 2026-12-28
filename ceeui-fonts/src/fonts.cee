@@ -23,6 +23,10 @@ struct Face {
     /// OS/2's weight class (400 regular) and whether it is italic.
     weight: u32;
     italic: bool;
+    /// OS/2's width class: 5 is the usual one, less is narrower.
+    width: u32;
+    /// Where the file has its names (family.cee).
+    names: FontTable?;
     /// Sans-serif by its PANOSE serif style (OS/2): what a user interface wants.
     sans: bool;
     /// The file's size: of two faces that cover as much, the smaller costs less memory once loaded.
@@ -848,11 +852,13 @@ impl SystemFonts {
             }
             var weight: u32 = 400;
             var italic = false;
+            var width: u32 = 5;
             var sans = false;
             match (findTable(dir.view(), ['O', 'S', '/', '2'])) {
                 Some(t) => {
                     if (t.length >= 64 && readAt(file, t.offset, mut os2, 64)) {
                         weight = u16be(os2.view(), 4);
+                        width = u16be(os2.view(), 6).min(9);
                         italic = (u16be(os2.view(), 62) & 1) != 0;
                         let serifStyle = os2[33];
                         sans = os2[32] == 2 && serifStyle >= 11 && serifStyle <= 13;
@@ -883,6 +889,8 @@ impl SystemFonts {
                 face: face,
                 weight: weight,
                 italic: italic,
+                width: width,
+                names: findTable(dir.view(), ['n', 'a', 'm', 'e']),
                 sans: sans,
                 size: size,
                 coverage: coverage,

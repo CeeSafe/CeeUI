@@ -663,3 +663,24 @@ Found while giving a Button a style (2026-12-24, ceesafec 0.95.121):
   ```
 
   `ceeui-desktop` turns it for X11 (`DesktopPlatform.wheelToRight`). When this is fixed, that goes in the same change.
+
+## U. Found while finding fonts by name (2026-12-28, ceesafec 0.95.127 and 0.95.134)
+
+- **`ceesafec build` panics on a `while` whose condition leaves out an argument that is `null` by default**, when the function
+  is in another, longer file. It stops with `ceesafe panic: index out of bounds at src/support/source.cee:27:23`;
+  `ceesafec check` finds nothing. With `end: u32 = 3` it builds.
+
+  ```ceesafe
+  // other.cee, after a comment that makes it longer than main.cee
+  fn below(k: u32, end: u32? = null) -> bool => k < (end ?? 3);
+
+  // main.cee
+  fn main() {
+      var k: u32 = 0;
+      while (below(k)) {
+          k += 1;
+      }
+  }
+  ```
+
+  `ceeui-tests/tests/font_family_test.cee` writes the `null` out.

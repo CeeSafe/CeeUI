@@ -383,6 +383,30 @@ anything from these fonts:
 `runApp` keeps its `SystemFonts` to itself, so an app that needs this has [its own loop](./desktop.md#before-the-loop). It can
 also load such a font itself in `start`, with `raster.loadFont` and `raster.addPrivateFallback`.
 
+### A font by its name
+
+From 0.12.0, `SystemFonts.loadFamily` loads an installed font by the name that people know it by, for a setting such as an
+editor's. It takes four font ids, for the regular, bold, slanted, and bold slanted faces:
+
+```ceesafe skip
+const FONT_CODE: u32 = 10;
+
+    var fonts = SystemFonts.create();
+    if (!fonts.loadFamily(mut raster, "JetBrains Mono", [FONT_CODE, FONT_CODE + 1, FONT_CODE + 2, FONT_CODE + 3])) {
+        // no font of this name is installed, or it does not fit
+    }
+```
+
+Large and small ASCII letters are the same in a name, and a face's whole name works too, as "Menlo Bold". Where the family
+has no slanted face, the upright one leans. Where it has no bold one, the nearest has its strokes thickened. A last
+argument gives the regular text another weight than 400. Use ids from 6 to 63: `SystemFonts` gives those from 64 on to the
+fallback fonts that it loads. A family takes four of the Raster's 32 places for fonts: before another takes its ids, let
+go of each with `raster.unloadFont`.
+
+`fonts.findFamily(name, weight, italic)` only tells which file has the family's nearest face, and which face of the file it
+is, for a program that loads it itself with `raster.loadFontFace`. The names are read from the files at each call, so ask
+when a setting changes and not in every frame.
+
 ### Icons beside letters
 
 Icons of a font often stand on the baseline and are as high as the text's size, so they look too high beside letters.
