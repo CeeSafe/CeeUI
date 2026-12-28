@@ -25,6 +25,9 @@ import ceeui.KEY_COUNT;
 /// Wheel lines to CeeUI's wheel units: what the browser host's page sends for one notch.
 const WHEEL_UNITS: f32 = 2.5;
 
+/// The same on macOS: a line, a tenth of which stands for a point of a trackpad, moves a panel as far as AppKit's does.
+const MAC_WHEEL_UNITS: f32 = 1.0;
+
 /// A window's event with the modifiers read after it, or a touch (then the event is not read).
 struct HeldEvent {
     event: WindowEvent;
@@ -50,6 +53,9 @@ public struct DesktopPlatform {
     /// Whether the window tells a turn of the wheel to the right as more than 0, as on X11 (CEESAFE-FINDINGS.md T); the
     /// others tell one to the left so. `takeWindow` sets it by the window's system.
     public wheelToRight: bool;
+    /// How many of CeeUI's wheel units a line of the window's wheel is, 10 points each. `takeWindow` sets it by the window's
+    /// system: 2.5, and 1 on macOS, where a panel then moves as far as one of the system's does.
+    public wheelUnits: f32;
     /// Whether the primary button is down as the secondary one: it goes up as that, also when Control was let go first.
     asSecondary: bool;
     /// Keys held, went down this frame, and OS-repeated this frame, by `keyIndex`.
@@ -101,6 +107,7 @@ public struct DesktopPlatform {
         pointerState: Pointer.at(Vec2 { x: -100.0, y: -100.0 }),
         controlClicks: false,
         wheelToRight: false,
+        wheelUnits: WHEEL_UNITS,
         asSecondary: false,
         down: 0,
         pressed: 0,
@@ -156,8 +163,12 @@ public struct DesktopPlatform {
     public fn takeWindow(borrow mut this, window: borrow mut Window) -> bool {
         this.controlClicks = false;
         this.wheelToRight = false;
+        this.wheelUnits = WHEEL_UNITS;
         match (window.nativeHandle()) {
-            WindowHandle.AppKit(_, _) => { this.controlClicks = true; }
+            WindowHandle.AppKit(_, _) => {
+                this.controlClicks = true;
+                this.wheelUnits = MAC_WHEEL_UNITS;
+            }
             WindowHandle.Xlib(_, _) => { this.wheelToRight = true; }
             _ => {}
         }
@@ -489,8 +500,8 @@ public struct DesktopPlatform {
                 }
             }
             WindowEvent.Wheel(dx, dy) => {
-                this.pointerState.wheel.x += (if (this.wheelToRight) -dx else dx) * WHEEL_UNITS;
-                this.pointerState.wheel.y += dy * WHEEL_UNITS;
+                this.pointerState.wheel.x += (if (this.wheelToRight) -dx else dx) * this.wheelUnits;
+                this.pointerState.wheel.y += dy * this.wheelUnits;
             }
             WindowEvent.Key(key, down, repeat, modifiers) => {
                 this.modifiersCame = true;
