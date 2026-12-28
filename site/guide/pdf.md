@@ -26,7 +26,7 @@ impl WindowApp for Reader {
     }
 
     fn frame(borrow mut this, ui: borrow mut Ui, _metrics: borrow Raster) {
-        ui.open(Style.column().w(Size.grow()).h(Size.grow()).p(12.0).gap(12.0));
+        ui.open(Style.column().w(Size.grow()).h(Size.grow()).p(12.0).gap(12.0).safe(ui.safeArea()));
         if (this.pdf.failure().isSome()) {
             Text("The report cannot be shown.");
         }
