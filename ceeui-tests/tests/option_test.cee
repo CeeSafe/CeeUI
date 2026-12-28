@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MIT
+// Option as a key of its own on macOS (Ui.takeOption): what a key with it types is left out, the key is not.
+
+import ceeui;
+import ceeui_desktop;
+
+fn typeWith(platform: borrow mut DesktopPlatform, letter: u32, alt: bool, types: u32) {
+    let held = WindowModifiers { shift: false, control: false, alt: alt, command: false };
+    platform.apply(WindowEvent.Key(WindowKey.Character(letter), true, false, held));
+    platform.apply(WindowEvent.Text(types));
+    platform.apply(WindowEvent.Key(WindowKey.Character(letter), false, false, held));
+}
+
+@test
+fn optionIsAKeyWhereItIsAskedFor() -> Result<void, TestFailure> {
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    typeWith(mut platform, 'b', true, 0x222B);
+    Check.equalU64(0x222B, platform.nextChar() as u64)?; // the sign for an integral, as ever
+    platform.endFrame();
+    platform.optionIsKey = true; // as editFrom sets it on macOS
+    typeWith(mut platform, 'b', true, 0x222B);
+    Check.equalU64(0, platform.nextChar() as u64)?;
+    let stroke = platform.nextKeystroke() ?? { return Check.fail("the key comes"); };
+    Check.isTrue(stroke.character == 'b' && stroke.modifiers.alt, "with Alt")?;
+    platform.endFrame();
+    typeWith(mut platform, 'b', false, 'b');
+    Check.equalU64('b' as u64, platform.nextChar() as u64)?;
+    platform.endFrame();
+    // What is typed without a key, as from the panel of emoji, is not that key's.
+    typeWith(mut platform, 'b', true, 0x222B);
+    platform.apply(WindowEvent.Text(0x1F600));
+    return Check.equalU64(0x1F600, platform.nextChar() as u64);
+}
+
+@test
+fn optionIsAskedForFrameByFrame() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(100.0, 100.0, 1.0, 1.0);
+    ui.begin(mut platform);
+    ui.takeOption();
+    finish(mut ui, mut platform)?;
+    Check.isTrue(ui.wantsOption(), "asked for")?;
+    ui.begin(mut platform);
+    finish(mut ui, mut platform)?;
+    return Check.isFalse(ui.wantsOption(), "no longer");
+}

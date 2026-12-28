@@ -47,6 +47,11 @@ public struct DesktopPlatform {
     /// Whether the window tells a turn of the wheel to the right as more than 0, as on X11 (CEESAFE-FINDINGS.md T); the
     /// others tell one to the left so. `takeWindow` sets it by the window's system.
     public wheelToRight: bool;
+    /// Whether a key with Option is that key and no text, as the last frame asked with `Ui.takeOption`. `editFrom` sets it,
+    /// on macOS only.
+    public optionIsKey: bool;
+    /// Whether the last key that went down was such a one: the text it brings is left out.
+    textless: bool;
     /// Whether the primary button is down as the secondary one: it goes up as that, also when Control was let go first.
     asSecondary: bool;
     /// Keys held, went down this frame, and OS-repeated this frame, by `keyIndex`.
@@ -97,6 +102,8 @@ public struct DesktopPlatform {
         pointerState: Pointer.at(Vec2 { x: -100.0, y: -100.0 }),
         controlClicks: false,
         wheelToRight: false,
+        optionIsKey: false,
+        textless: false,
         asSecondary: false,
         down: 0,
         pressed: 0,
@@ -333,7 +340,10 @@ public struct DesktopPlatform {
             }
             null => {}
         }
-        let wanted = ui.wantsTextInput();
+        this.optionIsKey = this.controlClicks && ui.wantsOption();
+        // The system's text input begins the accents, and is told of a key before the program is. So it is off for as long
+        // as Option is held.
+        let wanted = ui.wantsTextInput() && !(this.optionIsKey && this.keyDown(Key.LeftAlt));
         // The focus moved from one text field to another: the Ui gave a composition to the field it was typed in, so
         // the input method's is ended here, not committed again into the new field, and the input method starts
         // again, not going on from the last field's words. Text input off ends it (CeeSafe's window discards a
@@ -485,6 +495,7 @@ public struct DesktopPlatform {
             WindowEvent.Key(key, down, repeat, modifiers) => {
                 this.modifiersCame = true;
                 this.holdModifiers(modifiers);
+                this.textless = down && this.optionIsKey && modifiers.alt && !modifiers.control && !modifiers.command;
                 // Each key pressed (or repeated), with its modifiers, for the Ui's key bindings.
                 if (down && this.strokeCount < 16) {
                     let m = Modifiers {
@@ -523,7 +534,7 @@ public struct DesktopPlatform {
                 }
             }
             WindowEvent.Text(c) => {
-                if (this.typedCount < 64) {
+                if (this.typedCount < 64 && !this.textless) {
                     this.typed[this.typedCount] = c;
                     this.typedCount += 1;
                 }
