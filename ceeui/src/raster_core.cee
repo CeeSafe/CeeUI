@@ -178,6 +178,8 @@ struct FontSlot {
     /// A colour-bitmap face's strikes (pixels per em), whose bitmaps the host supplies (raster_color.cee).
     strikes: [u32; 16];
     strikeCount: usize;
+    /// How much higher its glyphs stand in text of another font, in ems (setFontRise).
+    rise: f32;
 }
 
 /// One path point in device space.
@@ -334,7 +336,7 @@ public struct Raster<region r> {
         };
         let fonts = memory.allocArray(
             32,
-            FontSlot { id: 0, offset: 0, size: 0, info: noFont, strikes: [0u32; 16], strikeCount: 0 },
+            FontSlot { id: 0, offset: 0, size: 0, info: noFont, strikes: [0u32; 16], strikeCount: 0, rise: 0.0 },
         )?;
         let glyphCells = memory.allocArray(capacity.glyphCells, 0.0f32)?;
         let glyphs = memory.allocArray(capacity.glyphPlaces(), KeptGlyph.none())?;
@@ -695,7 +697,15 @@ public struct Raster<region r> {
         this.fontTop += bytes.length;
         this.fontClock += 1;
         this.fonts.push(
-            FontSlot { id: id, offset: offset, size: bytes.length, info: info, strikes: [0u32; 16], strikeCount: 0 },
+            FontSlot {
+                id: id,
+                offset: offset,
+                size: bytes.length,
+                info: info,
+                strikes: [0u32; 16],
+                strikeCount: 0,
+                rise: 0.0,
+            },
         );
         return true;
     }
@@ -738,6 +748,23 @@ public struct Raster<region r> {
         slot.id = id;
         this.fontClock += 1;
         return this.fonts.push(slot);
+    }
+
+    /// Moves the glyphs of font `id` up by `ems` of the text's size, or down where it is below 0, wherever text of another
+    /// font takes a character from it: for a font of icons, which often stand on the baseline and are as high as the
+    /// text's size, so that they look too high beside letters. Text in font `id` itself stays where it is, and so do
+    /// widths and heights of lines. False when no font is loaded as `id`.
+    public fn setFontRise(borrow mut this, id: u32, ems: f32) -> bool {
+        for (k in 0..this.fonts.length()) {
+            var slot = this.fonts.get(k);
+            if (slot.id == id) {
+                slot.rise = ems;
+                this.fontClock += 1;
+                this.fonts.set(k, slot);
+                return true;
+            }
+        }
+        return false;
     }
 
     /// Leans the outlines of font `id` to the right by `slant` for each unit of height, for a system with no italic

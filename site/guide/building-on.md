@@ -94,6 +94,8 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.10.0 w
   program with its own loop can name the fonts instead: [`SystemFonts.privateUseFrom`](./text.md#system-fonts-as-fallbacks).
 - **Key bindings have a key before the app does.** In 0.10.0 and before, an app that wants it first needs a
   `Platform` of its own around the window's. After it, [`takesKey`](./input.md#keys-before-the-frame) gives it each key first.
+- **Icons from a font stand on the baseline**, which looks too high beside letters. In 0.10.0 and before they cannot be moved.
+  After it, [`raster.setFontRise`](./text.md#fallback-fonts) moves them.
 - **A border has one colour**, that of the last call. **Before 0.9.0 `borderR` then `borderB` leaves only the line
   below**: use `borderSides` for both. From it, each keeps the sides given before.
 - **A frame with too many elements is lost whole.** In 0.10.0 and before nothing tells how much room is left. After it,
