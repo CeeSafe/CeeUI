@@ -73,6 +73,9 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.9.1 wh
 - **In 0.9.1 and before, the title bar is as the system has it**, under an app of the other theme too. After it,
   [`setTitleBarDark`](./desktop.md#light-and-dark-mode) sets it on macOS and Windows.
 - **In 0.9.1 and before, the Insert key reaches no app.** After it, it is `Key.Insert`, and `insert` in a binding.
+- **In 0.9.1 and before, no text has a line through it or under it.** After it, a look has `strikethrough()` and
+  `underline()`. A program that makes a `TextRun` itself gives it `struck` and `underlined`, and a `Backend` that draws text
+  itself draws the lines, at `run.lineBox`.
 - **Copy and paste through a control end at 16 KiB.** For more, use the window's own `clipboardText`.
 - **A border has one colour**, that of the last call. **Before 0.9.0 `borderR` then `borderB` leaves only the line
   below**: use `borderSides` for both. From it, each keeps the sides given before.
