@@ -71,6 +71,8 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.8.0 wh
   it, there are [`repeatHeldLetters`](./desktop.md#held-letters) and [`bringToFront`](./desktop.md#the-window-in-use).
 - **In 0.8.0 and before, a few signs are empty boxes on macOS**, such as the long arrow ⟷: they came from its LastResort
   font. After it, they come from a font that has them.
+- **In 0.8.0 and before, an Android app closes when the phone's colours change**, as with a new wallpaper. After it, an app
+  packed with Android's SDK 36 or later stays open.
 - **Every program has the layout inspector on Ctrl+Alt+I**, or Cmd+Option+I. After 0.8.0, `ui.unbind` takes the
   key away.
 - **Before 0.8.0 an app cannot ask whether the system is light or dark.** From it, `followsSystemLook` and
