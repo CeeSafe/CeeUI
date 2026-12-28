@@ -803,7 +803,7 @@ impl Controls {
                 edit.caret = text.length;
             }
             if (ui.commanded(EditCommand.Copy) && edit.selects()) {
-                ui.copyText(text[edit.from()..edit.to()]);
+                let _ = ui.copyText(text[edit.from()..edit.to()]);
             }
             let shift = ui.shiftDown();
             let k = lineAt(starts, count, edit.caret);
@@ -1767,20 +1767,15 @@ fn takeEdits(ui: borrow mut Ui, h: u32, doc: borrow mut TextDocument) -> bool {
             changed = redoIn(mut doc) || changed;
         }
         if (ui.commanded(EditCommand.Cut) && doc.edit.selects()) {
-            ui.copyText(doc.buf[doc.edit.from()..doc.edit.to()]);
-            changed = replaceIn(mut doc, "".bytes(), false) || changed;
+            if (ui.copyText(doc.buf[doc.edit.from()..doc.edit.to()])) {
+                changed = replaceIn(mut doc, "".bytes(), false) || changed;
+            }
         }
         if (ui.commanded(EditCommand.Delete) && doc.edit.selects()) {
             changed = replaceIn(mut doc, "".bytes(), false) || changed;
         }
         if (ui.commanded(EditCommand.Paste)) {
-            var pasted = [0u8; 4096];
-            let text = ui.pastedText();
-            let n = text.length.min(4096);
-            for (i in 0..n) {
-                pasted[i] = text[i];
-            }
-            changed = replaceIn(mut doc, pasted[0..n], false) || changed;
+            changed = replaceIn(mut doc, ui.pastedText(), false) || changed;
         }
         loop {
             let c = ui.nextChar();

@@ -117,8 +117,10 @@ public struct UiCapacity {
     public layout: LayoutCapacity;
     public animations: usize;
     public scrollContainers: usize;
-    /// Bytes for text going to and from the clipboard, and for an input method's composition (each).
+    /// Bytes for an input method's composition, and for the texts of what a screen reader is told (each).
     public textBytes: usize;
+    /// Bytes for a text copied or cut in one frame, and for one pasted (each).
+    public clipboardBytes: usize;
     /// Bytes for the texts of one frame's `TextEditor`s together. One editor's lines are at most a quarter of it, and the
     /// undo history kept is half of it.
     public editorBytes: usize;
@@ -128,6 +130,7 @@ public struct UiCapacity {
         animations: 512,
         scrollContainers: 64,
         textBytes: 16384,
+        clipboardBytes: (elements * 64).max(16384).min(262144),
         editorBytes: (elements * 16).min(32768),
     };
 }
@@ -342,12 +345,12 @@ public struct Ui<region r> {
         let writesNow = memory.allocArray(ACCESS_WRITES, emptyPendingWrite())?;
         let writesWaiting = memory.allocArray(ACCESS_WRITES, emptyPendingWrite())?;
         let writeBytes = memory.allocArray(ACCESS_WRITE_BYTES, 0u8)?;
-        let pasted = memory.allocArray(capacity.textBytes, 0u8)?;
+        let pasted = memory.allocArray(capacity.clipboardBytes, 0u8)?;
         let search = SearchState.create(memory)?;
         let bindings = memory.allocArray(MOST_BINDINGS, emptyBinding())?;
         let keystrokes = memory.allocArray(16, Keystroke { key: null, character: 0, modifiers: Modifiers.none() })?;
         let triggered = memory.allocArray(16, 0u32)?;
-        let copied = memory.allocArray(capacity.textBytes, 0u8)?;
+        let copied = memory.allocArray(capacity.clipboardBytes, 0u8)?;
         let composing = memory.allocArray(capacity.textBytes, 0u8)?;
         let handover = memory.allocArray(capacity.textBytes, 0u8)?;
         let fieldMarks = FieldMarks.create(memory)?;

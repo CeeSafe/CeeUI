@@ -70,7 +70,9 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.9.0 wh
   `ui.takeOption()`.
 - **In 0.9.0 and before, an app cannot make its window fill the screen.** After it, `setFullScreen` does on macOS
   ([Full screen](./desktop.md#full-screen)); not yet on Windows and Linux.
-- **Copy and paste through a control end at 16 KiB.** For more, use the window's own `clipboardText`.
+- **Copy and paste through a control have an end**: 256 KiB in a `runApp` app, `UiCapacity.clipboardBytes`. A longer text is
+  not copied or cut, and a longer paste is cut short. For more, use the window's own `clipboardText`. **In 0.9.0 and before**
+  the end is 16 KiB, a multi-line editor pastes 4 KiB at most, and a longer Cut loses the rest.
 - **A border has one colour**, that of the last call. **Before 0.9.0 `borderR` then `borderB` leaves only the line
   below**: use `borderSides` for both. From it, each keeps the sides given before.
 - **A list forgets its place** in the first frame that does not show it.

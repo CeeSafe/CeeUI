@@ -102,9 +102,13 @@ impl<region r> Ui<r> {
         this.inputSeen = true;
     }
 
-    /// Hosts: a Paste of `utf8` (the clipboard's text) this frame; text past the Ui's text capacity is left out.
+    /// Hosts: a Paste of `utf8` (the clipboard's text) this frame; what is past `UiCapacity.clipboardBytes` is left out.
     public fn paste(borrow mut this, utf8: Slice<u8>) {
-        let n = utf8.length.min(this.pasted.length);
+        var n = utf8.length.min(this.pasted.length);
+        // Not a part of a character.
+        while (n > 0 && n < utf8.length && (utf8[n] & 0xC0) == 0x80) {
+            n -= 1;
+        }
         for (i in 0..n) {
             this.pasted[i] = utf8[i];
         }
@@ -151,14 +155,18 @@ impl<region r> Ui<r> {
     /// The text pasted this frame (empty without a Paste).
     public fn pastedText(borrow this) -> Slice<u8> => this.pasted[0..this.pastedLength];
 
-    /// Puts `utf8` on the clipboard when the frame ends (Copy, Cut).
-    public fn copyText(borrow mut this, utf8: Slice<u8>) {
-        let n = utf8.length.min(this.copied.length);
-        for (i in 0..n) {
+    /// Puts `utf8` on the clipboard when the frame ends (Copy, Cut). False, and nothing done, when it is longer than
+    /// `UiCapacity.clipboardBytes`: a Cut then leaves the text where it is.
+    public fn copyText(borrow mut this, utf8: Slice<u8>) -> bool {
+        if (utf8.length > this.copied.length) {
+            return false;
+        }
+        for (i in 0..utf8.length) {
             this.copied[i] = utf8[i];
         }
-        this.copiedLength = n;
+        this.copiedLength = utf8.length;
         this.hasCopied = true;
+        return true;
     }
 
     /// Hosts, after the frame: the focus moved from one text field to another. A composition went to the field it
