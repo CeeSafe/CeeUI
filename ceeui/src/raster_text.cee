@@ -296,6 +296,10 @@ fn needsBidi(utf8: Slice<u8>) -> bool {
     return false;
 }
 
+/// Whether `cp` is a character for private use, which means something else in every font: U+E000 to U+F8FF, and all from
+/// U+F0000.
+public fn isPrivateUse(cp: u32) -> bool => (cp >= 0xE000 && cp <= 0xF8FF) || cp >= 0xF0000;
+
 impl<region r> Raster<r> {
     /// The fonts tried, in order, for a character a run's font lacks (font ids, as `loadFont` took them); up to 24.
     /// A character no font has is drawn as the run's font's missing-glyph box.
@@ -316,6 +320,57 @@ impl<region r> Raster<r> {
         this.fallbackCount += 1;
         this.fontClock += 1;
         return true;
+    }
+
+    /// Adds font `id` to the end of the fonts that a character for private use is looked for in, before the fallback
+    /// chain: such a character means something else in every font, so it matters which one it comes from. No other
+    /// character is looked for in them. False when the font is one of them already, or they are eight.
+    public fn addPrivateFallback(borrow mut this, id: u32) -> bool {
+        for (f in 0..this.privateCount) {
+            if (this.privateFallbacks[f] == id) {
+                return false;
+            }
+        }
+        if (this.privateCount >= 8) {
+            return false;
+        }
+        this.privateFallbacks[this.privateCount] = id;
+        this.privateCount += 1;
+        this.fontClock += 1;
+        return true;
+    }
+
+    /// Whether the private-use character `cp` in a run in font `fontId` comes from that font or from one that
+    /// `addPrivateFallback` added, and not by chance from the fallback chain.
+    public fn coversPrivate(borrow this, fontId: u32, cp: u32) -> bool {
+        let primary = this.slotIndex(fontId) ?? { return false; };
+        if (this.glyphIn(primary, cp) != 0) {
+            return true;
+        }
+        match (this.uprightSlot(primary)) {
+            Some(k) => {
+                if (this.glyphIn(k, cp) != 0) {
+                    return true;
+                }
+            }
+            null => {}
+        }
+        return this.privateFont(cp) != null;
+    }
+
+    /// The font and glyph of the first of the private fallbacks that has `cp`.
+    fn privateFont(borrow this, cp: u32) -> [u32; 2]? {
+        for (f in 0..this.privateCount) {
+            for (k in 0..this.fonts.length()) {
+                if (this.fonts.items[k].id == this.privateFallbacks[f]) {
+                    let g = this.glyphIn(k, cp);
+                    if (g != 0) {
+                        return Some([truncate<u32>(k), g]);
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     /// How many fonts are loaded (at most 32).
@@ -418,6 +473,12 @@ impl<region r> Raster<r> {
                 }
             }
             null => {}
+        }
+        if (isPrivateUse(cp)) {
+            match (this.privateFont(cp)) {
+                Some(found) => { return found; }
+                null => {}
+            }
         }
         // Of the fallbacks that have it, the one nearest the run's font in weight (a bold run's Arabic from a bold
         // face), the earliest in the chain among equals. A colour font's space, digits and signs are for its emoji

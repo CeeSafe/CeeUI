@@ -81,6 +81,74 @@ fn putFontWith(path: StringView, first: [u32; 2], second: [u32; 2]) -> Result<vo
     return Check.isTrue(file.write(data.view()).isOk(), "the test can write a font");
 }
 
+@test
+fn privateUseComesFromTheFontsNamed() -> Result<void, TestFailure> {
+    let folder = Directory.temporary()!;
+    let set = Environment.setVariable(
+        OsStringView.fromBytes("CEEUI_FONT_PATH".bytes()),
+        OsStringView.fromBytes(folder.view().bytes()),
+    );
+    Check.isTrue(set.isOk(), "the search has the test's folder")?;
+    // Two fonts with other icons, one of them with more, and one that is not named.
+    for (name in ["/TestSignsOne-Regular.ttf", "/TestSignsTwo-Regular.ttf", "/Else.ttf"]) {
+        var path = String.from(folder.view());
+        path.append(name);
+        let last = if (name == "/TestSignsOne-Regular.ttf") 0xE100u32 else 0xE200u32;
+        putFontWith(path.view(), [0xE000, 0xE010], [0xE020, last])?;
+    }
+    var storage = heap(134217728);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var c = RasterCapacity.of(40, 40);
+    c.fontBytes = 100663296;
+    var ras = Raster.create(memory, c);
+    let font = readFile("fixtures/fonts/plain.ttf");
+    Check.isTrue(ras.loadFont(0, font.view()), "the first font loads")?;
+    var none = SystemFonts.create();
+    Check.equalU64(0, none.supply(mut ras, "\u{E000}".bytes(), 0) as u64)?;
+    Check.equalU64(0, none.faceCount() as u64)?;
+    // A name that no font's file has; the folder's own name does not count.
+    none.privateUseFrom(["NoSuchFont", folder.view()][..])!;
+    Check.equalU64(0, none.supply(mut ras, "\u{E000}".bytes(), 0) as u64)?;
+    // Only the second has U+E180, but the first, which is asked before it, goes first for what both have.
+    var fonts = SystemFonts.create();
+    fonts.privateUseFrom(["TestSignsOne", "TestSigns"][..])!;
+    Check.equalU64(2, fonts.supply(mut ras, "\u{E180}\u{E000}\u{F0001}".bytes(), 0) as u64)?;
+    Check.isTrue(fonts.loadedFile(0).endsWith("/TestSignsOne-Regular.ttf"), "the first one named")?;
+    Check.isTrue(fonts.loadedFile(1).endsWith("/TestSignsTwo-Regular.ttf"), "the second one named")?;
+    Check.isTrue(ras.covers(0, 0xE000) && ras.covers(0, 0xE180) && !ras.covers(0, 0xF0001), "none has the last")?;
+    var out = [ShapedGlyph { font: 0, glyph: 0, x: 0.0, y: 0.0, cluster: 0, advance: 0.0 }; 4];
+    let run = ras.shapeRun("\u{E000}\u{E180}".bytes(), 0, 20.0, 0.0, mut out[..])!;
+    Check.isTrue(run.count == 2 && out[0].font == 1 && out[1].font == 2, "each from the first that has it")?;
+    // Asked again, nothing more is loaded.
+    return Check.equalU64(0, fonts.supply(mut ras, "\u{E180}\u{E000}\u{F0001}".bytes(), 0) as u64);
+}
+
+@test
+fn onlyPrivateUseComesFromAPrivateFallback() -> Result<void, TestFailure> {
+    let folder = Directory.temporary()!;
+    let plain = readFile("fixtures/fonts/plain.ttf");
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = smallRaster(memory, 65536);
+    Check.isTrue(ras.loadFont(0, plain.view()), "the text's font")?;
+    // Two fonts with the same characters, one for each list; the chain's is loaded and added first.
+    var id: u32 = 1;
+    for (name in ["/chain.ttf", "/private.ttf"]) {
+        var path = String.from(folder.view());
+        path.append(name);
+        putFontWith(path.view(), [0x2F00, 0x2FFF], [0xE000, 0xE010])?;
+        let font = readFile(path.view());
+        Check.isTrue(ras.loadFont(id, font.view()), "loads")?;
+        id += 1;
+    }
+    Check.isTrue(ras.addPrivateFallback(2) && !ras.addPrivateFallback(2), "added once")?;
+    Check.isTrue(!ras.covers(0, 0x2F00) && ras.coversPrivate(0, 0xE000), "other text takes nothing from it")?;
+    Check.isTrue(ras.addFallback(1) && ras.covers(0, 0x2F00), "but from the chain")?;
+    var out = [ShapedGlyph { font: 0, glyph: 0, x: 0.0, y: 0.0, cluster: 0, advance: 0.0 }; 4];
+    let run = ras.shapeRun("\u{2F00}\u{E000}".bytes(), 0, 20.0, 0.0, mut out[..])!;
+    return Check.isTrue(run.count == 2 && out[0].font == 1 && out[1].font == 2, "private use goes there first");
+}
+
 /// Twelve fonts have all of U+2F00 to U+2FFF but U+2FE0, which is no character, and go before the one that has it, which
 /// has less. A system may have a font with a box for it, as GNU Unifont does.
 @test
