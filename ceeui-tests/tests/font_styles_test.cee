@@ -188,3 +188,35 @@ fn theSystemsStylesAreLoadedOnce() -> Result<void, TestFailure> {
     }
     return Ok();
 }
+
+/// How wide a line of code is in font `id`, at 100 pixels to the em.
+fn codeWidth(ras: borrow Raster, id: u32) -> f32 {
+    return ras.measure("let x = 1;".bytes(), TextStyle.of().font(id).size(100.0).config()).w;
+}
+
+@test
+fn codeIsInMenloOnMacOS() -> Result<void, TestFailure> {
+    let menlo = readFile("/System/Library/Fonts/Menlo.ttc");
+    if (menlo.length == 0 || Environment.variable("CEEUI_FONT_DIR").isSome()) {
+        Console.writeLine("  (not macOS, or its fonts are not used: skipped)");
+        return Ok();
+    }
+    var storage = heap(67108864);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = smallRaster(memory, 33554432);
+    Check.isTrue(loadSystemFonts(mut ras) && ras.loadFontFace(40, menlo.view(), 0), "the fonts load")?;
+    // Courier New's letters are 0.600 of the size wide, Menlo's 0.602.
+    Check.isTrue((codeWidth(ras, FONT_MONO) - codeWidth(ras, 40)).abs() < 0.01, "as wide as Menlo")?;
+    // Its styles are faces of the same file, not the regular one again.
+    var styles = SystemStyles.create();
+    let middle = middleAt(mut ras, FONT_MONO, 70);
+    Check.isTrue(middle > 0.0 && middle == middleAt(mut ras, FONT_MONO, 40), "the regular face is upright")?;
+    for (id in [FONT_MONO_BOLD, FONT_MONO_ITALIC, FONT_MONO_BOLD_ITALIC]) {
+        Check.isTrue(styles.supply(mut ras, id), "loaded")?;
+        Check.isTrue((codeWidth(ras, id) - codeWidth(ras, 40)).abs() < 0.01, "a style as wide as Menlo")?;
+    }
+    Check.equalU64(400, ras.fontWeight(FONT_MONO) as u64)?;
+    Check.equalU64(700, ras.fontWeight(FONT_MONO_BOLD) as u64)?;
+    let low = middleAt(mut ras, FONT_MONO_ITALIC, 70);
+    return Check.isTrue(middleAt(mut ras, FONT_MONO_ITALIC, 40) > low + 2.0, "the slanted face leans");
+}
