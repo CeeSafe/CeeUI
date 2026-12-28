@@ -15,9 +15,10 @@ APP = os.path.join(ROOT, "ceeui-tests", "run-app")
 
 # An app at rest draws no frames, so the script changes the scale by a hair on every other one (tools/window_png.py).
 SCRIPT = ("0:scale:2;1:scale:2.0001;2:scale:2;2:app:background;3:scale:2.0001;3:app:foreground;4:scale:2;4:click:30,15;"
-          "5:scale:2.0001;6:scale:2;7:scale:2.0001;7:app:memory;8:scale:2;9:close")
+          "5:scale:2.0001;5:key:escape;6:scale:2;6:key:f2;7:scale:2.0001;8:scale:2;9:scale:2.0001;9:app:memory;10:scale:2;11:close")
 EXPECTED = ["start, with room for a picture", "update", "frame, light", "frame, text has a width", "after, drawn",
-            "event, background", "event, foreground", "frame, pressed", "after, asked", "event, memory", "stop"]
+            "event, background", "event, foreground", "frame, pressed", "after, asked",
+            "takesKey, Escape", "frame, has F2", "event, memory", "stop"]
 
 
 def run(script, **more):

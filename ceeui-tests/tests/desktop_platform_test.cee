@@ -250,3 +250,118 @@ fn insertIsAKeyOnEachSystem() -> Result<void, TestFailure> {
     }
     return Ok();
 }
+
+/// Presses the key and lets it go, with the text it types, 0 for none.
+fn typeKey(platform: borrow mut DesktopPlatform, key: WindowKey, held: WindowModifiers, types: u32) {
+    platform.apply(WindowEvent.Key(key, true, false, held));
+    if (types != 0) {
+        platform.apply(WindowEvent.Text(types));
+    }
+    platform.apply(WindowEvent.Key(key, false, false, held));
+}
+
+@test
+fn aTakenKeyIsGoneWithItsText() -> Result<void, TestFailure> {
+    let none = WindowModifiers { shift: false, control: false, alt: false, command: false };
+    let shift = WindowModifiers { shift: true, control: false, alt: false, command: false };
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    typeKey(mut platform, WindowKey.Character('a'), none, 'a');
+    typeKey(mut platform, WindowKey.Character('2'), shift, '"'); // as on a German keyboard
+    typeKey(mut platform, WindowKey.Character('b'), none, 'b');
+    platform.apply(WindowEvent.Text(0x1F600)); // from no key
+    var seen: usize = 0;
+    platform.takeKeys((key) => {
+        seen += 1;
+        return key.character == '2' && key.modifiers.shift;
+    });
+    Check.equalU64(3, seen as u64)?;
+    for (c in ['a', 'b', 0x1F600u32, 0]) {
+        Check.equalU64(c as u64, platform.nextChar() as u64)?;
+    }
+    for (c in ['a', 'b']) {
+        let stroke = platform.nextKeystroke() ?? { return Check.fail("the others stay"); };
+        Check.equalU64(c as u64, stroke.character as u64)?;
+    }
+    return Check.isTrue(platform.nextKeystroke().isNull(), "and no more");
+}
+
+@test
+fn aTakenKeysLaterTextIsGoneToo() -> Result<void, TestFailure> {
+    let none = WindowModifiers { shift: false, control: false, alt: false, command: false };
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    platform.apply(WindowEvent.Key(WindowKey.Character('a'), true, false, none));
+    platform.takeKeys((_key) => true);
+    platform.endFrame();
+    platform.apply(WindowEvent.Text('a'));
+    platform.apply(WindowEvent.Key(WindowKey.Character('a'), false, false, none));
+    typeKey(mut platform, WindowKey.Character('b'), none, 'b');
+    return Check.isTrue(platform.nextChar() == 'b' && platform.nextChar() == 0, "only the next key's");
+}
+
+@test
+fn aTakenNamedKeyIsNotPressed() -> Result<void, TestFailure> {
+    let none = WindowModifiers { shift: false, control: false, alt: false, command: false };
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    platform.apply(WindowEvent.Key(WindowKey.Escape, true, false, none));
+    platform.takeKeys((key) => key.key == Some(Key.Tab));
+    Check.isTrue(platform.keyPressed(Key.Escape), "another key stays")?;
+    platform.takeKeys((key) => key.key == Some(Key.Escape));
+    Check.isTrue(!platform.keyPressed(Key.Escape) && platform.nextKeystroke().isNull(), "taken")?;
+    Check.isTrue(platform.keyDown(Key.Escape), "it is still held")?;
+    platform.endFrame();
+    // The system repeats it.
+    platform.apply(WindowEvent.Key(WindowKey.Escape, true, true, none));
+    Check.isTrue(platform.keyRepeated(Key.Escape), "a repeat")?;
+    platform.takeKeys((_key) => true);
+    return Check.isTrue(!platform.keyRepeated(Key.Escape), "is taken as well");
+}
+
+@test
+fn aTakenKeyReachesNoBinding() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    Check.isTrue(ui.bind("alt-k", "app.kept", "") && ui.bind("alt-t", "app.taken", ""), "bound")?;
+    let alt = WindowModifiers { shift: false, control: false, alt: true, command: false };
+    for (letter in ['k', 't']) {
+        var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+        typeKey(mut platform, WindowKey.Character(letter), alt, 0);
+        platform.takeKeys((key) => key.character == 't');
+        ui.begin(mut platform);
+        Check.isTrue(ui.action("app.kept") == (letter == 'k') && !ui.action("app.taken"), "only the one left")?;
+        let _ = ui.endFrame(mut platform, ClayMeasure { unused: 0 });
+    }
+    return Ok();
+}
+
+@test
+fn aTakenPressLeavesItsRepeat() -> Result<void, TestFailure> {
+    let none = WindowModifiers { shift: false, control: false, alt: false, command: false };
+    for (taken in [0u32, 1]) {
+        var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+        platform.apply(WindowEvent.Key(WindowKey.Down, true, false, none));
+        platform.apply(WindowEvent.Key(WindowKey.Down, true, true, none));
+        var n: u32 = 0;
+        platform.takeKeys((_key) => {
+            n += 1;
+            return n == taken + 1;
+        });
+        Check.isTrue(platform.keyPressed(Key.Down) == (taken == 1), "the press")?;
+        Check.isTrue(platform.keyRepeated(Key.Down) == (taken == 0), "the repeat")?;
+    }
+    return Ok();
+}
+
+@test
+fn aTakenKeyAsksForAFrame() -> Result<void, TestFailure> {
+    // Another key may wait behind it, and a host sleeps when no frame is wanted.
+    let none = WindowModifiers { shift: false, control: false, alt: false, command: false };
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    platform.apply(WindowEvent.Key(WindowKey.Escape, true, false, none));
+    platform.takeKeys((_key) => false);
+    Check.isTrue(!platform.wantsFrame, "a key that is left asks by itself")?;
+    platform.takeKeys((_key) => true);
+    Check.isTrue(platform.wantsFrame, "asked for")?;
+    platform.endFrame();
+    return Check.isTrue(!platform.wantsFrame, "once");
+}
