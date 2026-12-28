@@ -77,3 +77,39 @@ fn twoEdgesGiveASize() -> Result<void, TestFailure> {
     expect("in the window", window.h, 296.0)?;
     return expect("from its top", window.y, 4.0);
 }
+
+/// The styles of one element count together: a size of the base or of a variant stays, the last edges give the rest.
+@test
+fn edgesInAVariantLeaveAGivenSize() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = floatingUi(memory);
+    var platform = platformAt(900.0, 300.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    ui.open(Style.box().w(Size.fixed(200.0)).h(Size.fixed(100.0)));
+    ui.open(Style.box().id("base").w(Size.fixed(50.0)).h(Size.fixed(20.0))
+        .md(Style.of().absolute().left(8.0).right(12.0).top(5.0).bottom(5.0)));
+    ui.close();
+    ui.open(Style.box().id("later").absolute().left(8.0).right(12.0).top(5.0).bottom(5.0)
+        .md(Style.of().w(Size.fixed(60.0)).h(Size.fixed(30.0))));
+    ui.close();
+    ui.open(Style.box().id("moved").absolute().left(8.0).right(12.0).h(Size.fixed(20.0))
+        .md(Style.of().absolute().left(20.0).right(30.0)));
+    ui.close();
+    ui.open(Style.box().id("loose").absolute().left(8.0).right(12.0).h(Size.fixed(20.0))
+        .md(Style.of().absolute().left(20.0)));
+    ui.open(Style.box().w(Size.fixed(33.0)).h(Size.fixed(10.0)));
+    ui.close();
+    ui.close();
+    ui.close();
+    ui.endFrame(mut platform, ClayMeasure { unused: 0 })!;
+    let tree = ui.layout();
+    let base = boxIn(tree, "base");
+    expect("the base's width stays", base.w, 50.0)?;
+    expect("and its height", base.h, 20.0)?;
+    let later = boxIn(tree, "later");
+    expect("a variant's width counts", later.w, 60.0)?;
+    expect("and its height does", later.h, 30.0)?;
+    expect("the variant's edges count", boxIn(tree, "moved").w, 150.0)?;
+    return expect("with one edge it is as wide as what it holds", boxIn(tree, "loose").w, 33.0);
+}

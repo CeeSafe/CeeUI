@@ -516,15 +516,6 @@ fn applyProps(d: borrow mut Decl, p: Props) {
                 x: if (anchorRight) -p.right else p.left,
                 y: if (anchorBottom) -p.bottom else p.top,
             };
-            // Between two edges across from each other, and with no size of its own, it fills what is between them.
-            if (p.leftSet && anchorRight && !p.middleX && p.width == null) {
-                d.layout.width = SizingAxis.grow();
-                d.floating.inset.w = p.left + p.right;
-            }
-            if (p.topSet && anchorBottom && !p.middleY && p.height == null) {
-                d.layout.height = SizingAxis.grow();
-                d.floating.inset.h = p.top + p.bottom;
-            }
             d.floating.zIndex = p.z;
             // Part of its parent, it is cut where that is; raised (a menu, a tooltip) it may reach past a panel's edge.
             d.floating.clipToParent = p.z <= 0 && d.floating.attachTo is AttachTo.Parent;
@@ -683,12 +674,51 @@ fn applyProps(d: borrow mut Decl, p: Props) {
             null => {}
         }
     }
+    fillBetweenEdges(mut d, p);
     match (p.basis) {
         Some(b) => { d.layout.basis = b; }
         null => {}
     }
     if (p.noShrink) {
         d.layout.noShrink = true;
+    }
+}
+
+/// Between two edges across from each other, a floating element with no size of its own fills what is between them. A
+/// size counts whichever of its styles gives it, the base or a variant, and the last position's edges count.
+fn fillBetweenEdges(d: borrow mut Decl, p: borrow Props) {
+    if (p.width != null || p.both != null) {
+        d.floating.ownWidth = true;
+        d.floating.inset.w = 0.0;
+    }
+    if (p.height != null || p.both != null) {
+        d.floating.ownHeight = true;
+        d.floating.inset.h = 0.0;
+    }
+    if (p.position == null) {
+        return;
+    }
+    if (!d.floating.ownWidth) {
+        if (p.leftSet && (p.right != 0.0 || p.insetRight) && !p.middleX) {
+            d.layout.width.kind = SizingKind.Grow;
+            d.floating.fillsWidth = true;
+            d.floating.inset.w = p.left + p.right;
+        } else if (d.floating.fillsWidth) {
+            d.layout.width.kind = SizingKind.Fit;
+            d.floating.fillsWidth = false;
+            d.floating.inset.w = 0.0;
+        }
+    }
+    if (!d.floating.ownHeight) {
+        if (p.topSet && (p.bottom != 0.0 || p.insetBottom) && !p.middleY) {
+            d.layout.height.kind = SizingKind.Grow;
+            d.floating.fillsHeight = true;
+            d.floating.inset.h = p.top + p.bottom;
+        } else if (d.floating.fillsHeight) {
+            d.layout.height.kind = SizingKind.Fit;
+            d.floating.fillsHeight = false;
+            d.floating.inset.h = 0.0;
+        }
     }
 }
 
