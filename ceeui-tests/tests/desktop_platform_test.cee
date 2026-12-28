@@ -333,3 +333,35 @@ fn aTakenKeyReachesNoBinding() -> Result<void, TestFailure> {
     }
     return Ok();
 }
+
+@test
+fn aTakenPressLeavesItsRepeat() -> Result<void, TestFailure> {
+    let none = WindowModifiers { shift: false, control: false, alt: false, command: false };
+    for (taken in [0u32, 1]) {
+        var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+        platform.apply(WindowEvent.Key(WindowKey.Down, true, false, none));
+        platform.apply(WindowEvent.Key(WindowKey.Down, true, true, none));
+        var n: u32 = 0;
+        platform.takeKeys((_key) => {
+            n += 1;
+            return n == taken + 1;
+        });
+        Check.isTrue(platform.keyPressed(Key.Down) == (taken == 1), "the press")?;
+        Check.isTrue(platform.keyRepeated(Key.Down) == (taken == 0), "the repeat")?;
+    }
+    return Ok();
+}
+
+@test
+fn aTakenKeyAsksForAFrame() -> Result<void, TestFailure> {
+    // Another key may wait behind it, and a host sleeps when no frame is wanted.
+    let none = WindowModifiers { shift: false, control: false, alt: false, command: false };
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    platform.apply(WindowEvent.Key(WindowKey.Escape, true, false, none));
+    platform.takeKeys((_key) => false);
+    Check.isTrue(!platform.wantsFrame, "a key that is left asks by itself")?;
+    platform.takeKeys((_key) => true);
+    Check.isTrue(platform.wantsFrame, "asked for")?;
+    platform.endFrame();
+    return Check.isTrue(!platform.wantsFrame, "once");
+}

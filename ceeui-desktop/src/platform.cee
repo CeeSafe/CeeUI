@@ -98,6 +98,8 @@ public struct DesktopPlatform {
     /// Keys pressed this frame with their modifiers, for the Ui's key bindings; and whether the input method was
     /// on after the last frame.
     strokes: [Keystroke; 16];
+    /// Which of them the system repeated for a held key.
+    strokeRepeats: [bool; 16];
     strokeCount: usize;
     strokeRead: usize;
     textInput: bool;
@@ -146,6 +148,7 @@ public struct DesktopPlatform {
         cursor: Cursor.Default,
         backWanted: false,
         strokes: [Keystroke { key: null, character: 0, modifiers: Modifiers.none() }; 16],
+        strokeRepeats: [false; 16],
         strokeCount: 0,
         strokeRead: 0,
         textInput: false,
@@ -343,30 +346,34 @@ public struct DesktopPlatform {
         // Where each keystroke is now, from 1 on; 0 for one that was taken.
         var place = [0usize; 17];
         var kept: usize = 0;
-        var gone: u64 = 0;
-        var left: u64 = 0;
+        // The named keys taken and left, first those that were pressed, then those that were repeated.
+        var gone = [0u64; 2];
+        var left = [0u64; 2];
         for (k in this.strokeRead..this.strokeCount) {
             let stroke = this.strokes[k];
+            let edge: usize = if (this.strokeRepeats[k]) 1 else 0;
             let bit = match (stroke.key) {
                 Some(key) => 1u64 << (keyIndex(key) as u64),
                 null => 0,
             };
             if (takes(stroke)) {
-                gone |= bit;
+                gone[edge] |= bit;
+                this.wantsFrame = true; // for what the app changed, and for an event that waits behind this key
                 if (this.typist == k + 1) {
                     this.textless = true; // its text may come after this frame
                 }
             } else {
-                left |= bit;
+                left[edge] |= bit;
                 this.strokes[kept] = stroke;
+                this.strokeRepeats[kept] = edge == 1;
                 kept += 1;
                 place[k + 1] = kept;
             }
         }
         this.strokeRead = 0;
         this.strokeCount = kept;
-        this.pressed &= ~(gone & ~left);
-        this.repeated &= ~(gone & ~left);
+        this.pressed &= ~(gone[0] & ~left[0]);
+        this.repeated &= ~(gone[1] & ~left[1]);
         var typed: usize = 0;
         for (k in this.typedRead..this.typedCount) {
             let by = this.typedBy[k];
@@ -607,6 +614,7 @@ public struct DesktopPlatform {
                     };
                     if (character != 0 || named != null) {
                         this.strokes[this.strokeCount] = Keystroke { key: named, character: character, modifiers: m };
+                        this.strokeRepeats[this.strokeCount] = repeat;
                         this.strokeCount += 1;
                         this.typist = this.strokeCount;
                     }
