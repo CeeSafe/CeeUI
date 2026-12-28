@@ -66,6 +66,8 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.9.0 wh
 - **In 0.9.0 and before, the wheel scrolls 2.5 times as far on macOS** as in the system's own panels. After it, as far.
 - **On macOS, while a web page has the keys, `ui.windowFocused()` is false**, as a page is a window of its own there. After
   0.9.0, the modifier keys count as held all the same.
+- **In 0.9.0 and before, Option always types on macOS**, and begins accents. After it, a terminal has it as Meta with
+  `ui.takeOption()`.
 - **Copy and paste through a control end at 16 KiB.** For more, use the window's own `clipboardText`.
 - **A border has one colour**, that of the last call. **Before 0.9.0 `borderR` then `borderB` leaves only the line
   below**: use `borderSides` for both. From it, each keeps the sides given before.
