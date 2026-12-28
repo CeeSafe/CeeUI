@@ -304,7 +304,7 @@ monospaced one as `FONT_MONO`. It takes them from the first of these places that
 | Place | Faces |
 |---|---|
 | `CEEUI_FONT_DIR`, when set | `Arial.ttf`, `Arial Bold.ttf`, `Courier New.ttf` |
-| macOS | Arial, Arial Bold, Courier New |
+| macOS | Arial, Arial Bold, Menlo |
 | Windows | Arial, Arial Bold, Courier New |
 | Linux with the Microsoft core fonts | Arial, Arial Bold, Courier New |
 | Linux with DejaVu | DejaVu Sans, Sans Bold, Sans Mono |
@@ -321,7 +321,8 @@ A program that uses none of them loads none. The files are:
 | Place | Slanted, bold slanted | Monospaced bold, slanted, bold slanted |
 |---|---|---|
 | `CEEUI_FONT_DIR` | `Arial Italic.ttf`, `Arial Bold Italic.ttf` | `Courier New Bold.ttf`, `Courier New Italic.ttf`, `Courier New Bold Italic.ttf` |
-| macOS, Windows, the Microsoft core fonts | Arial's | Courier New's |
+| macOS | Arial's | Menlo's |
+| Windows, the Microsoft core fonts | Arial's | Courier New's |
 | DejaVu | Sans Oblique, Sans Bold Oblique | Sans Mono's |
 | Fedora and others | Liberation Sans's | Liberation Mono's |
 | iOS | Helvetica Neue's | None |
