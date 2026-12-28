@@ -179,13 +179,11 @@ impl SystemFonts {
     public fn faceCount(borrow this) -> usize => this.faces.length;
 
     /// Names the fonts that characters for private use come from, as the icons of a shell's prompt. They mean something
-    /// else in every font, so without this none is looked for. Each of `names` is a part of a font file's name, as
-    /// "NerdFontMono-Regular", and the first one that a font with the character has in its file's name is taken. They
-    /// replace those named before; what is loaded already stays.
+    /// else in every font, so without this none is looked for. Each of `names`, eight at most, is a part of a font file's
+    /// name, as "SymbolsNerdFontMono", and stands for one font. A character comes from the first that has it, whatever
+    /// order they are asked for in; no other text takes anything from these fonts. Call it once, before the first frame.
     public fn privateUseFrom(borrow mut this, names: Slice<StringView>) -> Result<void, AllocError> {
         this.privateNames.clear();
-        // What was not found among the fonts named before may be in these.
-        this.hopeless.clear();
         for (name in names) {
             this.privateNames.push(String.from(name)?)?;
         }
@@ -236,10 +234,8 @@ impl SystemFonts {
                 continue;
             }
             // A private-use character means something else in every font: only one that the app named is looked in.
-            if ((cp[0] >= 0xE000 && cp[0] <= 0xF8FF) || cp[0] >= 0xF0000) {
-                if (this.supplyPrivate(raster, cp[0], fontId)) {
-                    added += 1;
-                }
+            if (isPrivateUse(cp[0])) {
+                added += this.supplyPrivate(raster, cp[0], fontId);
                 continue;
             }
             // Drawn already, but from a face of another weight (a bold run's Arabic from a regular face): a face of
@@ -300,51 +296,60 @@ impl SystemFonts {
         return added;
     }
 
-    /// `supply` for the private-use character `cp`: whether a font was loaded for it.
-    fn supplyPrivate(borrow mut this, raster: borrow mut Raster, cp: u32, fontId: u32) -> bool {
-        if (this.privateNames.length == 0 || raster.covers(fontId, cp) || this.isHopeless(cp)) {
-            return false;
+    /// `supply` for the private-use character `cp`: how many fonts were added for it. Those named before the one that has
+    /// it are added with it, so that they go first for the next character too.
+    fn supplyPrivate(borrow mut this, raster: borrow mut Raster, cp: u32, fontId: u32) -> u32 {
+        if (this.privateNames.length == 0 || raster.coversPrivate(fontId, cp) || this.isHopeless(cp)) {
+            return 0;
         }
         if (!this.scanned) {
             this.scan();
         }
-        match (this.choosePrivate(cp, raster.fontWeight(fontId))) {
-            Some(k) => {
-                let id = FIRST_ID + truncate<u32>(k);
-                if (this.load(raster, k, id) && raster.addFallback(id)) {
-                    this.loaded += 1;
-                    return true;
-                }
-            }
-            null => {}
-        }
-        let ignored = this.hopeless.push(cp);
-        return false;
-    }
-
-    /// The catalog face to draw the private-use character `cp` with: of the first name in `privateNames` that a face
-    /// with the character has, the upright one nearest `weight`.
-    fn choosePrivate(borrow mut this, cp: u32, weight: u32) -> usize? {
+        var added: u32 = 0;
         for (n in 0..this.privateNames.length) {
-            var best: usize? = null;
-            var least: u32 = 0;
-            for (k in 0..this.faces.length) {
-                let f = borrow this.faces[k];
-                if (!fileName(f.path.view()).contains(this.privateNames[n].view())) {
+            let k = this.privateFace(n) ?? { continue; };
+            let id = FIRST_ID + truncate<u32>(k);
+            if (!raster.hasFont(id)) {
+                if (!this.load(raster, k, id)) {
                     continue;
                 }
-                let off =
-                    (if (f.weight > weight) f.weight - weight else weight - f.weight) + (if (f.italic) 1000 else 0);
-                if ((best == null || off < least) && this.maps(k, cp)) {
-                    best = k;
-                    least = off;
-                }
+                this.loaded += 1;
             }
-            if (best != null) {
-                return best;
+            if (raster.addPrivateFallback(id)) {
+                added += 1;
+            }
+            if (raster.coversPrivate(fontId, cp)) {
+                return added;
             }
         }
-        return null;
+        let ignored = this.hopeless.push(cp);
+        return added;
+    }
+
+    /// The catalog face that name `n` of `privateNames` stands for: of those with it in their file's name, one with
+    /// characters for private use, upright, nearest the regular weight, and with the most of them.
+    fn privateFace(borrow this, n: usize) -> usize? {
+        var best: usize? = null;
+        var least: u32 = 0;
+        var most: u32 = 0;
+        for (k in 0..this.faces.length) {
+            let f = borrow this.faces[k];
+            if (!fileName(f.path.view()).contains(this.privateNames[n].view())) {
+                continue;
+            }
+            var has: u32 = 0;
+            for (block in 0xE0..0xF9usize) {
+                has += f.coverage[block] as u32;
+            }
+            let off = (if (f.weight > 400) f.weight - 400 else 400 - f.weight) + (if (f.italic) 1000 else 0) +
+                (if (has == 0) 10000 else 0);
+            if (best == null || off < least || (off == least && has > most)) {
+                best = k;
+                least = off;
+                most = has;
+            }
+        }
+        return best;
     }
 
     /// `supply` for every text run of `ui`'s laid-out frame.
@@ -473,6 +478,9 @@ impl SystemFonts {
     /// Catalog face `k` into `raster` as font `id` (the whole file: a collection's faces share its tables; a
     /// colour-bitmap face without its bitmaps).
     fn load(borrow mut this, raster: borrow mut Raster, k: usize, id: u32) -> bool {
+        if (raster.hasFont(id)) {
+            return true; // for private use, and now for other text too
+        }
         if (this.faces[k].bitmap) {
             return this.loadBitmapFace(raster, k, id);
         }
