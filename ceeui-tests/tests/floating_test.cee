@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: MIT
+// Floating elements: their clip ends with them, and two edges across from each other give a size.
+
+import ceeui;
+
+fn floatingUi<region r>(memory: borrow(r) FixedBufferAllocator) -> Ui<r> => Ui.create(memory, UiCapacity.of(64));
+
+fn drawnClips(ui: borrow Ui) -> u64 {
+    let tree = ui.layout();
+    var count: u64 = 0;
+    for (i in 0..tree.commandCount()) {
+        match (tree.command(i)) {
+            Command.ClipStart(_, _, _, _) => { count += 1; }
+            _ => {}
+        }
+    }
+    return count;
+}
+
+/// One that clips, in a panel that does: what comes after the panel is in neither.
+@test
+fn aFloatingElementsClipEndsWithIt() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = floatingUi(memory);
+    // The pointer is over the last box, away from the panel.
+    var platform = platformAt(400.0, 300.0, 210.0, 110.0);
+    for (frame in 0..2) {
+        ui.begin(mut platform);
+        if (frame == 1) {
+            Check.isTrue(ui.hovered("after"), "the pointer reaches what comes after")?;
+        }
+        ui.open(Style.box().w(Size.fixed(400.0)).h(Size.fixed(300.0)));
+        ui.open(Style.box().w(Size.fixed(80.0)).h(Size.fixed(80.0)).clip());
+        ui.open(Style.box().absolute().clip().left(10.0).top(10.0).w(Size.fixed(50.0)).h(Size.fixed(50.0)).bg(BLUE_700));
+        ui.close();
+        ui.close();
+        ui.open(Style.box().id("after").absolute().left(200.0).top(100.0).w(Size.fixed(50.0)).h(Size.fixed(50.0)).bg(RED_500));
+        ui.close();
+        ui.close();
+        ui.endFrame(mut platform, ClayMeasure { unused: 0 })!;
+    }
+    // The panel's, and for the floating one the panel's once more and its own.
+    return Check.equalU64(3, drawnClips(ui));
+}
+
+@test
+fn twoEdgesGiveASize() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = floatingUi(memory);
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    ui.open(Style.box().w(Size.fixed(200.0)).h(Size.fixed(100.0)));
+    ui.open(Style.box().id("strip").absolute().left(8.0).right(12.0).bottom(5.0).h(Size.fixed(20.0)));
+    ui.close();
+    ui.open(Style.box().id("inner").absolute().left(0.0).top(0.0).right(10.0).bottom(30.0));
+    ui.close();
+    ui.open(Style.box().id("own").absolute().left(8.0).right(12.0).w(Size.fixed(50.0)).h(Size.fixed(20.0)));
+    ui.close();
+    ui.open(Style.box().id("window").fixed().top(4.0).inset(false, true).w(Size.fixed(50.0)));
+    ui.close();
+    ui.close();
+    ui.endFrame(mut platform, ClayMeasure { unused: 0 })!;
+    let tree = ui.layout();
+    let strip = boxIn(tree, "strip");
+    expect("from its left edge", strip.x, 8.0)?;
+    expect("to its right one", strip.w, 180.0)?;
+    expect("at the bottom", strip.y, 75.0)?;
+    let inner = boxIn(tree, "inner");
+    expect("a left edge of 0 counts", inner.w, 190.0)?;
+    expect("top to bottom", inner.h, 70.0)?;
+    let own = boxIn(tree, "own");
+    expect("a width that is given stays", own.w, 50.0)?;
+    expect("at the right", own.x, 138.0)?;
+    let window = boxIn(tree, "window");
+    expect("in the window", window.h, 296.0)?;
+    return expect("from its top", window.y, 4.0);
+}
+
+/// The styles of one element count together: a size of the base or of a variant stays, the last edges give the rest.
+@test
+fn edgesInAVariantLeaveAGivenSize() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = floatingUi(memory);
+    var platform = platformAt(900.0, 300.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    ui.open(Style.box().w(Size.fixed(200.0)).h(Size.fixed(100.0)));
+    ui.open(Style.box().id("base").w(Size.fixed(50.0)).h(Size.fixed(20.0))
+        .md(Style.of().absolute().left(8.0).right(12.0).top(5.0).bottom(5.0)));
+    ui.close();
+    ui.open(Style.box().id("later").absolute().left(8.0).right(12.0).top(5.0).bottom(5.0)
+        .md(Style.of().w(Size.fixed(60.0)).h(Size.fixed(30.0))));
+    ui.close();
+    ui.open(Style.box().id("moved").absolute().left(8.0).right(12.0).h(Size.fixed(20.0))
+        .md(Style.of().absolute().left(20.0).right(30.0)));
+    ui.close();
+    ui.open(Style.box().id("loose").absolute().left(8.0).right(12.0).h(Size.fixed(20.0))
+        .md(Style.of().absolute().left(20.0)));
+    ui.open(Style.box().w(Size.fixed(33.0)).h(Size.fixed(10.0)));
+    ui.close();
+    ui.close();
+    ui.close();
+    ui.endFrame(mut platform, ClayMeasure { unused: 0 })!;
+    let tree = ui.layout();
+    let base = boxIn(tree, "base");
+    expect("the base's width stays", base.w, 50.0)?;
+    expect("and its height", base.h, 20.0)?;
+    let later = boxIn(tree, "later");
+    expect("a variant's width counts", later.w, 60.0)?;
+    expect("and its height does", later.h, 30.0)?;
+    expect("the variant's edges count", boxIn(tree, "moved").w, 150.0)?;
+    return expect("with one edge it is as wide as what it holds", boxIn(tree, "loose").w, 33.0);
+}
