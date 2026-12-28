@@ -149,6 +149,140 @@ fn onlyPrivateUseComesFromAPrivateFallback() -> Result<void, TestFailure> {
     return Check.isTrue(run.count == 2 && out[0].font == 1 && out[1].font == 2, "private use goes there first");
 }
 
+/// One font has a rare sign and most Arabic letters, another all Arabic: the sign's font must not take over Arabic when the
+/// sign is shown first.
+@test
+fn aRareSignsFontLeavesArabicAlone() -> Result<void, TestFailure> {
+    let folder = Directory.temporary()!;
+    let set = Environment.setVariable(
+        OsStringView.fromBytes("CEEUI_FONT_PATH".bytes()),
+        OsStringView.fromBytes(folder.view().bytes()),
+    );
+    Check.isTrue(set.isOk(), "the search has the test's folder")?;
+    var signs = String.from(folder.view());
+    signs.append("/TestRareSign.ttf");
+    putFontWith(signs.view(), [0x0600, 0x06A0], [0xE000, 0xE0FF])?;
+    var letters = String.from(folder.view());
+    letters.append("/TestArabic.ttf");
+    putFontWith(letters.view(), [0x0600, 0x06FF], [0xE200, 0xE201])?;
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = smallRaster(memory, 65536);
+    let plain = readFile("fixtures/fonts/plain.ttf");
+    let sign = readFile(signs.view());
+    Check.isTrue(ras.loadFont(0, plain.view()) && ras.loadFont(1, sign.view()), "the fonts load")?;
+    // As if it had been found for a sign (U+2400): it draws Arabic until a font is found for that.
+    Check.isTrue(ras.addFallbackFor(1, 0x2400) && !ras.addFallbackFor(1, 0x2401), "added once")?;
+    Check.isTrue(ras.covers(0, 0x0628) && ras.borrowedFallback(0, 0x0628) == Some(1), "Arabic is borrowed")?;
+    var out = [ShapedGlyph { font: 0, glyph: 0, x: 0.0, y: 0.0, cluster: 0, advance: 0.0 }; 4];
+    let before = ras.shapeRun("\u{0628}".bytes(), 0, 20.0, 0.0, mut out[..])!;
+    Check.isTrue(before.count == 1 && out[0].font == 1, "drawn all the same")?;
+    let arabic = readFile(letters.view());
+    Check.isTrue(ras.loadFont(2, arabic.view()) && ras.addFallbackFor(2, 0x0627), "the Arabic font is added")?;
+    Check.isTrue(ras.borrowedFallback(0, 0x0628).isNull(), "borrowed no more")?;
+    let after = ras.shapeRun("\u{0628}".bytes(), 0, 20.0, 0.0, mut out[..])!;
+    Check.isTrue(after.count == 1 && out[0].font == 2, "from the Arabic font, though it is later in the chain")?;
+    // A font that the app itself added serves every script, in its order.
+    ras.setFallbacks([1u32, 2][..]);
+    Check.isTrue(ras.borrowedFallback(0, 0x0628).isNull() && !ras.addFallbackFor(1, 0x0628), "it serves all")?;
+    let own = ras.shapeRun("\u{0628}".bytes(), 0, 20.0, 0.0, mut out[..])!;
+    return Check.isTrue(own.count == 1 && out[0].font == 1, "the first of the app's");
+}
+
+/// The files `SystemFonts` takes for `texts`, one after another, from the fonts that the test wrote, joined by spaces.
+fn filesFor(texts: Slice<StringView>, fontBytes: usize) -> String {
+    var storage = heap(134217728);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var c = RasterCapacity.of(40, 40);
+    c.fontBytes = fontBytes;
+    var ras = Raster.create(memory, c);
+    let font = readFile("fixtures/fonts/plain.ttf");
+    let _ = ras.loadFont(0, font.view());
+    var fonts = SystemFonts.create();
+    var names = String.create();
+    for (text in texts) {
+        let _ = fonts.supply(mut ras, text.bytes(), 0);
+        // Asked again, nothing more changes.
+        if (fonts.supply(mut ras, text.bytes(), 0) != 0) {
+            names.append("again ");
+        }
+    }
+    for (k in 0..fonts.loadedFileCount()) {
+        names.append(fonts.loadedFile(k)[fonts.loadedFile(k).length - 9..fonts.loadedFile(k).length]);
+        names.append(" ");
+    }
+    return names;
+}
+
+/// Makes the font that `putFontWith` wrote a sans-serif one, which goes before others that cover as much: its last table,
+/// `post`, becomes an OS/2 with that PANOSE at the end of the file.
+fn makeSans(path: StringView) -> Result<void, TestFailure> {
+    var data = readFile(path);
+    let at = data.length;
+    let record: [u8; 16] = [
+        'O', 'S', '/', '2', 0, 0, 0, 0, 0, 0, truncate<u8>(at >> 8), truncate<u8>(at), 0, 0, 0, 78,
+    ];
+    for (i in 0..16) {
+        data[12 + 7 * 16 + i] = record[i];
+    }
+    for (i in 0..78) {
+        let b: u8 = match (i) {
+            4 => 1, // the weight, 400
+            5 => 0x90,
+            32 => 2, // PANOSE: Latin text, normal sans
+            33 => 11,
+            _ => 0,
+        };
+        data.push(b);
+    }
+    var file = File.create(path)!;
+    return Check.isTrue(file.write(data.view()).isOk(), "the test can write a font");
+}
+
+/// The same through the search. The test's fonts have whole blocks, also places without a character, so no font of the
+/// system goes before them. The letters are Malayalam.
+@test
+fn aScriptGetsItsOwnFontAfterARareSign() -> Result<void, TestFailure> {
+    let folder = Directory.temporary()!;
+    let set = Environment.setVariable(
+        OsStringView.fromBytes("CEEUI_FONT_PATH".bytes()),
+        OsStringView.fromBytes(folder.view().bytes()),
+    );
+    Check.isTrue(set.isOk(), "the search has the test's folder")?;
+    var one = String.from(folder.view());
+    one.append("/signs.ttf");
+    putFontWith(one.view(), [0x0D00, 0x0D9F], [0x2400, 0x24FF])?;
+    makeSans(one.view())?;
+    var two = String.from(folder.view());
+    two.append("/yours.ttf");
+    putFontWith(two.view(), [0x0D00, 0x0DFF], [0xE200, 0xE201])?;
+    makeSans(two.view())?;
+    let texts: [StringView; 2] = ["\u{2400}", "\u{0D15}"];
+    let files = filesFor(texts[..], 100663296);
+    return Check.equalText("signs.ttf yours.ttf ", files.view());
+}
+
+/// A font that the app added for one script, by an id of its own, which other text borrows.
+@test
+fn anAppsFontIsNotTakenForOneOfTheSystems() -> Result<void, TestFailure> {
+    let folder = Directory.temporary()!;
+    var path = String.from(folder.view());
+    path.append("/app.ttf");
+    putFontWith(path.view(), [0x0D00, 0x0DFF], [0x2400, 0x24FF])?;
+    let font = readFile(path.view());
+    let plain = readFile("fixtures/fonts/plain.ttf");
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    // No room for another font: the app's stays, and serves the letters from now on.
+    var ras = smallRaster(memory, plain.length + font.length + 16);
+    Check.isTrue(ras.loadFont(0, plain.view()) && ras.loadFont(1, font.view()), "the fonts load")?;
+    Check.isTrue(ras.addFallbackFor(1, 0x2400) && ras.borrowedFallback(0, 0x0D15) == Some(1), "borrowed")?;
+    var fonts = SystemFonts.create();
+    Check.equalU64(1, fonts.supply(mut ras, "\u{0D15}".bytes(), 0) as u64)?;
+    Check.isTrue(ras.covers(0, 0x0D15) && ras.borrowedFallback(0, 0x0D15).isNull(), "its own now")?;
+    return Check.equalU64(0, fonts.supply(mut ras, "\u{0D15}".bytes(), 0) as u64);
+}
+
 /// Twelve fonts have all of U+2F00 to U+2FFF but U+2FE0, which is no character, and go before the one that has it, which
 /// has less. A system may have a font with a box for it, as GNU Unifont does.
 @test

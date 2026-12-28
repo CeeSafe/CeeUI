@@ -101,6 +101,9 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.10.0 w
 - **A list forgets its place** in the first frame that does not show it.
 - **Before 0.9.0 a held letter does not repeat on macOS**, and an app cannot come to the front after a drop. From
   it, there are [`repeatHeldLetters`](./desktop.md#held-letters) and [`bringToFront`](./desktop.md#the-window-in-use).
+- **In 0.10.0 and before, a rare sign can change the look of all Arabic or Hebrew** until the program ends: the font found for
+  the sign has such letters too, and keeps them. After it, each script has [the font that is best for
+  it](./text.md#system-fonts-as-fallbacks).
 - **Before 0.9.0 a few signs are empty boxes on macOS**, such as the long arrow ⟷: they came from its LastResort
   font. From it, they come from a font that has them.
 - **Before 0.9.0 an Android app closes when the phone's colours change**, as with a new wallpaper. From it, an app
