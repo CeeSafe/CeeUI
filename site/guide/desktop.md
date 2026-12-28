@@ -166,7 +166,7 @@ ceeui_desktop = { git = "https://github.com/CeeSafe/CeeUI.git", branch = "main",
 [release](https://github.com/CeeSafe/CeeUI/releases), put its tag in place of the branch, the same one in each line:
 
 ```toml
-ceeui = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.9.0", dir = "ceeui" }
+ceeui = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.9.1", dir = "ceeui" }
 ```
 
 ## A loop of your own
@@ -717,6 +717,15 @@ if (watch.look().dark is Some(dark)) {
 | iOS, Android, the web | Not told: `dark` is null | Not told |
 
 `systemLook()` asks once. The controls have no strong contrasts of their own: `strong` is for an app that has colours for it.
+
+The system's own title bar follows the system, not the app's theme. An app that is dark on a light system, or the other way
+round, says so when its theme changes:
+
+```ceesafe skip
+let _ = setTitleBarDark(window, pane.ui.isDarkMode()); // null: as the system has it
+```
+
+It works on macOS, and on Windows 10 from version 1809. Elsewhere it does nothing and gives false.
 
 The demo's host starts dark unless `CEEUI_LIGHT` is set:
 
