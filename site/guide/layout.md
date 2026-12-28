@@ -355,6 +355,25 @@ if (Controls.button(mut ui, "toTop", "Back to top")) {
 A list of thousands of rows should be a virtual list, which declares only the rows on screen
 ([Lists, grids and charts](./lists-grids-charts.md)).
 
+### Sideways, from right to left
+
+In a [right-to-left layout](./views.md#right-to-left-layouts) a sideways container begins at its content's right edge when
+it is `directed()`, and scrolls toward the left. It does so from its first frame, and again when its content becomes wider
+than it is. Without `directed()` it begins at the left, in both directions.
+
+```ceesafe frame
+ui.open(Style.column().directed().id("screen").w(Size.grow()).h(Size.grow()).scroll(ScrollAxis.Both));
+ui.open(Style.column().w(Size.fixed(854.0)).shrink0()); // wider than a phone
+ui.label("كشف حساب", TextStyle.of());
+ui.close();
+ui.close();
+```
+
+- Do not align the content to its end instead (`alignXY(AxisAlign.End, …)`): what is wider than the container then lies
+  before its start, where no scrolling reaches.
+- `scrollOffset` and `scrollTo` count from the content's left edge in both directions. At its right edge, where it
+  begins, the offset's `x` is the container's width less the content's.
+
 ## Clipping
 
 `clip()` is Tailwind's `overflow-hidden`: children are cut off at the element's edges, rounded corners included.

@@ -337,7 +337,7 @@ A frame reads and moves the offset by the container's name:
 
 | Call | What it does |
 |---|---|
-| `ui.scrollOffset(name)` | The offset as a `Vec2`: 0 at the start, negative as the content moves up or left |
+| `ui.scrollOffset(name)` | The offset as a `Vec2`: 0 at the content's top left, negative as it moves up or left. [From right to left](./layout.md#sideways-from-right-to-left) a container begins at the other side |
 | `ui.scrollBy(name, dx, dy)` | Moves by a delta, clamped to the content |
 | `ui.scrollTo(name, x, y)` | Puts the content's point (`x`, `y`) at the top left; a container that is not open yet begins there |
 | `ui.scrollIntoView(name, top, bottom)` | Scrolls as little as shows the content's rows from `top` to `bottom` |
