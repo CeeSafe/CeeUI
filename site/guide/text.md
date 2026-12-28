@@ -327,10 +327,6 @@ public fn loadFallbacks(raster: borrow mut Raster, cjk: Slice<u8>, emoji: Slice<
 
 The chain holds up to 24 fonts. A character no font has is drawn as the missing-glyph box of the run's font.
 
-Icons of a font often stand on the baseline and are as high as the text's size, so they look too high beside letters.
-`raster.setFontRise(id, ems)` moves the glyphs that other text takes from the font. With `raster.setFontRise(FONT_ICONS, -0.12)`
-they stand 0.12 of the text's size lower, about 1.5 points beside letters of 13 points.
-
 ### System fonts as fallbacks
 
 The `ceeui-fonts` package finds fallbacks among the operating system's own fonts, so a host need not ship
@@ -364,6 +360,12 @@ anything from these fonts:
 
 `runApp` keeps its `SystemFonts` to itself, so an app that needs this has [its own loop](./desktop.md#before-the-loop). It can
 also load such a font itself in `start`, with `raster.loadFont` and `raster.addPrivateFallback`.
+
+### Icons beside letters
+
+Icons of a font often stand on the baseline and are as high as the text's size, so they look too high beside letters.
+`raster.setFontRise(id, ems)` moves the glyphs that other text takes from the font. With `raster.setFontRise(FONT_ICONS, -0.12)`
+they stand 0.12 of the text's size lower, about 1.5 points beside letters of 13 points.
 
 ## What text CeeUI handles
 
