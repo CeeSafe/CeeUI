@@ -278,6 +278,20 @@ public fn leanRegular(raster: borrow mut Raster) -> bool {
 }
 ```
 
+From 0.12.0, `raster.setFontBold(id, ems)` thickens the strokes of the font loaded as `id` by `ems` of the text's size,
+for a font that has no bold face. Letters stay as far apart as they were, so a monospaced font keeps its columns:
+
+```ceesafe
+import ceeui;
+
+public fn thickenMono(raster: borrow mut Raster) -> bool {
+    return raster.shareFont(FONT_MONO_BOLD, FONT_MONO) && raster.setFontBold(FONT_MONO_BOLD, 0.04);
+}
+```
+
+From 0.12.0, `raster.unloadFont(id)` lets go of a font between two frames, as when the user chose another: its place, one
+of 32, and its bytes are free again.
+
 A variable font holds every weight in one file, along a weight axis. `raster.setFontWeight(id, weight)` draws the
 font loaded as `id` at that weight (400 regular, 700 bold): its glyphs' outlines and advances follow the font's
 variations. It returns false when the font has no weight axis, and leaves the font as it was.

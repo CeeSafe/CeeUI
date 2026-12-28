@@ -54,6 +54,8 @@ public struct FontInfo {
     coords: [f32; 16];
     /// How far its glyphs lean to the right for each unit of height (Raster.setFontSlant); 0 as they are made.
     slant: f32;
+    /// How much thicker its strokes are than they are made, in ems (Raster.setFontBold); 0 as they are made.
+    thick: f32;
 }
 
 /// One glyph's outline in font units (y already flipped, as ThorVG builds it): ops 0 = move, 1 = line,
@@ -84,6 +86,102 @@ fn slantOutline(o: borrow mut GlyphOutline, slant: f32) {
     for (p in 0..o.ptCount) {
         o.xs[p] -= o.ys[p] * slant;
     }
+}
+
+/// Moves each edge of the outline `by` font units outwards, so that strokes grow twice as much thicker and what they
+/// enclose narrower. Corners go along the line that halves them, but not past what a short edge beside them allows.
+fn thickenOutline(o: borrow mut GlyphOutline, by: f32) {
+    if (by == 0.0 || o.ptCount == 0) {
+        return;
+    }
+    // Which way the outer contours go: TrueType's and PostScript's go opposite ways, and holes against their own.
+    var area: f32 = 0.0;
+    var from: usize = 0;
+    var next: usize = 0;
+    let xs = o.xs;
+    let ys = o.ys;
+    for (pass in 0..2usize) {
+        let out = if (area < 0.0) 0.0 - by else by;
+        from = 0;
+        next = 0;
+        for (i in 0..o.opCount + 1) {
+            // A contour is from one move to the next.
+            if (i == o.opCount || (o.ops[i] == 0 && next > from)) {
+                if (pass == 0) {
+                    var k = next - 1;
+                    for (p in from..next) {
+                        area += xs[k] * ys[p] - xs[p] * ys[k];
+                        k = p;
+                    }
+                } else {
+                    for (p in from..next) {
+                        let moved = thickened(xs[from..next], ys[from..next], p - from, out);
+                        o.xs[p] = xs[p] + moved.x;
+                        o.ys[p] = ys[p] + moved.y;
+                    }
+                }
+                from = next;
+            }
+            if (i < o.opCount) {
+                next += match (o.ops[i]) {
+                    0 | 1 => 1usize,
+                    2 => 3usize,
+                    _ => 0usize,
+                };
+            }
+        }
+    }
+}
+
+/// How far point `p` of a contour goes when its edges move `by` to their outer side.
+fn thickened(xs: Slice<f32>, ys: Slice<f32>, p: usize, by: f32) -> Vec2 {
+    let none = Vec2 { x: 0.0, y: 0.0 };
+    // The nearest points on either side that lie elsewhere: a contour often ends where it began.
+    var a = p;
+    var b = p;
+    for (k in 0..xs.length) {
+        if (xs[a] != xs[p] || ys[a] != ys[p]) {
+            break;
+        }
+        a = if (a == 0) xs.length - 1 else a - 1;
+    }
+    for (k in 0..xs.length) {
+        if (xs[b] != xs[p] || ys[b] != ys[p]) {
+            break;
+        }
+        b = if (b + 1 == xs.length) 0 else b + 1;
+    }
+    let inX = xs[p] - xs[a];
+    let inY = ys[p] - ys[a];
+    let outX = xs[b] - xs[p];
+    let outY = ys[b] - ys[p];
+    let inLong = (inX * inX + inY * inY).sqrt();
+    let outLong = (outX * outX + outY * outY).sqrt();
+    if (inLong == 0.0 || outLong == 0.0) {
+        return none;
+    }
+    let ix = inX / inLong;
+    let iy = inY / inLong;
+    let ox = outX / outLong;
+    let oy = outY / outLong;
+    let along = ix * ox + iy * oy;
+    // An edge that turns back on itself has no outer side.
+    if (along <= -0.9375) {
+        return none;
+    }
+    // The sum of the edges' outer normals; `by` of it over 1 + `along` moves both edges by `by`.
+    let turn = (ox * iy - oy * ix).abs();
+    let short = inLong.min(outLong);
+    let whole = by.abs();
+    let far = if (whole * turn <= short * (1.0 + along)) whole / (1.0 + along) else short / turn;
+    let signed = if (by < 0.0) 0.0 - far else far;
+    return Vec2 { x: (iy + oy) * signed, y: 0.0 - (ix + ox) * signed };
+}
+
+/// Makes `o`, a glyph of a font as it is made, what the font is set to: bolder first, as the lean is of the whole.
+fn styleOutline(o: borrow mut GlyphOutline, f: FontInfo) {
+    thickenOutline(mut o, f.thick * f.unitsPerEm * 0.5);
+    slantOutline(mut o, f.slant);
 }
 
 /// Makes `o` ready for another glyph.
@@ -288,6 +386,7 @@ public fn parseFontFace(d: Slice<u8>, face: u32) -> FontInfo? {
         axes: 0,
         coords: [0.0f32; 16],
         slant: 0.0,
+        thick: 0.0,
     };
 }
 
@@ -664,9 +763,9 @@ fn outlineOffset(d: Slice<u8>, f: FontInfo, glyph: u32) -> usize {
 
 /// The box of `glyph`'s outline in font units (y up) as the font says it, its left, bottom, right and top edge; all 0 for
 /// one without an outline. Null when only the outline itself says it: in a CFF font, off a variable font's default, and
-/// for one that leans.
+/// for one that leans or is made bolder.
 fn glyphBox(d: Slice<u8>, f: FontInfo, glyph: u32) -> [f32; 4]? {
-    if (f.glyf == 0 || f.loca == 0 || f.axes != 0 || f.slant != 0.0) {
+    if (f.glyf == 0 || f.loca == 0 || f.axes != 0 || f.slant != 0.0 || f.thick != 0.0) {
         return null;
     }
     let at = outlineOffset(d, f, glyph);

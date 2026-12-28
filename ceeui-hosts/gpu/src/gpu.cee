@@ -247,6 +247,8 @@ public struct GpuBackend<region r> {
     public approximated: u32;
     /// Whether a mask did not fit the atlas.
     public atlasFull: bool;
+    /// The Raster's lettersClock that the masks are of.
+    letters: u32;
     /// How many times a full atlas or image atlas was emptied to start over (by `frame`, or at the next frame's begin).
     public atlasResets: u32;
     /// The pixel boxes this frame redraws (x0 y0 x1 y1 each), the rest kept from the last frame; none for the whole
@@ -407,6 +409,7 @@ impl<region r> GpuBackend<r> {
             unsupported: 0,
             approximated: 0,
             atlasFull: false,
+            letters: 0,
             atlasResets: 0,
             boxes: [0.0f32; 16],
             boxCount: 0,
@@ -430,6 +433,12 @@ impl<region r> GpuBackend<r> {
         // The Raster shapes and measures for this backend: at the frame's ratio it names the emoji strikes drawn.
         this.raster.setPixelRatio(ratio);
         this.raster.countFrame(); // the images' clock: which were drawn longest ago (Raster.addImage)
+        // A font that was let go, or looks different, leaves shapes that are no letter's any more.
+        let letters = this.raster.lettersClock();
+        if (letters != this.letters) {
+            this.letters = letters;
+            this.atlasFull = true;
+        }
         // An atlas that filled last frame starts over: this frame packs what it draws (a frame's instances refer
         // to atlas places, so it is never emptied mid-frame).
         if (this.atlasFull) {

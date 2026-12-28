@@ -98,6 +98,8 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.11.0 w
   `Platform` of its own around the window's. From it, [`takesKey`](./input.md#keys-before-the-frame) gives it each key first.
 - **Icons from a font stand on the baseline**, which looks too high beside letters. Before 0.11.0 they cannot be moved.
   From it, [`raster.setFontRise`](./text.md#icons-beside-letters) moves them.
+- **A font without a bold face has no bold text.** Before 0.12.0 its plain face stands in. From it, share that face and
+  thicken it with [`raster.setFontBold`](./text.md#loading-fonts).
 - **A border has one colour**, that of the last call. **Before 0.9.0 `borderR` then `borderB` leaves only the line
   below**: use `borderSides` for both. From it, each keeps the sides given before.
 - **A frame with too many elements is lost whole.** Before 0.11.0 nothing tells how much room is left. From it,
