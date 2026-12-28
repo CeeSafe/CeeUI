@@ -145,7 +145,8 @@ one that takes more than `most` bytes, for files you did not make.
 To draw an icon yourself, go through its shapes: `icon.shapeAt(k)` has the path's bytes, its `PathLook`, whether it is in
 `currentColor` (`ink`), and its gradient. They go to `ui.path` and `ui.pathInGradient` as they are, in a box of any size.
 `icon.textAt(k)`, for `icon.textCount()` texts, has the words, where their baseline is, their size and look, and how many shapes
-are drawn before them (`over`).
+are drawn before them (`over`). All of it is in the units of a box `icon.boxWidth` by `icon.boxHeight`, from 0, 0; `width` and
+`height` are the size in points that the file asks for.
 
 ### Fill and stroke
 
