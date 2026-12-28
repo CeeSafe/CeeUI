@@ -328,3 +328,47 @@ fn codeIsInMenloOnMacOS() -> Result<void, TestFailure> {
     let low = middleAt(mut ras, FONT_MONO_ITALIC, 70);
     return Check.isTrue(middleAt(mut ras, FONT_MONO_ITALIC, 40) > low + 2.0, "the slanted face leans");
 }
+
+/// A shade thickened is a full block, and a half block thickened reaches into the next cell.
+@test
+fn aBlockElementGetsNoBolder() -> Result<void, TestFailure> {
+    var font = readFile("fixtures/fonts/ring.ttf");
+    Check.isTrue(font.length > 190 && font[169] == 0x4C && font[177] == 0x41, "the fixture's cmap is where it was")?;
+    // A's glyph is the last block element, B's the sign after it.
+    font[168] = 0x25;
+    font[169] = 0xAA;
+    font[176] = 0x25;
+    font[177] = 0x9F;
+    let delta: u32 = 0x10000 + 4 - 0x259F;
+    font[182] = truncate<u8>(delta >> 8);
+    font[183] = truncate<u8>(delta);
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = smallRaster(memory, 65536);
+    Check.isTrue(ras.loadFont(1, font.view()), "loads")?;
+    let block = turnsAt(mut ras, "\u{259F}", 45);
+    let sign = turnsAt(mut ras, "\u{25A0}", 45);
+    Check.isTrue(block.length == 4 && sign.length == 4 && ras.setFontBold(1, 0.08), "bolder")?;
+    let blockAfter = turnsAt(mut ras, "\u{259F}", 45);
+    let signAfter = turnsAt(mut ras, "\u{25A0}", 45);
+    Check.isTrue(blockAfter.length == 4 && signAfter.length == 4, "both are there")?;
+    for (k in 0usize..4) {
+        Check.isTrue(blockAfter[k] == block[k] && signAfter[k] != sign[k], "only the sign changes")?;
+    }
+    return Ok();
+}
+
+/// Helvetica, Times and Geeza Pro have Apple's own kern table, whose version is 1.0 in 32 bits.
+@test
+fn aFontWithApplesKerningLoads() -> Result<void, TestFailure> {
+    var font = readFile("fixtures/fonts/plain.ttf");
+    let record: usize = 12 + 7 * 16;
+    Check.isTrue(font.view()[record..record + 4].startsWith("post".bytes()), "the fixture's last table")?;
+    let start: [u8; 4] = [0, 1, 0, 0];
+    for (k in 0usize..4) {
+        font[record + k] = "kern".bytes()[k];
+        font[556 + k] = start[k];
+    }
+    let info = parseFontFace(font.view(), 0) ?? { return Check.fail("it is read"); };
+    return Check.isTrue(kerning(font.view(), info, 4, 5) == 0.0, "without its kerning");
+}

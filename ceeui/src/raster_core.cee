@@ -338,6 +338,8 @@ public struct Raster<region r> {
             coords: [0.0f32; 16],
             slant: 0.0,
             thick: 0.0,
+            firstBlock: 1,
+            lastBlock: 0,
         };
         let fonts = memory.allocArray(
             32,
@@ -792,13 +794,16 @@ public struct Raster<region r> {
     }
 
     /// Thickens the strokes of font `id` by `ems` of the text's size, for a font with no bold face: 0.04 is about as much
-    /// as browsers do. Advances stay as they are, so a monospaced font keeps its columns. 0 undoes it. False when no font
-    /// is loaded as `id`.
+    /// as browsers do. Advances stay as they are, so a monospaced font keeps its columns, and so do block elements (U+2580
+    /// to U+259F), as terminals draw with them. 0 undoes it. False when no font is loaded as `id`.
     public fn setFontBold(borrow mut this, id: u32, ems: f32) -> bool {
         for (k in 0..this.fonts.length()) {
             var slot = this.fonts.get(k);
             if (slot.id == id) {
                 slot.info.thick = ems.max(0.0).min(0.2);
+                let blocks = blockRange(this.fontPool[slot.offset..slot.offset + slot.size], slot.info);
+                slot.info.firstBlock = blocks[0];
+                slot.info.lastBlock = blocks[1];
                 this.fontClock += 1;
                 this.lettersVersion += 1;
                 this.fonts.set(k, slot);
