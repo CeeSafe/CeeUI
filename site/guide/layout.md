@@ -340,6 +340,7 @@ take the name:
 |---|---|
 | `ui.scrollOffset(name)` | The container's scroll position, a `Vec2` |
 | `ui.scrollBy(name, dx, dy)` | Scrolls by that many points |
+| `ui.scrollTo(name, x, y)` | Scrolls to that point of the content; a container that is not open yet begins there |
 | `ui.scrollToTop(name)` | Scrolls to the start |
 | `ui.scrollToBottom(name)` | Scrolls to the end |
 | `ui.stickToBottom(name)` | Called in each frame, after the panel: while it shows its end, it stays there as its content grows or its box shrinks |

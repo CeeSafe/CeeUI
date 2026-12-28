@@ -72,8 +72,35 @@ struct ScrollState {
     toBottom: bool;
     /// This frame asked that it stay at its end while it is there (stickToBottom).
     sticky: bool;
+    /// Not open yet, but told where to begin (`scrollTo`): the frames, this one counted, in which it may still open.
+    waits: u32;
     /// It follows a right-to-left layout: its start across is its right, and its scroll bar is at its left.
     mirrored: bool;
+}
+
+impl ScrollState {
+    /// One that has not been laid out yet.
+    fn of(id: u32) -> ScrollState => ScrollState {
+        id: id,
+        position: Vec2.zero(),
+        momentum: Vec2.zero(),
+        scrollOrigin: Vec2 { x: -1.0, y: -1.0 },
+        pointerOrigin: Vec2.zero(),
+        pointerActive: false,
+        momentumTime: 0.0,
+        fling: Vec2.zero(),
+        content: Dims { w: 0.0, h: 0.0 },
+        size: Dims { w: 0.0, h: 0.0 },
+        area: Rect.zero(),
+        horizontal: false,
+        vertical: false,
+        openThisFrame: false,
+        noDrag: false,
+        toBottom: false,
+        sticky: false,
+        waits: 0,
+        mirrored: false,
+    };
 }
 
 /// Which way a line of views goes (SwiftUI's `LayoutDirection`): `Ui.setLayoutDirection`.
@@ -296,26 +323,7 @@ public struct Ui<region r> {
         let animations = Transitions.create(memory, capacity.animations)?;
         let leaving = Leaving.create(memory, capacity.layout)?;
         let motionWanted: borrow(r) Cell<TransitionSpec?> = memory.alloc(Cell<TransitionSpec?>.create(null))?;
-        let empty = ScrollState {
-            id: 0,
-            position: Vec2.zero(),
-            momentum: Vec2.zero(),
-            scrollOrigin: Vec2.zero(),
-            pointerOrigin: Vec2.zero(),
-            pointerActive: false,
-            momentumTime: 0.0,
-            fling: Vec2.zero(),
-            content: Dims { w: 0.0, h: 0.0 },
-            size: Dims { w: 0.0, h: 0.0 },
-            area: Rect.zero(),
-            horizontal: false,
-            vertical: false,
-            openThisFrame: false,
-            noDrag: false,
-            toBottom: false,
-            sticky: false,
-            mirrored: false,
-        };
+        let empty = ScrollState.of(0);
         let scrolls = memory.allocArray(capacity.scrollContainers, empty)?;
         let pressed = memory.allocArray(capacity.layout.elements, 0u32)?;
         let targets = memory.allocArray(capacity.layout.elements, 0u32)?;
@@ -1192,11 +1200,24 @@ public struct Ui<region r> {
 
     /// Scrolls the container named `name` so that its content's point (`x`, `y`) is at its top left. Not clamped to
     /// the content the last frame measured: a caller that changes the content this frame (a page view zoomed) keeps
-    /// the point within what it lays out, and the next frame clamps it.
+    /// the point within what it lays out, and the next frame clamps it. A container that is not open begins there when
+    /// it opens later in this frame or in the next: so a list that was hidden comes back where it was.
     public fn scrollTo(borrow mut this, name: StringView, x: f32, y: f32) {
-        match (this.scrollSlot(hashId(name))) {
-            Some(k) => { this.scrolls.items[k].position = Vec2 { x: 0.0 - x.max(0.0), y: 0.0 - y.max(0.0) }; }
-            null => {}
+        let id = hashId(name);
+        let position = Vec2 { x: 0.0 - x.max(0.0), y: 0.0 - y.max(0.0) };
+        match (this.scrollSlot(id)) {
+            Some(k) => {
+                this.scrolls.items[k].position = position;
+                if (this.scrolls.items[k].waits > 0) {
+                    this.scrolls.items[k].waits = 2;
+                }
+            }
+            null => {
+                var told = ScrollState.of(id);
+                told.position = position;
+                told.waits = 2;
+                this.scrolls.push(told);
+            }
         }
     }
 
@@ -1330,7 +1351,9 @@ public struct Ui<region r> {
                 this.scrolls.items[k].noDrag = noDrag;
                 this.scrolls.items[k].horizontal = clip.horizontal;
                 this.scrolls.items[k].vertical = clip.vertical;
-                if (this.scrolls.items[k].mirrored != mirrored) {
+                if (this.scrolls.items[k].waits > 0) {
+                    this.scrolls.items[k].mirrored = mirrored; // it begins where it was told to
+                } else if (this.scrolls.items[k].mirrored != mirrored) {
                     // The direction changed: at its start again.
                     let s = this.scrolls.items[k];
                     this.scrolls.items[k].mirrored = mirrored;
@@ -1339,26 +1362,12 @@ public struct Ui<region r> {
                 return this.scrolls.items[k].position;
             }
             null => {
-                let fresh = ScrollState {
-                    id: id,
-                    position: Vec2.zero(),
-                    momentum: Vec2.zero(),
-                    scrollOrigin: Vec2 { x: -1.0, y: -1.0 },
-                    pointerOrigin: Vec2.zero(),
-                    pointerActive: false,
-                    momentumTime: 0.0,
-                    fling: Vec2.zero(),
-                    content: Dims { w: 0.0, h: 0.0 },
-                    size: Dims { w: 0.0, h: 0.0 },
-                    area: Rect.zero(),
-                    horizontal: clip.horizontal,
-                    vertical: clip.vertical,
-                    openThisFrame: true,
-                    noDrag: noDrag,
-                    toBottom: false,
-                    sticky: false,
-                    mirrored: mirrored,
-                };
+                var fresh = ScrollState.of(id);
+                fresh.horizontal = clip.horizontal;
+                fresh.vertical = clip.vertical;
+                fresh.openThisFrame = true;
+                fresh.noDrag = noDrag;
+                fresh.mirrored = mirrored;
                 this.scrolls.push(fresh);
                 return Vec2.zero();
             }
@@ -1369,13 +1378,17 @@ public struct Ui<region r> {
     /// hovered scroll container.
     fn updateScrollContainers(borrow mut this, wheel: Vec2, dt: f32) {
         // Fingers scroll by their pan (gestures.cee), not by Clay's drag of a pressed pointer; nor does a drag of a
-        // scroll bar's thumb drag its panel (`scrollBar` moves it).
-        let pointerActive = this.pointerState.down && !this.touchDriven && this.thumbDrag == 0;
+        // scroll bar's thumb drag its panel (`scrollBar` moves it), nor one of what lies in it (`dragSource`, `holdOn`).
+        let dragging = this.drag.active || this.drag.candidate != 0 || this.held != 0;
+        let pointerActive = this.pointerState.down && !this.touchDriven && this.thumbDrag == 0 && !dragging;
         var best: usize? = null;
         var bestDepth: usize = 0;
         for (k in 0..this.scrolls.length()) {
             this.scrolls.items[k].openThisFrame = false;
             var s = this.scrolls.items[k];
+            if (s.waits > 0) {
+                continue; // not laid out yet, so with nothing to scroll in
+            }
             if (this.thumbDrag == s.id) {
                 s.pointerActive = false; // the thumb's drag, not the panel's: no fling from it when let go
                 s.momentum = Vec2.zero();
@@ -1517,6 +1530,11 @@ impl<region r> Ui<r> {
         var k: usize = 0;
         while (k < this.scrolls.length()) {
             let state = this.scrolls.items[k];
+            if (!state.openThisFrame && state.waits > 1) {
+                this.scrolls.items[k].waits -= 1;
+                k += 1;
+                continue;
+            }
             if (!state.openThisFrame) {
                 let last = this.scrolls.length() - 1;
                 this.scrolls.items[k] = this.scrolls.items[last];
@@ -1540,7 +1558,19 @@ impl<region r> Ui<r> {
                 }
                 null => {}
             }
-            if (state.mirrored && state.horizontal) {
+            if (state.waits > 0) {
+                // It began where `scrollTo` said, which may be past what it holds.
+                this.scrolls.items[k].waits = 0;
+                let now = this.scrolls.items[k];
+                let clamped = Vec2 {
+                    x: now.position.x.max(-(now.content.w - now.size.w).max(0.0)),
+                    y: now.position.y.max(-(now.content.h - now.size.h).max(0.0)),
+                };
+                if (clamped.x != now.position.x || clamped.y != now.position.y) {
+                    this.scrolls.items[k].position = clamped;
+                    this.requestFrame();
+                }
+            } else if (state.mirrored && state.horizontal) {
                 // It was drawn as far from its start, its right, as before, also when its content is wider now.
                 let over = (this.scrolls.items[k].content.w - this.scrolls.items[k].size.w).max(0.0);
                 let moved = (state.content.w - state.size.w).max(0.0) - over;

@@ -57,6 +57,10 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.8.0 wh
   there is room for 512.
 - **In 0.8.0 and before, Command with an arrow moves the caret by one place on macOS**, and Command with Up does nothing in a
   field. After it, they go to the ends of the line and of the text.
+- **In 0.8.0 and before, a list's rows that are drag sources take the list along** when the mouse drags one. After it, the
+  list stays, and the wheel scrolls it.
+- **In 0.8.0 and before, `ui.scrollTo` does nothing for a list that is not open yet**, so one that was hidden shows its top
+  for a frame. After it, the list opens where it was told.
 - **The wheel's sideways part is dropped.**
 - **Copy and paste through a control end at 16 KiB.** For more, use the window's own `clipboardText`.
 - **`borderR` then `borderB` leaves only the line below.** Use `borderSides` for both.
