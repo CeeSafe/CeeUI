@@ -369,6 +369,12 @@ anything from these fonts:
 `runApp` keeps its `SystemFonts` to itself, so an app that needs this has [its own loop](./desktop.md#before-the-loop). It can
 also load such a font itself in `start`, with `raster.loadFont` and `raster.addPrivateFallback`.
 
+### Icons beside letters
+
+Icons of a font often stand on the baseline and are as high as the text's size, so they look too high beside letters.
+`raster.setFontRise(id, ems)` moves the glyphs that other text takes from the font. With `raster.setFontRise(FONT_ICONS, -0.12)`
+they stand 0.12 of the text's size lower, about 1.5 points beside letters of 13 points.
+
 ## What text CeeUI handles
 
 CeeUI shapes, breaks and draws text itself, on every platform alike. It does not call the system's text

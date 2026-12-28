@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: MIT
+// Raster.setFontRise: the glyphs that a text takes from another font stand higher or lower, and nothing else moves.
+
+import ceeui;
+
+/// The first and the last row with ink of `text` drawn in font 0 at 20 points, in a raster 40 by 60 with the text's top at 10.
+fn inkRows(ras: borrow mut Raster, text: StringView, font: u32) -> [usize; 2] {
+    let run = TextRun {
+        start: 0,
+        length: text.length,
+        color: Color.rgb(255, 255, 255),
+        fontId: font,
+        fontSize: 20.0,
+        letterSpacing: 0.0,
+        lineHeight: 0.0,
+        struck: false,
+        underlined: false,
+    };
+    ras.begin(Color.rgb(0, 0, 0));
+    ras.draw(Command.Text(Rect { x: 0.0, y: 10.0, w: 40.0, h: 24.0 }, run), text.bytes());
+    ras.finish();
+    var rows = [60usize, 0];
+    for (y in 0usize..60) {
+        for (x in 0usize..40) {
+            if (ras.pixelAt(x, y).r > 128) {
+                rows[0] = rows[0].min(y);
+                rows[1] = y;
+            }
+        }
+    }
+    return rows;
+}
+
+/// The font at `path` with the character `first` at glyph 1, a square on the baseline, as its letters have no outline.
+fn withSquareAt(path: StringView, first: u32) -> Vector<u8> {
+    var data = readFile(path);
+    let delta = 0x10000 + 1 - first;
+    data[182] = truncate<u8>(delta >> 8);
+    data[183] = truncate<u8>(delta);
+    return data;
+}
+
+@test
+fn aFallbacksGlyphsStandLower() -> Result<void, TestFailure> {
+    let folder = Directory.temporary()!;
+    var path = String.from(folder.view());
+    path.append("/icons.ttf");
+    putFontWith(path.view(), [0x2400, 0x2401], [0xE000, 0xE010])?;
+    let plain = withSquareAt("fixtures/fonts/plain.ttf", 'A');
+    let icons = withSquareAt(path.view(), 0xE000);
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var c = RasterCapacity.of(40, 60);
+    c.fontBytes = 65536;
+    var ras = Raster.create(memory, c);
+    Check.isTrue(ras.loadFont(0, plain.view()) && ras.loadFont(1, icons.view()) && ras.addFallback(1), "they load")?;
+    let before = inkRows(mut ras, "\u{E000}", 0);
+    let own = inkRows(mut ras, "\u{E000}", 1);
+    let letter = inkRows(mut ras, "A", 0);
+    Check.isTrue(before[0] <= before[1] && letter[0] <= letter[1], "both have ink")?;
+    let wide = ras.measure("A\u{E000}".bytes(), TextConfig.of(20.0));
+    Check.isTrue(ras.setFontRise(1, -0.2) && !ras.setFontRise(9, 0.5), "only a font that is loaded")?;
+    let after = inkRows(mut ras, "\u{E000}", 0);
+    Check.equalU64((before[0] + 4) as u64, after[0] as u64)?;
+    Check.equalU64((before[1] + 4) as u64, after[1] as u64)?;
+    // Letters, text in the font itself, and what is measured stay.
+    Check.isTrue(inkRows(mut ras, "A", 0) == letter && inkRows(mut ras, "\u{E000}", 1) == own, "nothing else moves")?;
+    let same = ras.measure("A\u{E000}".bytes(), TextConfig.of(20.0));
+    Check.isTrue(same.w == wide.w && same.h == wide.h, "it is as wide and as high")?;
+    // The GPU's backend has the place from shapeRun.
+    var out = [ShapedGlyph { font: 0, glyph: 0, x: 0.0, y: 0.0, cluster: 0, advance: 0.0 }; 4];
+    let _ = ras.shapeRun("A\u{E000}".bytes(), 0, 20.0, 0.0, mut out[..])!;
+    expect("the letter", out[0].y, 0.0)?;
+    return expect("the icon", out[1].y, 4.0);
+}
