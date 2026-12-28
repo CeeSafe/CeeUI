@@ -223,3 +223,22 @@ fn theSecondaryModifierIsTheSystems() -> Result<void, TestFailure> {
     ui.begin(mut platform);
     return Check.isTrue(ui.secondaryModifierDown(), "but Control");
 }
+
+@test
+fn insertIsAKeyOnEachSystem() -> Result<void, TestFailure> {
+    var storage = zeros(PANE_BYTES);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    Check.isTrue(ui.bind("shift-insert", "paste", ""), "shift-insert binds")?;
+    // X11's keysym, Windows' VK_INSERT, and macOS's kVK_Help.
+    for (code in [0xff63u32, 0x2d, 0x72]) {
+        var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+        platform.apply(WindowEvent.Key(WindowKey.Other(code), true, false, held(true, false)));
+        ui.begin(mut platform);
+        Check.isTrue(ui.keyPressed(Key.Insert) && ui.action("paste"), "it is pressed, and its binding acts")?;
+        platform.endFrame();
+        platform.apply(WindowEvent.Key(WindowKey.Other(code), false, false, held(false, false)));
+        Check.isFalse(platform.keyDown(Key.Insert), "and let go")?;
+    }
+    return Ok();
+}
