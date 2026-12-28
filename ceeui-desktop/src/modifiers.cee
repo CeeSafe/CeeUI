@@ -5,6 +5,8 @@ extern "C" {
     @effects(alloc)
     fn ceeui_modifiers_held() -> i32;
     @effects(alloc)
+    fn ceeui_modifiers_within(window: u64) -> i32;
+    @effects(alloc)
     fn ceeui_modifiers_watch(changed: extern "C" fn());
 }
 
@@ -12,6 +14,13 @@ extern "C" {
 /// cannot be asked.
 /// Safety: the function takes nothing and keeps nothing; the platform calls it on its window's thread.
 fn heldNow() -> i32 => unsafe { ceeui_modifiers_held() };
+
+/// Whether a window over `window`, as that of a web page, has the keys, on macOS.
+/// Safety: the handle is that of a window that is open. Only the thread that opened the window has it.
+fn keysAreWithin(window: borrow Window) -> bool => match (window.nativeHandle()) {
+    WindowHandle.AppKit(own, _) => unsafe { ceeui_modifiers_within(own) } == 1,
+    _ => false,
+};
 
 /// Wakes the window in use, which hears of a modifier key only so. A window that has closed is not woken.
 static mut IN_USE: WindowWaker? = null;

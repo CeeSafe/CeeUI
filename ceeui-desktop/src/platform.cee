@@ -43,6 +43,9 @@ public struct DesktopPlatform {
     keyboard: f32;
     /// Whether the window has the focus, as its events tell: a new one has it.
     focused: bool;
+    /// Whether a window over this one has the keys, as that of a web page has while someone types in it: the modifier keys
+    /// are held for the app then, too. `takeWindow` sets it, on macOS only.
+    public keysWithin: bool;
     pointerState: Pointer;
     /// Whether Control and the primary button are the secondary one, as everywhere on macOS, whose mice and trackpads
     /// may have one button only. `takeWindow` sets it by the window's system.
@@ -100,6 +103,7 @@ public struct DesktopPlatform {
         safe: Insets.zero(),
         keyboard: 0.0,
         focused: true,
+        keysWithin: false,
         pointerState: Pointer.at(Vec2 { x: -100.0, y: -100.0 }),
         controlClicks: false,
         wheelToRight: false,
@@ -216,7 +220,13 @@ public struct DesktopPlatform {
         }
         // macOS tells the window of no modifier key that goes down or up by itself.
         if (this.controlClicks) {
-            if (this.focused) {
+            let within = !this.focused && keysAreWithin(window);
+            if (this.keysWithin && !within && !this.focused) {
+                // Another app is in front now, which hears of the keys that are let go.
+                this.holdModifiers(WindowModifiers { shift: false, control: false, alt: false, command: false });
+            }
+            this.keysWithin = within;
+            if (this.focused || within) {
                 wakeForModifiers(window.waker());
             }
             let held = heldNow();
@@ -238,7 +248,7 @@ public struct DesktopPlatform {
     /// with Shift is one also when Shift was let go right after it, so a frame that has such an event leaves the keys as
     /// they are, and asks for the next (`wantsFrame`). `takeWindow` calls this on macOS.
     public fn setModifiers(borrow mut this, held: WindowModifiers) {
-        if (!this.focused) {
+        if (!this.focused && !this.keysWithin) {
             return;
         }
         let before = this.down;
