@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: MIT
+// Fonts by the names that people know them by, as a setting of an editor or a terminal has them: `findFamily` tells which
+// installed file has a family's face, and `loadFamily` loads its four faces. The names are in each file's `name` table,
+// which is read only when a program asks.
+
+import ceeui;
+
+/// The largest name table read: those of fonts with names in dozens of languages are some tens of kilobytes.
+const MAX_NAMES: usize = 1048576;
+
+/// How far a face leans that stands in for a missing slanted one, as ceeui-desktop's SystemStyles has it.
+const FAMILY_SLANT: f32 = 0.21;
+
+/// How much thicker the strokes get of a face that stands in for a missing bold one, in shares of the text's size.
+const FAMILY_BOLD: f32 = 0.04;
+
+/// An installed font's face: what `SystemFonts.findFamily` found.
+public struct FontFile {
+    /// The file, and which of its faces: `Raster.loadFontFace` takes the file's bytes and that number.
+    public path: String;
+    public face: u32;
+    /// The weight that the file gives itself (400 regular, 700 bold). A variable font has others too.
+    public weight: u32;
+    /// Whether it is slanted.
+    public italic: bool;
+}
+
+/// Whether the name in `text`, of a font's name table, is `name`: in UTF-16 where `wide`, else in a Mac's old letters, of
+/// which only ASCII is known. ASCII letters are the same in either case.
+fn isNamed(text: Slice<u8>, wide: bool, name: Slice<u8>) -> bool {
+    var i: usize = 0;
+    var k: usize = 0;
+    while (i < text.length && k < name.length) {
+        var c = text[i] as u32;
+        if (wide) {
+            if (i + 2 > text.length) {
+                return false;
+            }
+            c = u16be(text, i);
+            i += 2;
+            if (c >= 0xD800 && c < 0xDC00 && i + 2 <= text.length) {
+                c = 0x10000 + ((c - 0xD800) << 10) + (u16be(text, i) & 0x3FF);
+                i += 2;
+            }
+        } else {
+            if (c >= 0x80) {
+                return false;
+            }
+            i += 1;
+        }
+        let want = decodeUtf8(name, k);
+        k += want[1] as usize;
+        if (smallLetter(c) != smallLetter(want[0])) {
+            return false;
+        }
+    }
+    return i == text.length && k == name.length;
+}
+
+fn smallLetter(c: u32) -> u32 => if (c >= 'A' as u32 && c <= 'Z' as u32) c + 32 else c;
+
+/// What `name` is to the font with the name table `table`: 2 its family, 1 the name of this one face ("Menlo Bold", or
+/// "Menlo-Bold" as PostScript has it), 0 nothing.
+fn nameRank(table: Slice<u8>, name: Slice<u8>) -> u32 {
+    if (table.length < 6) {
+        return 0;
+    }
+    let texts = u16be(table, 4) as usize;
+    var rank: u32 = 0;
+    for (i in 0..u16be(table, 2) as usize) {
+        let r = 6 + i * 12;
+        if (r + 12 > table.length) {
+            break;
+        }
+        // 1 is the family with four faces at most, 16 the one with all its weights.
+        let kind: u32 = match (u16be(table, r + 6)) {
+            1 | 16 => 2,
+            4 | 6 => 1,
+            _ => 0,
+        };
+        let from = texts + u16be(table, r + 10) as usize;
+        let to = from + u16be(table, r + 8) as usize;
+        if (kind > rank && to <= table.length && isNamed(table[from..to], u16be(table, r) != 1, name)) {
+            rank = kind;
+        }
+    }
+    return rank;
+}
+
+impl SystemFonts {
+    /// The installed font of the family `name`, as "Fira Code": of its faces, one of the usual width, then one slanted or
+    /// not as `italic` has it, then the one nearest `weight` (400 regular, 700 bold). The answer's own `weight` and
+    /// `italic` tell how near that is. The whole name of a face, as "Menlo Bold", gives that face. Large and small ASCII
+    /// letters are the same. Null when no installed font has the name; fonts of colour bitmaps are left out.
+    ///
+    /// The first call reads the system's font folders, if no character was missing before, and every call reads the
+    /// names in all fonts: ask when a setting changes, not in every frame.
+    public fn findFamily(borrow mut this, name: StringView, weight: u32 = 400, italic: bool = false) -> FontFile? {
+        let all = this.facesNamed(name);
+        let k = this.nearestFace(all.view(), weight, italic)?;
+        let f = borrow this.faces[k];
+        return Some(FontFile { path: String.from(f.path.view())!, face: f.face, weight: f.weight, italic: f.italic });
+    }
+
+    /// Loads the family `name` into `raster`: its regular, bold, slanted, and bold slanted faces as the fonts `ids`, in this
+    /// order. Nothing may be loaded as any of them (`raster.unloadFont`), and they are from 6 to 63: SystemFonts gives those
+    /// from 64 on to the fonts that it finds for missing characters. The regular and the slanted face are of `weight`, and a
+    /// variable font is set to the weights. Where the family has no slanted face, the upright one leans; where it has no
+    /// bold one, the nearest has its strokes thickened. Faces in one file share its bytes.
+    ///
+    /// False, with nothing loaded, when no installed font has the name (`findFamily`), when one of `ids` is taken, or when
+    /// `raster` has no room. Where there is room for a part of the faces, the regular one stands in for the others.
+    public fn loadFamily(
+        borrow mut this,
+        raster: borrow mut Raster,
+        name: StringView,
+        ids: [u32; 4],
+        weight: u32 = 400,
+    ) -> bool {
+        for (id in ids) {
+            if (raster.hasFont(id)) {
+                return false;
+            }
+        }
+        let all = this.facesNamed(name);
+        let first = this.nearestFace(all.view(), weight, false) ?? { return false; };
+        // The catalog face that each of `ids` got.
+        var got = [first; 4];
+        for (n in 0usize..4) {
+            let id = ids[n];
+            let italic = n >= 2;
+            let want = if (n == 1 || n == 3) weight.max(700) else weight;
+            got[n] = this.nearestFace(all.view(), want, italic) ?? first;
+            var done = false;
+            for (before in 0..n) {
+                if (!done && this.faces[got[before]].path.view() == this.faces[got[n]].path.view()) {
+                    done = raster.shareFont(id, ids[before], Some(this.faces[got[n]].face));
+                }
+            }
+            if (!done && this.load(raster, got[n], id)) {
+                done = true;
+                this.loaded += 1;
+            }
+            if (!done) {
+                if (n == 0) {
+                    return false;
+                }
+                got[n] = first;
+                if (!raster.shareFont(id, ids[0], Some(this.faces[first].face))) {
+                    return true; // no room for a face more: text in it takes the font that Raster has for such an id
+                }
+            }
+            // A font with no bold face, in a file of its own or by a weight axis, has its strokes thickened.
+            if (!raster.setFontWeight(id, want) && want >= 700 && this.faces[got[n]].weight < 600) {
+                let _ = raster.setFontBold(id, FAMILY_BOLD);
+            }
+            if (italic && !this.faces[got[n]].italic) {
+                let _ = raster.setFontSlant(id, FAMILY_SLANT);
+            }
+        }
+        return true;
+    }
+
+    /// The catalog's faces of the family `name`, or where there is none, those with this name of their own.
+    fn facesNamed(borrow mut this, name: StringView) -> Vector<usize> {
+        var families = Vector<usize>.create();
+        var single = Vector<usize>.create();
+        let wanted = name.trim().bytes();
+        if (wanted.length == 0) {
+            return families;
+        }
+        if (!this.scanned) {
+            this.scan();
+        }
+        var table = Vector<u8>.create();
+        for (k in 0..this.faces.length) {
+            let f = borrow this.faces[k];
+            let names = f.names ?? { continue; };
+            if (f.bitmap || names.length > MAX_NAMES) {
+                continue;
+            }
+            let file = match (File.open(f.path.view())) {
+                Ok(open) => open,
+                Err(_) => { continue; }
+            };
+            if (!readAt(file, names.offset, mut table, names.length)) {
+                continue;
+            }
+            match (nameRank(table.view(), wanted)) {
+                2 => { families.push(k); }
+                1 => { single.push(k); }
+                _ => {}
+            }
+        }
+        return if (families.length > 0) families else single;
+    }
+
+    /// Of the catalog faces `all`, the one that `findFamily` tells of.
+    fn nearestFace(borrow this, all: Slice<usize>, weight: u32, italic: bool) -> usize? {
+        var best: usize? = null;
+        var least: u32 = 0;
+        for (k in all) {
+            let f = borrow this.faces[k];
+            let heavier = f.weight > weight;
+            // Of two as near, the heavier for bold text and the lighter for other.
+            let off = (if (heavier) f.weight - weight else weight - f.weight).min(4000) * 2 +
+                (if (heavier != (weight > 500)) 1u32 else 0);
+            let odd = if (f.width > 5) f.width - 5 else 5 - f.width;
+            let far = odd * 100000 + (if (f.italic != italic) 10000u32 else 0) + off;
+            if (best == null || far < least) {
+                best = k;
+                least = far;
+            }
+        }
+        return best;
+    }
+}

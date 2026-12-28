@@ -102,6 +102,8 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.11.0 w
   thicken it with [`raster.setFontBold`](./text.md#loading-fonts).
 - **A border has one colour**, that of the last call. **Before 0.9.0 `borderR` then `borderB` leaves only the line
   below**: use `borderSides` for both. From it, each keeps the sides given before.
+- **A font cannot be found by its name.** Before 0.12.0 a program that lets people name one reads the names in the font
+  files itself. From it, [`SystemFonts.loadFamily`](./text.md#a-font-by-its-name) loads the font.
 - **A frame with too many elements is lost whole.** Before 0.11.0 nothing tells how much room is left. From it,
   [`ui.roomLeft()`](./frame.md#capacity) does, while the frame is made.
 - **A list forgets its place** in the first frame that does not show it.
