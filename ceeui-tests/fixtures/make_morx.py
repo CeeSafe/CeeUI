@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Writes fonts/morx.ttf, fonts/ligature.ttf and fonts/plain.ttf for morx_test.cee: make_colr.py's font (letters A to L are glyphs 4 to
-15), with a space too, as glyph 3. morx.ttf also has a 'morx' table that substitutes E by A and F by B through a
+"""Writes fonts/morx.ttf, fonts/ligature.ttf and fonts/plain.ttf for morx_test.cee: make_colr.py's
+font (letters A to L are glyphs 4 to 15), with a space too, as glyph 3. morx.ttf also has a 'morx' table that substitutes E by A and F by B through a
 lookup of format 8, and I by C through one of format 10; most of the font's glyphs are below the first of those
 lookups, as Apple Color Emoji's space is. ligature.ttf has a 'morx' table that makes C of A and B beside each other,
 and the Arabic letters U+0627 to U+0632 for A to L. plain.ttf has neither that table nor the colour ones. Only the standard
