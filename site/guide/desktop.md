@@ -166,7 +166,7 @@ ceeui_desktop = { git = "https://github.com/CeeSafe/CeeUI.git", branch = "main",
 [release](https://github.com/CeeSafe/CeeUI/releases), put its tag in place of the branch, the same one in each line:
 
 ```toml
-ceeui = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.9.1", dir = "ceeui" }
+ceeui = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.10.0", dir = "ceeui" }
 ```
 
 ## A loop of your own
