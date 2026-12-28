@@ -64,7 +64,8 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.9.0 wh
 - **Before 0.9.0 `ui.scrollTo` does nothing for a list that is not open yet**, so one that was hidden shows its top
   for a frame. From it, the list opens where it was told.
 - **Copy and paste through a control end at 16 KiB.** For more, use the window's own `clipboardText`.
-- **`borderR` then `borderB` leaves only the line below.** Use `borderSides` for both.
+- **A border has one colour**, that of the last call. **In 0.8.0 and before, `borderR` then `borderB` leaves only the line
+  below**: use `borderSides` for both. After it, each keeps the sides given before.
 - **A list forgets its place** in the first frame that does not show it.
 - **Before 0.9.0 a held letter does not repeat on macOS**, and an app cannot come to the front after a drop. From
   it, there are [`repeatHeldLetters`](./desktop.md#held-letters) and [`bringToFront`](./desktop.md#the-window-in-use).
