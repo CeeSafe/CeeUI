@@ -262,6 +262,27 @@ fn aScriptGetsItsOwnFontAfterARareSign() -> Result<void, TestFailure> {
     return Check.equalText("signs.ttf yours.ttf ", files.view());
 }
 
+/// A font that the app added for one script, by an id of its own, which other text borrows.
+@test
+fn anAppsFontIsNotTakenForOneOfTheSystems() -> Result<void, TestFailure> {
+    let folder = Directory.temporary()!;
+    var path = String.from(folder.view());
+    path.append("/app.ttf");
+    putFontWith(path.view(), [0x0D00, 0x0DFF], [0x2400, 0x24FF])?;
+    let font = readFile(path.view());
+    let plain = readFile("fixtures/fonts/plain.ttf");
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    // No room for another font: the app's stays, and serves the letters from now on.
+    var ras = smallRaster(memory, plain.length + font.length + 16);
+    Check.isTrue(ras.loadFont(0, plain.view()) && ras.loadFont(1, font.view()), "the fonts load")?;
+    Check.isTrue(ras.addFallbackFor(1, 0x2400) && ras.borrowedFallback(0, 0x0D15) == Some(1), "borrowed")?;
+    var fonts = SystemFonts.create();
+    Check.equalU64(1, fonts.supply(mut ras, "\u{0D15}".bytes(), 0) as u64)?;
+    Check.isTrue(ras.covers(0, 0x0D15) && ras.borrowedFallback(0, 0x0D15).isNull(), "its own now")?;
+    return Check.equalU64(0, fonts.supply(mut ras, "\u{0D15}".bytes(), 0) as u64);
+}
+
 /// Twelve fonts have all of U+2F00 to U+2FFF but U+2FE0, which is no character, and go before the one that has it, which
 /// has less. A system may have a font with a box for it, as GNU Unifont does.
 @test

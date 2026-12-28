@@ -191,7 +191,8 @@ impl SystemFonts {
     }
 
     /// Loads into `raster` system faces for the characters of `utf8` that a run in font `fontId` has no glyph for,
-    /// adding each to the fallback chain: how many it loaded (lay the frame out again when any were).
+    /// adding each to the fallback chain: how many it loaded, or gave another script (lay the frame out again when
+    /// any were).
     public fn supply(borrow mut this, raster: borrow mut Raster, utf8: Slice<u8>, fontId: u32) -> u32 {
         var added: u32 = 0;
         var i: usize = 0;
@@ -245,12 +246,12 @@ impl SystemFonts {
                         this.scan();
                     }
                     let k = this.choose(cp[0], false, want);
-                    if (k != Some((borrowed - FIRST_ID) as usize) && k != null && this.bring(raster, k!, cp[0])) {
+                    // Without a better one, or room for it, that font serves this script too from now on. That is a change
+                    // also, as text may have come from an earlier font.
+                    if ((k != null && this.bring(raster, k!, cp[0])) || raster.addFallbackFor(borrowed, cp[0])) {
                         added += 1;
                         continue;
                     }
-                    // None is better, or there is no room for it: that face serves this script too from now on.
-                    let _ = raster.addFallbackFor(borrowed, cp[0]);
                 }
                 null => {}
             }
