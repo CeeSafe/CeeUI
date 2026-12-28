@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT
+// `borderT`, `borderB`, `borderL` and `borderR` each give one side and leave the others as they are.
+
+import ceeui;
+
+fn expectBorder(what: StringView, s: Style, left: f32, right: f32, top: f32, bottom: f32) -> Result<void, TestFailure> {
+    let b = s.baseDecl().border.width;
+    if (b.left != left || b.right != right || b.top != top || b.bottom != bottom) {
+        return Check.fail(what);
+    }
+    return Ok();
+}
+
+@test
+fn eachSideOfABorderKeepsTheOthers() -> Result<void, TestFailure> {
+    let one = Style.row().borderR(1.0, SLATE_500);
+    expectBorder("one side alone", one, 0.0, 1.0, 0.0, 0.0)?;
+    expectBorder("a second beside it", one.borderB(2.0, SLATE_500), 0.0, 1.0, 0.0, 2.0)?;
+    let four = one.borderB(2.0, SLATE_500).borderT(3.0, SLATE_500).borderL(4.0, RED_500);
+    expectBorder("all four", four, 4.0, 1.0, 3.0, 2.0)?;
+    Check.isTrue(four.baseDecl().border.color.g == Color.hex(RED_500).g, "the last colour counts for all sides")?;
+    expectBorder("a side can be taken away", four.borderT(0.0, RED_500), 4.0, 1.0, 0.0, 2.0)?;
+    expectBorder("a thicker line below", Style.row().border(1.0, SLATE_500).borderB(2.0, SLATE_500), 1.0, 1.0, 1.0, 2.0)?;
+    expectBorder("`border` gives all four anew", four.border(1.0, SLATE_500), 1.0, 1.0, 1.0, 1.0)?;
+    let between = BorderWidth { left: 1.0, right: 0.0, top: 0.0, bottom: 0.0, betweenChildren: 5.0 };
+    Check.isTrue(Style.row().borderSides(between, SLATE_500).borderR(1.0, SLATE_500).baseDecl().border.width.betweenChildren
+        == 5.0, "the lines between children stay")?;
+    return Ok();
+}

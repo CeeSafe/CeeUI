@@ -254,7 +254,7 @@ public fn levelMeter(ui: borrow mut Ui, level: borrow mut f32) {
 
 An action is input: the frame after it runs at once, so the list the reader is given says what the action did.
 
-## A reader's writes into a text field
+## When a reader writes into a text field
 
 A voice control, a password manager and an automation tool write into a field without keys. Three calls take such a
 write, and the next frame's field does it as an edit by the user: `.onEdit` runs, and a `FieldBinding` sees the text.
