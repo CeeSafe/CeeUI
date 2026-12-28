@@ -84,6 +84,8 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.10.0 w
   letters.** After it, with any `leading`.
 - **In 0.10.0 and before, monospaced text on macOS is in Courier New**, whose letters are thin. After it, it is in Menlo, whose
   letters are taller and 0.3% wider.
+- **Dropping a `Task` waits for its jobs**, also for a cancelled one in a slow read. In 0.10.0 and before nothing says when that
+  is over. After it, `cancel()` the task and drop it once it is [`idle()`](./app.md#background-work).
 - **Copy and paste through a control have an end**: 256 KiB in a `runApp` app, `UiCapacity.clipboardBytes`. A longer text is
   not copied or cut, and a longer paste is cut short. For more, use the window's own `clipboardText`. **Before 0.10.0**
   the end is 16 KiB, a multi-line editor pastes 4 KiB at most, and a longer Cut loses the rest.

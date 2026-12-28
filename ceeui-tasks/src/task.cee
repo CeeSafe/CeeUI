@@ -4,7 +4,8 @@
 // Window.waitEvent runs a frame at once, and the frame takes the results with `poll`. Starting a job again cancels the
 // one before: its sender stops delivering (`send` is false, `cancelled` true), and what it sent already is dropped, so
 // the UI sees only the latest job's results. No thread outlives its Task: dropping the Task cancels its jobs and waits
-// for them, so a job checks `cancelled` (or a `send`'s result) often.
+// for them, so a job checks `cancelled` (or a `send`'s result) often. A Task whose job may be slow to stop is kept after
+// `cancel` until it is `idle`, so that nothing waits.
 //
 //     var primes = Task<Found>.create(16, window.waker())!;
 //     if (clicked(ui, "count")) {
@@ -72,6 +73,8 @@ public struct Task<T: Send> {
     waker: WindowWaker?;
     latest: Arc<AtomicU64>;
     jobs: Vector<Running>;
+    /// No job was started since `cancel`, so whatever is still sent is for nobody.
+    stopped: bool;
 
     /// A Task whose jobs can send `capacity` values ahead of the UI, waking the window of `waker` (null: a host
     /// without a window, which runs frames anyway).
@@ -81,6 +84,7 @@ public struct Task<T: Send> {
             waker: waker,
             latest: Arc<AtomicU64>.create(AtomicU64.create(0))?,
             jobs: Vector<Running>.create(),
+            stopped: true,
         });
     }
 
@@ -88,6 +92,7 @@ public struct Task<T: Send> {
     /// it returns, the window is woken once more, so the UI sees it stop running.
     public fn start(borrow mut this, job: Box<dyn mut fn(borrow TaskSender<T>) + Send>) -> Result<void, SpawnError> {
         let number = this.latest.get().fetchAdd(1) + 1;
+        this.stopped = false;
         let out = TaskSender {
             channel: this.channel.clone(),
             waker: this.waker,
@@ -115,9 +120,10 @@ public struct Task<T: Send> {
     /// Cancels the running job: it sends nothing more, and what it sent is dropped.
     public fn cancel(borrow mut this) {
         this.latest.get().fetchAdd(1);
+        this.stopped = true;
     }
 
-    /// Whether the latest job is still running.
+    /// Whether the latest job is still running. False at once after `cancel`, though its thread may go on: see `idle`.
     public fn running(borrow this) -> bool {
         let latest = this.latest.get().load();
         for (k in 0..this.jobs.length) {
@@ -126,6 +132,18 @@ public struct Task<T: Send> {
             }
         }
         return false;
+    }
+
+    /// Whether every job has returned, the cancelled ones too, so that dropping the Task waits for nothing. To let go of a
+    /// Task whose job may be slow to stop, as in a long read, `cancel` it, keep it, and drop it in a frame that finds it
+    /// idle: a job wakes the window when it returns.
+    public fn idle(borrow mut this) -> bool {
+        if (this.stopped) {
+            // A cancelled job may be waiting for room to send.
+            while (this.channel.tryRecv().isSome()) {}
+        }
+        this.reap();
+        return this.jobs.length == 0;
     }
 
     /// The next value the latest job sent, or null when there is none now: call it until null in each frame. A value
