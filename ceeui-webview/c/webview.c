@@ -394,6 +394,7 @@ static void window_key(object self, selector cmd, object event) {
         case 0x2B: name = "end"; break;
         case 0x2C: name = "pageup"; break;
         case 0x2D: name = "pagedown"; break;
+        case 0x27: case 0x46: name = "insert"; break; /* 0x46 is Help, which a keyboard with Insert sends for it */
         default: if (code >= 0x04 && code <= 0x0F) name = functions[code - 0x04]; break;
         }
     } else if (k != NULL && k[0] != 0) {
@@ -1192,7 +1193,8 @@ static int key_left(void *window, void *event, void *data) {
     static const struct { unsigned int key; const char *name; } known[] = {
         {0xFF1B, "escape"}, {0xFF0D, "enter"}, {0xFF8D, "enter"}, {0xFF09, "tab"}, {0xFE20, "tab"}, {0xFF08, "backspace"},
         {0xFFFF, "delete"}, {0xFF50, "home"}, {0xFF51, "left"}, {0xFF52, "up"}, {0xFF53, "right"}, {0xFF54, "down"},
-        {0xFF55, "pageup"}, {0xFF56, "pagedown"}, {0xFF57, "end"}, {0xFFBE, "f1"}, {0xFFBF, "f2"}, {0xFFC0, "f3"},
+        {0xFF55, "pageup"}, {0xFF56, "pagedown"}, {0xFF57, "end"}, {0xFF63, "insert"},
+        {0xFFBE, "f1"}, {0xFFBF, "f2"}, {0xFFC0, "f3"},
         {0xFFC1, "f4"}, {0xFFC2, "f5"}, {0xFFC3, "f6"}, {0xFFC4, "f7"}, {0xFFC5, "f8"}, {0xFFC6, "f9"}, {0xFFC7, "f10"},
         {0xFFC8, "f11"}, {0xFFC9, "f12"}};
     char sign[8] = {0};

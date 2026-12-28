@@ -44,6 +44,7 @@ ui.label("id 7f3a", body.mono());
 | `regular()` | Not bold, in a container whose look is bold |
 | `italic()` | The slanted face. `italic(false)` is upright, in a container whose look is slanted |
 | `mono()` | The monospaced face (`FONT_MONO`) |
+| `strikethrough()`, `underline()` | A line through the text, or under it, in its colour. With `false` there is none, in a container whose look has one |
 | `font(id)` | A font id (`FONT_18`, `FONT_MONO`, ...) or a size preset (`TEXT_LG`, ...) |
 | `tracking(points)` | Space added between letters |
 | `leading(points)` | The line height. `0.0`, the default, is the font's own |
@@ -158,7 +159,7 @@ let styles = [
 ui.richLabel(text.bytes(), plain, styles[..]);
 ```
 
-- A run gives its bytes their font, size, colour and letter spacing.
+- A run gives its bytes their font, size, colour, letter spacing, and a line through or under them.
 - Alignment, wrapping, line height and line clamp come from the second argument, the paragraph's look.
 - Bytes past the last run are drawn in the paragraph's look. A rich label has at most 64 runs.
 - The runs wrap together as one paragraph and share a baseline on each line.

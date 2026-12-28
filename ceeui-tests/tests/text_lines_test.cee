@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: MIT
+// `strikethrough` and `underline`: which text has a line, and where the line is drawn.
+
+import ceeui;
+
+@builder fn linedViews(ui: borrow mut Ui) {
+    VStack {
+        Text("a").strikethrough();
+        Text("b").underline();
+        Text("c").padding(2.0).strikethrough().underline();
+        VStack {
+            Text("d");
+            Text("e").strikethrough(false);
+        }
+            .strikethrough();
+        Text("f");
+    }
+}
+
+/// Each text of the frame as one sign: s is struck, u underlined, b both, and - neither.
+fn signsOfLines(ui: borrow Ui, out: borrow mut String) {
+    for (k in 0..ui.commandCount()) {
+        if (ui.commandAt(k) is Command.Text(_, run)) {
+            out.append(if (run.struck && run.underlined) "b" else if (run.struck) "s" else if (run.underlined) "u" else "-");
+        }
+    }
+}
+
+@test
+fn aTextHasTheLinesOfItsLook() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    linedViews(mut ui);
+    finish(mut ui, mut platform)?;
+    var got = String.create();
+    signsOfLines(ui, mut got);
+    return Check.equalText("subs--", got.view());
+}
+
+@test
+fn everyLineOfARichLabelHasIts() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    let plain = TextStyle.of();
+    let runs = [RichRun.of(4, plain), RichRun.of(9, plain.strikethrough()), RichRun.of(5, plain)];
+    ui.richLabel("one two\nthree four".bytes(), plain, runs[..]);
+    finish(mut ui, mut platform)?;
+    var got = String.create();
+    signsOfLines(ui, mut got);
+    return Check.equalText("-ss-", got.view());
+}
+
+/// The rows from `top` to `bottom` that are black from one end of the text's box, 20 to 140, to the other.
+fn fullRows(ras: borrow Raster, top: usize, bottom: usize) -> u64 {
+    var rows: u64 = 0;
+    for (y in top..bottom) {
+        var full = true;
+        for (x in 20..140usize) {
+            full = full && ras.pixelAt(x, y).r < 30;
+        }
+        rows += if (full) 1 else 0;
+    }
+    return rows;
+}
+
+@test
+fn theLineGoesOverTheWholeText() -> Result<void, TestFailure> {
+    let font = readFile("fixtures/fonts/var.ttf");
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = smallRaster(memory, 65536);
+    Check.isTrue(ras.loadFont(FONT_18, font.view()), "loads")?;
+    let base = truncate<usize>(ras.baseline(TextConfig.of(30.0)));
+    for (k in 0..3usize) {
+        ras.begin(rgba(255, 255, 255, 255));
+        let run = TextRun {
+            start: 0,
+            length: 3,
+            color: rgba(0, 0, 0, 255),
+            fontId: FONT_18,
+            fontSize: 30.0,
+            letterSpacing: 0.0,
+            lineHeight: 0.0,
+            struck: k == 1,
+            underlined: k == 2,
+        };
+        ras.draw(Command.Text(box(20.0, 10.0, 120.0, 40.0), run), "I I".bytes());
+        ras.finish();
+        // Two pixels for 30 points, above the baseline or below it.
+        Check.equalU64(if (k == 1) 2 else 0, fullRows(ras, 10, 10 + base))?;
+        Check.equalU64(if (k == 2) 2 else 0, fullRows(ras, 10 + base, 80))?;
+    }
+    return Ok();
+}
