@@ -70,6 +70,9 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.9.0 wh
   `ui.takeOption()`.
 - **In 0.9.0 and before, an app cannot make its window fill the screen.** After it, `setFullScreen` does on macOS
   ([Full screen](./desktop.md#full-screen)); not yet on Windows and Linux.
+- **In 0.9.0 and before, no text has a line through it or under it.** After it, a look has `strikethrough()` and
+  `underline()`. A program that makes a `TextRun` itself gives it `struck` and `underlined`, and a `Backend` that draws text
+  itself draws the lines, at `run.lineBox`.
 - **Copy and paste through a control end at 16 KiB.** For more, use the window's own `clipboardText`.
 - **A border has one colour**, that of the last call. **Before 0.9.0 `borderR` then `borderB` leaves only the line
   below**: use `borderSides` for both. From it, each keeps the sides given before.

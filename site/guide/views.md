@@ -150,7 +150,7 @@ The first four are for stacks only:
 | `tag(value)` | In a List, a row a click selects, known by `value` |
 | `onMove(mut moved)` | In a List, a handle that a drag moves the row by |
 | `hidden()` | Not drawn, though it keeps its space: no taps, no focus, nothing for a screen reader |
-| `font(look)`, `foregroundColor(color)`, `bold()`, `italic()` | The look of the text inside |
+| `font(look)`, `foregroundColor(color)`, `bold()`, `italic()`, `strikethrough()`, `underline()` | The look of the text inside |
 | `scrolls()` | Scrolls what it holds vertically (stacks only) |
 | `wrap()` | Its children go on in a new line where they do not fit in one (stacks only) |
 | `safeAreaPadding(insets)` | More padding, each edge its own: with `ui.safeArea()`, it keeps clear of a phone's status bar (stacks only) |
@@ -237,8 +237,8 @@ the rest are the box's. The box fits the view and centres it, so `Text("OK").fra
 30 points; a `Toggle`'s or a `Divider`'s box is as wide as its parent lets it be, as they are.
 
 What a view has of its own comes before them: `Text("x").bold().padding(4.0)`, and `Button("Go") { … }.id("go")`,
-which names the button, not its box. After them, `bold()`, `italic()`, `font` and `foregroundColor` are the box's,
-which the text inside takes.
+which names the button, not its box. After them, `bold()`, `italic()`, `strikethrough()`,
+`underline()`, `font` and `foregroundColor` are the box's, which the text inside takes.
 
 `Spacer` is not put in a box, which would stop it growing: it takes only `width`, `height` and `frame`.
 
@@ -316,6 +316,7 @@ window's: there is no modifier that sets it for one view, but it can be set befo
 | `title()`, `title2()`, `title3()`, `body()`, `footnote()`, `caption()` | The size: 30, 24, 20, 16, 14 and 12 points |
 | `size(points)` | Any size |
 | `bold()`, `italic()`, `monospaced()` | The face. They go together, and `italic(false)` is upright |
+| `strikethrough()`, `underline()` | A line through the text, or under it, in its colour; none with `false` |
 | `foregroundColor(color)` | The colour |
 | `multilineTextAlignment(TextAlign)` | Where its lines sit in its width |
 | `font(look)` | A whole look: a [`TextStyle`](./text.md#the-look-of-a-label) |
