@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: MIT
+// A scroll panel that is told where to begin before it opens, and one whose rows are drag sources.
+
+import ceeui;
+
+const ROW_CARD: u32 = 7;
+
+/// A panel 50 points high whose 10 rows of 20 points are drag sources.
+fn cardList(ui: borrow mut Ui, rows: usize) {
+    ui.open(Style.column().id("cards").w(Size.fixed(100.0)).h(Size.fixed(50.0)).scroll(ScrollAxis.Vertical));
+    for (i in 0..rows) {
+        let row = hashId("card") + truncate<u32>(i);
+        ui.open(Style.box().idHash(row).w(Size.grow()).h(Size.fixed(20.0)));
+        ui.dragSource(row, DragPayload.of(ROW_CARD, i as u64));
+        ui.close();
+    }
+    ui.close();
+}
+
+@test
+fn aDragSourcesDragLeavesItsListInPlace() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, 10.0, 45.0);
+    for (frame in 0..7) {
+        platform.pointerState.pressed = frame == 2;
+        platform.pointerState.down = frame >= 2 && frame < 5;
+        platform.pointerState.released = frame == 5;
+        if (frame >= 3) {
+            platform.pointerState.position = Vec2 { x: 10.0, y: 45.0 - 10.0 * round<f32>(frame - 2) };
+        }
+        ui.begin(mut platform);
+        cardList(mut ui, 10);
+        finish(mut ui, mut platform)?;
+        if (frame == 4) {
+            Check.isTrue(ui.dragging() != null, "the card is dragged")?;
+        }
+        expect("the list stays", ui.scrollOffset("cards").y, 0.0)?;
+    }
+    // The wheel scrolls it while a card is dragged.
+    platform.pointerState = Pointer.at(Vec2 { x: 10.0, y: 45.0 });
+    platform.pointerState.pressed = true;
+    platform.pointerState.down = true;
+    ui.begin(mut platform);
+    cardList(mut ui, 10);
+    finish(mut ui, mut platform)?;
+    platform.pointerState.pressed = false;
+    platform.pointerState.position = Vec2 { x: 10.0, y: 30.0 };
+    platform.pointerState.wheel = Vec2 { x: 0.0, y: -3.0 };
+    ui.begin(mut platform);
+    cardList(mut ui, 10);
+    finish(mut ui, mut platform)?;
+    return expect("the wheel scrolls", ui.scrollOffset("cards").y, -30.0);
+}
+
+fn topOf(ui: borrow Ui, row: u32) -> f32 {
+    match (ui.boxOfHash(hashId("card") + row)) {
+        Some(b) => { return b.y; }
+        null => { return -1000.0; }
+    }
+}
+
+@test
+fn aListOpensWhereItIsTold() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, 300.0, 200.0);
+    // Told in the frame that opens it: its first picture shows the place.
+    ui.begin(mut platform);
+    ui.scrollTo("cards", 0.0, 60.0);
+    cardList(mut ui, 10);
+    finish(mut ui, mut platform)?;
+    expect("in its first frame", topOf(ui, 3), 0.0)?;
+    ui.begin(mut platform);
+    cardList(mut ui, 10);
+    finish(mut ui, mut platform)?;
+    expect("and after it", topOf(ui, 3), 0.0)?;
+    // Hidden, then told at the end of a frame, as by a button after its place: the next frame opens it there.
+    ui.begin(mut platform);
+    finish(mut ui, mut platform)?;
+    expect("forgotten while hidden", ui.scrollOffset("cards").y, 0.0)?;
+    ui.begin(mut platform);
+    ui.scrollTo("cards", 0.0, 40.0);
+    finish(mut ui, mut platform)?;
+    ui.begin(mut platform);
+    cardList(mut ui, 10);
+    finish(mut ui, mut platform)?;
+    expect("told a frame before", topOf(ui, 2), 0.0)?;
+    // Told in the very frame that hides it.
+    ui.begin(mut platform);
+    ui.scrollTo("cards", 0.0, 80.0);
+    finish(mut ui, mut platform)?;
+    ui.begin(mut platform);
+    cardList(mut ui, 10);
+    finish(mut ui, mut platform)?;
+    expect("told as it was hidden", topOf(ui, 4), 0.0)?;
+    // Past its end, with fewer rows by now: it goes to the end.
+    ui.begin(mut platform);
+    finish(mut ui, mut platform)?;
+    ui.begin(mut platform);
+    ui.scrollTo("cards", 0.0, 140.0);
+    cardList(mut ui, 5);
+    finish(mut ui, mut platform)?;
+    expect("clamped", ui.scrollOffset("cards").y, -50.0)?;
+    // Told, but not opened in time: forgotten.
+    ui.begin(mut platform);
+    finish(mut ui, mut platform)?;
+    ui.begin(mut platform);
+    ui.scrollTo("cards", 0.0, 40.0);
+    finish(mut ui, mut platform)?;
+    for (frame in 0..2) {
+        ui.begin(mut platform);
+        finish(mut ui, mut platform)?;
+    }
+    return expect("too late", ui.scrollOffset("cards").y, 0.0);
+}
+
+/// 100 points wide, with 10 boxes of 20 in it.
+fn strip(ui: borrow mut Ui) {
+    ui.open(Style.row().directed().id("strip").w(Size.fixed(100.0)).h(Size.fixed(20.0)).scroll(ScrollAxis.Horizontal));
+    for (i in 0..10) {
+        ui.open(Style.box().idHash(hashId("card") + truncate<u32>(i)).w(Size.fixed(20.0)).h(Size.fixed(20.0)).shrink0());
+        ui.close();
+    }
+    ui.close();
+}
+
+/// From right to left the first box is at the right, 180 points into the content: the point asked for is in its place
+/// from the second frame, as the content's width is not known before.
+@test
+fn aRightToLeftStripOpensWhereItIsTold() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    ui.setLayoutDirection(LayoutDirection.RightToLeft);
+    var platform = platformAt(100.0, 100.0, 90.0, 90.0);
+    ui.begin(mut platform);
+    ui.scrollTo("strip", 40.0, 0.0);
+    strip(mut ui);
+    finish(mut ui, mut platform)?;
+    Check.isTrue(ui.needsFrame(), "it asks for the frame that shows it")?;
+    for (frame in 0..3) {
+        ui.begin(mut platform);
+        strip(mut ui);
+        finish(mut ui, mut platform)?;
+        let b = ui.boxOfHash(hashId("card") + 7) ?? { return Check.fail("no box"); };
+        expect("the box at 40 is at the left", b.x, 0.0)?;
+    }
+    return Ok();
+}
+
+/// A held element that is gone when the button is let go: the next drag scrolls the panel.
+@test
+fn aHoldEndsWithItsElement() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, 10.0, 45.0);
+    for (frame in 0..7) {
+        platform.pointerState.pressed = frame == 1 || frame == 4;
+        platform.pointerState.down = frame == 1 || frame == 2 || frame == 4 || frame == 5;
+        platform.pointerState.released = frame == 3;
+        platform.pointerState.position = Vec2 { x: 10.0, y: if (frame == 5) 25.0 else 45.0 };
+        ui.begin(mut platform);
+        ui.open(Style.column().id("panel").w(Size.fixed(100.0)).h(Size.fixed(50.0)).scroll(ScrollAxis.Vertical));
+        ui.open(Style.box().id("record").w(Size.grow()).h(Size.fixed(200.0)).shrink0());
+        if (frame < 2) {
+            ui.holdOn(hashId("record"));
+        }
+        ui.close();
+        ui.close();
+        finish(mut ui, mut platform)?;
+        if (frame == 5) {
+            expect("a later drag scrolls", ui.scrollOffset("panel").y, -20.0)?;
+        }
+    }
+    return Ok();
+}
