@@ -63,6 +63,7 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.9.0 wh
   list stays, and the wheel scrolls it.
 - **Before 0.9.0 `ui.scrollTo` does nothing for a list that is not open yet**, so one that was hidden shows its top
   for a frame. From it, the list opens where it was told.
+- **In 0.9.0 and before, the wheel scrolls 2.5 times as far on macOS** as in the system's own panels. After it, as far.
 - **Copy and paste through a control end at 16 KiB.** For more, use the window's own `clipboardText`.
 - **A border has one colour**, that of the last call. **Before 0.9.0 `borderR` then `borderB` leaves only the line
   below**: use `borderSides` for both. From it, each keeps the sides given before.
