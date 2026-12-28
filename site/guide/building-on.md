@@ -59,6 +59,7 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.8.0 wh
   field. After it, they go to the ends of the line and of the text.
 - **In 0.8.0 and before, the wheel's sideways part is dropped**, and a panel that scrolls only sideways keeps the wheel from
   the list it stands in. After it, neither is so.
+- **In 0.8.0 and before, the wheel scrolls 2.5 times as far on macOS** as in the system's own panels. After it, as far.
 - **In 0.8.0 and before, a list's rows that are drag sources take the list along** when the mouse drags one. After it, the
   list stays, and the wheel scrolls it.
 - **In 0.8.0 and before, `ui.scrollTo` does nothing for a list that is not open yet**, so one that was hidden shows its top

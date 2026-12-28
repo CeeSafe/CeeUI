@@ -69,7 +69,7 @@ A screen reader's activation of an element counts as a click and as a press on i
 | `down` | The primary button is held |
 | `pressed`, `released` | It went down, or came up, this frame |
 | `secondaryDown`, `secondaryPressed` | The same for the secondary button |
-| `wheel` | The wheel's movement this frame, up and down (`y`) and sideways (`x`) |
+| `wheel` | The wheel's movement this frame, up and down (`y`) and sideways (`x`), in units of 10 points |
 
 `ui.pressCount()` counts presses in quick succession: 2 for a double click, 3 for a triple.
 
