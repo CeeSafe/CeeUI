@@ -64,13 +64,15 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.9.0 wh
 - **Before 0.9.0 `ui.scrollTo` does nothing for a list that is not open yet**, so one that was hidden shows its top
   for a frame. From it, the list opens where it was told.
 - **Copy and paste through a control end at 16 KiB.** For more, use the window's own `clipboardText`.
-- **A border has one colour**, that of the last call. **In 0.8.0 and before, `borderR` then `borderB` leaves only the line
-  below**: use `borderSides` for both. After it, each keeps the sides given before.
+- **A border has one colour**, that of the last call. **Before 0.9.0 `borderR` then `borderB` leaves only the line
+  below**: use `borderSides` for both. From it, each keeps the sides given before.
 - **A list forgets its place** in the first frame that does not show it.
 - **Before 0.9.0 a held letter does not repeat on macOS**, and an app cannot come to the front after a drop. From
   it, there are [`repeatHeldLetters`](./desktop.md#held-letters) and [`bringToFront`](./desktop.md#the-window-in-use).
 - **Before 0.9.0 a few signs are empty boxes on macOS**, such as the long arrow ⟷: they came from its LastResort
   font. From it, they come from a font that has them.
+- **Before 0.9.0 an Android app closes when the phone's colours change**, as with a new wallpaper. From it, an app
+  packed with Android's SDK 36 or later stays open.
 - **Every program has the layout inspector on Ctrl+Alt+I**, or Cmd+Option+I. From 0.9.0, `ui.unbind` takes the
   key away.
 - **Before 0.8.0 an app cannot ask whether the system is light or dark.** From it, `followsSystemLook` and
