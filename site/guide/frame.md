@@ -250,6 +250,23 @@ keeps the last frame it drew, or stops:
         }
 ```
 
+`ui.roomLeft()` tells how much more the frame could hold, with the fields of `layout` above. An app that shows a number of
+things it does not know can stop in time, and say so:
+
+```ceesafe frame
+for (k in 0..5000) {
+    if (ui.roomLeft().elements < 200) { // for the rest of the window
+        ui.label("There are more.", TextStyle.of());
+        break;
+    }
+    ui.labelFormat($"Mark {k}", TextStyle.of());
+}
+```
+
+`elements`, `textBytes` and `styles` count what the frame has declared so far. `words`, `lines` and `commands` are known only
+once a frame is laid out: until `endFrame` they are the last frame's. After a frame that did not fit, the field that ran out is 0,
+so a test or a log can say which capacity to raise.
+
 Long lists do not need a large capacity: a virtual list declares only the rows on screen
 ([Lists, grids and charts](./lists-grids-charts.md)).
 

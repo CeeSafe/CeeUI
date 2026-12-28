@@ -86,6 +86,10 @@ public struct DesktopPlatform {
     typed: [u32; 64];
     typedCount: usize;
     typedRead: usize;
+    /// Of each typed character the number of the keystroke in `strokes` that typed it, from 1 on; 0 for one that came
+    /// without a key, or by one of an earlier frame. And the same of the last key that went down, 0 once a key went up.
+    typedBy: [usize; 64];
+    typist: usize;
     dt: f32;
     clock: f64;
     public cursor: Cursor;
@@ -94,6 +98,8 @@ public struct DesktopPlatform {
     /// Keys pressed this frame with their modifiers, for the Ui's key bindings; and whether the input method was
     /// on after the last frame.
     strokes: [Keystroke; 16];
+    /// Which of them the system repeated for a held key.
+    strokeRepeats: [bool; 16];
     strokeCount: usize;
     strokeRead: usize;
     textInput: bool;
@@ -135,11 +141,14 @@ public struct DesktopPlatform {
         typed: [0u32; 64],
         typedCount: 0,
         typedRead: 0,
+        typedBy: [0usize; 64],
+        typist: 0,
         dt: 0.0,
         clock: 0.0,
         cursor: Cursor.Default,
         backWanted: false,
         strokes: [Keystroke { key: null, character: 0, modifiers: Modifiers.none() }; 16],
+        strokeRepeats: [false; 16],
         strokeCount: 0,
         strokeRead: 0,
         textInput: false,
@@ -328,6 +337,57 @@ public struct DesktopPlatform {
         this.clock += seconds as f64;
     }
 
+    /// Offers this frame's keys to the app before the `Ui` has them, whose key bindings, controls and text fields come
+    /// first otherwise: `takes` is called with each keystroke, in order, and one that it gives true for is gone, with the
+    /// text it types. Call it after `takeWindow` (`Pane.takeEvents`) and before `ui.begin` (`Pane.begin`). A held key that
+    /// is taken still counts as held (`ui.keyDown`), and comes again each time the system repeats it. A key that the
+    /// system's menu bar takes on macOS never comes here, but as the item's action.
+    public fn takeKeys(borrow mut this, takes: borrow mut fn(Keystroke) -> bool) {
+        // Where each keystroke is now, from 1 on; 0 for one that was taken.
+        var place = [0usize; 17];
+        var kept: usize = 0;
+        // The named keys taken and left, first those that were pressed, then those that were repeated.
+        var gone = [0u64; 2];
+        var left = [0u64; 2];
+        for (k in this.strokeRead..this.strokeCount) {
+            let stroke = this.strokes[k];
+            let edge: usize = if (this.strokeRepeats[k]) 1 else 0;
+            let bit = match (stroke.key) {
+                Some(key) => 1u64 << (keyIndex(key) as u64),
+                null => 0,
+            };
+            if (takes(stroke)) {
+                gone[edge] |= bit;
+                this.wantsFrame = true; // for what the app changed, and for an event that waits behind this key
+                if (this.typist == k + 1) {
+                    this.textless = true; // its text may come after this frame
+                }
+            } else {
+                left[edge] |= bit;
+                this.strokes[kept] = stroke;
+                this.strokeRepeats[kept] = edge == 1;
+                kept += 1;
+                place[k + 1] = kept;
+            }
+        }
+        this.strokeRead = 0;
+        this.strokeCount = kept;
+        this.pressed &= ~(gone[0] & ~left[0]);
+        this.repeated &= ~(gone[1] & ~left[1]);
+        var typed: usize = 0;
+        for (k in this.typedRead..this.typedCount) {
+            let by = this.typedBy[k];
+            if (by == 0 || place[by] != 0) {
+                this.typed[typed] = this.typed[k];
+                this.typedBy[typed] = place[by];
+                typed += 1;
+            }
+        }
+        this.typedRead = 0;
+        this.typedCount = typed;
+        this.typist = place[this.typist];
+    }
+
     /// Clears the one-frame edges after a frame used them, and starts the next with the events that waited for it.
     public fn endFrame(borrow mut this) {
         this.pointerState.pressed = false;
@@ -342,6 +402,7 @@ public struct DesktopPlatform {
         this.wantsFrame = false;
         this.typedCount = 0;
         this.typedRead = 0;
+        this.typist = 0;
         this.strokeCount = 0;
         this.strokeRead = 0;
         this.chosenCount = 0;
@@ -543,6 +604,7 @@ public struct DesktopPlatform {
                 this.modifiersCame = true;
                 this.holdModifiers(modifiers);
                 this.textless = down && this.optionIsKey && modifiers.alt && !modifiers.control && !modifiers.command;
+                this.typist = 0;
                 // Each key pressed (or repeated), with its modifiers, for the Ui's key bindings.
                 if (down && this.strokeCount < 16) {
                     let m = Modifiers {
@@ -562,7 +624,9 @@ public struct DesktopPlatform {
                     };
                     if (character != 0 || named != null) {
                         this.strokes[this.strokeCount] = Keystroke { key: named, character: character, modifiers: m };
+                        this.strokeRepeats[this.strokeCount] = repeat;
                         this.strokeCount += 1;
+                        this.typist = this.strokeCount;
                     }
                 }
                 match (ceeuiKey(key, this.insertCode)) {
@@ -583,6 +647,7 @@ public struct DesktopPlatform {
             WindowEvent.Text(c) => {
                 if (this.typedCount < 64 && !this.textless) {
                     this.typed[this.typedCount] = c;
+                    this.typedBy[this.typedCount] = this.typist;
                     this.typedCount += 1;
                 }
             }
@@ -596,6 +661,7 @@ public struct DesktopPlatform {
                     this.pointerState.middleDown = false;
                     this.asSecondary = false;
                     this.textless = false;
+                    this.typist = 0;
                 }
             }
             WindowEvent.Closed => {}

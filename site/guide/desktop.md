@@ -65,6 +65,7 @@ a frame made of views calls a function that is one, as here.
 | `frame(ui, metrics)` | Each frame | Declares the window from the state. `metrics` is what the calls that measure text take |
 | `start(ui, window, raster)` | Once, before the first frame | The theme, pictures for the raster, `window.waker()` for a thread |
 | `update(ui)` | Before each frame | Taking what threads brought |
+| `takesKey(ui, key)` | Before a frame, for each key of it | Whether the app takes the key, so that nothing in the frame has it. See [Keys before the frame](./input.md#keys-before-the-frame) |
 | `after(ui, window, raster)` | After each frame is shown | What needs the window or the raster: a file dialog, a new picture. `ui.requestFrame()` shows what it changed |
 | `event(event)` | On a phone, before the next frame | `WindowAppEvent`: the app left the screen, came back, or memory is short |
 | `stop()` | Once, after the last frame | Saving, ending threads |
@@ -244,7 +245,8 @@ given what `Pane.create` is given. Add `capacity.restBytes()` when the raster's 
 | `size` | `window.size()` | The window's size in points |
 
 The capacities are limits, not costs per frame. A frame that declares more elements than fit is not laid out, and
-`pane.end` reports it. Raise `elements` if that happens.
+`pane.end` reports it. Raise `elements` if that happens. `ui.roomLeft()` tells before the end of the frame how much more it
+could hold ([Capacity](./frame.md#capacity)).
 
 A pane has three public parts that the host uses:
 
@@ -397,6 +399,7 @@ Each turn of the loop is one frame. This is the whole of it:
 | Step | What it does |
 |---|---|
 | `pane.takeEvents(mut window)` | Takes the window's events into the platform: pointer, keys, typed text, touches, the safe area. True when the window asks to close |
+| `pane.platform.takeKeys(takes)` | If the app wants keys before the `Ui` has them: takes out those that `takes` gives true for |
 | `pane.begin(mut window)` | Starts the frame: measures the time since the last one, and gives the `Ui` the input |
 | `appFrame(mut pane.ui, mut app, raster)` | Your frame: declares the window from the app's state |
 | `pane.end(mut window, raster)` | Lays the frame out, with text measured by the raster. Sets the cursor, and tells the window where the text input is and what a screen reader may read. False when the frame does not fit the capacity |

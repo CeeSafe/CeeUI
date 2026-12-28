@@ -175,6 +175,54 @@ if (ui.focused() == 0 && (ui.typed('t') || ui.typed('T'))) {
 The test `ui.focused() == 0` keeps a key from acting while a text field has the focus. The text controls read the
 characters themselves; see [Editing](./editing.md).
 
+### Keys before the frame
+
+Key bindings, the focused control and the text fields have a key before the app's own code sees it. An app that wants one
+first, as an editor for the keys of its extensions, takes it with `takesKey`. A key it gives true for is gone, with the
+text it types:
+
+```ceesafe program
+import ceeui;
+import ceeui_desktop;
+
+struct App {
+    notes: u32;
+}
+
+@builder
+fn notes(ui: borrow mut Ui, app: borrow App) {
+    FormatText($"{app.notes} notes");
+}
+
+impl WindowApp for App {
+    fn takesKey(borrow mut this, ui: borrow Ui, key: Keystroke) -> bool {
+        // F2 everywhere, and a plain N where no text field has the keys.
+        let plain = !key.modifiers.control && !key.modifiers.command && !key.modifiers.alt;
+        if (key.key == Some(Key.F2) || (key.character == 'n' && plain && ui.focused() == 0)) {
+            this.notes += 1;
+            return true;
+        }
+        return false;
+    }
+
+    fn frame(borrow mut this, ui: borrow mut Ui, _metrics: borrow Raster) {
+        notes(mut ui, this);
+    }
+}
+
+fn main() -> i32 {
+    var app = App { notes: 0 };
+    return runApp("Notes", 320, 200, mut app);
+}
+```
+
+A `Keystroke` has a named `key`, or the `character` that the key gives without Shift, and its `modifiers`. A held key comes
+again each time the system repeats it, and `ui.keyDown` is true for it all the same. On macOS the menu bar has its items'
+keys before the window, so those do not come here. An app with its own loop calls `pane.platform.takeKeys` between
+`pane.takeEvents` and `pane.begin`.
+
+For a shortcut that is always the same, [a key binding](./app.md#keystrokes) is simpler.
+
 ## Focus
 
 One element has the keyboard focus, or none has. The focus is an id.

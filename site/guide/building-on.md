@@ -94,8 +94,12 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.10.0 w
 - **Icons of a shell's prompt are boxes**, as they are characters for private use. In 0.10.0 and before, load a font with them
   yourself and add it with `raster.addFallback`. After it, use `raster.addPrivateFallback`, which leaves other text alone. A
   program with its own loop can name the fonts instead: [`SystemFonts.privateUseFrom`](./text.md#system-fonts-as-fallbacks).
+- **Key bindings have a key before the app does.** In 0.10.0 and before, an app that wants it first needs a
+  `Platform` of its own around the window's. After it, [`takesKey`](./input.md#keys-before-the-frame) gives it each key first.
 - **A border has one colour**, that of the last call. **Before 0.9.0 `borderR` then `borderB` leaves only the line
   below**: use `borderSides` for both. From it, each keeps the sides given before.
+- **A frame with too many elements is lost whole.** In 0.10.0 and before nothing tells how much room is left. After it,
+  [`ui.roomLeft()`](./frame.md#capacity) does, while the frame is made.
 - **A list forgets its place** in the first frame that does not show it.
 - **Before 0.9.0 a held letter does not repeat on macOS**, and an app cannot come to the front after a drop. From
   it, there are [`repeatHeldLetters`](./desktop.md#held-letters) and [`bringToFront`](./desktop.md#the-window-in-use).
