@@ -264,3 +264,59 @@ fn rgbColor(text: StringView) -> u32? {
     let alpha = if (n.length < 4) 1.0 else if (text.trimEnd().endsWith("%)")) n[3] / 100.0 else n[3];
     return Some(color << 8 | byteOf(alpha * 255.0));
 }
+
+/// Adds what `text`, from between two tags, says: a space for each run of blanks, and for `&amp;` its sign.
+fn appendWords(out: borrow mut String, text: StringView) {
+    var at: usize = 0;
+    while (at < text.length) {
+        if (isBlank(text[at])) {
+            if (out.length > 0 && !out.view().endsWith(" ")) {
+                out.append(" ");
+            }
+            at += 1;
+            continue;
+        }
+        var end = at + 1;
+        if (text[at] == '&') {
+            let stop = at + (text[at..].indexOf(";") ?? 0);
+            match (signOf(text[at + 1..stop.max(at + 1)])) {
+                Some(sign) => {
+                    out.appendChar(sign);
+                    at = stop + 1;
+                    continue;
+                }
+                null => {}
+            }
+        }
+        while (end < text.length && !isBlank(text[end]) && text[end] != '&') {
+            end += 1;
+        }
+        out.append(text[at..end]);
+        at = end;
+    }
+}
+
+/// The character that `&name;` stands for; null for one that XML does not know.
+fn signOf(name: StringView) -> u32? {
+    if (!name.startsWith("#")) {
+        return if (name == "amp") Some('&' as u32) else if (name == "lt") Some('<' as u32)
+            else if (name == "gt") Some('>' as u32) else if (name == "quot") Some('"' as u32)
+            else if (name == "apos") Some('\'' as u32) else null;
+    }
+    let hex = name.startsWith("#x");
+    let digits = name[if (hex) 2 else 1..];
+    var value: u32 = 0;
+    for (b in digits.bytes()) {
+        let low = b | 0x20;
+        let digit: u32 = if (isDigit(b)) (b - '0') as u32 else if (hex && low >= 'a' && low <= 'f') (low - 'a') as u32 +
+            10 else {
+            return null;
+        };
+        value = value * (if (hex) 16 else 10) + digit;
+        if (value > 0x10FFFF) {
+            return null;
+        }
+    }
+    // Neither a control nor half of a pair.
+    return if (value < 32 || (value >= 0xD800 && value < 0xE000)) null else Some(value);
+}

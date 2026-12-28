@@ -76,6 +76,10 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.9.1 wh
 - **In 0.9.1 and before, no text has a line through it or under it.** After it, a look has `strikethrough()` and
   `underline()`. A program that makes a `TextRun` itself gives it `struck` and `underlined`, and a `Backend` that draws text
   itself draws the lines, at `run.lineBox`.
+- **In 0.9.1 and before, `ceeui-svg` leaves out a picture's text** without a word: an icon that is a letter in a box is an empty
+  box. After it, text is drawn. A program that draws the shapes itself has the texts from `icon.textAt(k)`.
+- **In 0.9.1 and before, `Items.Baseline` puts texts on one line only where their line heights are as large as their
+  letters.** After it, with any `leading`.
 - **Copy and paste through a control have an end**: 256 KiB in a `runApp` app, `UiCapacity.clipboardBytes`. A longer text is
   not copied or cut, and a longer paste is cut short. For more, use the window's own `clipboardText`. **In 0.9.1 and before**
   the end is 16 KiB, a multi-line editor pastes 4 KiB at most, and a longer Cut loses the rest.
