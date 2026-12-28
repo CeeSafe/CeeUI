@@ -68,6 +68,8 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.9.0 wh
   0.9.0, the modifier keys count as held all the same.
 - **In 0.9.0 and before, Option always types on macOS**, and begins accents. After it, a terminal has it as Meta with
   `ui.takeOption()`.
+- **In 0.9.0 and before, an app cannot make its window fill the screen.** After it, `setFullScreen` does on macOS
+  ([Full screen](./desktop.md#full-screen)); not yet on Windows and Linux.
 - **Copy and paste through a control end at 16 KiB.** For more, use the window's own `clipboardText`.
 - **A border has one colour**, that of the last call. **Before 0.9.0 `borderR` then `borderB` leaves only the line
   below**: use `borderSides` for both. From it, each keeps the sides given before.

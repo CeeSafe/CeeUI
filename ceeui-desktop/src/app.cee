@@ -6,6 +6,10 @@ extern "C" {
     fn ceeui_app_to_front(window: u64) -> i32;
     @effects(alloc)
     fn ceeui_letters_repeat() -> i32;
+    @effects(alloc)
+    fn ceeui_full_screen(window: u64) -> i32;
+    @effects(alloc)
+    fn ceeui_set_full_screen(window: u64, on: i32) -> i32;
 }
 
 /// Makes the app the one in use on macOS, with `window` in front, as after files were dropped on it: the drop leaves the
@@ -24,3 +28,21 @@ public fn bringToFront(window: borrow Window) -> bool => match (window.nativeHan
 /// False, and nothing done, on other systems, where letters repeat anyway.
 /// Safety: the C function takes nothing and keeps nothing.
 public fn repeatHeldLetters() -> bool => unsafe { ceeui_letters_repeat() } == 1;
+
+/// Whether `window` fills the screen on macOS, by `setFullScreen`, the Window menu or its green button. It changes as the
+/// system begins to do it, so ask in each frame that needs it. False on other systems.
+/// Safety: the handle is that of a window that is open. Only the thread that opened the window has it.
+public fn isFullScreen(window: borrow Window) -> bool => match (window.nativeHandle()) {
+    WindowHandle.AppKit(own, _) => unsafe { ceeui_full_screen(own) } == 1,
+    _ => false,
+};
+
+/// Makes `window` fill the screen on macOS, in a space of its own, or ends that; when it is so already, nothing happens.
+/// The system takes about a second, tells the new size as after any other change, and drops a call that comes while it is
+/// at it: `isFullScreen` tells what it did.
+/// True says that macOS was asked, also for a call that it dropped. False, and nothing done, on other systems.
+/// Safety: the handle is that of a window that is open. Only the thread that opened the window has it.
+public fn setFullScreen(window: borrow Window, on: bool) -> bool => match (window.nativeHandle()) {
+    WindowHandle.AppKit(own, _) => unsafe { ceeui_set_full_screen(own, if (on) 1 else 0) } == 1,
+    _ => false,
+};
