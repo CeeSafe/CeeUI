@@ -250,3 +250,36 @@ fn insertIsAKeyOnEachSystem() -> Result<void, TestFailure> {
     }
     return Ok();
 }
+
+/// The middle button is told of by itself: no click, and no menu.
+@test
+fn theMiddleButtonIsOneOfItsOwn() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    let tab = Style.box().id("tab").w(Size.fixed(50.0)).h(Size.fixed(50.0));
+    // The first frame lays the tab out; then the button goes down and up in one batch of events.
+    for (frame in 0..4) {
+        ui.begin(mut platform);
+        let p = ui.pointer();
+        Check.isTrue(ui.middlePressedOn(hashId("tab")) == (frame == 1), "pressed on the tab in its frame")?;
+        Check.isTrue(p.middleDown == (frame == 1) && p.middleReleased == (frame == 2), "held, then let go")?;
+        Check.isTrue(!p.pressed && !p.released && !p.secondaryPressed, "no other button")?;
+        ui.open(tab);
+        ui.close();
+        Check.isTrue(ui.endFrame(mut platform, ClayMeasure { unused: 0 }).isOk(), "the frame fits")?;
+        Check.isTrue(frame != 1 && frame != 2 || ui.needsFrame(), "each is input that a frame follows")?;
+        platform.endFrame();
+        if (frame == 0) {
+            platform.apply(WindowEvent.PointerButton(WindowButton.Middle, true, 10.0, 10.0));
+            platform.apply(WindowEvent.PointerButton(WindowButton.Middle, false, 10.0, 10.0));
+        }
+    }
+    // Let go while another window has the focus: that never arrives.
+    platform.apply(WindowEvent.PointerButton(WindowButton.Middle, true, 100.0, 10.0));
+    ui.begin(mut platform);
+    Check.isTrue(ui.pointer().middlePressed && !ui.middlePressedOn(hashId("tab")), "beside the tab")?;
+    platform.apply(WindowEvent.Focus(false));
+    return Check.isTrue(!platform.pointer().middleDown, "held no more");
+}

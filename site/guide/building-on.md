@@ -65,6 +65,8 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.10.0 w
 - **Before 0.9.0 `ui.scrollTo` does nothing for a list that is not open yet**, so one that was hidden shows its top
   for a frame. From it, the list opens where it was told.
 - **Before 0.9.1 the wheel scrolls 2.5 times as far on macOS** as in the system's own panels. From it, as far.
+- **In 0.10.0 and before the mouse's middle button reaches no app.** After it, `ui.middlePressedOn(id)` tells of it, to
+  close a tab with. A program that writes a whole `Pointer { … }` itself gives it three more fields, or begins with `Pointer.at`.
 - **On macOS, while a web page has the keys, `ui.windowFocused()` is false**, as a page is a window of its own there. From
   0.9.1, the modifier keys count as held all the same.
 - **Before 0.9.1 Option always types on macOS**, and begins accents. From it, a terminal has it as Meta with
