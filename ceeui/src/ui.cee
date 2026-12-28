@@ -74,6 +74,8 @@ struct ScrollState {
     sticky: bool;
     /// Not open yet, but told where to begin (`scrollTo`): the frames, this one counted, in which it may still open.
     waits: u32;
+    /// `scrollTo` was asked this frame: when it is not open in it, it may still open in the next.
+    told: bool;
     /// It follows a right-to-left layout: its start across is its right, and its scroll bar is at its left.
     mirrored: bool;
 }
@@ -99,6 +101,7 @@ impl ScrollState {
         toBottom: false,
         sticky: false,
         waits: 0,
+        told: false,
         mirrored: false,
     };
 }
@@ -1208,6 +1211,7 @@ public struct Ui<region r> {
         match (this.scrollSlot(id)) {
             Some(k) => {
                 this.scrolls.items[k].position = position;
+                this.scrolls.items[k].told = true;
                 if (this.scrolls.items[k].waits > 0) {
                     this.scrolls.items[k].waits = 2;
                 }
@@ -1359,6 +1363,10 @@ public struct Ui<region r> {
                     this.scrolls.items[k].mirrored = mirrored;
                     this.scrolls.items[k].position.x = if (mirrored) -(s.content.w - s.size.w).max(0.0) else 0.0;
                 }
+                if (mirrored && clip.horizontal && this.scrolls.items[k].waits > 0) {
+                    // How far it is from its start, its right, is known once its content is laid out: the next frame.
+                    return Vec2 { x: 0.0, y: this.scrolls.items[k].position.y };
+                }
                 return this.scrolls.items[k].position;
             }
             null => {
@@ -1379,6 +1387,9 @@ public struct Ui<region r> {
     fn updateScrollContainers(borrow mut this, wheel: Vec2, dt: f32) {
         // Fingers scroll by their pan (gestures.cee), not by Clay's drag of a pressed pointer; nor does a drag of a
         // scroll bar's thumb drag its panel (`scrollBar` moves it), nor one of what lies in it (`dragSource`, `holdOn`).
+        if (this.held != 0 && !this.touchDriven && !this.pointerState.down && !this.pointerState.pressed) {
+            this.held = 0; // also when its element is gone, which `holdOn` would have let go
+        }
         let dragging = this.drag.active || this.drag.candidate != 0 || this.held != 0;
         let pointerActive = this.pointerState.down && !this.touchDriven && this.thumbDrag == 0 && !dragging;
         var best: usize? = null;
@@ -1535,6 +1546,15 @@ impl<region r> Ui<r> {
                 k += 1;
                 continue;
             }
+            if (!state.openThisFrame && state.waits == 0 && state.told) {
+                // Hidden in this frame and told where to begin in it: as one that is not open yet.
+                var next = ScrollState.of(state.id);
+                next.position = state.position;
+                next.waits = 1;
+                this.scrolls.items[k] = next;
+                k += 1;
+                continue;
+            }
             if (!state.openThisFrame) {
                 let last = this.scrolls.length() - 1;
                 this.scrolls.items[k] = this.scrolls.items[last];
@@ -1566,8 +1586,10 @@ impl<region r> Ui<r> {
                     x: now.position.x.max(-(now.content.w - now.size.w).max(0.0)),
                     y: now.position.y.max(-(now.content.h - now.size.h).max(0.0)),
                 };
-                if (clamped.x != now.position.x || clamped.y != now.position.y) {
-                    this.scrolls.items[k].position = clamped;
+                this.scrolls.items[k].position = clamped;
+                let range = (now.content.w - now.size.w).max(0.0);
+                let fromRight = state.mirrored && state.horizontal && clamped.x != -range;
+                if (clamped.x != now.position.x || clamped.y != now.position.y || fromRight) {
                     this.requestFrame();
                 }
             } else if (state.mirrored && state.horizontal) {
@@ -1579,6 +1601,7 @@ impl<region r> Ui<r> {
             }
             this.scrolls.items[k].toBottom = false;
             this.scrolls.items[k].sticky = false;
+            this.scrolls.items[k].told = false;
             k += 1;
         }
         platform.setCursor(this.cursorWanted);
