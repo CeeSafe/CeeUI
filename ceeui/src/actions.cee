@@ -296,6 +296,9 @@ impl<region r> Ui<r> {
             this.contextNames[this.contextCount] = hashId(name);
             this.contextDepths[this.contextCount] = this.openDepth;
             this.contextCount += 1;
+            if (this.openDepth > 0 && this.focusNotedDepth == this.openDepth) {
+                this.noteFocusContexts(); // the focused element was registered first
+            }
         }
     }
 
@@ -303,6 +306,9 @@ impl<region r> Ui<r> {
     fn leaveKeyContexts(borrow mut this) {
         while (this.contextCount > 0 && this.contextDepths[this.contextCount - 1] >= this.openDepth) {
             this.contextCount -= 1;
+        }
+        if (this.focusNotedDepth >= this.openDepth) {
+            this.focusNotedDepth = 0;
         }
     }
 
@@ -312,6 +318,7 @@ impl<region r> Ui<r> {
             this.nextFocusContexts[k] = this.contextNames[k];
         }
         this.nextFocusContextCount = this.contextCount;
+        this.focusNotedDepth = this.openDepth;
     }
 
     /// Where Command with an arrow takes the caret of a text of one line, `length` bytes long, on macOS; null when it was
@@ -352,6 +359,7 @@ impl<region r> Ui<r> {
         }
         this.focusContextCount = this.nextFocusContextCount;
         this.nextFocusContextCount = 0;
+        this.focusNotedDepth = 0;
         let shortcutCount = this.shortcutCount;
         this.shortcutCount = 0;
         var typing: usize = 0; // how many of the keystrokes type a character
