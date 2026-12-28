@@ -34,6 +34,7 @@ Hit testing uses the last frame's layout, so a query may come before or after th
 | `ui.clicked(name)` | The button went down and came up over it, this frame |
 | `ui.pressedOn(id)` | The primary button went down over it this frame |
 | `ui.secondaryPressedOn(id)` | The secondary (right) button went down over it this frame |
+| `ui.middlePressedOn(id)` | The middle button, or the wheel as a button, went down over it this frame |
 | `ui.releasedOutside(id)` | The primary button came up away from it, and it is not capturing a drag |
 | `ui.pressedOutside(a, b)` | The primary button went down over neither `a` nor `b` (`b` may be 0) |
 
@@ -69,6 +70,7 @@ A screen reader's activation of an element counts as a click and as a press on i
 | `down` | The primary button is held |
 | `pressed`, `released` | It went down, or came up, this frame |
 | `secondaryDown`, `secondaryPressed` | The same for the secondary button |
+| `middleDown`, `middlePressed`, `middleReleased` | The same for the middle button |
 | `wheel` | The wheel's movement this frame, up and down (`y`) and sideways (`x`), in units of 10 points |
 
 `ui.pressCount()` counts presses in quick succession: 2 for a double click, 3 for a triple.
