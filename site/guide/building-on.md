@@ -45,7 +45,9 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.8.0 wh
 - **A loop of your own from before 0.7.0 takes far more memory.** Give the raster its buffers with
   [`RasterStorage`](./desktop.md#the-raster), as `runApp` does: one program went from about 400 MB to 95 MB on Linux.
 - **A frame with more elements than `AppRoom.elements` is not laid out at all.** Ask for more room at the start.
-- **`absolute()` or `fixed()` together with `clip()`** clips everything declared after it. Put the clip on an inner element.
+- **In 0.8.0 and before, `absolute()` or `fixed()` together with `clip()`**, inside a panel that clips or scrolls, leaves the
+  panel's clip in force for everything declared after the panel. Put the clip on an inner element. After it, that is not
+  needed.
 - **`keyContext` comes before `registerFocusable`** for the same element. The other way round its keys do nothing.
 - **Before 0.8.0 the space bar reaches no key binding.** From it, `ctrl-space` works.
 - **In 0.8.0 and before, a key with an action also does what it does without.** A binding with Alt types its letter, and
