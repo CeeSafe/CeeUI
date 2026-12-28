@@ -627,6 +627,19 @@ let _ = bringToFront(window); // after a drop that the app took
 `bringToFront(window)` takes the keys from the app that has them, so call it only for what the user did. The system does it a
 little later. On other systems it does nothing and gives false.
 
+## Full screen
+
+A Mac app fills the screen from its Window menu or the window's green button. For a mode of its own, as an editor's without
+distractions, it asks for it:
+
+```ceesafe skip
+let _ = setFullScreen(window, !isFullScreen(window)); // for a command of the app
+```
+
+`isFullScreen(window)` is true however it came about. The system takes about a second, tells the new size as after any other
+change, and drops a call that comes while it is at it. So look at `isFullScreen` again rather than keep a flag. On other
+systems both do nothing and give false.
+
 ## Held letters
 
 On macOS a held letter offers its accents, or does nothing, where other systems repeat it. An app whose letters are keys, as

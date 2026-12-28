@@ -68,6 +68,8 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.8.0 wh
 - **A list forgets its place** in the first frame that does not show it.
 - **In 0.8.0 and before, a held letter does not repeat on macOS**, and an app cannot come to the front after a drop. After
   it, there are [`repeatHeldLetters`](./desktop.md#held-letters) and [`bringToFront`](./desktop.md#the-window-in-use).
+- **In 0.8.0 and before, an app cannot make its window fill the screen.** After it, `setFullScreen` does on macOS
+  ([Full screen](./desktop.md#full-screen)); not yet on Windows and Linux.
 - **In 0.8.0 and before, a few signs are empty boxes on macOS**, such as the long arrow ⟷: they came from its LastResort
   font. After it, they come from a font that has them.
 - **Every program has the layout inspector on Ctrl+Alt+I**, or Cmd+Option+I. After 0.8.0, `ui.unbind` takes the
