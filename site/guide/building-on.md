@@ -6,13 +6,13 @@ which commit to take, what is worth knowing first, and how to propose a change w
 ## What to take
 
 Name one commit or [release](https://github.com/CeeSafe/CeeUI/releases) for every CeeUI package, the same in each line. The
-newest release is 0.9.1.
+newest release is 0.10.0.
 
 ```toml
 [dependencies]
-ceeui = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.9.1", dir = "ceeui" }
-ceeui_fonts = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.9.1", dir = "ceeui-fonts" }
-ceeui_desktop = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.9.1", dir = "ceeui-desktop" }
+ceeui = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.10.0", dir = "ceeui" }
+ceeui_fonts = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.10.0", dir = "ceeui-fonts" }
+ceeui_desktop = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.10.0", dir = "ceeui-desktop" }
 ```
 
 Name `ceeui-svg` and `ceeui-webview` the same way if you use them. A project that needs what came after the newest release
@@ -40,7 +40,7 @@ A project that will change CeeUI too can keep a clone beside its packages, and n
 
 ## Known traps
 
-Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.9.1 where it does not say otherwise.
+Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.10.0 where it does not say otherwise.
 
 - **A loop of your own from before 0.7.0 takes far more memory.** Give the raster its buffers with
   [`RasterStorage`](./desktop.md#the-raster), as `runApp` does: one program went from about 400 MB to 95 MB on Linux.
@@ -48,7 +48,7 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.9.1 wh
 - **Before 0.9.0 `absolute()` or `fixed()` together with `clip()`**, inside a panel that clips or scrolls, leaves the
   panel's clip in force for everything declared after the panel. Put the clip on an inner element. From it, that is not
   needed.
-- **In 0.9.1 and before, `keyContext` comes before `registerFocusable`** for the same element. The other way round its keys
+- **In 0.10.0 and before, `keyContext` comes before `registerFocusable`** for the same element. The other way round its keys
   do nothing. After it, the order does not matter.
 - **Before 0.8.0 the space bar reaches no key binding.** From it, `ctrl-space` works.
 - **Before 0.9.0 a key with an action also does what it does without.** A binding with Alt types its letter, and
@@ -71,14 +71,14 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.9.1 wh
   `ui.takeOption()`.
 - **Before 0.9.1 an app cannot make its window fill the screen.** From it, `setFullScreen` does on macOS
   ([Full screen](./desktop.md#full-screen)); not yet on Windows and Linux.
-- **In 0.9.1 and before, the title bar is as the system has it**, under an app of the other theme too. After it,
+- **Before 0.10.0 the title bar is as the system has it**, under an app of the other theme too. From it,
   [`setTitleBarDark`](./desktop.md#light-and-dark-mode) sets it on macOS and Windows.
-- **In 0.9.1 and before, the Insert key reaches no app.** After it, it is `Key.Insert`, and `insert` in a binding.
-- **In 0.9.1 and before, no text has a line through it or under it.** After it, a look has `strikethrough()` and
+- **Before 0.10.0 the Insert key reaches no app.** From it, it is `Key.Insert`, and `insert` in a binding.
+- **Before 0.10.0 no text has a line through it or under it.** From it, a look has `strikethrough()` and
   `underline()`. A program that makes a `TextRun` itself gives it `struck` and `underlined`, and a `Backend` that draws text
   itself draws the lines, at `run.lineBox`.
 - **Copy and paste through a control have an end**: 256 KiB in a `runApp` app, `UiCapacity.clipboardBytes`. A longer text is
-  not copied or cut, and a longer paste is cut short. For more, use the window's own `clipboardText`. **In 0.9.1 and before**
+  not copied or cut, and a longer paste is cut short. For more, use the window's own `clipboardText`. **Before 0.10.0**
   the end is 16 KiB, a multi-line editor pastes 4 KiB at most, and a longer Cut loses the rest.
 - **A border has one colour**, that of the last call. **Before 0.9.0 `borderR` then `borderB` leaves only the line
   below**: use `borderSides` for both. From it, each keeps the sides given before.

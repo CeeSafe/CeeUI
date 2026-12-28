@@ -233,6 +233,14 @@ fn insertIsAKeyOnEachSystem() -> Result<void, TestFailure> {
     // X11's keysym, Windows' VK_INSERT, and macOS's kVK_Help.
     for (code in [0xff63u32, 0x2d, 0x72]) {
         var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+        platform.insertCode = code; // as takeWindow sets it
+        // The other systems' codes are other keys here: 0x2d is N on a Mac.
+        for (other in [0xff63u32, 0x2d, 0x72]) {
+            if (other != code) {
+                platform.apply(WindowEvent.Key(WindowKey.Other(other), true, false, held(false, false)));
+                Check.isFalse(platform.keyDown(Key.Insert), "another system's code is not Insert")?;
+            }
+        }
         platform.apply(WindowEvent.Key(WindowKey.Other(code), true, false, held(true, false)));
         ui.begin(mut platform);
         Check.isTrue(ui.keyPressed(Key.Insert) && ui.action("paste"), "it is pressed, and its binding acts")?;
