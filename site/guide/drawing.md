@@ -128,7 +128,7 @@ It reads `path`, `rect`, `circle`, `ellipse`, `line`, `polyline` and `polygon`, 
 - **Text** is drawn in the app's own fonts, whatever `font-family` says but for a monospaced one, so it may be wider or narrower
   than in a browser. Its size, weight, slant, colour, `text-anchor` and `dominant-baseline` are read. A `<tspan>` with an `x`
   or `y` is a text of its own; another one looks like the text before it. A text has no outline, and one that is
-  turned or slanted by a transform is left out, as is one along a path.
+  turned or slanted by a transform is left out, as is one along a path. Of a gradient a text has the first colour.
 - **Left out:** pictures, clips, masks, patterns, markers and filters, and what `mix-blend-mode` blends with the rest.
   A blurred shadow is drawn with a hard edge.
 - **A view box is always shown whole, in the middle**: `preserveAspectRatio` is not read.
