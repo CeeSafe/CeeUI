@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: MIT
+// How much more a frame could hold (Ui.roomLeft), before its end, after it, and after one that did not fit.
+
+import ceeui;
+
+@test
+fn roomLeftCountsWhatIsDeclared() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, 0.0, 0.0);
+    ui.begin(mut platform);
+    let empty = ui.roomLeft();
+    ui.open(Style.column());
+    ui.label("two words", TextStyle.of());
+    let after = ui.roomLeft();
+    Check.equalU64(2, (empty.elements - after.elements) as u64)?;
+    Check.equalU64(9, (empty.textBytes - after.textBytes) as u64)?;
+    Check.equalU64(empty.words as u64, after.words as u64)?;
+    ui.close();
+    finish(mut ui, mut platform)?;
+    let laid = ui.roomLeft();
+    Check.isTrue(laid.words < empty.words && laid.lines + 1 == empty.lines, "its words and its line")?;
+    Check.isTrue(laid.commands < empty.commands, "its commands")?;
+    ui.begin(mut platform);
+    let next = ui.roomLeft();
+    Check.equalU64(empty.elements as u64, next.elements as u64)?;
+    Check.isTrue(next.words == laid.words && next.lines == laid.lines, "the last frame's, until this one's end")?;
+    return finish(mut ui, mut platform);
+}
+
+/// Lays out `count` labels of `text`, and what the frame had left at its end; null when it fitted.
+fn leftOfTooMany(capacity: UiCapacity, count: usize, text: StringView) -> LayoutCapacity? {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, capacity)!;
+    var platform = platformAt(400.0, 300.0, 0.0, 0.0);
+    ui.begin(mut platform);
+    ui.open(Style.column());
+    for (_k in 0..count) {
+        ui.label(text, TextStyle.of());
+    }
+    ui.close();
+    return match (ui.endFrame(mut platform, ClayMeasure { unused: 0 })) {
+        Ok() => null,
+        Err(_) => Some(ui.roomLeft()),
+    };
+}
+
+@test
+fn roomLeftSaysWhatRanOut() -> Result<void, TestFailure> {
+    let many = leftOfTooMany(UiCapacity.of(64), 100, "a") ?? { return Check.fail("100 elements in 64"); };
+    Check.isTrue(many.elements == 0 && many.textBytes > 0, "elements")?;
+    var few = UiCapacity.of(64);
+    few.layout.words = 8;
+    let words = leftOfTooMany(few, 10, "a b") ?? { return Check.fail("20 words in 8"); };
+    Check.isTrue(words.words == 0 && words.elements > 0, "words")?;
+    few = UiCapacity.of(64);
+    few.layout.lines = 8;
+    let lines = leftOfTooMany(few, 10, "a") ?? { return Check.fail("10 lines in 8"); };
+    Check.isTrue(lines.lines == 0 && lines.words > 0, "lines")?;
+    few = UiCapacity.of(64);
+    few.layout.commands = 8;
+    let commands = leftOfTooMany(few, 10, "a") ?? { return Check.fail("10 commands in 8"); };
+    Check.isTrue(commands.commands == 0 && commands.lines > 0, "commands")?;
+    return Check.isTrue(leftOfTooMany(UiCapacity.of(64), 10, "a").isNull(), "ten fit");
+}
+
+@test
+fn anAppCanStopInTime() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var platform = platformAt(400.0, 300.0, 0.0, 0.0);
+    ui.begin(mut platform);
+    ui.open(Style.column());
+    while (ui.roomLeft().elements > 0) {
+        ui.label("a", TextStyle.of());
+    }
+    ui.close();
+    return finish(mut ui, mut platform); // the last element fits too
+}

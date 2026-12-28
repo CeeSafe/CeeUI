@@ -244,7 +244,8 @@ given what `Pane.create` is given. Add `capacity.restBytes()` when the raster's 
 | `size` | `window.size()` | The window's size in points |
 
 The capacities are limits, not costs per frame. A frame that declares more elements than fit is not laid out, and
-`pane.end` reports it. Raise `elements` if that happens.
+`pane.end` reports it. Raise `elements` if that happens. `ui.roomLeft()` tells before the end of the frame how much more it
+could hold ([Capacity](./frame.md#capacity)).
 
 A pane has three public parts that the host uses:
 

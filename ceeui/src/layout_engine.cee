@@ -412,6 +412,10 @@ public struct LayoutTree<region r> {
     screen: Dims;
     frame: u32;
     failed: bool;
+    /// How many words, lines and commands the last layout made, also one that ran out of room for them (roomLeft).
+    laidWords: usize;
+    laidLines: usize;
+    laidCommands: usize;
     relayoutCandidates: bool;
     useHeightHints: bool;
     hasBaselineMetric: bool;
@@ -482,6 +486,9 @@ public struct LayoutTree<region r> {
             screen: Dims { w: 0.0, h: 0.0 },
             frame: 1,
             failed: false,
+            laidWords: 0,
+            laidLines: 0,
+            laidCommands: 0,
             relayoutCandidates: false,
             useHeightHints: false,
             hasBaselineMetric: false,
@@ -537,6 +544,17 @@ public struct LayoutTree<region r> {
         this.openStack.push(0);
         this.roots.push(TreeRoot { index: 0, parentIndex: null, clipIndex: null, zIndex: 0 });
     }
+
+    /// How much more this frame could hold: `elements`, `textBytes` and `styles` beside what was declared so far; `words`,
+    /// `lines` and `commands` beside those of the last layout, as only that makes them.
+    public fn roomLeft(borrow this) -> LayoutCapacity => LayoutCapacity {
+        elements: this.nodes.items.length - this.nodes.length(),
+        textBytes: this.bytes.items.length - this.bytes.length(),
+        words: this.words.items.length - this.laidWords,
+        lines: this.lines.items.length - this.laidLines,
+        commands: this.commands.items.length - this.laidCommands,
+        styles: this.styles.items.length - this.styles.length(),
+    };
 
     /// Opens an element with `id` (0 for anonymous; see `hashId`) configured by `decl`
     /// (Clay__OpenElementWithId + Clay__ConfigureOpenElement).
@@ -1819,7 +1837,9 @@ impl<region r> LayoutTree<r> {
         this.childBuffer.clear();
 
         this.hasBaselineMetric = metrics.baseline(TextConfig.of(16.0)) >= 0.0;
-        if (!measureAllText(mut this, metrics)) {
+        let measured = measureAllText(mut this, metrics);
+        this.laidWords = this.words.length();
+        if (!measured) {
             return Err(AllocError.OutOfMemory);
         }
         // FIT sizes children-first: reverse declaration order is Clay's close order.
@@ -1830,7 +1850,10 @@ impl<region r> LayoutTree<r> {
                 computeIntrinsicSize(mut this, i);
             }
         }
-        if (!calculateFinalLayout(mut this, metrics)) {
+        let laid = calculateFinalLayout(mut this, metrics);
+        this.laidLines = this.lines.length();
+        this.laidCommands = this.commands.length();
+        if (!laid) {
             // The commands so far are a part of the frame, perhaps with a clip or an opacity opened and not closed:
             // a failed frame has none, so that nothing draws it.
             this.commands.clear();
