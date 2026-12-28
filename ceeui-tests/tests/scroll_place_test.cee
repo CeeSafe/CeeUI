@@ -178,3 +178,41 @@ fn aHoldEndsWithItsElement() -> Result<void, TestFailure> {
     }
     return Ok();
 }
+
+/// A phone's window, 411 by 700 points, which scrolls both ways over a screen `w` wide.
+fn wideScreen(ui: borrow mut Ui, w: f32) {
+    ui.open(
+        Style.column().directed().id("area").w(Size.fixed(411.0)).h(Size.fixed(700.0)).scroll(ScrollAxis.Both),
+    );
+    ui.open(Style.column().id("screen").w(Size.fixed(w)).h(Size.fixed(1200.0)).shrink0());
+    ui.close();
+    ui.close();
+}
+
+/// From right to left a `directed` area that scrolls sideways shows its content's right edge first, also when the
+/// content grows wide later, and the rest of it is reached toward the left.
+@test
+fn aWideScreenBeginsAtItsRight() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    ui.setLayoutDirection(LayoutDirection.RightToLeft);
+    var platform = platformAt(411.0, 700.0, 90.0, 90.0);
+    for (frame in 0..10) {
+        let w: f32 = if (frame < 2) 300.0 else 854.0;
+        if (frame == 5) {
+            ui.scrollBy("area", 100000.0, -50.0);
+        }
+        if (frame == 7) {
+            ui.scrollBy("area", -100000.0, 0.0);
+        }
+        ui.begin(mut platform);
+        wideScreen(mut ui, w);
+        finish(mut ui, mut platform)?;
+        let b = ui.boxOf("screen") ?? { return Check.fail("no box"); };
+        let far = frame == 5 || frame == 6;
+        expect("its place", b.x, if (far) 0.0 else 411.0 - w)?;
+        expect("the offset", ui.scrollOffset("area").x, if (far || frame < 2) 0.0 else -443.0)?;
+    }
+    return Ok();
+}
