@@ -1236,7 +1236,8 @@ fn androidArch(abi: StringView) -> StringView => if (abi == "arm64-v8a") "arm64"
 
 /// The app's AndroidManifest.xml. With Firebase (`--firebase`), for Gradle: the package, the versions and the SDK
 /// levels are build.gradle.kts's, the APK has code (Firebase's and the messaging service), and the service is declared.
-fn androidManifest(o: borrow Options) -> String {
+/// `assetsPaths` says that the SDK knows this change's name, as Android 16's (API 36) and later ones do.
+fn androidManifest(o: borrow Options, assetsPaths: bool) -> String {
     let gradle = o.firebase.view().length > 0;
     var m = String.create();
     m.append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
@@ -1328,7 +1329,11 @@ fn androidManifest(o: borrow Options) -> String {
     // of them are, so an open app stays when the phone goes to its night theme, or its font size or language changes.
     m.append("              android:configChanges=\"orientation|screenSize|screenLayout|smallestScreenSize|density|")!;
     m.append("keyboard|keyboardHidden|navigation|touchscreen|uiMode|colorMode|fontScale|fontWeightAdjustment|")!;
-    m.append("locale|layoutDirection|grammaticalGender|mcc|mnc\">\n")!;
+    m.append("locale|layoutDirection|grammaticalGender|mcc|mnc")!;
+    if (assetsPaths) {
+        m.append("|assetsPaths"); // the system's colours, which a new wallpaper changes
+    }
+    m.append("\">\n");
     m.append("      <meta-data android:name=\"android.app.lib_name\" android:value=\"main\"/>\n");
     m.append("      <intent-filter>\n        <action android:name=\"android.intent.action.MAIN\"/>\n");
     m.append("        <category android:name=\"android.intent.category.LAUNCHER\"/>\n      </intent-filter>\n");
@@ -1543,7 +1548,10 @@ fn packAndroid(o: borrow Options) -> i32 {
     let toolsDir = cat([sdk.view(), "/build-tools"]);
     let tools = cat([toolsDir.view(), "/", newest(toolsDir.view()).view()]);
     let platformsDir = cat([sdk.view(), "/platforms"]);
-    let jar = cat([platformsDir.view(), "/", newest(platformsDir.view()).view(), "/android.jar"]);
+    let platform = newest(platformsDir.view());
+    let jar = cat([platformsDir.view(), "/", platform.view(), "/android.jar"]);
+    // Gradle, for Firebase, compiles with SDK 36.
+    let assetsPaths = o.firebase.view().length > 0 || !later("android-36", platform.view());
     let prebuiltDir = cat([ndk.view(), "/toolchains/llvm/prebuilt"]);
     let bin = cat([prebuiltDir.view(), "/", newest(prebuiltDir.view()).view(), "/bin"]);
     if (!(File.kind(
@@ -1622,7 +1630,7 @@ fn packAndroid(o: borrow Options) -> i32 {
         }
     }
     let manifest = cat([stage, "/AndroidManifest.xml"]);
-    if (!writeText(manifest.view(), androidManifest(o).view())) {
+    if (!writeText(manifest.view(), androidManifest(o, assetsPaths).view())) {
         return fail("could not write AndroidManifest.xml");
     }
     let launch = o.launchColor.view().length > 0 || o.launchImage.view().length > 0;
