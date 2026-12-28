@@ -37,6 +37,7 @@ const guide = [
       { text: "State, actions and menus", link: "/guide/app" },
       { text: "A desktop host", link: "/guide/desktop" },
       { text: "Web pages in a window", link: "/guide/web-pages" },
+      { text: "PDF files in a window", link: "/guide/pdf" },
       { text: "Phones", link: "/guide/phones" },
       { text: "The web", link: "/guide/web" },
       { text: "Accessibility", link: "/guide/accessibility" },

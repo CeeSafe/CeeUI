@@ -181,6 +181,7 @@ library.
 | `ceeui-desktop/`, `ceeui-fonts/`, `ceeui-tasks/` | What an app adds to it: a window, the system's fonts, background work |
 | `ceeui-svg/` | Icons read from SVG files |
 | `ceeui-webview/` | Web pages in a window, with the system's web view |
+| `ceeui-pdf/` | PDF files in a window, drawn by the system |
 | `ceeui-web/`, `ceeui-capi/` | The web host, and the C API |
 | `ceeui-pack/`, `ceeui-dev/` | The tools: new apps and packing, and hot reload |
 | `ceeui-demo/`, `ceeui-demo-tasks/`, `ceeui-hosts/` | The demo, and the programs that show it in a window, on the GPU, on the web, in a terminal or in files |

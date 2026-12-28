@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: MIT
+// A PdfViewer with a PDF that the system draws, where it draws any, and a raster with much, little and no room.
+
+import ceeui;
+
+/// Writes a PDF of `pages` pages, each 100 by 200 points: red, green, blue, and red again. Its table of where each object is
+/// must be right, as Windows reads no file without.
+fn writePdf(path: StringView, pages: usize) {
+    var starts = Vector<usize>.create();
+    var text = String.from("%PDF-1.4\n");
+    starts.push(text.length);
+    text.append("1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n");
+    starts.push(text.length);
+    text.append("2 0 obj\n<</Type/Pages/Kids[");
+    for (k in 0..pages) {
+        let page = 3 + k * 2;
+        text.append(String.format($"{page} 0 R ")!.view());
+    }
+    text.append(String.format($"]/Count {pages}>>\nendobj\n")!.view());
+    for (k in 0..pages) {
+        let color = match (k % 3) {
+            0 => "1 0 0",
+            1 => "0 1 0",
+            _ => "0 0 1",
+        };
+        let page = 3 + k * 2;
+        let content = page + 1;
+        starts.push(text.length);
+        text.append(String.format($"{page} 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 200]")!.view());
+        text.append(String.format($"/Resources<<>>/Contents {content} 0 R>>\nendobj\n")!.view());
+        let drawing = String.format($"{color} rg 0 0 100 200 re f")!;
+        let length = drawing.length;
+        starts.push(text.length);
+        text.append(String.format($"{content} 0 obj\n<</Length {length}>>\nstream\n{drawing}\nendstream\nendobj\n")!.view());
+    }
+    let table = text.length;
+    let count = starts.length + 1;
+    text.append(String.format($"xref\n0 {count}\n0000000000 65535 f \n")!.view());
+    for (start in starts[..]) {
+        text.append(String.format($"{start:010} 00000 n \n")!.view());
+    }
+    text.append(String.format($"trailer\n<</Size {count}/Root 1 0 R>>\nstartxref\n{table}\n%%EOF\n")!.view());
+    var file = File.create(path)!;
+    file.write(text.view().bytes())!;
+}
+
+fn heapOf(bytes: usize) -> Vector<u8> {
+    var v = Vector<u8>.create();
+    v.resize(bytes, 0)!;
+    return v;
+}
+
+/// A raster 200 pixels wide with room for `pixels` of pictures.
+fn rasterWith<region r>(memory: borrow(r) FixedBufferAllocator, pixels: usize) -> Raster<r> =>
+    Raster.create(memory, capacityWith(pixels));
+
+fn capacityWith(pixels: usize) -> RasterCapacity {
+    var c = RasterCapacity.of(200, 300);
+    c.imagePixels = pixels;
+    c.images = 16;
+    c.fontBytes = 0;
+    return c;
+}
+
+const SCREEN: Dims = Dims { w: 200.0, h: 300.0 };
+
+/// The viewer as after a frame that showed pages `first` to `end`, 176 points wide.
+fn showing(viewer: borrow mut PdfViewer, first: usize, end: usize) {
+    viewer.pageView.pageWidth = 176.0;
+    viewer.pageView.first = first;
+    viewer.pageView.end = end;
+}
+
+/// How many times `update` asks for another frame before it rests; 50 when it does not.
+fn settle(viewer: borrow mut PdfViewer, raster: borrow mut Raster) -> usize {
+    for (n in 0..50usize) {
+        if (!viewer.update(mut raster, SCREEN)) {
+            return n;
+        }
+    }
+    return 50;
+}
+
+fn middleOf(raster: borrow Raster, handle: u32) -> u32 {
+    let pixels = raster.imagePixels(handle) ?? { return 0; };
+    return pixels[pixels.length / 2];
+}
+
+@test
+fn aNewViewerShowsNothing() -> Result<void, TestFailure> {
+    let viewer = PdfViewer.create(1000);
+    Check.isTrue(!viewer.isOpen() && !viewer.ready() && !viewer.reading(), "nothing is open")?;
+    return Check.isTrue(viewer.pageCount() == 0 && viewer.outcome().isNull(), "no page, and nothing done");
+}
+
+@test
+fn aButtonIsTakenOnceTheFileIsRead() -> Result<void, TestFailure> {
+    var viewer = PdfViewer.create(1000);
+    viewer.open("report.pdf");
+    viewer.press(PdfAction.Print);
+    Check.isTrue(viewer.isOpen() && viewer.reading() && viewer.pending().isNull(), "not read yet")?;
+    var pages = Vector<PageImage>.create();
+    pages.push(PageImage { width: 595.0, height: 842.0, handle: 1000 });
+    viewer.takePages(pages);
+    viewer.press(PdfAction.Save);
+    Check.isTrue(viewer.ready() && viewer.pending() == Some(PdfAction.Save), "the button waits for run")?;
+    viewer.close();
+    return Check.isTrue(!viewer.isOpen() && viewer.pending().isNull(), "closed, it is forgotten");
+}
+
+@test
+fn thePagesNearTheScreenAreDrawnAndLetGo() -> Result<void, TestFailure> {
+    if (!systemDrawsPdf()) {
+        return Ok();
+    }
+    let path = "ceeui-pdf-pages.pdf";
+    writePdf(path, 4);
+    var storage = heapOf(capacityWith(400000).bytes());
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var raster = rasterWith(memory, 400000);
+    var viewer = PdfViewer.create(1000);
+    viewer.open(path);
+    Check.isTrue(viewer.update(mut raster, SCREEN) && viewer.ready(), "it is read")?;
+    Check.isTrue(viewer.pageCount() == 4, "four pages")?;
+    showing(mut viewer, 1, 3);
+    Check.isTrue(settle(mut viewer, mut raster) == 2, "a page a frame, and then none")?;
+    Check.isTrue(middleOf(raster, 1001) == 0xFF00FF00 && middleOf(raster, 1002) == 0xFFFF0000, "green, and blue")?;
+    Check.isTrue(raster.imagePixels(1001)!.length == 176 * 352, "as wide as it is shown")?;
+    Check.isTrue(raster.imagePixels(1000).isNull() && raster.imagePixels(1003).isNull(), "and no other")?;
+    // A program's own pages after it: the last file's images go, but not one the program has drawn in.
+    Check.isTrue(raster.addImage(1001, 5, 5), "the program's page")?;
+    var own = Vector<PageImage>.create();
+    own.push(PageImage { width: 5.0, height: 5.0, handle: 1001 });
+    viewer.takePages(own);
+    Check.isTrue(settle(mut viewer, mut raster) == 0, "nothing to draw")?;
+    Check.isTrue(raster.imagePixels(1001)!.length == 25 && raster.imagePixels(1002).isNull(), "its own stays")?;
+    viewer.open(path);
+    let _ = viewer.update(mut raster, SCREEN);
+    showing(mut viewer, 0, 1);
+    let _ = settle(mut viewer, mut raster);
+    viewer.close();
+    let _ = viewer.update(mut raster, SCREEN);
+    Check.isTrue(raster.imagePixels(1000).isNull(), "closed, its images are gone")?;
+    let _ = File.remove(path);
+    return Ok();
+}
+
+@test
+fn withLittleRoomPagesAreSmallAndNoFrameIsAskedForInVain() -> Result<void, TestFailure> {
+    if (!systemDrawsPdf()) {
+        return Ok();
+    }
+    let path = "ceeui-pdf-room.pdf";
+    writePdf(path, 3);
+    // A page is 176 by 352 pixels, 61952: room for one and a half, for a part of one, and for none.
+    for (room in [93000usize, 30000, 40]) {
+        var storage = heapOf(capacityWith(room).bytes());
+        let memory = FixedBufferAllocator.over(mut storage.viewMut());
+        var raster = rasterWith(memory, room);
+        var viewer = PdfViewer.create(1000);
+        viewer.open(path);
+        let _ = viewer.update(mut raster, SCREEN);
+        showing(mut viewer, 0, 2);
+        Check.isTrue(settle(mut viewer, mut raster) <= 2, "it rests")?;
+        // A frame draws both pages, and names the one that has no pixels: that is no reason for another.
+        for (n in 0..3) {
+            raster.countFrame();
+            let _ = raster.useImage(1000);
+            let _ = raster.useImage(1001);
+            Check.isTrue(settle(mut viewer, mut raster) <= 2, "it rests again")?;
+        }
+        if (room > 90000) {
+            Check.isTrue(middleOf(raster, 1000) == 0xFF0000FF && middleOf(raster, 1001) == 0xFF00FF00, "both show")?;
+            Check.isTrue(raster.imagePixels(1001)!.length < 61952, "the second from fewer pixels")?;
+            // Scrolled on until the second is alone, and then the third, there is room for all of it.
+            showing(mut viewer, 1, 2);
+            let _ = settle(mut viewer, mut raster);
+            Check.isTrue(raster.imagePixels(1001)!.length == 61952, "the second as it should be")?;
+            showing(mut viewer, 2, 3);
+            for (n in 0..3) {
+                raster.countFrame();
+                let _ = raster.useImage(1002);
+                let _ = settle(mut viewer, mut raster);
+            }
+            Check.isTrue(raster.imagePixels(1002)!.length == 61952, "the third as it should be")?;
+        }
+    }
+    let _ = File.remove(path);
+    return Ok();
+}
+
+@test
+fn whatIsNoPdfSaysSo() -> Result<void, TestFailure> {
+    var storage = heapOf(capacityWith(100).bytes());
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var raster = rasterWith(memory, 100);
+    var viewer = PdfViewer.create(1000);
+    viewer.open("ceeui-pdf-none.pdf");
+    let _ = viewer.update(mut raster, SCREEN);
+    let wanted = if (systemDrawsPdf()) PdfError.NotPdf else PdfError.Unsupported;
+    return Check.isTrue(!viewer.ready() && viewer.failure() == Some(wanted), "why it is not shown");
+}
