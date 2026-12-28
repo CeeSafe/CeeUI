@@ -19,6 +19,12 @@ public interface WindowApp {
     /// Before each frame: to take what threads have brought.
     fn update(borrow mut this, _ui: borrow mut Ui) {}
 
+    /// Each key that is pressed or repeated, before the frame that it is for: true to take it, so that no key binding,
+    /// control or text field has it, nor the text it types. `ui` is as the last frame left it, as for `ui.focused()`. For
+    /// keys that a user chooses, or a program in the window that wants them all; others are better bound
+    /// (`Ui.bind`).
+    fn takesKey(borrow mut this, _ui: borrow Ui, _key: Keystroke) -> bool => false;
+
     /// After each frame is shown: for what a frame only asks for, since it has no window (a file dialog, a new picture,
     /// a request to a server). `ui.requestFrame()` shows what this changed.
     fn after(borrow mut this, _ui: borrow mut Ui, _window: borrow mut Window, _raster: borrow mut Raster) {}
@@ -111,6 +117,7 @@ public fn runApp<A: WindowApp>(title: StringView, width: u32, height: u32, app: 
         }
         followLook(lookWatch, mut dark, mut pane.ui);
         app.update(mut pane.ui);
+        pane.platform.takeKeys((key) => app.takesKey(pane.ui, key));
         pane.begin(mut window);
         app.frame(mut pane.ui, raster);
         if (!pane.end(mut window, raster)) {
