@@ -239,6 +239,8 @@ public struct Ui<region r> {
     leavingId: u32;
     /// A control used this frame's Tab (takeTab).
     tabTaken: bool;
+    /// Whether a control took Option as a key of its own this frame (`takeOption`).
+    optionTaken: bool;
     /// This frame's keystrokes that pressed a button by its shortcut, a bit each.
     shortcutsTaken: u64;
     /// The shortcuts with a modifier of the buttons drawn so far, for the next frame.
@@ -422,6 +424,7 @@ public struct Ui<region r> {
             wantsText: false,
             leavingId: 0,
             tabTaken: false,
+            optionTaken: false,
             shortcutsTaken: 0,
             shortcuts: [emptyBinding(); 32],
             shortcutCount: 0,
@@ -566,6 +569,7 @@ public struct Ui<region r> {
         this.clickedIds.clear();
         this.clickTakers = 0;
         this.tabTaken = false;
+        this.optionTaken = false;
         if (this.pressCancelled) {
             this.pressedIds.clear(); // a pan, pinch or long press took the finger: its lift is no click
         }
@@ -1003,6 +1007,17 @@ public struct Ui<region r> {
     public fn takeTab(borrow mut this) {
         this.tabTaken = true;
     }
+
+    /// On macOS, Option types nothing while the frames ask for this: Option with N begins no accent, and Option with B types
+    /// no ∫. Each comes as its plain key with `alt` held, to `nextKeystroke` and the key bindings, as on other systems.
+    /// A terminal calls it in each frame in which it has the focus and takes Option as Meta. It does nothing elsewhere.
+    public fn takeOption(borrow mut this) {
+        this.optionTaken = true;
+    }
+
+    /// After the frame: whether one of its controls called `takeOption`. The window's host asks.
+    public fn wantsOption(borrow this) -> bool => this.optionTaken;
+
     /// Key `k` was not pressed, for what is drawn after this.
     fn dropKey(borrow mut this, k: Key) {
         this.keysPressed &= ~(1u64 << (keyIndex(k) as u64));

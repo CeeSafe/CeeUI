@@ -69,7 +69,7 @@ A screen reader's activation of an element counts as a click and as a press on i
 | `down` | The primary button is held |
 | `pressed`, `released` | It went down, or came up, this frame |
 | `secondaryDown`, `secondaryPressed` | The same for the secondary button |
-| `wheel` | The wheel's movement this frame, up and down (`y`) and sideways (`x`) |
+| `wheel` | The wheel's movement this frame, up and down (`y`) and sideways (`x`), in units of 10 points |
 
 `ui.pressCount()` counts presses in quick succession: 2 for a double click, 3 for a triple.
 
@@ -187,6 +187,7 @@ One element has the keyboard focus, or none has. The focus is an id.
 | `ui.hasFocusNamed(name)` | The same, by name |
 | `ui.registerFocusable(id)` | `id` takes part in Tab cycling this frame |
 | `ui.takeTab()` | This frame's Tab is the control's own: the focus stays |
+| `ui.takeOption()` | On macOS, Option types nothing: a key with it is that key with Alt |
 | `ui.activatedByKey(id)` | `id` has the focus and Enter or Space was pressed this frame |
 
 Tab moves the focus to the next element registered this frame, and Shift-Tab to the one before. The order is the
@@ -243,6 +244,10 @@ public fn cellKeys(ui: borrow mut Ui, id: u32, cells: borrow mut Cells) {
     }
 }
 ```
+
+On macOS, Option types signs: Option with B is ∫, and Option with N begins a letter with a tilde. A control that has a use
+for Option as a key, as a terminal has for Meta, calls `ui.takeOption()` in each frame in which it has the focus. Then Option
+with N comes to the key bindings as `alt-n`, and types nothing. On other systems that is so without it.
 
 `isFocused` takes any condition. The demo's sidebar uses it for a cursor that the arrow keys move, which is not the
 keyboard focus.
