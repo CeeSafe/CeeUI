@@ -890,3 +890,36 @@ fn itemsBaseline() -> Result<void, TestFailure> {
     expect("metric: baselines aligned", (mbig.y + 30.0) - (msmall.y + 15.0), 0.0)?;
     return Ok();
 }
+
+/// The baseline of a line that is higher or lower than its letters is where they are drawn.
+@test
+fn aBaselineIsWhereTheLettersStand() -> Result<void, TestFailure> {
+    var storage = [0u8; 262144];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var t = LayoutTree.create(memory, LayoutCapacity.of(64));
+    t.begin(1000.0, 1000.0);
+    var row = fixedBox(400.0, 80.0);
+    row.layout.alignY = AxisAlign.Baseline;
+    t.open(hashId("row"), row);
+    for (height in [40.0f32, 80.0, 20.0]) {
+        var config = TextConfig.of(40.0);
+        config.lineHeight = height;
+        t.text("Big".bytes(), config);
+    }
+    t.close();
+    let metric = MetricMeasure { unused: 0 };
+    Check.isTrue(t.endLayout(metric).isOk(), "frame fits")?;
+    var texts: usize = 0;
+    var first: f32 = 0.0;
+    for (k in 0..t.commandCount()) {
+        match (t.command(k)) {
+            Command.Text(area, _) => {
+                first = if (texts == 0) area.y else first;
+                expect("the letters' top", area.y, first)?;
+                texts += 1;
+            }
+            _ => {}
+        }
+    }
+    return Check.isTrue(texts == 3, "all three are drawn");
+}
