@@ -5,6 +5,8 @@
 extern "C" {
     @effects(alloc)
     fn ceeui_system_look() -> i32;
+    @effects(alloc, sleep)
+    fn ceeui_title_bar_look(window: u64, look: i32) -> i32;
 }
 
 /// How often a LookWatch looks whether it is to end, and how many of these times lie between two looks at the system:
@@ -29,6 +31,23 @@ public struct SystemLook {
 /// How the system looks now. macOS and Windows tell at once. On Linux this starts a program and waits for it, which may
 /// take up to about two seconds where the desktop does not answer: a LookWatch does so on a thread of its own.
 public fn systemLook() -> SystemLook => lookFrom(lookNumber());
+
+/// Draws the system's title bar of `window` dark or light, for an app whose theme is not the system's; null leaves it to the
+/// system again. On macOS, and on Windows 10 from version 1809. Call it when the theme changes: it stays until the next call.
+/// On macOS it is for all of the window that the system draws.
+/// False, and nothing done, on other systems.
+/// Safety: the handle is that of a window that is open. Only the thread that opened the window has it.
+public fn setTitleBarDark(window: borrow Window, dark: bool?) -> bool {
+    let look: i32 = match (dark) {
+        Some(d) => if (d) 1 else 0,
+        null => -1,
+    };
+    return match (window.nativeHandle()) {
+        WindowHandle.AppKit(own, _) => unsafe { ceeui_title_bar_look(own, look) } == 1,
+        WindowHandle.Win32(own, _) => unsafe { ceeui_title_bar_look(own, look) } == 1,
+        _ => false,
+    };
+}
 
 /// What c/look.c says.
 /// Safety: the function takes nothing, keeps nothing, and may be called on any thread.
