@@ -70,7 +70,8 @@ Accessibility:
 
 - The place of a list's row on iOS, which has none to give.
 - Dragging.
-- A reader setting a field's text itself.
+- A reader setting a field's text itself on iOS and the web. [What the other systems
+  take](./accessibility.md#a-reader-s-writes-into-a-text-field)
 - Reading by character in a field outside macOS.
 - TalkBack's focus rectangle: the window's surface is the app's.
 - NVDA's and Orca's table keys do not yet step from a data grid's row into its cells.
