@@ -28,6 +28,11 @@ const WHEEL_UNITS: f32 = 2.5;
 /// The same on macOS: a line, a tenth of which stands for a point of a trackpad, moves a panel as far as AppKit's does.
 const MAC_WHEEL_UNITS: f32 = 1.0;
 
+/// The Insert key's code on X11 and Wayland, on Windows, and on macOS (`DesktopPlatform.insertCode`).
+const X_INSERT: u32 = 0xff63;
+const WINDOWS_INSERT: u32 = 0x2d;
+const MAC_HELP: u32 = 0x72;
+
 /// A window's event with the modifiers read after it, or a touch (then the event is not read).
 struct HeldEvent {
     event: WindowEvent;
@@ -53,6 +58,10 @@ public struct DesktopPlatform {
     /// Whether the window tells a turn of the wheel to the right as more than 0, as on X11 (CEESAFE-FINDINGS.md T); the
     /// others tell one to the left so. `takeWindow` sets it by the window's system.
     public wheelToRight: bool;
+    /// The window's own code for the Insert key, which has no other name there: X11's and Wayland's keysym, or Windows'
+    /// VK_INSERT, or macOS's kVK_Help, which a keyboard with Insert sends for it. `takeWindow` sets it by the window's
+    /// system, as each is another key's code on another one: 0x2d is N on a Mac.
+    public insertCode: u32;
     /// Whether a key with Option is that key and no text, as the last frame asked with `Ui.takeOption`. `editFrom` sets it,
     /// on macOS only.
     public optionIsKey: bool;
@@ -112,6 +121,7 @@ public struct DesktopPlatform {
         pointerState: Pointer.at(Vec2 { x: -100.0, y: -100.0 }),
         controlClicks: false,
         wheelToRight: false,
+        insertCode: X_INSERT,
         optionIsKey: false,
         textless: false,
         wheelUnits: WHEEL_UNITS,
@@ -170,13 +180,16 @@ public struct DesktopPlatform {
     public fn takeWindow(borrow mut this, window: borrow mut Window) -> bool {
         this.controlClicks = false;
         this.wheelToRight = false;
+        this.insertCode = X_INSERT;
         this.wheelUnits = WHEEL_UNITS;
         match (window.nativeHandle()) {
             WindowHandle.AppKit(_, _) => {
                 this.controlClicks = true;
                 this.wheelUnits = MAC_WHEEL_UNITS;
+                this.insertCode = MAC_HELP;
             }
             WindowHandle.Xlib(_, _) => { this.wheelToRight = true; }
+            WindowHandle.Win32(_, _) => { this.insertCode = WINDOWS_INSERT; }
             _ => {}
         }
         var event: HeldEvent? = null;
@@ -424,7 +437,7 @@ public struct DesktopPlatform {
             _ => {}
         }
         let told = this.withItsOwn(e);
-        this.order.push(stepOf(told), HeldEvent { event: told, held: held, touch: null });
+        this.order.push(stepOf(told, this.insertCode), HeldEvent { event: told, held: held, touch: null });
         this.takeInput();
     }
 
@@ -535,14 +548,14 @@ public struct DesktopPlatform {
                     };
                     let named = match (key) {
                         WindowKey.Character(_) => null,
-                        _ => ceeuiKey(key),
+                        _ => ceeuiKey(key, this.insertCode),
                     };
                     if (character != 0 || named != null) {
                         this.strokes[this.strokeCount] = Keystroke { key: named, character: character, modifiers: m };
                         this.strokeCount += 1;
                     }
                 }
-                match (ceeuiKey(key)) {
+                match (ceeuiKey(key, this.insertCode)) {
                     Some(k) => {
                         let bit = 1u64 << (keyIndex(k) as u64);
                         if (!down) {
@@ -617,7 +630,7 @@ fn modifierBit(code: u32) -> u32 => match (code) {
 };
 
 /// What an event is to the order of the input.
-fn stepOf(e: WindowEvent) -> InputStep => match (e) {
+fn stepOf(e: WindowEvent, insert: u32) -> InputStep => match (e) {
     WindowEvent.Text(_) => InputStep.Text,
     WindowEvent.PointerMoved(_, _) => InputStep.Move,
     WindowEvent.Wheel(_, _) => InputStep.Wheel,
@@ -627,7 +640,7 @@ fn stepOf(e: WindowEvent) -> InputStep => match (e) {
         if (!down) {
             return InputStep.Up(held);
         }
-        return match (ceeuiKey(key)) {
+        return match (ceeuiKey(key, insert)) {
             Some(k) => InputStep.Key(keyIndex(k), held, repeat),
             null => match (key) {
                 // Control with Alt is AltGr, which types.
@@ -701,7 +714,7 @@ impl Platform for DesktopPlatform {
 }
 
 /// The window's key as CeeUI's; printable keys arrive as typed text instead (`Text`).
-fn ceeuiKey(key: WindowKey) -> Key? => match (key) {
+fn ceeuiKey(key: WindowKey, insert: u32) -> Key? => match (key) {
     WindowKey.Escape => Key.Escape,
     WindowKey.Back => Key.Back,
     WindowKey.Enter => Key.Enter,
@@ -716,9 +729,7 @@ fn ceeuiKey(key: WindowKey) -> Key? => match (key) {
     WindowKey.End => Key.End,
     WindowKey.PageUp => Key.PageUp,
     WindowKey.PageDown => Key.PageDown,
-    // Insert has only the system's own code: X11's and Wayland's keysym, Windows' VK_INSERT, and macOS's kVK_Help, which a
-    // keyboard with Insert sends for it. None of them is another key's code on the other systems.
-    WindowKey.Other(0xff63 | 0x2d | 0x72) => Key.Insert,
+    WindowKey.Other(code) if (code == insert) => Key.Insert,
     WindowKey.Function(n) => match (n) {
         1 => Key.F1,
         2 => Key.F2,
