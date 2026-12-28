@@ -1365,14 +1365,19 @@ public struct Ui<region r> {
         }
     }
 
-    /// Clay_UpdateScrollContainers with drag scrolling enabled: momentum, then wheel and drag on the deepest
-    /// hovered scroll container.
+    /// Clay_UpdateScrollContainers with drag scrolling enabled: momentum, then the drag on the deepest hovered scroll
+    /// container, and each axis of the wheel on the deepest that has more to show along it.
     fn updateScrollContainers(borrow mut this, wheel: Vec2, dt: f32) {
         // Fingers scroll by their pan (gestures.cee), not by Clay's drag of a pressed pointer; nor does a drag of a
         // scroll bar's thumb drag its panel (`scrollBar` moves it).
         let pointerActive = this.pointerState.down && !this.touchDriven && this.thumbDrag == 0;
+        let turned = alongAxis(wheel);
         var best: usize? = null;
         var bestDepth: usize = 0;
+        var bestV: usize? = null;
+        var depthV: usize = 0;
+        var bestH: usize? = null;
+        var depthH: usize = 0;
         for (k in 0..this.scrolls.length()) {
             this.scrolls.items[k].openThisFrame = false;
             var s = this.scrolls.items[k];
@@ -1408,25 +1413,47 @@ public struct Ui<region r> {
             }
             s.position.y = s.position.y.max(-(s.content.h - s.size.h).max(0.0)).min(0.0);
             this.scrolls.items[k] = s;
-            // The deepest scroll container under the pointer gets the wheel and the drag.
             for (j in 0..this.tree.pointerOverCount()) {
-                if (this.tree.pointerOverAt(j) == s.id && (best == null || j >= bestDepth)) {
+                if (this.tree.pointerOverAt(j) != s.id) {
+                    continue;
+                }
+                if (best == null || j >= bestDepth) {
                     best = k;
                     bestDepth = j;
                 }
+                if (s.vertical && s.content.h > s.size.h && (bestV == null || j >= depthV)) {
+                    bestV = k;
+                    depthV = j;
+                }
+                if (s.horizontal && s.content.w > s.size.w && (bestH == null || j >= depthH)) {
+                    bestH = k;
+                    depthH = j;
+                }
             }
+        }
+        match (bestV) {
+            Some(k) => {
+                let s = this.scrolls.items[k];
+                this.scrolls.items[k].position.y = (s.position.y + turned.y * 10.0).min(0.0).max(
+                    -(s.content.h - s.size.h),
+                );
+            }
+            null => {}
+        }
+        match (bestH) {
+            Some(k) => {
+                let s = this.scrolls.items[k];
+                this.scrolls.items[k].position.x = (s.position.x + turned.x * 10.0).min(0.0).max(
+                    -(s.content.w - s.size.w),
+                );
+            }
+            null => {}
         }
         match (best) {
             Some(k) => {
                 var s = this.scrolls.items[k];
                 let canV = s.vertical && s.content.h > s.size.h;
                 let canH = s.horizontal && s.content.w > s.size.w;
-                if (canV) {
-                    s.position.y += wheel.y * 10.0;
-                }
-                if (canH) {
-                    s.position.x += wheel.x * 10.0;
-                }
                 if (pointerActive && !s.noDrag) {
                     s.momentum = Vec2.zero();
                     let p = this.pointerState.position;
@@ -1471,6 +1498,14 @@ public struct Ui<region r> {
             null => {}
         }
     }
+}
+
+/// The wheel's turn without what is much less than its other axis: two fingers never move straight, and a list is not to
+/// sway as it scrolls.
+fn alongAxis(wheel: Vec2) -> Vec2 {
+    let x = wheel.x.abs();
+    let y = wheel.y.abs();
+    return Vec2 { x: if (x * 2.0 < y) 0.0 else wheel.x, y: if (y * 2.0 < x) 0.0 else wheel.y };
 }
 
 /// Ending the frame and rendering it, generic over the text metrics and the backend.

@@ -44,6 +44,9 @@ public struct DesktopPlatform {
     /// Whether Control and the primary button are the secondary one, as everywhere on macOS, whose mice and trackpads
     /// may have one button only. `takeWindow` sets it by the window's system.
     public controlClicks: bool;
+    /// Whether the window tells a turn of the wheel to the right as more than 0, as on X11 (CEESAFE-FINDINGS.md T); the
+    /// others tell one to the left so. `takeWindow` sets it by the window's system.
+    public wheelToRight: bool;
     /// Whether the primary button is down as the secondary one: it goes up as that, also when Control was let go first.
     asSecondary: bool;
     /// Keys held, went down this frame, and OS-repeated this frame, by `keyIndex`.
@@ -93,6 +96,7 @@ public struct DesktopPlatform {
         focused: true,
         pointerState: Pointer.at(Vec2 { x: -100.0, y: -100.0 }),
         controlClicks: false,
+        wheelToRight: false,
         asSecondary: false,
         down: 0,
         pressed: 0,
@@ -146,10 +150,13 @@ public struct DesktopPlatform {
     /// both from one count), so a tap between two typed letters stays between them. True when the window asks to
     /// close; what was queued after that is left.
     public fn takeWindow(borrow mut this, window: borrow mut Window) -> bool {
-        this.controlClicks = match (window.nativeHandle()) {
-            WindowHandle.AppKit(_, _) => true,
-            _ => false,
-        };
+        this.controlClicks = false;
+        this.wheelToRight = false;
+        match (window.nativeHandle()) {
+            WindowHandle.AppKit(_, _) => { this.controlClicks = true; }
+            WindowHandle.Xlib(_, _) => { this.wheelToRight = true; }
+            _ => {}
+        }
         var event: HeldEvent? = null;
         var eventAt: u64 = 0;
         var touch: WindowTouch? = null;
@@ -471,7 +478,10 @@ public struct DesktopPlatform {
                     }
                 }
             }
-            WindowEvent.Wheel(_, dy) => { this.pointerState.wheel.y += dy * WHEEL_UNITS; }
+            WindowEvent.Wheel(dx, dy) => {
+                this.pointerState.wheel.x += (if (this.wheelToRight) -dx else dx) * WHEEL_UNITS;
+                this.pointerState.wheel.y += dy * WHEEL_UNITS;
+            }
             WindowEvent.Key(key, down, repeat, modifiers) => {
                 this.modifiersCame = true;
                 this.holdModifiers(modifiers);
