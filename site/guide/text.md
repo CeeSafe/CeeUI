@@ -327,12 +327,20 @@ public fn loadFallbacks(raster: borrow mut Raster, cjk: Slice<u8>, emoji: Slice<
 
 The chain holds up to 24 fonts. A character no font has is drawn as the missing-glyph box of the run's font.
 
+A font that is there for one script only is added with `raster.addFallbackFor(id, cp)`, where `cp` is any character of it.
+Text in another script comes from it only when no other font in the chain has the character. Signs, emoji and Latin letters
+belong to no script here, and come from the first font that has them.
+
 ### System fonts as fallbacks
 
 The `ceeui-fonts` package finds fallbacks among the operating system's own fonts, so a host need not ship
 them. After a frame is laid out, `SystemFonts.supplyFrame` looks at the frame's text, loads a system face for each
 character the loaded fonts lack, and adds it to the fallback chain. It returns how many faces it loaded; when that
 is not zero, the host lays the frame out again.
+
+Each face serves the script it was found for: Greek, Cyrillic, Hebrew, Arabic, each script of India, Korean, Chinese and
+Japanese together, and so on. When a face that was found for a rare sign has Arabic letters too, Arabic text still gets the
+face that is best for Arabic.
 
 ```ceesafe skip
     var systemFonts = SystemFonts.create();

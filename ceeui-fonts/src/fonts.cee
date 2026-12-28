@@ -216,10 +216,8 @@ impl SystemFonts {
                 match (this.choose(before, true, raster.fontWeight(fontId))) {
                     Some(k) => {
                         if (this.faces[k].color) {
-                            let id = FIRST_ID + truncate<u32>(k);
-                            if (this.load(raster, k, id) && raster.addFallback(id)) {
+                            if (this.bring(raster, k, before)) {
                                 added += 1;
-                                this.loaded += 1;
                                 found = raster.coversInColor(fontId, before);
                             }
                         }
@@ -238,9 +236,26 @@ impl SystemFonts {
                 added += this.supplyPrivate(raster, cp[0], fontId);
                 continue;
             }
+            // Drawn already, but from a face that came in for a character of another script, as one with a rare sign that
+            // has some Arabic too: the face that is best for this script, asked once a script.
+            let want = raster.fontWeight(fontId);
+            match (raster.borrowedFallback(fontId, cp[0])) {
+                Some(borrowed) => {
+                    if (!this.scanned) {
+                        this.scan();
+                    }
+                    let k = this.choose(cp[0], false, want);
+                    if (k != Some((borrowed - FIRST_ID) as usize) && k != null && this.bring(raster, k!, cp[0])) {
+                        added += 1;
+                        continue;
+                    }
+                    // None is better, or there is no room for it: that face serves this script too from now on.
+                    let _ = raster.addFallbackFor(borrowed, cp[0]);
+                }
+                null => {}
+            }
             // Drawn already, but from a face of another weight (a bold run's Arabic from a regular face): a face of
             // the run's weight, when the system has one, loaded too (asked once a character and direction).
-            let want = raster.fontWeight(fontId);
             match (raster.coveringWeight(fontId, cp[0])) {
                 Some(w) => {
                     let off = if (w > want) w - want else want - w;
@@ -252,16 +267,10 @@ impl SystemFonts {
                         }
                         match (this.choose(cp[0], false, want)) {
                             Some(k) => {
-                                let id = FIRST_ID + truncate<u32>(k);
                                 let fw = this.faces[k].weight;
                                 let nearer = (if (fw > want) fw - want else want - fw) < off;
-                                if (nearer && !raster.hasFont(id) && this.load(
-                                    raster,
-                                    k,
-                                    id,
-                                ) && raster.addFallback(id)) {
+                                if (nearer && this.bring(raster, k, cp[0])) {
                                     added += 1;
-                                    this.loaded += 1;
                                 }
                             }
                             null => {}
@@ -280,10 +289,8 @@ impl SystemFonts {
             var done = false;
             match (this.choose(cp[0], false, want)) {
                 Some(k) => {
-                    let id = FIRST_ID + truncate<u32>(k);
-                    if (this.load(raster, k, id) && raster.addFallback(id)) {
+                    if (this.bring(raster, k, cp[0])) {
                         added += 1;
-                        this.loaded += 1;
                         done = raster.covers(fontId, cp[0]);
                     }
                 }
@@ -294,6 +301,20 @@ impl SystemFonts {
             }
         }
         return added;
+    }
+
+    /// Loads catalog face `k` into `raster` unless it is there, and lets it serve the script of `cp`: whether text looks
+    /// different by it.
+    fn bring(borrow mut this, raster: borrow mut Raster, k: usize, cp: u32) -> bool {
+        let id = FIRST_ID + truncate<u32>(k);
+        let there = raster.hasFont(id);
+        if (!this.load(raster, k, id) || !raster.addFallbackFor(id, cp)) {
+            return false;
+        }
+        if (!there) {
+            this.loaded += 1;
+        }
+        return true;
     }
 
     /// `supply` for the private-use character `cp`: how many fonts were added for it. Those named before the one that has

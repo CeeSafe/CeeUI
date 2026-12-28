@@ -140,6 +140,60 @@ fn scriptTag(cp: u32) -> u32 {
     return 0x6C61746E; // latn
 }
 
+/// A fallback that serves every script (Raster.addFallback).
+const ANY_SCRIPT: u32 = 0xFFFFFFFF;
+
+/// The script of `cp` as far as fallback fonts go, from 1 to 24: characters that should look alike have the same one, as
+/// Chinese characters and kana. 0 for what belongs to no such script: signs, emoji, and Latin letters.
+fn scriptGroup(cp: u32) -> u32 {
+    if (cp < 0x370) {
+        return 0;
+    }
+    if (cp <= 0x3FF || (cp >= 0x1F00 && cp <= 0x1FFF)) {
+        return 1; // Greek
+    }
+    if (cp <= 0x52F ||
+        (cp >= 0x1C80 && cp <= 0x1C8F) || (cp >= 0x2DE0 && cp <= 0x2DFF) || (cp >= 0xA640 && cp <= 0xA69F)) {
+        return 2; // Cyrillic
+    }
+    if (cp <= 0x58F) {
+        return 3; // Armenian
+    }
+    if (cp <= 0x5FF || (cp >= 0xFB1D && cp <= 0xFB4F)) {
+        return 4; // Hebrew
+    }
+    if (scriptTag(cp) == SCRIPT_ARABIC) {
+        return 5;
+    }
+    if (cp >= 0x900 && cp <= 0xDFF) {
+        return 6 + (cp - 0x900) / 0x80; // Devanagari to Sinhala, up to 15
+    }
+    if (cp >= 0xE00 && cp <= 0xEFF) {
+        return if (cp <= 0xE7F) 16 else 17; // Thai, Lao
+    }
+    if (cp >= 0xF00 && cp <= 0xFFF) {
+        return 18; // Tibetan
+    }
+    if (cp >= 0x1000 && cp <= 0x10FF) {
+        return if (cp <= 0x109F) 19 else 20; // Myanmar, Georgian
+    }
+    if ((cp >= 0x1100 && cp <= 0x11FF) || (cp >= 0x3130 && cp <= 0x318F) || (cp >= 0xAC00 && cp <= 0xD7FF)) {
+        return 23; // Hangul
+    }
+    if (cp >= 0x1200 && cp <= 0x139F) {
+        return 21; // Ethiopic
+    }
+    if (cp >= 0x1780 && cp <= 0x17FF) {
+        return 22; // Khmer
+    }
+    if ((cp >= 0x2E80 && cp <= 0x2FDF) ||
+        (cp >= 0x3040 && cp <= 0x31FF) || (cp >= 0x3400 && cp <= 0x4DBF) || (cp >= 0x4E00 && cp <= 0x9FFF) ||
+        (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0x20000 && cp <= 0x3FFFF)) {
+        return 24; // Chinese characters and their radicals, kana, bopomofo
+    }
+    return 0;
+}
+
 // The features shaped by default: GSUB's (ccmp, locl, rlig, liga, clig, calt, in one stage), and GPOS's (curs, kern,
 // mark, mkmk, dist; kern only for a font without a legacy kern table, which is what ThorVG kerns by, so Latin text
 // keeps its pixels).
@@ -317,9 +371,62 @@ impl<region r> Raster<r> {
             return false;
         }
         this.fallbacks[this.fallbackCount] = id;
+        this.fallbackScripts[this.fallbackCount] = ANY_SCRIPT;
         this.fallbackCount += 1;
         this.fontClock += 1;
         return true;
+    }
+
+    /// Adds font `id` to the end of the fallback chain for the script of `cp`, or lets it serve that script too when it is
+    /// in the chain for another. Text in a script goes to the fonts that serve it, and `addFallback`'s, before those
+    /// that are there for another, so that a font found for one rare sign does not take over all Arabic. False when that
+    /// changes nothing, or the chain is full.
+    public fn addFallbackFor(borrow mut this, id: u32, cp: u32) -> bool {
+        let bit = 1u32 << scriptGroup(cp);
+        for (f in 0..this.fallbackCount) {
+            if (this.fallbacks[f] == id) {
+                if ((this.fallbackScripts[f] & bit) != 0) {
+                    return false;
+                }
+                this.fallbackScripts[f] |= bit;
+                this.fontClock += 1;
+                return true;
+            }
+        }
+        if (!this.addFallback(id)) {
+            return false;
+        }
+        this.fallbackScripts[this.fallbackCount - 1] = bit;
+        return true;
+    }
+
+    /// The id of the font that a run in font `fontId` takes `cp` from, when it is one that `addFallbackFor` added for
+    /// another script and none was added for `cp`'s own; null otherwise. A host that can find a better font looks for one.
+    public fn borrowedFallback(borrow this, fontId: u32, cp: u32) -> u32? {
+        let group = scriptGroup(cp);
+        if (group == 0) {
+            return null;
+        }
+        let bit = 1u32 << group;
+        for (f in 0..this.fallbackCount) {
+            if (this.fallbackScripts[f] != ANY_SCRIPT && (this.fallbackScripts[f] & bit) != 0) {
+                return null;
+            }
+        }
+        let primary = this.slotIndex(fontId)?;
+        let cur = ShapeCursor { at: 0, pen: 0.0, previousSlot: 0, previousGlyph: 0, hasPrevious: false };
+        let found = this.fontFor(primary, cur, cp);
+        let slot = found[0] as usize;
+        if (found[1] == 0 || slot == primary || this.uprightSlot(primary) == Some(slot)) {
+            return null;
+        }
+        let id = this.fonts.items[slot].id;
+        for (f in 0..this.fallbackCount) {
+            if (this.fallbacks[f] == id && (this.fallbackScripts[f] & bit) != 0) {
+                return null;
+            }
+        }
+        return Some(id);
     }
 
     /// Adds font `id` to the end of the fonts that a character for private use is looked for in, before the fallback
@@ -480,10 +587,12 @@ impl<region r> Raster<r> {
                 null => {}
             }
         }
-        // Of the fallbacks that have it, the one nearest the run's font in weight (a bold run's Arabic from a bold
+        // Of the fallbacks that have it, those for its script before those found for another (addFallbackFor); of these the
+        // one nearest the run's font in weight (a bold run's Arabic from a bold
         // face), the earliest in the chain among equals. A colour font's space, digits and signs are for its emoji
         // sequences: a plain font goes before it for those.
         let want = this.fonts.items[primary].info.weight;
+        let group = scriptGroup(cp);
         var best: [u32; 2]? = null;
         var bestDistance: u32 = 0;
         for (f in 0..this.fallbackCount) {
@@ -493,7 +602,9 @@ impl<region r> Raster<r> {
                     if (fg != 0) {
                         let w = this.fonts.items[k].info.weight;
                         let away = if (w > want) w - want else want - w;
-                        let distance = if (cp < 0x80 && this.isColorSlot(k)) away + 0x10000 else away;
+                        let stranger = group != 0 && (this.fallbackScripts[f] & (1u32 << group)) == 0;
+                        let distance = away + (if (cp < 0x80 && this.isColorSlot(k)) 0x10000u32 else 0) +
+                            (if (stranger) 0x20000u32 else 0);
                         if (best == null || distance < bestDistance) {
                             best = Some([truncate<u32>(k), fg]);
                             bestDistance = distance;
