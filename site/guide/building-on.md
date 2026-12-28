@@ -87,6 +87,9 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.10.0 w
 - **Copy and paste through a control have an end**: 256 KiB in a `runApp` app, `UiCapacity.clipboardBytes`. A longer text is
   not copied or cut, and a longer paste is cut short. For more, use the window's own `clipboardText`. **Before 0.10.0**
   the end is 16 KiB, a multi-line editor pastes 4 KiB at most, and a longer Cut loses the rest.
+- **Icons of a shell's prompt are boxes**, as they are characters for private use. In 0.10.0 and before, load a font with them
+  yourself and add it with `raster.addFallback`. After it, a program with its own loop can name the fonts instead:
+  [`SystemFonts.privateUseFrom`](./text.md#system-fonts-as-fallbacks).
 - **A border has one colour**, that of the last call. **Before 0.9.0 `borderR` then `borderB` leaves only the line
   below**: use `borderSides` for both. From it, each keeps the sides given before.
 - **A list forgets its place** in the first frame that does not show it.

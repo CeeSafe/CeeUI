@@ -349,6 +349,17 @@ The catalog of system fonts is built the first time a character is missing, not 
 `SystemFonts.supply(mut raster, utf8, fontId)` does the same for one text. `ceeui-fonts` reads files, which
 the `ceeui` package itself does not, so it is for hosts with a file system.
 
+Characters for private use (`U+E000` to `U+F8FF`, and from `U+F0000`) mean something else in every font, so none is looked for
+and they are boxes. A terminal, whose shell may draw icons with them, names the fonts to take them from. A name is a part of
+the font's file name, and the first one that has the character is taken:
+
+```ceesafe skip
+    systemFonts.privateUseFrom(["SymbolsNerdFont", "NerdFontMono-Regular", "NerdFont"][..])!;
+```
+
+`runApp` keeps its `SystemFonts` to itself, so an app that needs this has [its own loop](./desktop.md#before-the-loop). It can
+also load such a font itself in `start`, with `raster.loadFont` and `raster.addFallback`.
+
 ## What text CeeUI handles
 
 CeeUI shapes, breaks and draws text itself, on every platform alike. It does not call the system's text

@@ -81,6 +81,44 @@ fn putFontWith(path: StringView, first: [u32; 2], second: [u32; 2]) -> Result<vo
     return Check.isTrue(file.write(data.view()).isOk(), "the test can write a font");
 }
 
+@test
+fn privateUseComesFromTheFontsNamed() -> Result<void, TestFailure> {
+    let folder = Directory.temporary()!;
+    let set = Environment.setVariable(
+        OsStringView.fromBytes("CEEUI_FONT_PATH".bytes()),
+        OsStringView.fromBytes(folder.view().bytes()),
+    );
+    Check.isTrue(set.isOk(), "the search has the test's folder")?;
+    // Two fonts with other icons, one of them with more, and one that is not named.
+    for (name in ["/IconsOne-Regular.ttf", "/IconsTwo-Regular.ttf", "/Else.ttf"]) {
+        var path = String.from(folder.view());
+        path.append(name);
+        let last = if (name == "/IconsOne-Regular.ttf") 0xE100u32 else 0xE200u32;
+        putFontWith(path.view(), [0xE000, 0xE010], [0xE020, last])?;
+    }
+    var storage = heap(134217728);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var c = RasterCapacity.of(40, 40);
+    c.fontBytes = 100663296;
+    var ras = Raster.create(memory, c);
+    let font = readFile("fixtures/fonts/plain.ttf");
+    Check.isTrue(ras.loadFont(0, font.view()), "the first font loads")?;
+    var fonts = SystemFonts.create();
+    Check.equalU64(0, fonts.supply(mut ras, "\u{E000}".bytes(), 0) as u64)?;
+    Check.equalU64(0, fonts.faceCount() as u64)?;
+    // A name that no font's file has; the folder's own name does not count.
+    fonts.privateUseFrom(["NoSuchFont", folder.view()][..])!;
+    Check.equalU64(0, fonts.supply(mut ras, "\u{E000}".bytes(), 0) as u64)?;
+    fonts.privateUseFrom(["IconsOne", "Icons"][..])!;
+    Check.equalU64(1, fonts.supply(mut ras, "\u{E000}\u{E020}\u{E000}".bytes(), 0) as u64)?;
+    Check.isTrue(ras.covers(0, 0xE000) && !ras.covers(0, 0xE180), "from the first font named")?;
+    Check.isTrue(fonts.loadedFile(0).endsWith("/IconsOne-Regular.ttf"), "which is this one")?;
+    // What the first lacks comes from the next, and what none has from none.
+    Check.equalU64(1, fonts.supply(mut ras, "\u{E180}\u{F0001}".bytes(), 0) as u64)?;
+    Check.isTrue(fonts.loadedFile(1).endsWith("/IconsTwo-Regular.ttf"), "the second one named")?;
+    return Check.isTrue(ras.covers(0, 0xE180) && !ras.covers(0, 0xF0001), "none has the last");
+}
+
 /// Twelve fonts have all of U+2F00 to U+2FFF but U+2FE0, which is no character, and go before the one that has it, which
 /// has less. A system may have a font with a box for it, as GNU Unifont does.
 @test

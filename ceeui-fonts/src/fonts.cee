@@ -53,6 +53,8 @@ public struct SystemFonts {
     scanned: bool;
     /// Characters no system font has: not looked for again.
     hopeless: Vector<u32>;
+    /// What the names of the font files have that private-use characters come from (privateUseFrom).
+    privateNames: Vector<String>;
     cmap: Vector<u8>;
     /// The faces loaded so far, into any Raster.
     public loaded: u32;
@@ -134,6 +136,17 @@ fn fontFile(name: StringView) -> bool {
     return (x == 't' && y == 't' && (z == 'f' || z == 'c')) || (x == 'o' && y == 't' && (z == 'f' || z == 'c'));
 }
 
+/// The last part of `path`.
+fn fileName(path: StringView) -> StringView {
+    var from: usize = 0;
+    for (k in 0..path.length) {
+        if (path.bytes()[k] == '/') {
+            from = k + 1;
+        }
+    }
+    return path[from..path.length];
+}
+
 fn joined(dir: StringView, name: StringView) -> String? {
     var s = match (String.withCapacity(dir.length + 1 + name.length)) {
         Ok(x) => x,
@@ -150,6 +163,7 @@ impl SystemFonts {
         faces: Vector<Face>.create(),
         scanned: false,
         hopeless: Vector<u32>.create(),
+        privateNames: Vector<String>.create(),
         cmap: Vector<u8>.create(),
         loaded: 0,
         files: Vector<String>.create(),
@@ -163,6 +177,20 @@ impl SystemFonts {
 
     /// How many faces the catalog holds (0 until a character was missing).
     public fn faceCount(borrow this) -> usize => this.faces.length;
+
+    /// Names the fonts that characters for private use come from, as the icons of a shell's prompt. They mean something
+    /// else in every font, so without this none is looked for. Each of `names` is a part of a font file's name, as
+    /// "NerdFontMono-Regular", and the first one that a font with the character has in its file's name is taken. They
+    /// replace those named before; what is loaded already stays.
+    public fn privateUseFrom(borrow mut this, names: Slice<StringView>) -> Result<void, AllocError> {
+        this.privateNames.clear();
+        // What was not found among the fonts named before may be in these.
+        this.hopeless.clear();
+        for (name in names) {
+            this.privateNames.push(String.from(name)?)?;
+        }
+        return Ok();
+    }
 
     /// Loads into `raster` system faces for the characters of `utf8` that a run in font `fontId` has no glyph for,
     /// adding each to the fallback chain: how many it loaded (lay the frame out again when any were).
@@ -204,9 +232,14 @@ impl SystemFonts {
                     let ignored = this.hopeless.push(before | 0x80000000);
                 }
             }
-            // A private-use character means something else in every font: none is looked for.
-            let privateUse = (cp[0] >= 0xE000 && cp[0] <= 0xF8FF) || cp[0] >= 0xF0000;
-            if (cp[0] < 0x80 || privateUse) {
+            if (cp[0] < 0x80) {
+                continue;
+            }
+            // A private-use character means something else in every font: only one that the app named is looked in.
+            if ((cp[0] >= 0xE000 && cp[0] <= 0xF8FF) || cp[0] >= 0xF0000) {
+                if (this.supplyPrivate(raster, cp[0], fontId)) {
+                    added += 1;
+                }
                 continue;
             }
             // Drawn already, but from a face of another weight (a bold run's Arabic from a regular face): a face of
@@ -265,6 +298,53 @@ impl SystemFonts {
             }
         }
         return added;
+    }
+
+    /// `supply` for the private-use character `cp`: whether a font was loaded for it.
+    fn supplyPrivate(borrow mut this, raster: borrow mut Raster, cp: u32, fontId: u32) -> bool {
+        if (this.privateNames.length == 0 || raster.covers(fontId, cp) || this.isHopeless(cp)) {
+            return false;
+        }
+        if (!this.scanned) {
+            this.scan();
+        }
+        match (this.choosePrivate(cp, raster.fontWeight(fontId))) {
+            Some(k) => {
+                let id = FIRST_ID + truncate<u32>(k);
+                if (this.load(raster, k, id) && raster.addFallback(id)) {
+                    this.loaded += 1;
+                    return true;
+                }
+            }
+            null => {}
+        }
+        let ignored = this.hopeless.push(cp);
+        return false;
+    }
+
+    /// The catalog face to draw the private-use character `cp` with: of the first name in `privateNames` that a face
+    /// with the character has, the upright one nearest `weight`.
+    fn choosePrivate(borrow mut this, cp: u32, weight: u32) -> usize? {
+        for (n in 0..this.privateNames.length) {
+            var best: usize? = null;
+            var least: u32 = 0;
+            for (k in 0..this.faces.length) {
+                let f = borrow this.faces[k];
+                if (!fileName(f.path.view()).contains(this.privateNames[n].view())) {
+                    continue;
+                }
+                let off =
+                    (if (f.weight > weight) f.weight - weight else weight - f.weight) + (if (f.italic) 1000 else 0);
+                if ((best == null || off < least) && this.maps(k, cp)) {
+                    best = k;
+                    least = off;
+                }
+            }
+            if (best != null) {
+                return best;
+            }
+        }
+        return null;
     }
 
     /// `supply` for every text run of `ui`'s laid-out frame.
