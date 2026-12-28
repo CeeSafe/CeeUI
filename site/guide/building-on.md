@@ -48,7 +48,8 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.9.1 wh
 - **Before 0.9.0 `absolute()` or `fixed()` together with `clip()`**, inside a panel that clips or scrolls, leaves the
   panel's clip in force for everything declared after the panel. Put the clip on an inner element. From it, that is not
   needed.
-- **`keyContext` comes before `registerFocusable`** for the same element. The other way round its keys do nothing.
+- **In 0.9.1 and before, `keyContext` comes before `registerFocusable`** for the same element. The other way round its keys
+  do nothing. After it, the order does not matter.
 - **Before 0.8.0 the space bar reaches no key binding.** From it, `ctrl-space` works.
 - **Before 0.9.0 a key with an action also does what it does without.** A binding with Alt types its letter, and
   one with Command or Control and Enter puts a new line into an editor. From it, neither does.
