@@ -109,7 +109,8 @@ impl SystemFonts {
     /// bold one, the nearest has its strokes thickened. Faces in one file share its bytes.
     ///
     /// False, with nothing loaded, when no installed font has the name (`findFamily`), when one of `ids` is taken, or when
-    /// `raster` has no room. Where there is room for a part of the faces, the regular one stands in for the others.
+    /// `raster` has no room: it needs four places for fonts, and bytes for the regular face's file at least. That face
+    /// stands in for one whose file does not fit.
     public fn loadFamily(
         borrow mut this,
         raster: borrow mut Raster,
@@ -124,6 +125,8 @@ impl SystemFonts {
         }
         let all = this.facesNamed(name);
         let first = this.nearestFace(all.view(), weight, false) ?? { return false; };
+        let files = this.files.length;
+        let loaded = this.loaded;
         // The catalog face that each of `ids` got.
         var got = [first; 4];
         for (n in 0usize..4) {
@@ -147,7 +150,15 @@ impl SystemFonts {
                 }
                 got[n] = first;
                 if (!raster.shareFont(id, ids[0], Some(this.faces[first].face))) {
-                    return true; // no room for a face more: text in it takes the font that Raster has for such an id
+                    // No place for one more: text in a missing face would be in another font altogether, so none stays.
+                    for (before in 0..n) {
+                        let _ = raster.unloadFont(ids[before]);
+                    }
+                    while (this.files.length > files) {
+                        this.files.pop();
+                    }
+                    this.loaded = loaded;
+                    return false;
                 }
             }
             // A font with no bold face, in a file of its own or by a weight axis, has its strokes thickened.

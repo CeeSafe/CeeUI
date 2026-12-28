@@ -269,3 +269,32 @@ fn aFamilyWithoutABoldFaceIsThickened() -> Result<void, TestFailure> {
     let own = edgesAt(mut ras, 11, 50);
     return Check.isTrue(own[0] == thin[0] && own[1] == thin[1], "not thickened");
 }
+
+@test
+fn aFamilyThatHasNoPlaceForAFaceLeavesNone() -> Result<void, TestFailure> {
+    let folder = searchedFolder()?;
+    putFace(folder.view(), "/a.ttf", faceLook(400, false), [1u32][..], ["Test Place"][..])?;
+    putFace(folder.view(), "/b.ttf", faceLook(700, false), [1u32][..], ["Test Place"][..])?;
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = smallRaster(memory, 65536);
+    let plain = readFile("fixtures/fonts/plain.ttf");
+    Check.isTrue(ras.loadFont(20, plain.view()), "the app's font")?;
+    // Until three places are left.
+    var id: u32 = 100;
+    // The last value is written out for ceesafec 0.95.127, which stops without it (CEESAFE-FINDINGS.md, U).
+    while (ras.shareFont(id, 20, null)) {
+        id += 1;
+    }
+    for (k in 1u32..4) {
+        Check.isTrue(ras.unloadFont(id - k), "a place is free")?;
+    }
+    let before = ras.fontCount();
+    var fonts = SystemFonts.create();
+    let ids: [u32; 4] = [10, 11, 12, 13];
+    Check.isTrue(!fonts.loadFamily(mut ras, "Test Place", ids), "three are too few")?;
+    Check.isTrue(ras.fontCount() == before && !ras.hasFont(10) && !ras.hasFont(12), "none stays")?;
+    Check.isTrue(fonts.loaded == 0 && fonts.loadedFileCount() == 0, "nor is one counted")?;
+    Check.isTrue(ras.unloadFont(id - 4), "a fourth")?;
+    return Check.isTrue(fonts.loadFamily(mut ras, "Test Place", ids) && ras.hasFont(13), "four are enough");
+}
