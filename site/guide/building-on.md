@@ -78,7 +78,8 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.10.0 w
   `underline()`. A program that makes a `TextRun` itself gives it `struck` and `underlined`, and a `Backend` that draws text
   itself draws the lines, at `run.lineBox`.
 - **In 0.10.0 and before, `ceeui-svg` leaves out a picture's text** without a word: an icon that is a letter in a box is an empty
-  box. After it, text is drawn. A program that draws the shapes itself has the texts from `icon.textAt(k)`.
+  box. After it, text is drawn. A program that draws the shapes itself has the texts from `icon.textAt(k)`,
+  in a box `icon.boxWidth` by `icon.boxHeight`.
 - **In 0.10.0 and before, `Items.Baseline` puts texts on one line only where their line heights are as large as their
   letters.** After it, with any `leading`.
 - **In 0.10.0 and before, monospaced text on macOS is in Courier New**, whose letters are thin. After it, it is in Menlo, whose
