@@ -1133,11 +1133,12 @@ impl<region r> Raster<r> {
                 let own = size / slot.info.unitsPerEm;
                 let y = baseline - g.rise * scale;
                 let says = slot.info.highest != 0.0 || slot.info.lowest != 0.0;
-                let above = slot.info.highest * own - y;
-                let below = y - slot.info.lowest * own - height;
+                let grown = slot.info.thick * 0.5 * size;
+                let above = slot.info.highest * own + grown - y;
+                let below = y - slot.info.lowest * own + grown - height;
                 let x = g.pen * scale;
-                let before = 0.0 - x - slot.info.leftmost * own;
-                let after = x + slot.info.rightmost * own - area.w;
+                let before = 0.0 - x - slot.info.leftmost * own + grown;
+                let after = x + slot.info.rightmost * own + grown - area.w;
                 let near = above <= usual && below <= usual && before <= usual && after <= usual;
                 if (slot.strikeCount > 0 || (says && near)) {
                     continue;
@@ -1153,7 +1154,7 @@ impl<region r> Raster<r> {
                 }
                 clearOutline(mut outline);
                 let _ = decodeGlyph(d, slot.info, g.glyph, 0.0, 0.0, 1, mut outline);
-                slantOutline(mut outline, slot.info.slant);
+                styleOutline(mut outline, slot.info);
                 for (p in 0..outline.ptCount) {
                     let py = y + outline.ys[p] * own;
                     let px = x + outline.xs[p] * own;
@@ -1426,7 +1427,7 @@ impl<region r> Raster<r> {
         {
             let d = this.fontPool[slot.offset..slot.offset + slot.size];
             let decoded = decodeGlyph(d, slot.info, glyph, 0.0, 0.0, 1, mut outline);
-            slantOutline(mut outline, slot.info.slant);
+            styleOutline(mut outline, slot.info);
         }
         let savedRatio = this.ratio;
         let savedWidth = idx(this.width);
@@ -1528,7 +1529,7 @@ fn drawText(r: borrow mut Raster, area: Rect, run: TextRun, utf8: Slice<u8>) {
                 let ox = if (g.slot == primary) g.pen else 0.0;
                 let oy = if (g.slot == primary) 0.0 - g.rise else 0.0;
                 let decoded = decodeGlyph(d, slot.info, g.glyph, ox, oy, 1, mut outline);
-                slantOutline(mut outline, slot.info.slant);
+                styleOutline(mut outline, slot.info);
             }
             // Flush a long run before the path buffer fills.
             if (r.pointCount + outline.ptCount * 24 > r.points.length) {

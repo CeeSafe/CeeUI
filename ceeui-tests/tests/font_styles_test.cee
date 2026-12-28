@@ -112,6 +112,114 @@ fn aSharedFontLeansAloneAndTakesNoRoom() -> Result<void, TestFailure> {
     return Check.isTrue(upright > 0.0 && upright == middleAt(mut ras, FONT_18, 30), "the font it shares does not");
 }
 
+/// The first and the last inked column in row `y` of an "I" in font `id`, as middleAt draws it.
+fn edgesAt(ras: borrow mut Raster, id: u32, y: usize) -> [f32; 2] {
+    let _ = middleAt(mut ras, id, y);
+    var edges = [0.0f32; 2];
+    for (x in 0..160usize) {
+        if (ras.pixelAt(x, y).r < 128) {
+            if (edges[0] == 0.0) {
+                edges[0] = round<f32>(truncate<u32>(x));
+            }
+            edges[1] = round<f32>(truncate<u32>(x));
+        }
+    }
+    return edges;
+}
+
+@test
+fn aSharedFontIsMadeBolderAndKeepsItsWidths() -> Result<void, TestFailure> {
+    let font = readFile("fixtures/fonts/var.ttf");
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = smallRaster(memory, font.length + 8);
+    Check.isTrue(ras.loadFont(FONT_18, font.view()) && ras.shareFont(FONT_BOLD, FONT_18), "loads")?;
+    Check.isTrue(!ras.setFontBold(FONT_MONO, 0.1) && ras.setFontBold(FONT_BOLD, 0.1), "only a loaded font")?;
+    // Of 100 pixels to the em, a tenth is five on either side.
+    let plain = edgesAt(mut ras, FONT_18, 50);
+    let bold = edgesAt(mut ras, FONT_BOLD, 50);
+    Check.isTrue((plain[0] - bold[0] - 5.0).abs() <= 1.0, "to the left")?;
+    Check.isTrue((bold[1] - plain[1] - 5.0).abs() <= 1.0, "and to the right")?;
+    let before = ras.fontWeight(FONT_BOLD);
+    Check.equalU64(before as u64, ras.fontWeight(FONT_18) as u64)?;
+    let clock = ras.lettersClock();
+    Check.isTrue(ras.setFontBold(FONT_BOLD, 0.0) && ras.lettersClock() != clock, "it is undone")?;
+    let again = edgesAt(mut ras, FONT_BOLD, 50);
+    return Check.isTrue(again[0] == plain[0] && again[1] == plain[1], "as it was");
+}
+
+/// Where row `y` of `letter` in font 1 turns from paper to ink and back, at 100 pixels to the em from x = 20.
+fn turnsAt(ras: borrow mut Raster, letter: StringView, y: usize) -> Vector<f32> {
+    ras.begin(rgba(255, 255, 255, 255));
+    let run = TextRun {
+        start: 0,
+        length: 1,
+        color: rgba(0, 0, 0, 255),
+        fontId: 1,
+        fontSize: 100.0,
+        letterSpacing: 0.0,
+        lineHeight: 0.0,
+        struck: false,
+        underlined: false,
+    };
+    ras.draw(Command.Text(box(20.0, 0.0, 140.0, 140.0), run), letter.bytes());
+    ras.finish();
+    var turns = Vector<f32>.create();
+    var ink = false;
+    for (x in 0..160usize) {
+        if ((ras.pixelAt(x, y).r < 128) != ink) {
+            ink = !ink;
+            turns.push(round<f32>(truncate<u32>(x)));
+        }
+    }
+    return turns;
+}
+
+@test
+fn aHoleGrowsNarrowerInABolderLetter() -> Result<void, TestFailure> {
+    let font = readFile("fixtures/fonts/ring.ttf");
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = smallRaster(memory, 65536);
+    Check.isTrue(ras.loadFont(1, font.view()), "loads")?;
+    // The contours of B go the other way round than those of A.
+    for (letter in ["A", "B"]) {
+        Check.isTrue(ras.setFontBold(1, 0.0), "as it is made")?;
+        let plain = turnsAt(mut ras, letter, 45);
+        Check.isTrue(ras.setFontBold(1, 0.08), "bolder")?;
+        let bold = turnsAt(mut ras, letter, 45);
+        Check.equalU64(4, plain.length as u64)?;
+        Check.equalU64(4, bold.length as u64)?;
+        // Four pixels on each side of a stroke: outwards, and into the hole.
+        for (k in 0..4usize) {
+            let moved = if (k == 0 || k == 2) plain[k] - bold[k] else bold[k] - plain[k];
+            Check.isTrue((moved - 4.0).abs() <= 1.0, "each edge moves outwards")?;
+        }
+    }
+    return Ok();
+}
+
+@test
+fn aFontThatIsLetGoLeavesItsRoom() -> Result<void, TestFailure> {
+    let wide = readFile("fixtures/fonts/var.ttf");
+    let other = readFile("fixtures/fonts/plain.ttf");
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = smallRaster(memory, wide.length + other.length + 8);
+    Check.isTrue(ras.loadFont(1, other.view()) && ras.loadFont(2, wide.view()), "two fit")?;
+    Check.isTrue(ras.shareFont(3, 1), "shared")?;
+    let was = edgesAt(mut ras, 2, 50);
+    Check.isTrue(was[1] > 0.0 && !ras.loadFont(4, other.view()), "no more fit")?;
+    Check.isTrue(ras.unloadFont(1) && !ras.hasFont(1) && !ras.unloadFont(1), "it is gone")?;
+    Check.isTrue(!ras.loadFont(4, other.view()), "another one still has its bytes")?;
+    Check.isTrue(ras.unloadFont(3) && ras.fontCount() == 1, "that too")?;
+    // The one that moved draws as before.
+    let moved = edgesAt(mut ras, 2, 50);
+    Check.isTrue(moved[0] == was[0] && moved[1] == was[1], "the same letter")?;
+    Check.isTrue(ras.loadFont(4, other.view()) && ras.unloadFont(2), "its room is free")?;
+    return Check.isTrue(ras.fontCount() == 1 && ras.hasFont(4), "one is left");
+}
+
 @test
 fn theNearestFaceStandsIn() -> Result<void, TestFailure> {
     let font = readFile("fixtures/fonts/var.ttf");
