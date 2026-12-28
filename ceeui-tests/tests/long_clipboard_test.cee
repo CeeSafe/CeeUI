@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: MIT
+// Texts longer than the Ui has room for on their way to and from the clipboard, and long ones pasted into an editor.
+
+import ceeui;
+
+/// One frame of a focused text field in which the host gives `command`.
+fn commandField(
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    command: EditCommand,
+    buf: SliceMut<u8>,
+    len: borrow mut usize,
+    edit: borrow mut TextEdit,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    ui.editCommand(command);
+    ui.open(Style.column().w(Size.fixed(300.0)).h(Size.fixed(100.0)));
+    let _ = Controls.textField(mut ui, ClayMeasure { unused: 0 }, "long", buf, mut len, mut edit);
+    ui.close();
+    ui.setFocus(hashId("long"));
+    return finish(mut ui, mut platform);
+}
+
+@test
+fn aCutThatDoesNotFitLeavesTheText() -> Result<void, TestFailure> {
+    for (room in [999usize, 1000]) {
+        var storage = heap(4194304);
+        let memory = FixedBufferAllocator.over(mut storage.viewMut());
+        var capacity = UiCapacity.of(256);
+        capacity.clipboardBytes = room;
+        var ui = Ui.create(memory, capacity);
+        var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+        var buf = ['a' as u8; 1000];
+        var len: usize = 1000;
+        var edit = TextEdit.at(0);
+        for (_ in 0..2) {
+            commandField(mut ui, mut platform, EditCommand.SelectAll, mut buf[..], mut len, mut edit)?;
+        }
+        commandField(mut ui, mut platform, EditCommand.Cut, mut buf[..], mut len, mut edit)?;
+        if (room < 1000) {
+            Check.isTrue(ui.copiedText().isNull() && len == 1000, "nothing is copied, and the text stays")?;
+        } else {
+            Check.equalU64(1000, (ui.copiedText() ?? "".bytes()).length as u64)?;
+            Check.equalU64(0, len as u64)?;
+        }
+    }
+    return Ok();
+}
+
+@test
+fn aPasteEndsWithAWholeCharacter() -> Result<void, TestFailure> {
+    var storage = heap(1048576);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var capacity = UiCapacity.of(64);
+    capacity.clipboardBytes = 7;
+    var ui = Ui.create(memory, capacity);
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    ui.begin(mut platform);
+    ui.paste("abcde€".bytes()); // its last sign takes three bytes, and two of them fit
+    Check.equalText("abcde", StringView.fromUtf8(ui.pastedText()) ?? "a part of a character")?;
+    ui.paste("abcd€".bytes());
+    return Check.equalText("abcd€", StringView.fromUtf8(ui.pastedText()) ?? "a part of a character");
+}
+
+@test
+fn anEditorTakesALongPasteWhole() -> Result<void, TestFailure> {
+    var storage = heap(4194304);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    // 1500 lines of ten bytes, where 4096 bytes were the most.
+    var long = Vector<u8>.create();
+    for (_ in 0..1500) {
+        for (b in "nine sign\n".bytes()) {
+            long.push(b);
+        }
+    }
+    var buf = heap(20000);
+    var starts = [0u32; 2000];
+    var rows = [0u16; 2000];
+    var history = heap(65536);
+    var len: usize = 0;
+    var edit = TextEdit.at(0);
+    for (frame in 0..2) {
+        ui.begin(mut platform);
+        if (frame == 1) {
+            ui.paste(long.view());
+        }
+        ui.open(Style.column().w(Size.fixed(300.0)).h(Size.fixed(200.0)));
+        var d = TextDocument.over(mut buf.viewMut()[..], len, mut starts[..], mut rows[..], mut history.viewMut()[..]);
+        d.edit = edit;
+        let _ = Controls.textEditor(mut ui, ClayMeasure { unused: 0 }, "long", mut d, TextStyle.of().leading(20.0), false);
+        len = d.len;
+        edit = d.edit;
+        ui.close();
+        ui.setFocus(hashId("long"));
+        finish(mut ui, mut platform)?;
+    }
+    Check.equalU64(15000, len as u64)?;
+    return Check.equalU64(15000, edit.caret as u64);
+}
