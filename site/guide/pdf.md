@@ -52,7 +52,7 @@ fn main() -> i32 {
 Name the package beside the others in `ceesafe.toml`:
 
 ```toml
-ceeui_pdf = { git = "https://github.com/CeeSafe/CeeUI.git", branch = "main", dir = "ceeui-pdf" }
+ceeui_pdf = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.11.0", dir = "ceeui-pdf" }
 ```
 
 - **`PdfViewer.create(1000)`** takes the first of the image handles that the pages are drawn under, one a page. Keep
