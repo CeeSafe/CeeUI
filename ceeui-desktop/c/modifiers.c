@@ -7,6 +7,10 @@
  * the sum of 1 for Shift, 2 for Control, 4 for Option and 8 for Command, of those that are held, or -1 where it cannot
  * tell: on other systems, and where macOS lacks what it needs.
  *
+ * ceeui_modifiers_within: whether a window that lies over `window`, an NSWindow, has the keys, as that of a web page does
+ * while someone types in it: 1, or 0, also when `window` has them itself, for 0 and on other systems. It keeps nothing. Call
+ * it on the window's thread, while the window is open.
+ *
  * ceeui_modifiers_watch: has `changed` called on the window's thread each time a modifier key goes down or up while the
  * app is in use, before the event goes on as it would. The window's code queues nothing for such a key, and so sleeps on.
  * Call it on the window's thread, once a window is open. Only the first call does something: it keeps `changed` for as
@@ -19,6 +23,7 @@
 #include <stdint.h>
 
 int32_t ceeui_modifiers_held(void);
+int32_t ceeui_modifiers_within(uint64_t window);
 void ceeui_modifiers_watch(void (*changed)(void));
 
 #if defined(__APPLE__)
@@ -50,6 +55,20 @@ int32_t ceeui_modifiers_held(void) {
     /* The class tells what is held now, an event what was held when it came. Shift, Control, Option and Command are the
      * bits 17 to 20, in this order. */
     return (int32_t)((ask(events, flags) >> 17) & 0xFul);
+}
+
+int32_t ceeui_modifiers_within(uint64_t window) {
+    object (*named)(const char *) = (object (*)(const char *))dlsym(RTLD_DEFAULT, "objc_getClass");
+    selector (*known)(const char *) = (selector (*)(const char *))dlsym(RTLD_DEFAULT, "sel_registerName");
+    object (*plain)(object, selector) = (object (*)(object, selector))dlsym(RTLD_DEFAULT, "objc_msgSend");
+    object apps = named != NULL ? named("NSApplication") : NULL;
+    if (window == 0 || known == NULL || plain == NULL || apps == NULL) return 0;
+    object one = plain(plain(apps, known("sharedApplication")), known("keyWindow"));
+    while (one != NULL) {
+        one = plain(one, known("parentWindow"));
+        if (one == (object)(uintptr_t)window) return 1;
+    }
+    return 0;
 }
 
 /* A block as the compiler lays it out, written by hand: this file is plain C. A global one holds nothing, and copying it
@@ -94,5 +113,9 @@ void ceeui_modifiers_watch(void (*changed)(void)) {
 }
 #else
 int32_t ceeui_modifiers_held(void) { return -1; }
+int32_t ceeui_modifiers_within(uint64_t window) {
+    (void)window;
+    return 0;
+}
 void ceeui_modifiers_watch(void (*changed)(void)) { (void)changed; }
 #endif

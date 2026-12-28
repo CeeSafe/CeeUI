@@ -57,6 +57,8 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.8.0 wh
   there is room for 512.
 - **In 0.8.0 and before, Command with an arrow moves the caret by one place on macOS**, and Command with Up does nothing in a
   field. After it, they go to the ends of the line and of the text.
+- **On macOS, while a web page has the keys, `ui.windowFocused()` is false**, as a page is a window of its own there. After
+  0.8.0, the modifier keys count as held all the same.
 - **In 0.8.0 and before, the wheel's sideways part is dropped**, and a panel that scrolls only sideways keeps the wheel from
   the list it stands in. After it, neither is so.
 - **In 0.8.0 and before, a list's rows that are drag sources take the list along** when the mouse drags one. After it, the
