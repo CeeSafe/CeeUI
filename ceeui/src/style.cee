@@ -195,6 +195,9 @@ struct Props {
     left: f32;
     right: f32;
     bottom: f32;
+    /// `left` and `top` were given, 0 or not: with the edge across from them they give a size.
+    leftSet: bool;
+    topSet: bool;
     insetRight: bool;
     insetBottom: bool;
     /// Placed from the middle across, or down, where neither edge is given (`.absolute(Alignment.Bottom)`).
@@ -280,6 +283,8 @@ fn noProps() -> Props => Props {
     left: 0.0,
     right: 0.0,
     bottom: 0.0,
+    leftSet: false,
+    topSet: false,
     insetRight: false,
     insetBottom: false,
     middleX: false,
@@ -669,12 +674,51 @@ fn applyProps(d: borrow mut Decl, p: Props) {
             null => {}
         }
     }
+    fillBetweenEdges(mut d, p);
     match (p.basis) {
         Some(b) => { d.layout.basis = b; }
         null => {}
     }
     if (p.noShrink) {
         d.layout.noShrink = true;
+    }
+}
+
+/// Between two edges across from each other, a floating element with no size of its own fills what is between them. A
+/// size counts whichever of its styles gives it, the base or a variant, and the last position's edges count.
+fn fillBetweenEdges(d: borrow mut Decl, p: borrow Props) {
+    if (p.width != null || p.both != null) {
+        d.floating.ownWidth = true;
+        d.floating.inset.w = 0.0;
+    }
+    if (p.height != null || p.both != null) {
+        d.floating.ownHeight = true;
+        d.floating.inset.h = 0.0;
+    }
+    if (p.position == null) {
+        return;
+    }
+    if (!d.floating.ownWidth) {
+        if (p.leftSet && (p.right != 0.0 || p.insetRight) && !p.middleX) {
+            d.layout.width.kind = SizingKind.Grow;
+            d.floating.fillsWidth = true;
+            d.floating.inset.w = p.left + p.right;
+        } else if (d.floating.fillsWidth) {
+            d.layout.width.kind = SizingKind.Fit;
+            d.floating.fillsWidth = false;
+            d.floating.inset.w = 0.0;
+        }
+    }
+    if (!d.floating.ownHeight) {
+        if (p.topSet && (p.bottom != 0.0 || p.insetBottom) && !p.middleY) {
+            d.layout.height.kind = SizingKind.Grow;
+            d.floating.fillsHeight = true;
+            d.floating.inset.h = p.top + p.bottom;
+        } else if (d.floating.fillsHeight) {
+            d.layout.height.kind = SizingKind.Fit;
+            d.floating.fillsHeight = false;
+            d.floating.inset.h = 0.0;
+        }
     }
 }
 
@@ -1437,11 +1481,13 @@ public struct Style {
     public fn top(this, v: f32) -> Style {
         var s = this;
         s.props.top = v;
+        s.props.topSet = true;
         return s;
     }
     public fn left(this, v: f32) -> Style {
         var s = this;
         s.props.left = v;
+        s.props.leftSet = true;
         return s;
     }
     public fn right(this, v: f32) -> Style {

@@ -45,7 +45,9 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.8.0 wh
 - **A loop of your own from before 0.7.0 takes far more memory.** Give the raster its buffers with
   [`RasterStorage`](./desktop.md#the-raster), as `runApp` does: one program went from about 400 MB to 95 MB on Linux.
 - **A frame with more elements than `AppRoom.elements` is not laid out at all.** Ask for more room at the start.
-- **`absolute()` or `fixed()` together with `clip()`** clips everything declared after it. Put the clip on an inner element.
+- **In 0.8.0 and before, `absolute()` or `fixed()` together with `clip()`**, inside a panel that clips or scrolls, leaves the
+  panel's clip in force for everything declared after the panel. Put the clip on an inner element. After it, that is not
+  needed.
 - **`keyContext` comes before `registerFocusable`** for the same element. The other way round its keys do nothing.
 - **Before 0.8.0 the space bar reaches no key binding.** From it, `ctrl-space` works.
 - **In 0.8.0 and before, a key with an action also does what it does without.** A binding with Alt types its letter, and
@@ -57,6 +59,10 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.8.0 wh
   field. After it, they go to the ends of the line and of the text.
 - **In 0.8.0 and before, the wheel's sideways part is dropped**, and a panel that scrolls only sideways keeps the wheel from
   the list it stands in. After it, neither is so.
+- **In 0.8.0 and before, a list's rows that are drag sources take the list along** when the mouse drags one. After it, the
+  list stays, and the wheel scrolls it.
+- **In 0.8.0 and before, `ui.scrollTo` does nothing for a list that is not open yet**, so one that was hidden shows its top
+  for a frame. After it, the list opens where it was told.
 - **Copy and paste through a control end at 16 KiB.** For more, use the window's own `clipboardText`.
 - **`borderR` then `borderB` leaves only the line below.** Use `borderSides` for both.
 - **A list forgets its place** in the first frame that does not show it.

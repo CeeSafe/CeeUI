@@ -258,6 +258,17 @@ is drawn over them.
 anchored to the right edge, and one with a `bottom` offset to the bottom edge; otherwise it is anchored to the left
 and the top.
 
+With both `left` and `right`, and no width of its own, it fills what is between them, and so with `top` and `bottom` and its
+height. A width that is given stays, and the element is at the right.
+
+```ceesafe frame
+ui.open(Style.box().w(Size.fixed(200.0)).h(Size.fixed(100.0)).bg(SLATE_800));
+// A strip along the bottom, 8 points from three edges: 184 points wide.
+ui.open(Style.box().absolute().left(8.0).right(8.0).bottom(8.0).h(Size.fixed(20.0)).bg(AMBER_500));
+ui.close();
+ui.close();
+```
+
 ```ceesafe frame
 ui.open(Style.box().id("avatar").w(Size.fixed(48.0)).h(Size.fixed(48.0)).bg(SLATE_700).rounded(Radius.Full));
 // A badge over the avatar's top right corner.
@@ -329,6 +340,7 @@ take the name:
 |---|---|
 | `ui.scrollOffset(name)` | The container's scroll position, a `Vec2` |
 | `ui.scrollBy(name, dx, dy)` | Scrolls by that many points |
+| `ui.scrollTo(name, x, y)` | Scrolls to that point of the content; a container that is not open yet begins there |
 | `ui.scrollToTop(name)` | Scrolls to the start |
 | `ui.scrollToBottom(name)` | Scrolls to the end |
 | `ui.stickToBottom(name)` | Called in each frame, after the panel: while it shows its end, it stays there as its content grows or its box shrinks |

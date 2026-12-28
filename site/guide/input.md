@@ -325,7 +325,8 @@ The user scrolls it in these ways:
 | A finger's pan | Scrolls along the pan's axis, and its release flings the content |
 
 `Style.noDragScroll()` turns the mouse's drag off for a panel, so a drag in it can select text. The wheel, the
-scroll bar and a finger still scroll it.
+scroll bar and a finger still scroll it. A press on a [drag source](#drag-and-drop) drags that, and leaves the panel where
+it is.
 
 A frame reads and moves the offset by the container's name:
 
@@ -333,12 +334,16 @@ A frame reads and moves the offset by the container's name:
 |---|---|
 | `ui.scrollOffset(name)` | The offset as a `Vec2`: 0 at the start, negative as the content moves up or left |
 | `ui.scrollBy(name, dx, dy)` | Moves by a delta, clamped to the content |
+| `ui.scrollTo(name, x, y)` | Puts the content's point (`x`, `y`) at the top left; a container that is not open yet begins there |
 | `ui.scrollIntoView(name, top, bottom)` | Scrolls as little as shows the content's rows from `top` to `bottom` |
 | `ui.scrollToTop(name)` | To the start |
 | `ui.scrollToBottom(name)` | To the end |
 | `ui.stickToBottom(name)` | Called in each frame: stays at the end, while it is there, as the content grows |
 
 `top` and `bottom` are in points from the top of the content.
+
+A container's offset is forgotten in the first frame that does not show it. To bring a hidden list back where it was, keep
+its offset and call `scrollTo` before the list is opened, in the same frame or in the one before.
 
 ```ceesafe frame
 if (ui.keyHit(Key.PageDown)) {
