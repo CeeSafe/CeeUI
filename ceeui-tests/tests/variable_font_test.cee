@@ -80,3 +80,23 @@ fn aVariableFaceIsDrawnAtItsWeight() -> Result<void, TestFailure> {
     let j = weightInk("J", 900)?;
     return Check.isTrue(j[0] >= 108 && j[0] <= 110, "the composite's component moved and varied");
 }
+
+/// macOS's Skia: its weights go from about 0.5 to 3.2, and every one of ours would be its heaviest.
+@test
+fn anAxisWithAnotherScaleIsLeftAlone() -> Result<void, TestFailure> {
+    var font = readFile("fixtures/fonts/var.ttf");
+    let fvar = findTable(font.view(), ['f', 'v', 'a', 'r']) ?? { return Check.fail("the fixture has the table"); };
+    // The axis's least, usual and greatest value, in 16.16 numbers.
+    let values: [u8; 12] = [0, 0, 0x80, 0, 0, 1, 0, 0, 0, 3, 0x33, 0];
+    for (k in 0usize..12) {
+        font[fvar.offset + 16 + 4 + k] = values[k];
+    }
+    var storage = heap(8388608);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = smallRaster(memory, 65536);
+    Check.isTrue(ras.loadFont(1, font.view()) && ras.loadFont(2, font.view()), "loads")?;
+    Check.isTrue(!ras.setFontWeight(1, 400), "no weights in our numbers")?;
+    let left = edgesAt(mut ras, 1, 50);
+    let same = edgesAt(mut ras, 2, 50);
+    return Check.isTrue(left[1] > left[0] && left[0] == same[0] && left[1] == same[1], "as it is made");
+}

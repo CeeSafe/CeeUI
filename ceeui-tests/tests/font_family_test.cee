@@ -14,10 +14,14 @@ struct FaceLook {
     old: bool;
     /// It has the one weight, not an axis with all.
     fixed: bool;
+    /// It has characters for all ASCII letters, not for I and J alone.
+    letters: bool;
+    /// It is slanted by head's macStyle, whatever OS/2 says.
+    leans: bool;
 }
 
 fn faceLook(weight: u32, italic: bool) -> FaceLook =>
-    FaceLook { weight: weight, width: 5, italic: italic, old: false, fixed: false };
+    FaceLook { weight: weight, width: 5, italic: italic, old: false, fixed: false, letters: false, leans: false };
 
 fn pushBig(out: borrow mut Vector<u8>, value: usize, bytes: usize) {
     for (k in 0..bytes) {
@@ -99,6 +103,14 @@ fn putFace(
     pushBig(mut data, end + 78, 4);
     pushBig(mut data, table.length, 4);
     data.extend(plain.view()[begins..plain.length]);
+    // The first segment of the cmap (at 216, 32 further on by now): where it ends and starts. macStyle is 44 into head.
+    if (look.letters) {
+        data[242 + 32 + 1] = 'z';
+        data[248 + 32 + 1] = 'A';
+    }
+    if (look.leans) {
+        data[444 + 44 + 32 + 1] = 2;
+    }
     for (at in 0usize..39) {
         let value = match (at) {
             2 => look.weight,
@@ -151,11 +163,13 @@ fn aFamilyIsFoundByItsName() -> Result<void, TestFailure> {
     putFace(
         f,
         "/0.ttf",
-        FaceLook { weight: 600, width: 3, italic: false, old: false, fixed: false },
+        FaceLook { weight: 600, width: 3, italic: false, old: false, fixed: false, letters: false, leans: false },
         [1u32, 16][..],
         ["Test Sërif 𝔸 Narrow", "Test Sërif 𝔸"][..],
     )?;
-    putFace(f, "/old.ttf", FaceLook { weight: 400, width: 5, italic: false, old: true, fixed: false }, [1u32][..], ["Test Old"][..])?;
+    var old = faceLook(400, false);
+    old.old = true;
+    putFace(f, "/old.ttf", old, [1u32][..], ["Test Old"][..])?;
     var fonts = SystemFonts.create();
     finds(mut fonts, "Test Sërif 𝔸", 400, false, "/a.ttf")?;
     finds(mut fonts, " tEST sërif 𝔸 ", 700, false, "/b.ttf")?;
@@ -243,9 +257,9 @@ fn aFamilyWithoutRoomForAllFacesHasTheRegularOne() -> Result<void, TestFailure> 
 fn aFamilyWithoutABoldFaceIsThickened() -> Result<void, TestFailure> {
     let folder = searchedFolder()?;
     let f = folder.view();
-    let look = FaceLook { weight: 400, width: 5, italic: false, old: false, fixed: true };
+    let look = FaceLook { weight: 400, width: 5, italic: false, old: false, fixed: true, letters: false, leans: false };
     putFace(f, "/thin.ttf", look, [1u32][..], ["Test Thin"][..])?;
-    let heavy = FaceLook { weight: 700, width: 5, italic: false, old: false, fixed: true };
+    let heavy = FaceLook { weight: 700, width: 5, italic: false, old: false, fixed: true, letters: false, leans: false };
     putFace(f, "/h1.ttf", look, [1u32][..], ["Test Heavy"][..])?;
     putFace(f, "/h2.ttf", heavy, [1u32][..], ["Test Heavy"][..])?;
     var storage = heap(8388608);
@@ -297,4 +311,34 @@ fn aFamilyThatHasNoPlaceForAFaceLeavesNone() -> Result<void, TestFailure> {
     Check.isTrue(fonts.loaded == 0 && fonts.loadedFileCount() == 0, "nor is one counted")?;
     Check.isTrue(ras.unloadFont(id - 4), "a fourth")?;
     return Check.isTrue(fonts.loadFamily(mut ras, "Test Place", ids) && ras.hasFont(13), "four are enough");
+}
+
+/// Hoefler Text has a file of ornaments, by the wider of its two family names; Avenir Next's bold italic says that it is
+/// slanted in head only.
+@test
+fn aFamilysOrnamentsAreNotItsLetters() -> Result<void, TestFailure> {
+    let folder = searchedFolder()?;
+    let f = folder.view();
+    let signs = faceLook(400, false);
+    var text = signs;
+    text.letters = true;
+    putFace(f, "/1.ttf", signs, [1u32, 16][..], ["Test Text Ornaments", "Test Text"][..])?;
+    putFace(f, "/2.ttf", text, [1u32, 16][..], ["Test Text Swash", "Test Text"][..])?;
+    putFace(f, "/3.ttf", text, [1u32][..], ["Test Text"][..])?;
+    var heavy = text;
+    heavy.weight = 900;
+    putFace(f, "/4.ttf", heavy, [1u32, 16][..], ["Test Text Black", "Test Text"][..])?;
+    var leaning = text;
+    leaning.weight = 700;
+    leaning.leans = true;
+    putFace(f, "/5.ttf", leaning, [1u32][..], ["Test Text"][..])?;
+    putFace(f, "/6.ttf", signs, [1u32, 16][..], ["Test Signs Two", "Test Signs"][..])?;
+    var fonts = SystemFonts.create();
+    finds(mut fonts, "Test Text", 400, false, "/3.ttf")?;
+    finds(mut fonts, "Test Text", 900, false, "/4.ttf")?;
+    finds(mut fonts, "Test Text", 700, true, "/5.ttf")?;
+    finds(mut fonts, "Test Text", 700, false, "/4.ttf")?;
+    finds(mut fonts, "Test Text Ornaments", 400, false, "/1.ttf")?;
+    // Where no face has letters, one without them is the family's.
+    return finds(mut fonts, "Test Signs", 400, false, "/6.ttf");
 }

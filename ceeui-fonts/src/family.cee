@@ -14,6 +14,9 @@ const FAMILY_SLANT: f32 = 0.21;
 /// How much thicker the strokes get of a face that stands in for a missing bold one, in shares of the text's size.
 const FAMILY_BOLD: f32 = 0.04;
 
+/// The fewest characters below U+0100 that a face for text has: the ASCII letters.
+const LETTERS: u16 = 52;
+
 /// An installed font's face: what `SystemFonts.findFamily` found.
 public struct FontFile {
     /// The file, and which of its faces: `Raster.loadFontFace` takes the file's bytes and that number.
@@ -59,8 +62,9 @@ fn isNamed(text: Slice<u8>, wide: bool, name: Slice<u8>) -> bool {
 
 fn smallLetter(c: u32) -> u32 => if (c >= 'A' as u32 && c <= 'Z' as u32) c + 32 else c;
 
-/// What `name` is to the font with the name table `table`: 2 its family, 1 the name of this one face ("Menlo Bold", or
-/// "Menlo-Bold" as PostScript has it), 0 nothing.
+/// What `name` is to the font with the name table `table`: 3 its family, 2 the wider family of one that has its own (as
+/// "Hoefler Text" is to its ornaments), 1 the name of this one face ("Menlo Bold", or "Menlo-Bold" as PostScript has it),
+/// 0 nothing.
 fn nameRank(table: Slice<u8>, name: Slice<u8>) -> u32 {
     if (table.length < 6) {
         return 0;
@@ -74,7 +78,8 @@ fn nameRank(table: Slice<u8>, name: Slice<u8>) -> u32 {
         }
         // 1 is the family with four faces at most, 16 the one with all its weights.
         let kind: u32 = match (u16be(table, r + 6)) {
-            1 | 16 => 2,
+            1 => 3,
+            16 => 2,
             4 | 6 => 1,
             _ => 0,
         };
@@ -88,10 +93,10 @@ fn nameRank(table: Slice<u8>, name: Slice<u8>) -> u32 {
 }
 
 impl SystemFonts {
-    /// The installed font of the family `name`, as "Fira Code": of its faces, one of the usual width, then one slanted or
-    /// not as `italic` has it, then the one nearest `weight` (400 regular, 700 bold). The answer's own `weight` and
-    /// `italic` tell how near that is. The whole name of a face, as "Menlo Bold", gives that face. Large and small ASCII
-    /// letters are the same. Null when no installed font has the name; fonts of colour bitmaps are left out.
+    /// The installed font of the family `name`, as "Fira Code": of its faces, one with letters, then one of the usual width,
+    /// then one slanted or not as `italic` has it, then the one nearest `weight` (400 regular, 700 bold). The answer's own
+    /// `weight` and `italic` tell how near that is. The whole name of a face, as "Menlo Bold", gives that face. Large and
+    /// small ASCII letters are the same. Null when no installed font has the name; fonts of colour bitmaps are left out.
     ///
     /// The first call reads the system's font folders, if no character was missing before, and every call reads the
     /// names in all fonts: ask when a setting changes, not in every frame.
@@ -172,9 +177,11 @@ impl SystemFonts {
         return true;
     }
 
-    /// The catalog's faces of the family `name`, or where there is none, those with this name of their own.
+    /// The catalog's faces of the family `name`, those before the others that have no narrower family; or where there is
+    /// none, those with this name of their own.
     fn facesNamed(borrow mut this, name: StringView) -> Vector<usize> {
         var families = Vector<usize>.create();
+        var wider = Vector<usize>.create();
         var single = Vector<usize>.create();
         let wanted = name.trim().bytes();
         if (wanted.length == 0) {
@@ -198,11 +205,13 @@ impl SystemFonts {
                 continue;
             }
             match (nameRank(table.view(), wanted)) {
-                2 => { families.push(k); }
+                3 => { families.push(k); }
+                2 => { wider.push(k); }
                 1 => { single.push(k); }
                 _ => {}
             }
         }
+        families.extend(wider.view());
         return if (families.length > 0) families else single;
     }
 
@@ -217,7 +226,9 @@ impl SystemFonts {
             let off = (if (heavier) f.weight - weight else weight - f.weight).min(4000) * 2 +
                 (if (heavier != (weight > 500)) 1u32 else 0);
             let odd = if (f.width > 5) f.width - 5 else 5 - f.width;
-            let far = odd * 100000 + (if (f.italic != italic) 10000u32 else 0) + off;
+            // "Hoefler Text" has a face of ornaments too.
+            let signs = if (f.coverage[0] < LETTERS) 1000000u32 else 0;
+            let far = signs + odd * 100000 + (if (f.italic != italic) 10000u32 else 0) + off;
             if (best == null || far < least) {
                 best = k;
                 least = far;

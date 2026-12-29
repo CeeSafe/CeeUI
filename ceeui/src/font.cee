@@ -56,6 +56,9 @@ public struct FontInfo {
     slant: f32;
     /// How much thicker its strokes are than they are made, in ems (Raster.setFontBold); 0 as they are made.
     thick: f32;
+    /// The least and the greatest glyph of its block elements (blockRange), which stay as they are made; 1 and 0 for none.
+    firstBlock: u32;
+    lastBlock: u32;
 }
 
 /// One glyph's outline in font units (y already flipped, as ThorVG builds it): ops 0 = move, 1 = line,
@@ -178,9 +181,42 @@ fn thickened(xs: Slice<f32>, ys: Slice<f32>, p: usize, by: f32) -> Vec2 {
     return Vec2 { x: (iy + oy) * signed, y: 0.0 - (ix + ox) * signed };
 }
 
-/// Makes `o`, a glyph of a font as it is made, what the font is set to: bolder first, as the lean is of the whole.
-fn styleOutline(o: borrow mut GlyphOutline, f: FontInfo) {
-    thickenOutline(mut o, f.thick * f.unitsPerEm * 0.5);
+/// The block elements, U+2580 to U+259F: halves, eighths and shades of a cell, which fill it edge to edge.
+const BLOCKS_FROM: u32 = 0x2580;
+const BLOCKS_TO: u32 = 0x259F;
+
+/// The least and the greatest glyph that the face has for a block element; 1 and 0 when it has none.
+fn blockRange(d: Slice<u8>, f: FontInfo) -> [u32; 2] {
+    var range = [INVALID_GLYPH, 0u32];
+    for (cp in BLOCKS_FROM..BLOCKS_TO + 1) {
+        let g = glyphIndex(d, f, cp);
+        if (g != 0 && g != INVALID_GLYPH) {
+            range[0] = range[0].min(g);
+            range[1] = range[1].max(g);
+        }
+    }
+    return if (range[1] == 0) [1u32, 0] else range;
+}
+
+/// Whether `glyph` is one of a block element.
+fn isBlock(d: Slice<u8>, f: FontInfo, glyph: u32) -> bool {
+    if (glyph < f.firstBlock || glyph > f.lastBlock) {
+        return false;
+    }
+    for (cp in BLOCKS_FROM..BLOCKS_TO + 1) {
+        if (glyphIndex(d, f, cp) == glyph) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Makes `o`, `glyph` of a font as it is made, what the font is set to: bolder first, as the lean is of the whole. A block
+/// element gets no bolder: a shade would close to a full block, and a half would reach into the next cell.
+fn styleOutline(o: borrow mut GlyphOutline, d: Slice<u8>, f: FontInfo, glyph: u32) {
+    if (f.thick != 0.0 && !isBlock(d, f, glyph)) {
+        thickenOutline(mut o, f.thick * f.unitsPerEm * 0.5);
+    }
     slantOutline(mut o, f.slant);
 }
 
@@ -331,9 +367,11 @@ public fn parseFontFace(d: Slice<u8>, face: u32) -> FontInfo? {
     if (!valid(d, hmtx, (hmtxs as usize) * 4)) {
         return null;
     }
-    let kern = tableOffset(d, dir, ['k', 'e', 'r', 'n']);
+    // Version 0 is Microsoft's and OpenType's. Apple's own, 1.0 in 32 bits (Helvetica, Times, Geeza Pro), has other headers
+    // and is not read: such a font is drawn without this kerning.
+    var kern = tableOffset(d, dir, ['k', 'e', 'r', 'n']);
     if (kern != 0 && (!valid(d, kern, 4) || u16at(d, kern) != 0)) {
-        return null;
+        kern = 0;
     }
     let loca = tableOffset(d, dir, ['l', 'o', 'c', 'a']);
     let glyf = tableOffset(d, dir, ['g', 'l', 'y', 'f']);
@@ -387,6 +425,8 @@ public fn parseFontFace(d: Slice<u8>, face: u32) -> FontInfo? {
         coords: [0.0f32; 16],
         slant: 0.0,
         thick: 0.0,
+        firstBlock: 1,
+        lastBlock: 0,
     };
 }
 

@@ -327,11 +327,15 @@ fn applyMorx(d: Slice<u8>, f: FontInfo, morx: usize, b: borrow mut LayoutBuffer)
             let size = u32at(d, st) as usize;
             let coverage = u32at(d, st + 4);
             let enabled = (u32at(d, st + 8) & flags) != 0;
-            // Horizontal text only; a subtable for descending order runs over the glyphs reversed.
+            // Horizontal text only.
             let horizontal = (coverage & 0x80000000) == 0 || (coverage & 0x20000000) != 0;
             if (enabled && horizontal) {
                 {
-                    let reverse = (coverage & 0x40000000) != 0;
+                    // The buffer is in the order of the text. A subtable is for the order on the screen, from the left or,
+                    // for descending order, from the right; or, if it says logical order, for that of the text.
+                    let backwards = (coverage & 0x40000000) != 0;
+                    let logical = (coverage & 0x10000000) != 0;
+                    let reverse = if (logical) backwards else backwards != b.rtl;
                     if (reverse) {
                         reverseBuffer(b);
                     }

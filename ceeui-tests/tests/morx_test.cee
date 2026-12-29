@@ -88,3 +88,27 @@ fn aWidthIsMeasuredAnewWithAnotherFont() -> Result<void, TestFailure> {
     Check.isTrue(ras.measure("A".bytes(), TextConfig.of(100.0)).w == 100.0, "the A of the other font")?;
     return Check.isTrue(ras.measure("A".bytes(), TextConfig.of(20.0)).w == 20.0, "and the smaller one");
 }
+
+/// Geeza Pro makes lam and alef one glyph by the order on the screen, where the alef is at the left.
+@test
+fn aLigatureIsForTheOrderOnTheScreen() -> Result<void, TestFailure> {
+    var font = readFile("fixtures/fonts/ligature.ttf");
+    let morx = findTable(font.view(), ['m', 'o', 'r', 'x']) ?? { return Check.fail("the fixture has the table"); };
+    // The first byte of its subtable's coverage: 0x40 is descending order, 0x10 the order of the text.
+    let coverage = morx.offset + 8 + 16 + 4;
+    for (kind in [0x00u8, 0x40, 0x10, 0x50]) {
+        font[coverage] = kind;
+        var storage = heap(8388608);
+        let memory = FixedBufferAllocator.over(mut storage.viewMut());
+        var ras = smallRaster(memory, 65536);
+        Check.isTrue(ras.loadFont(0, font.view()), "loads")?;
+        var out = [ShapedGlyph { font: 0, glyph: 0, x: 0.0, y: 0.0, cluster: 0, advance: 0.0 }; 4];
+        // Alef and beh are its A and B. Arabic runs to the left: the second letter stands at the left of the first.
+        let alefFirst = ras.shapeRun("\u{0627}\u{0628}".bytes(), 0, 100.0, 0.0, mut out[..])!.count;
+        let behFirst = ras.shapeRun("\u{0628}\u{0627}".bytes(), 0, 100.0, 0.0, mut out[..])!.count;
+        let joinsAlefFirst = kind == 0x40 || kind == 0x10;
+        Check.equalU64(if (joinsAlefFirst) 1 else 2, alefFirst as u64)?;
+        Check.equalU64(if (joinsAlefFirst) 2 else 1, behFirst as u64)?;
+    }
+    return Ok();
+}

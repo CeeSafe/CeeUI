@@ -279,7 +279,8 @@ public fn leanRegular(raster: borrow mut Raster) -> bool {
 ```
 
 From 0.12.0, `raster.setFontBold(id, ems)` thickens the strokes of the font loaded as `id` by `ems` of the text's size,
-for a font that has no bold face. Letters stay as far apart as they were, so a monospaced font keeps its columns:
+for a font that has no bold face. Letters stay as far apart as they were, so a monospaced font keeps its columns,
+and block elements (`U+2580` to `U+259F`) stay as they are:
 
 ```ceesafe
 import ceeui;
