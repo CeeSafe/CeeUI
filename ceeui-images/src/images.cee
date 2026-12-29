@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: MIT
+// Image files of more kinds than CeeUI reads by itself: WebP (webp.cee), and the icons and cursors of Windows
+// (icon.cee). The functions here take any file: PNG, JPEG, GIF and BMP go to CeeUI's own decoder. They allocate, so they
+// are for loading, not for a frame.
+
+import ceeui;
+
+/// The size of an image in a file, in pixels.
+public struct ImageFileSize {
+    public w: usize;
+    public h: usize;
+}
+
+/// An image read from a file: `w * h` pixels, row by row from the top, each 0xAABBGGRR with straight alpha, as
+/// `Raster.imagePixelsMut` holds them.
+public struct ImageFile {
+    public w: usize;
+    public h: usize;
+    public pixels: Vector<u32>;
+}
+
+/// The size of the image in a WebP, ICO, CUR, PNG, JPEG, GIF or BMP file, without decoding it. Of an ICO or a CUR it is
+/// that of the largest image, which is the one that is read; of a WebP that moves, that of its canvas.
+public fn imageFileSize(bytes: Slice<u8>) -> Result<ImageFileSize, ImageError> {
+    if (isWebp(bytes)) {
+        let (w, h) = webpSize(bytes) ?? { return Err(ImageError.Corrupt); };
+        return Ok(ImageFileSize { w: w, h: h });
+    }
+    match (largestIcon(bytes)) {
+        Some(icon) => { return Ok(sizeOfIcon(icon) ?? { return Err(ImageError.Corrupt); }); }
+        null => {}
+    }
+    let info = imageInfo(bytes)?;
+    return Ok(ImageFileSize { w: info.w, h: info.h });
+}
+
+/// Reads the image in a file of any kind that `imageFileSize` takes. Of a file that moves, the first frame is read.
+/// An image of more than `mostPixels` is not read (`ImageError.TooSmall`), as a small file can say that it is huge: the
+/// default is 64 million, for which the pixels take 256 MB.
+public fn readImageFile(bytes: Slice<u8>, mostPixels: usize = 67108864) -> Result<ImageFile, ImageError> {
+    let size = imageFileSize(bytes)?;
+    if (size.w as u64 * size.h as u64 > mostPixels as u64) { return Err(ImageError.TooSmall); }
+    if (isWebp(bytes)) {
+        let pixels = webpPoints(bytes) ?? { return Err(ImageError.Corrupt); };
+        return Ok(ImageFile { w: size.w, h: size.h, pixels: pixels });
+    }
+    let pixels = match (largestIcon(bytes)) { Some(icon) => pointsOfIcon(icon)?, null => plainPoints(bytes)? };
+    return Ok(ImageFile { w: size.w, h: size.h, pixels: pixels });
+}
+
+/// Reads the image in a file into the raster under `handle`, as `loadImage` does for the kinds that CeeUI reads by
+/// itself: `Style.image(handle)` then draws it. A file that cannot be read leaves the raster as it was.
+/// `ImageError.TooSmall` when the raster has no room for it (`RasterCapacity.images` and `imagePixels`).
+public fn loadImageFile(raster: borrow mut Raster, handle: u32, bytes: Slice<u8>) -> Result<ImageFileSize, ImageError> {
+    let file = readImageFile(bytes)?;
+    if (!raster.addImage(handle, file.w, file.h)) { return Err(ImageError.TooSmall); }
+    let pixels = raster.imagePixelsMut(handle) ?? { return Err(ImageError.TooSmall); };
+    pixels.copyFrom(file.pixels[..]);
+    return Ok(ImageFileSize { w: file.w, h: file.h });
+}
+
+/// What CeeUI's own decoder reads in a file.
+fn plainPoints(bytes: Slice<u8>) -> Result<Vector<u32>, ImageError> {
+    let info = imageInfo(bytes)?;
+    var scratch = Vector<u8>.create();
+    scratch.resize(info.scratchBytes, 0);
+    var points = Vector<u32>.create();
+    points.resize(info.w * info.h, 0);
+    let _ = decodeImage(bytes, mut points[..], mut scratch[..])?;
+    return Ok(points);
+}

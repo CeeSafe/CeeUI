@@ -15,8 +15,9 @@ ceeui_fonts = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.11.0", d
 ceeui_desktop = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.11.0", dir = "ceeui-desktop" }
 ```
 
-Name `ceeui-svg`, `ceeui-webview` and `ceeui-pdf` the same way if you use them. A project that needs what came after the newest release
-takes `branch = "main"`, whose newest commit `ceesafec fetch` writes into `ceesafe.lock`, until the next one. Commit the lock.
+Name `ceeui-svg`, `ceeui-webview` and `ceeui-pdf` the same way if you use them, and from 0.12.0 `ceeui-images`. A project
+that needs what came after the newest release takes `branch = "main"`,
+whose newest commit `ceesafec fetch` writes into `ceesafe.lock`, until the next one. Commit the lock.
 Move on with a change of its own, run your tests, and read what was merged since.
 
 A project that will change CeeUI too can keep a clone beside its packages, and name it with `path`.
@@ -31,6 +32,7 @@ A project that will change CeeUI too can keep a clone beside its packages, and n
 | Text fields and editors | [Editing text](./editing.md) |
 | Shortcuts | [Actions and key bindings](./app.md#actions-and-key-bindings) |
 | Icons from SVG files | [`ceeui-svg`](./drawing.md#icons-from-svg-files) |
+| Images from WebP, ICO and CUR files | [`ceeui-images`](./drawing.md#webp-files-and-icons-of-windows) |
 | Work on threads | [`ceeui-tasks`](./app.md) |
 | Sites, and pages in HTML, drawn by the system's WebKit | [Web pages in a window](./web-pages.md) |
 | Only drawing and measuring text, for an engine or a layout of your own | `Raster`, `Command` and `TextMetrics` in `ceeui`, and `ceeui-fonts` |
@@ -100,6 +102,8 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.11.0 w
   From it, [`raster.setFontRise`](./text.md#icons-beside-letters) moves them.
 - **A font without a bold face has no bold text.** Before 0.12.0 its plain face stands in. From it, share that face and
   thicken it with [`raster.setFontBold`](./text.md#loading-fonts).
+- **`loadImage` reads no WebP and no ICO.** Before 0.12.0 a program needs a reader of its own. From it,
+  [`loadImageFile`](./drawing.md#webp-files-and-icons-of-windows) in `ceeui-images` reads them too.
 - **A border has one colour**, that of the last call. **Before 0.9.0 `borderR` then `borderB` leaves only the line
   below**: use `borderSides` for both. From it, each keeps the sides given before.
 - **A font cannot be found by its name.** Before 0.12.0 a program that lets people name one reads the names in the font

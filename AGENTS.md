@@ -19,6 +19,7 @@ The root is no package. Each directory with a `ceesafe.toml` is one, and command
 | Drawing on the GPU | `ceeui-hosts/gpu/` |
 | The window, the clipboard, a screen reader | `ceeui-desktop/` |
 | Icons from SVG files | `ceeui-svg/` |
+| WebP, ICO and CUR files | `ceeui-images/`; PNG, JPEG, GIF and BMP are in `ceeui/src/image*.cee` |
 | Web pages in a window | `ceeui-webview/` |
 | PDF files in a window | `ceeui-pdf/` |
 | A new app's files | `ceeui-pack/template/` |
@@ -32,6 +33,7 @@ Change the source and run the script. CI fails when `templates.cee` is not what 
 |---|---|
 | `ceeui-pack/src/templates.cee` | `python3 ceeui-pack/template/make_templates.py` |
 | `ceeui/src/symbols.cee` | `python3 tools/gen_symbols.py` |
+| `ceeui-images/src/webp_tables.cee` | `python3 tools/gen_webp_tables.py` |
 | `ceeui/src/unicode_data.cee`, `indic_data.cee`, `indic_machine_data.cee` | The scripts in `tools/unicode/` |
 
 ## Check a change

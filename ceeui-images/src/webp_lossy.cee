@@ -1,0 +1,749 @@
+// SPDX-License-Identifier: MIT
+// WebP with loss: one key frame of VP8 (RFC 6386). Each block of 16 by 16 points is foretold from those above and to the
+// left, and what the file says is added to that; then the edges between blocks are smoothed, and the colours, of
+// which there is one for four points, are spread between them as libwebp does it. A file is not trusted: whatever it
+// says gives a picture or null; one that ends too early goes on with zeros.
+
+/// Reads single answers, each with how likely a no is, of 256.
+struct Answers<region R> {
+    bytes: Slice<R, u8>;
+    at: usize;
+    value: u64;
+    range: u32;
+    /// So many bits of `value` are more than the eight in use; below zero there are too few.
+    more: i32;
+
+    fn on(bytes: Slice<R, u8>) -> Answers<R> => Answers { bytes: bytes, at: 0, value: 0, range: 255, more: -8 };
+
+    fn next(borrow mut this, no: u32) -> bool {
+        while (this.more < 0) {
+            let byte = if (this.at < this.bytes.length) this.bytes[this.at] else 0;
+            this.at += 1;
+            this.value = (this.value << 8) | byte as u64;
+            this.more += 8;
+        }
+        let split = 1 + (((this.range - 1) * no) >> 8);
+        let shift = truncate<u32>(this.more);
+        let yes = truncate<u32>(this.value >> shift) >= split;
+        if (yes) {
+            this.value -= (split as u64) << shift;
+            this.range -= split;
+        } else {
+            this.range = split;
+        }
+        while (this.range < 128) {
+            this.range <<= 1;
+            this.more -= 1;
+        }
+        return yes;
+    }
+
+    fn flag(borrow mut this) -> bool => this.next(128);
+
+    /// A number of so many bits, the highest first.
+    fn number(borrow mut this, bits: usize) -> i32 {
+        var all: i32 = 0;
+        for (_ in 0..bits) { all = all * 2 + (if (this.flag()) 1 else 0); }
+        return all;
+    }
+
+    /// The same with its sign behind it.
+    fn signed(borrow mut this, bits: usize) -> i32 {
+        let size = this.number(bits);
+        return if (this.flag()) -size else size;
+    }
+
+    /// One that is told only when it is not 0.
+    fn maybe(borrow mut this, bits: usize) -> i32 => if (this.flag()) this.signed(bits) else 0;
+}
+
+/// Points of one sort, as how light they are, in rows of `wide`.
+struct Plane {
+    points: Vector<u8>;
+    wide: usize;
+
+    fn of(wide: usize, high: usize) -> Plane {
+        var points = Vector<u8>.create();
+        points.resize(wide * high, 0);
+        return Plane { points: points, wide: wide };
+    }
+
+    fn get(borrow this, at: usize) -> i32 => this.points[at] as i32;
+
+    fn set(borrow mut this, at: usize, value: i32) { this.points[at] = truncate<u8>(value.max(0).min(255)); }
+}
+
+/// How far the steps of a segment go, first and others: light, light of light, and colours.
+struct StepSizes {
+    light: [i32; 2];
+    second: [i32; 2];
+    colour: [i32; 2];
+
+    fn of(quality: i32, changes: borrow [i32; 5]) -> StepSizes {
+        let at = (change: i32) => truncate<usize>((quality + change).max(0).min(127));
+        return StepSizes {
+            light: [STEPS_FIRST[at(changes[0])], STEPS_REST[at(0)]],
+            second: [STEPS_FIRST[at(changes[1])] * 2, (STEPS_REST[at(changes[2])] * 155 / 100).max(8)],
+            colour: [STEPS_FIRST[at(changes[3]).min(117)], STEPS_REST[at(changes[4])]],
+        };
+    }
+}
+
+/// How strongly the edges of a block are smoothed.
+struct Smooths {
+    /// 0 for not at all.
+    limit: i32;
+    inner: i32;
+    /// A step so large counts as one of the picture's own.
+    high: i32;
+    /// Between the small blocks too.
+    within: bool;
+}
+
+// The sorts of a small block, in the order of `SORT_CHANCES`; the first four are those of a whole one too.
+const SORT_MEAN: u8 = 0;
+const SORT_SLOPE: u8 = 1;
+const SORT_DOWN: u8 = 2;
+const SORT_ACROSS: u8 = 3;
+
+static BANDS: [u8; 17] = [0, 1, 2, 3, 6, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7, 0];
+static ZIGZAG: [u8; 16] = [0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15];
+static LARGE_THIRD: [u32; 3] = [173, 148, 140];
+static LARGE_FOURTH: [u32; 4] = [176, 155, 140, 135];
+static LARGE_FIFTH: [u32; 5] = [180, 157, 141, 134, 130];
+static LARGE_SIXTH: [u32; 11] = [254, 254, 243, 230, 196, 177, 153, 140, 133, 130, 129];
+
+fn largeNumber<region R>(from: borrow mut Answers<R>, chances: Slice<u8>, at: usize) -> i32 {
+    let chance = (i: usize) => chances[at + i] as u32;
+    if (!from.next(chance(3))) {
+        if (!from.next(chance(4))) { return 2; }
+        return if (from.next(chance(5))) 4 else 3;
+    }
+    if (!from.next(chance(6))) {
+        if (!from.next(chance(7))) { return if (from.next(159)) 6 else 5; }
+        let two = if (from.next(165)) 9 else 7;
+        return two + (if (from.next(145)) 1 else 0);
+    }
+    let upper = from.next(chance(8));
+    let lower = from.next(chance(if (upper) 10 else 9));
+    let sort: usize = (if (upper) 2 else 0) + (if (lower) 1 else 0);
+    let more = match (sort) { 0 => LARGE_THIRD[..], 1 => LARGE_FOURTH[..], 2 => LARGE_FIFTH[..], _ => LARGE_SIXTH[..] };
+    var all: i32 = 0;
+    for (one in more) { all = all * 2 + (if (from.next(one)) 1 else 0); }
+    return all + 3 + truncate<i32>(8usize << sort);
+}
+
+/// Reads the numbers of a small block from the place `start` on into `into`; the place after the last of them.
+fn blockNumbers<region R>(
+    from: borrow mut Answers<R>, chances: Slice<u8>, sort: usize, around: usize, steps: [i32; 2], start: usize,
+    into: SliceMut<i32>,
+) -> usize {
+    let place = (n: usize, near: usize) => ((sort * 8 + BANDS[n] as usize) * 3 + near) * 11;
+    var n = start;
+    var at = place(n, around);
+    while (n < 16) {
+        if (!from.next(chances[at] as u32)) { return n; }
+        while (!from.next(chances[at + 1] as u32)) {
+            n += 1;
+            if (n == 16) { return 16; }
+            at = place(n, 0);
+        }
+        var value: i32 = 1;
+        var near: usize = 1;
+        if (from.next(chances[at + 2] as u32)) {
+            value = largeNumber(mut from, chances, at);
+            near = 2;
+        }
+        let step = steps[if (n > 0) 1 else 0];
+        // Only a file that is wrong has larger ones than fit.
+        into[ZIGZAG[n] as usize] = truncate<i16>((if (from.flag()) -value else value) * step) as i32;
+        n += 1;
+        at = place(n, near);
+    }
+    return 16;
+}
+
+/// `value` by 2 to the power of `bits`, rounded down.
+fn halved(value: i32, bits: u32) -> i32 {
+    let size = truncate<i32>(1u32 << bits);
+    return if (value >= 0) value / size else -((size - 1 - value) / size);
+}
+
+fn byCosine(value: i32) -> i32 => halved(value.wrappingMul(20091), 16) + value;
+
+fn bySine(value: i32) -> i32 => halved(value.wrappingMul(35468), 16);
+
+/// Adds what 16 numbers stand for to the 4 by 4 points at `at`.
+fn addWaves(plane: borrow mut Plane, at: usize, numbers: Slice<i32>) {
+    var half: [i32; 16] = [0; 16];
+    for (i in 0..4) {
+        let a = numbers[i] + numbers[8 + i];
+        let b = numbers[i] - numbers[8 + i];
+        let c = bySine(numbers[4 + i]) - byCosine(numbers[12 + i]);
+        let d = byCosine(numbers[4 + i]) + bySine(numbers[12 + i]);
+        half[i * 4] = a + d;
+        half[i * 4 + 1] = b + c;
+        half[i * 4 + 2] = b - c;
+        half[i * 4 + 3] = a - d;
+    }
+    for (y in 0..4) {
+        let a = half[y] + 4 + half[8 + y];
+        let b = half[y] + 4 - half[8 + y];
+        let c = bySine(half[4 + y]) - byCosine(half[12 + y]);
+        let d = byCosine(half[4 + y]) + bySine(half[12 + y]);
+        let row = at + y * plane.wide;
+        plane.set(row, plane.get(row) + halved(a + d, 3));
+        plane.set(row + 1, plane.get(row + 1) + halved(b + c, 3));
+        plane.set(row + 2, plane.get(row + 2) + halved(b - c, 3));
+        plane.set(row + 3, plane.get(row + 3) + halved(a - d, 3));
+    }
+}
+
+/// The first numbers of the 16 small blocks, from the block that has them together.
+fn spreadFirsts(numbers: borrow [i32; 16], into: SliceMut<i32>) {
+    var half: [i32; 16] = [0; 16];
+    for (i in 0..4) {
+        let a = numbers[i] + numbers[12 + i];
+        let b = numbers[4 + i] + numbers[8 + i];
+        let c = numbers[4 + i] - numbers[8 + i];
+        let d = numbers[i] - numbers[12 + i];
+        half[i] = a + b;
+        half[8 + i] = a - b;
+        half[4 + i] = d + c;
+        half[12 + i] = d - c;
+    }
+    for (i in 0..4) {
+        let first = half[i * 4] + 3;
+        let a = first + half[i * 4 + 3];
+        let b = half[i * 4 + 1] + half[i * 4 + 2];
+        let c = half[i * 4 + 1] - half[i * 4 + 2];
+        let d = first - half[i * 4 + 3];
+        into[i * 64] = halved(a + b, 3);
+        into[i * 64 + 16] = halved(d + c, 3);
+        into[i * 64 + 32] = halved(a - b, 3);
+        into[i * 64 + 48] = halved(d - c, 3);
+    }
+}
+
+/// Foretells a block of `size` points each way whose first one is at (`x`, `y`).
+fn foretell(plane: borrow mut Plane, x: usize, y: usize, size: usize, sort: u8) {
+    let at = y * plane.wide + x;
+    if (sort == SORT_MEAN) {
+        var sum: i32 = 0;
+        var many: usize = 0;
+        if (y > 0) {
+            for (i in 0..size) { sum += plane.get(at - plane.wide + i); }
+            many += size;
+        }
+        if (x > 0) {
+            for (i in 0..size) { sum += plane.get(at + i * plane.wide - 1); }
+            many += size;
+        }
+        let half = truncate<i32>(many / 2);
+        let mean = if (many == 0) 128 else (sum + half) / (half * 2);
+        for (r in 0..size) { for (c in 0..size) { plane.set(at + r * plane.wide + c, mean); } }
+        return;
+    }
+    let corner = if (y == 0) 127 else if (x == 0) 129 else plane.get(at - plane.wide - 1);
+    for (r in 0..size) {
+        let left = if (x > 0) plane.get(at + r * plane.wide - 1) else 129;
+        for (c in 0..size) {
+            let top = if (y > 0) plane.get(at - plane.wide + c) else 127;
+            let value = if (sort == SORT_DOWN) top else if (sort == SORT_ACROSS) left else left + top - corner;
+            plane.set(at + r * plane.wide + c, value);
+        }
+    }
+}
+
+fn meanOfTwo(a: i32, b: i32) -> i32 => (a + b + 1) / 2;
+
+fn meanOfThree(a: i32, b: i32, c: i32) -> i32 => (a + 2 * b + c + 2) / 4;
+
+/// The same for a small one. `edge` are the four points to the left from the lowest one up, the corner, and eight above.
+fn foretellSmall(plane: borrow mut Plane, at: usize, sort: u8, edge: borrow [i32; 13]) {
+    let two = (i: usize) => meanOfTwo(edge[i], edge[i + 1]);
+    let three = (i: usize) => meanOfThree(edge[i], edge[i + 1], edge[i + 2]);
+    var sum: i32 = 4;
+    for (i in 0..4) { sum += edge[i] + edge[5 + i]; }
+    for (y in 0..4) {
+        for (x in 0..4) {
+            let value = match (sort) {
+                SORT_MEAN => sum / 8,
+                SORT_SLOPE => edge[3 - y] + edge[5 + x] - edge[4],
+                SORT_DOWN => three(4 + x),
+                SORT_ACROSS => if (y == 3) meanOfThree(edge[1], edge[0], edge[0]) else three(2 - y),
+                // Down to the right.
+                4 => three(3 + x - y),
+                // The same, but steeper.
+                5 => if (y >= 2 * x + 2) three(4 + 2 * x - y)
+                    else if (y & 1 == 0) two(4 + x - y / 2)
+                    else three(3 + x - y / 2),
+                // Down to the left.
+                6 => if (x + y == 6) meanOfThree(edge[11], edge[12], edge[12]) else three(5 + x + y),
+                // The same, but steeper.
+                7 => if (x == 3 && y >= 2) three(7 + y) else if (y & 1 == 0) two(
+                    5 + x + y / 2,
+                ) else three(5 + x + y / 2),
+                // The same as 5, but flatter.
+                8 => if (x >= 2 * y + 2) three(2 + x)
+                    else if (x & 1 == 0) two(3 + x / 2 - y)
+                    else three(3 + x / 2 - y),
+                // Up to the right.
+                _ => {
+                    let i = x + 2 * y;
+                    if (i > 5) edge[0]
+                        else if (i == 5) meanOfThree(edge[1], edge[0], edge[0])
+                        else if (i & 1 == 0) two(2 - i / 2)
+                        else three(1 - i / 2)
+                }
+            };
+            plane.set(at + y * plane.wide + x, value);
+        }
+    }
+}
+
+/// The answers of the file about one block.
+struct BlockSorts {
+    segment: usize;
+    /// Nothing follows but what was foretold.
+    bare: bool;
+    /// In 16 small blocks, each with its own sort.
+    small: bool;
+    whole: u8;
+    sorts: [u8; 16];
+    colours: u8;
+}
+
+/// What is read at the beginning of a frame, and the picture as it comes about.
+struct LossyFrame {
+    across: usize;
+    down: usize;
+    light: Plane;
+    /// Blue less light, and red less light.
+    blue: Plane;
+    red: Plane;
+    chances: Vector<u8>;
+    segmented: bool;
+    ways: [u32; 3];
+    steps: Vector<StepSizes>;
+    /// For each segment, first for blocks as a whole and then for those in small ones.
+    smooths: Vector<Smooths>;
+    simple: bool;
+    /// How likely a block is not bare; 0 when no block tells.
+    fuller: u32;
+}
+
+fn smoothsOf(level: i32, sharp: i32) -> Smooths {
+    let base = level.max(0).min(63);
+    var inner = base;
+    if (sharp > 0) { inner = (inner / (if (sharp > 4) 4 else 2)).min(9 - sharp); }
+    inner = inner.max(1);
+    return Smooths {
+        limit: if (base == 0) 0 else 2 * base + inner,
+        inner: inner,
+        high: if (base >= 40) 2 else if (base >= 15) 1 else 0,
+        within: false,
+    };
+}
+
+impl LossyFrame {
+    /// Reads the head of a frame; `sizes` gets how many parts the numbers are in.
+    fn from<region R>(head: borrow mut Answers<R>, wide: usize, high: usize, parts: borrow mut usize) -> LossyFrame {
+        let across = (wide + 15) / 16;
+        let down = (high + 15) / 16;
+        let _ = head.number(2);
+        let segmented = head.flag();
+        var renews = false;
+        var instead = false;
+        var qualities: [i32; 4] = [0; 4];
+        var levels: [i32; 4] = [0; 4];
+        var ways: [u32; 3] = [255; 3];
+        if (segmented) {
+            renews = head.flag();
+            if (head.flag()) {
+                instead = head.flag();
+                for (i in 0..4) { qualities[i] = head.maybe(7); }
+                for (i in 0..4) { levels[i] = head.maybe(6); }
+            }
+            if (renews) { for (i in 0..3) { if (head.flag()) { ways[i] = truncate<u32>(head.number(8)); } } }
+        }
+        let simple = head.flag();
+        let level = head.number(6);
+        let sharp = head.number(3);
+        var forFrame: i32 = 0;
+        var forSmall: i32 = 0;
+        if (head.flag() && head.flag()) {
+            for (i in 0..8) {
+                if (!head.flag()) { continue; }
+                let change = head.signed(6);
+                if (i == 0) { forFrame = change; }
+                if (i == 4) { forSmall = change; }
+            }
+        }
+        parts = 1usize << truncate<usize>(head.number(2));
+        let quality = head.number(7);
+        var changes: [i32; 5] = [0; 5];
+        for (i in 0..5) { changes[i] = head.maybe(4); }
+        var steps = Vector<StepSizes>.create();
+        var smooths = Vector<Smooths>.create();
+        for (i in 0..4) {
+            let own = if (!segmented) quality else if (instead) qualities[i] else quality + qualities[i];
+            steps.push(StepSizes.of(own.max(0).min(127), changes));
+            let strong = (if (!segmented) level else if (instead) levels[i] else level + levels[i]) + forFrame;
+            smooths.push(smoothsOf(strong, sharp));
+            smooths.push(smoothsOf(strong + forSmall, sharp));
+        }
+        if (level == 0) { for (i in 0..8) { smooths[i].limit = 0; } }
+        let _ = head.flag();
+        var chances = Vector<u8>.create();
+        for (i in 0..CHANCES.length) {
+            chances.push(if (head.next(RENEWALS[i] as u32)) truncate<u8>(head.number(8)) else CHANCES[i]);
+        }
+        let fuller = if (head.flag()) truncate<u32>(head.number(8)) else 256;
+        return LossyFrame {
+            across: across, down: down, light: Plane.of(across * 16, down * 16), blue: Plane.of(across * 8, down * 8),
+            red: Plane.of(across * 8, down * 8), chances: chances, segmented: renews, ways: ways, steps: steps,
+            smooths: smooths, simple: simple, fuller: fuller,
+        };
+    }
+
+    /// Reads what sort a block is; `above` and `left` have the sorts of the small ones beside it.
+    fn sortsOf<region R>(
+        borrow this,
+        head: borrow mut Answers<R>,
+        above: SliceMut<u8>,
+        left: borrow mut [u8; 4],
+    ) -> BlockSorts {
+        var segment: usize = 0;
+        if (this.segmented) {
+            segment = if (head.next(this.ways[0])) {
+                if (head.next(this.ways[2])) 3 else 2
+            } else if (head.next(this.ways[1])) 1 else 0;
+        }
+        let bare = this.fuller < 256 && head.next(this.fuller);
+        let small = !head.next(145);
+        var sorts: [u8; 16] = [0; 16];
+        var whole: u8 = 0;
+        if (small) {
+            for (i in 0..16) {
+                let at = (above[i % 4] as usize * 10 + left[i / 4] as usize) * 9;
+                let sort = smallSort(mut head, SORT_CHANCES[at..at + 9]);
+                sorts[i] = sort;
+                above[i % 4] = sort;
+                left[i / 4] = sort;
+            }
+        } else {
+            whole = if (head.next(156)) {
+                if (head.next(128)) SORT_SLOPE else SORT_ACROSS
+            } else if (head.next(163)) SORT_DOWN else SORT_MEAN;
+            for (i in 0..4) {
+                above[i] = whole;
+                left[i] = whole;
+            }
+        }
+        let colours = if (!head.next(142)) SORT_MEAN
+            else if (!head.next(114)) SORT_DOWN
+            else if (head.next(183)) SORT_SLOPE
+            else SORT_ACROSS;
+        return BlockSorts { segment: segment, bare: bare, small: small, whole: whole, sorts: sorts, colours: colours };
+    }
+
+    /// Reads the numbers of a block: 24 times 16. Whether any is not 0. `above` and `left` say which of the small blocks
+    /// beside it have some: four of light, two and two of colours, and the one of the firsts.
+    fn numbersOf<region R>(
+        borrow this, from: borrow mut Answers<R>, block: borrow BlockSorts, above: SliceMut<u8>, left: SliceMut<u8>,
+        into: SliceMut<i32>,
+    ) -> bool {
+        let steps = borrow this.steps[block.segment];
+        let chances = this.chances[..];
+        var any = false;
+        var sort: usize = 3;
+        var start: usize = 0;
+        if (!block.small) {
+            var firsts: [i32; 16] = [0; 16];
+            let around = (above[8] + left[8]) as usize;
+            let end = blockNumbers(mut from, chances, 1, around, steps.second, 0, mut firsts[..]);
+            above[8] = if (end > 0) 1 else 0;
+            left[8] = above[8];
+            spreadFirsts(firsts, mut into);
+            sort = 0;
+            start = 1;
+        }
+        for (i in 0..24) {
+            // Light has four small ones in a row, and each of the colours two.
+            let own = if (i < 16) i % 4 else 4 + (i - 16) / 4 * 2 + i % 2;
+            let row = if (i < 16) i / 4 else 4 + (i - 16) / 4 * 2 + i % 4 / 2;
+            let around = (above[own] + left[row]) as usize;
+            let kind = if (i < 16) sort else 2;
+            let first = if (i < 16) start else 0;
+            let size = if (i < 16) steps.light else steps.colour;
+            let end = blockNumbers(mut from, chances, kind, around, size, first, mut into[i * 16..i * 16 + 16]);
+            above[own] = if (end > first) 1 else 0;
+            left[row] = above[own];
+            any = any || end > first || into[i * 16] != 0;
+        }
+        return any;
+    }
+
+    /// Paints a block at a place in blocks.
+    fn paintBlock(borrow mut this, x: usize, y: usize, block: borrow BlockSorts, numbers: Slice<i32>) {
+        let wide = this.light.wide;
+        if (block.small) {
+            for (i in 0..16) {
+                let column = i % 4;
+                let row = i / 4;
+                let at = (y * 16 + row * 4) * wide + x * 16 + column * 4;
+                var edge: [i32; 13] = [127; 13];
+                for (k in 0..4) { edge[3 - k] = if (x > 0 || column > 0) this.light.get(at + k * wide - 1) else 129; }
+                if (y > 0 || row > 0) {
+                    edge[4] = if (x > 0 || column > 0) this.light.get(at - wide - 1) else 129;
+                    for (k in 0..4) { edge[5 + k] = this.light.get(at - wide + k); }
+                }
+                // Those to the right of the block are not there yet: the ones above it count for all of its rows.
+                let above = if (column == 3) y * 16 * wide else at - x * 16 - column * 4;
+                if (above > 0) {
+                    let from = above - wide + x * 16 + column * 4 + 4;
+                    let ends = column == 3 && x + 1 == this.across;
+                    for (k in 0..4) { edge[9 + k] = this.light.get(if (ends) from - 1 else from + k); }
+                }
+                foretellSmall(mut this.light, at, block.sorts[i], edge);
+                addWaves(mut this.light, at, numbers[i * 16..i * 16 + 16]);
+            }
+        } else {
+            foretell(mut this.light, x * 16, y * 16, 16, block.whole);
+            for (i in 0..16) {
+                addWaves(
+                    mut this.light,
+                    (y * 16 + i / 4 * 4) * wide + x * 16 + i % 4 * 4,
+                    numbers[i * 16..i * 16 + 16],
+                );
+            }
+        }
+        foretell(mut this.blue, x * 8, y * 8, 8, block.colours);
+        foretell(mut this.red, x * 8, y * 8, 8, block.colours);
+        for (i in 0..4) {
+            let at = (y * 8 + i / 2 * 4) * this.blue.wide + x * 8 + i % 2 * 4;
+            addWaves(mut this.blue, at, numbers[256 + i * 16..272 + i * 16]);
+            addWaves(mut this.red, at, numbers[320 + i * 16..336 + i * 16]);
+        }
+    }
+
+    /// Smooths the edges of a block.
+    fn smoothBlock(borrow mut this, x: usize, y: usize, how: Smooths) {
+        if (how.limit == 0) { return; }
+        let wide = this.light.wide;
+        let at = y * 16 * wide + x * 16;
+        let colour = y * 8 * this.blue.wide + x * 8;
+        // First across the edges that go down, and then across the others.
+        for (turn in 0..2) {
+            let over = if (turn == 0) 1 else wide;
+            let along = if (turn == 0) wide else 1;
+            let overColour = if (turn == 0) 1 else this.blue.wide;
+            let alongColour = if (turn == 0) this.blue.wide else 1;
+            if ((if (turn == 0) x else y) > 0) {
+                if (this.simple) {
+                    smoothSimply(mut this.light, at, over, along, how.limit + 4);
+                } else {
+                    smoothEdge(mut this.light, at, over, along, 16, how, true);
+                    smoothEdge(mut this.blue, colour, overColour, alongColour, 8, how, true);
+                    smoothEdge(mut this.red, colour, overColour, alongColour, 8, how, true);
+                }
+            }
+            if (!how.within) { continue; }
+            for (i in 1usize..4) {
+                if (this.simple) {
+                    smoothSimply(mut this.light, at + i * 4 * over, over, along, how.limit);
+                } else {
+                    smoothEdge(mut this.light, at + i * 4 * over, over, along, 16, how, false);
+                }
+            }
+            if (!this.simple) {
+                smoothEdge(mut this.blue, colour + 4 * overColour, overColour, alongColour, 8, how, false);
+                smoothEdge(mut this.red, colour + 4 * overColour, overColour, alongColour, 8, how, false);
+            }
+        }
+    }
+}
+
+fn smallSort<region R>(head: borrow mut Answers<R>, chances: Slice<u8>) -> u8 {
+    let no = (i: usize) => chances[i] as u32;
+    if (!head.next(no(0))) { return SORT_MEAN; }
+    if (!head.next(no(1))) { return SORT_SLOPE; }
+    if (!head.next(no(2))) { return SORT_DOWN; }
+    if (!head.next(no(3))) {
+        if (!head.next(no(4))) { return SORT_ACROSS; }
+        return if (head.next(no(5))) 5 else 4;
+    }
+    if (!head.next(no(6))) { return 6; }
+    if (!head.next(no(7))) { return 7; }
+    return if (head.next(no(8))) 9 else 8;
+}
+
+fn asSigned(value: i32) -> i32 => value.max(-128).min(127);
+
+/// An eighth, as much as an edge is changed by at most.
+fn eighth(value: i32) -> i32 => halved(value, 3).max(-16).min(15);
+
+/// Changes the two points beside an edge.
+fn bringTogether(plane: borrow mut Plane, at: usize, over: usize) {
+    let p0 = plane.get(at - over);
+    let q0 = plane.get(at);
+    let by = 3 * (q0 - p0) + asSigned(plane.get(at - 2 * over) - plane.get(at + over));
+    plane.set(at - over, p0 + eighth(by + 3));
+    plane.set(at, q0 - eighth(by + 4));
+}
+
+fn isFlat(plane: borrow Plane, at: usize, over: usize, limit: i32) -> bool =>
+    4 * (plane.get(at - over) - plane.get(at)).abs() + (plane.get(at - 2 * over) - plane.get(at + over)).abs() <=
+        2 * limit + 1;
+
+fn smoothSimply(plane: borrow mut Plane, first: usize, over: usize, along: usize, limit: i32) {
+    for (i in 0usize..16) {
+        let at = first + i * along;
+        if (isFlat(plane, at, over, limit)) { bringTogether(mut plane, at, over); }
+    }
+}
+
+/// Smooths an edge of `many` points: `over` leads across it, and `along` to its next point. `outer` for one of a whole block.
+fn smoothEdge(
+    plane: borrow mut Plane,
+    first: usize,
+    over: usize,
+    along: usize,
+    many: usize,
+    how: Smooths,
+    outer: bool,
+) {
+    let limit = if (outer) how.limit + 4 else how.limit;
+    for (i in 0..many) {
+        let at = first + i * along;
+        if (!isFlat(plane, at, over, limit)) { continue; }
+        let p3 = plane.get(at - 4 * over);
+        let p2 = plane.get(at - 3 * over);
+        let p1 = plane.get(at - 2 * over);
+        let p0 = plane.get(at - over);
+        let q0 = plane.get(at);
+        let q1 = plane.get(at + over);
+        let q2 = plane.get(at + 2 * over);
+        let q3 = plane.get(at + 3 * over);
+        if ((p3 - p2).abs() > how.inner || (p2 - p1).abs() > how.inner || (p1 - p0).abs() > how.inner ||
+            (q3 - q2).abs() > how.inner || (q2 - q1).abs() > how.inner || (q1 - q0).abs() > how.inner) { continue; }
+        if ((p1 - p0).abs() > how.high || (q1 - q0).abs() > how.high) {
+            bringTogether(mut plane, at, over);
+        } else if (outer) {
+            let by = asSigned(3 * (q0 - p0) + asSigned(p1 - q1));
+            let near = halved(27 * by + 63, 7);
+            let next = halved(18 * by + 63, 7);
+            let far = halved(9 * by + 63, 7);
+            plane.set(at - 3 * over, p2 + far);
+            plane.set(at - 2 * over, p1 + next);
+            plane.set(at - over, p0 + near);
+            plane.set(at, q0 - near);
+            plane.set(at + over, q1 - next);
+            plane.set(at + 2 * over, q2 - far);
+        } else {
+            let by = 3 * (q0 - p0);
+            let less = eighth(by + 4);
+            let half = halved(less + 1, 1);
+            plane.set(at - 2 * over, p1 + half);
+            plane.set(at - over, p0 + eighth(by + 3));
+            plane.set(at, q0 - less);
+            plane.set(at + over, q1 - half);
+        }
+    }
+}
+
+/// The size that a frame says it has; null for what is no key frame.
+fn lossySize(bytes: Slice<u8>) -> (usize, usize)? {
+    if (bytes.length < 10 || bytes[0] & 1 != 0 || bytes[3] != 0x9D || bytes[4] != 0x01 || bytes[5] != 0x2A) {
+        return null;
+    }
+    let wide = (bytes[6] as usize | ((bytes[7] as usize) << 8)) & 0x3FFF;
+    let high = (bytes[8] as usize | ((bytes[9] as usize) << 8)) & 0x3FFF;
+    return if (wide == 0 || high == 0) null else Some((wide, high));
+}
+
+/// The points of a frame, each 0xFFRRGGBB.
+fn lossyPoints(bytes: Slice<u8>) -> Vector<u32>? {
+    let (wide, high) = lossySize(bytes)?;
+    let first = (bytes[0] as usize | ((bytes[1] as usize) << 8) | ((bytes[2] as usize) << 16)) >> 5;
+    if (first > bytes.length - 10) { return null; }
+    var head = Answers.on(bytes[10..10 + first]);
+    var many: usize = 1;
+    var frame = LossyFrame.from(mut head, wide, high, mut many);
+    // The parts, each with its size but the last, whose rows take turns.
+    let sizes = bytes[10 + first..];
+    if (sizes.length < 3 * (many - 1)) { return null; }
+    var parts = Vector<Answers>.create();
+    var at = 3 * (many - 1);
+    for (i in 0..many) {
+        let size = if (i + 1 == many) sizes.length - at
+            else sizes[i * 3] as usize | ((sizes[i * 3 + 1] as usize) << 8) | ((sizes[i * 3 + 2] as usize) << 16);
+        let end = (at + size).min(sizes.length);
+        parts.push(Answers.on(sizes[at..end]));
+        at = end;
+    }
+    var sortsAbove = Vector<u8>.create();
+    sortsAbove.resize(frame.across * 4, SORT_MEAN);
+    var fullAbove = Vector<u8>.create();
+    fullAbove.resize(frame.across * 9, 0);
+    var smooths = Vector<Smooths>.create();
+    smooths.reserve(frame.across * frame.down);
+    for (y in 0..frame.down) {
+        var sortsLeft: [u8; 4] = [SORT_MEAN; 4];
+        var fullLeft: [u8; 9] = [0; 9];
+        for (x in 0..frame.across) {
+            let block = frame.sortsOf(mut head, mut sortsAbove[x * 4..x * 4 + 4], mut sortsLeft);
+            var numbers: [i32; 384] = [0; 384];
+            let above = x * 9;
+            var any = false;
+            if (block.bare) {
+                for (i in 0..if (block.small) 8 else 9) {
+                    fullAbove[above + i] = 0;
+                    fullLeft[i] = 0;
+                }
+            } else {
+                any = frame.numbersOf(
+                    mut parts[y % many], block, mut fullAbove[above..above + 9], mut fullLeft[..], mut numbers[..],
+                );
+            }
+            frame.paintBlock(x, y, block, numbers[..]);
+            var how = frame.smooths[block.segment * 2 + (if (block.small) 1 else 0)];
+            how.within = any || block.small;
+            smooths.push(how);
+        }
+    }
+    for (y in 0..frame.down) { for (x in 0..frame.across) { frame.smoothBlock(x, y, smooths[y * frame.across + x]); } }
+    return Some(colouredPoints(frame, wide, high));
+}
+
+/// The colour of a point from those of the four around it: the nearest one counts most.
+fn between(plane: borrow Plane, x: usize, y: usize, wide: usize, high: usize) -> i32 {
+    let column = x / 2;
+    let row = y / 2;
+    let up = if (y & 1 == 0) row.saturatingSub(1) else (row + 1).min((high - 1) / 2);
+    let near = plane.get(row * plane.wide + column);
+    let above = plane.get(up * plane.wide + column);
+    if (x == 0 || (x & 1 == 1 && x + 1 == wide)) { return (3 * near + above + 2) / 4; }
+    let side = if (x & 1 == 0) column - 1 else column + 1;
+    let beside = plane.get(row * plane.wide + side);
+    let across = plane.get(up * plane.wide + side);
+    return ((near + beside + above + across + 8 + 2 * (beside + above)) / 8 + near) / 2;
+}
+
+fn colouredPoints(frame: borrow LossyFrame, wide: usize, high: usize) -> Vector<u32> {
+    var points = Vector<u32>.create();
+    points.reserve(wide * high);
+    let part = (value: i32) => asByte(halved(value, 6));
+    for (y in 0..high) {
+        for (x in 0..wide) {
+            let light = frame.light.get(y * frame.light.wide + x) * 19077 / 256;
+            let blue = between(frame.blue, x, y, wide, high);
+            let red = between(frame.red, x, y, wide, high);
+            points.push(0xFF000000 | (part(light + red * 26149 / 256 - 14234) << 16) |
+                (part(light - blue * 6419 / 256 - red * 13320 / 256 + 8708) << 8) |
+                part(light + blue * 33050 / 256 - 17685));
+        }
+    }
+    return points;
+}

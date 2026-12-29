@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: MIT
+// ceeui-images against the fixtures from fixtures/make_webps.py: WebP files as libwebp decodes them, and icons as they
+// were written. Damaged files must fail, or decode, without a panic.
+
+import ceeui;
+import ceeui_images;
+
+fn imageFixture(name: StringView) -> Vector<u8> {
+    var path = String.from("fixtures/images/webp/");
+    path.append(name);
+    return readFile(path.view());
+}
+
+/// `NAME.webp`'s `NAME.rgba`.
+fn imageFixturePixels(name: StringView) -> Vector<u8> {
+    var parts = name.split(".");
+    var path = String.from("fixtures/images/webp/");
+    path.append(parts.next() ?? "");
+    path.append(".rgba");
+    return readFile(path.view());
+}
+
+@test
+fn readsEveryWebpAndIconFixture() -> Result<void, TestFailure> {
+    let cases = imageFixture("cases.txt");
+    Check.isTrue(cases.length > 0, "the fixtures exist (run fixtures/make_webps.py fixtures/images/webp)")?;
+    var checked: u64 = 0;
+    for (line in StringView.fromUtf8(cases.view())!.split("\n")) {
+        var parts = line.split(" ");
+        let name = parts.next() ?? "";
+        let w = decimal(parts.next() ?? "");
+        let h = decimal(parts.next() ?? "");
+        if (name.length == 0) { continue; }
+        let file = imageFixture(name);
+        let wanted = imageFixturePixels(name);
+        let size = imageFileSize(file.view()) is Ok(s) && s.w as u64 == w && s.h as u64 == h;
+        Check.isTrue(size, name)?;
+        match (readImageFile(file.view())) {
+            Ok(image) => {
+                Check.isTrue(image.w as u64 == w && image.h as u64 == h && image.pixels.length as u64 == w * h, name)?;
+                Check.equalU64(4 * w * h, wanted.length as u64)?;
+                let e = wanted.view();
+                for (i in 0..image.pixels.length) {
+                    let one = (e[4 * i] as u32) | ((e[4 * i + 1] as u32) << 8) | ((e[4 * i + 2] as u32) << 16) |
+                        ((e[4 * i + 3] as u32) << 24);
+                    Check.isTrue(image.pixels[i] == one, name)?;
+                }
+            }
+            Err(_) => { return Check.fail(name); }
+        }
+        checked += 1;
+    }
+    return Check.equalU64(40, checked);
+}
+
+@test
+fn aDamagedWebpOrIconIsAnErrorNotACrash() -> Result<void, TestFailure> {
+    let names: [StringView; 9] = [
+        "loss_17x33.webp",
+        "loss_clear_a60.webp",
+        "exact_colors16.webp",
+        "exact_repeats.webp",
+        "moves_loss.webp",
+        "icon1.ico",
+        "icon4.ico",
+        "pointer32.cur",
+        "icon_png.ico",
+    ];
+    for (name in names) {
+        let whole = imageFixture(name);
+        for (cut in 0..whole.length) {
+            if (cut < 64 || cut % 7 == 0) { let _ = readImageFile(whole.view()[0..cut], 100000); }
+        }
+        var damaged = heap(whole.length);
+        damaged.viewMut().copyFrom(whole.view());
+        let masks: [u8; 3] = [0xFF, 0x01, 0x50];
+        for (k in 0..whole.length) {
+            for (mask in masks) {
+                damaged.viewMut()[k] = whole[k] ^ mask;
+                let _ = readImageFile(damaged.view(), 100000);
+            }
+            damaged.viewMut()[k] = whole[k];
+        }
+    }
+    return Ok();
+}
+
+fn imageFileError(read: Result<ImageFile, ImageError>, wanted: StringView) -> bool {
+    let e = read.err() ?? { return false; };
+    return wanted == match (e) {
+        ImageError.TooSmall => "too small",
+        ImageError.Corrupt => "corrupt",
+        ImageError.NotAnImage => "not an image",
+        _ => "",
+    };
+}
+
+@test
+fn aFileThatIsNotReadSaysWhy() -> Result<void, TestFailure> {
+    let webp = imageFixture("exact_repeats.webp");
+    Check.isTrue(imageFileError(readImageFile(webp.view(), 80 * 60 - 1), "too small"), "one pixel too many")?;
+    Check.isTrue(readImageFile(webp.view(), 80 * 60).isOk(), "as many as may be")?;
+    Check.isTrue(imageFileError(readImageFile(webp.view()[0..40]), "corrupt"), "a WebP cut short")?;
+    // The largest size that a WebP can say it has, in a file of 30 bytes.
+    let huge: [u8; 30] = [
+        'R', 'I', 'F', 'F', 22, 0, 0, 0, 'W', 'E', 'B', 'P', 'V', 'P', '8', 'X', 10, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255,
+        255, 255, 255,
+    ];
+    Check.isTrue(imageFileError(readImageFile(huge[..]), "too small"), "a small file that says it is huge")?;
+    Check.isTrue(imageFileError(readImageFile("no image at all, only words".bytes()), "not an image"), "words")?;
+    return Check.isTrue(imageFileError(readImageFile("".bytes()), "not an image"), "nothing");
+}
+
+@test
+fn anImageFileGoesIntoTheRaster() -> Result<void, TestFailure> {
+    var c = RasterCapacity.of(64, 64);
+    c.imagePixels = 61 * 45;
+    c.images = 4;
+    c.fontBytes = 0;
+    var storage = heap(c.bytes());
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = Raster.create(memory, c);
+    Check.isTrue(loadImageFile(mut ras, 5, imageFixture("icon24.ico").view()) is Ok(s) && s.w == 19, "an icon")?;
+    let wanted = imageFixturePixels("icon24.ico");
+    let held = ras.imagePixelsMut(5)!;
+    for (i in 0..held.length) { Check.isTrue(held[i] & 255 == wanted[4 * i] as u32, "its pixels")?; }
+    // One that cannot be read leaves what is there.
+    let webp = imageFixture("loss_q75_m4.webp");
+    Check.isTrue(loadImageFile(mut ras, 5, webp.view()[0..15]).isErr(), "a WebP cut short")?;
+    Check.isTrue(ras.imagePixelsMut(5)!.length == 19 * 13, "the icon is still there")?;
+    Check.isTrue(loadImageFile(mut ras, 5, webp.view()).isOk(), "the whole WebP in its place")?;
+    Check.isTrue(ras.imagePixelsMut(5)!.length == 61 * 45, "it is there")?;
+    // The kinds that CeeUI reads by itself go through the same function.
+    let png = readFile("fixtures/images/gray1.png");
+    Check.isTrue(loadImageFile(mut ras, 5, png.view()).isOk(), "a PNG")?;
+    let large = imageFixture("exact_repeats.webp");
+    return Check.isTrue(loadImageFile(mut ras, 7, large.view()) is Err(ImageError.TooSmall), "more than the room");
+}

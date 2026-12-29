@@ -1,0 +1,446 @@
+// SPDX-License-Identifier: MIT
+// WebP without loss ("VP8L"), by its specification: https://developers.google.com/speed/webp/docs/webp_lossless_bitstream_specification
+// Prefix codes, copies of earlier points, a cache of colours, and four ways in which the points were changed before that
+// are undone at the end. A file is not trusted: whatever it says gives a picture or null.
+
+const LONGEST_CODE: usize = 15;
+/// So many bits of a code are looked up at once; the rest of a longer one is found bit by bit.
+const QUICK_BITS: usize = 8;
+const QUICK_COUNT: usize = 256;
+
+/// Reads bits from the lowest of each byte on. After the end there are zeros, and `over` is true.
+struct LowBits<region R> {
+    bytes: Slice<R, u8>;
+    at: usize;
+    held: u64;
+    count: usize;
+    over: bool;
+
+    fn on(bytes: Slice<R, u8>) -> LowBits<R> =>
+        LowBits { bytes: bytes, at: 0, held: 0, count: 0, over: false };
+
+    /// Has at least 32 bits ready, as long as there are any.
+    fn fill(borrow mut this) {
+        while (this.count <= 56 && this.at < this.bytes.length) {
+            this.held |= (this.bytes[this.at] as u64) << this.count;
+            this.at += 1;
+            this.count += 8;
+        }
+    }
+
+    fn drop(borrow mut this, count: usize) {
+        if (count > this.count) {
+            this.over = true;
+            this.held = 0;
+            this.count = 0;
+            return;
+        }
+        this.held >>= count;
+        this.count -= count;
+    }
+
+    /// The next `count` bits, 24 at most.
+    fn take(borrow mut this, count: usize) -> usize {
+        if (this.count < count) { this.fill(); }
+        let value = truncate<usize>(this.held & ((1u64 << count) - 1));
+        this.drop(count);
+        return value;
+    }
+
+    fn flag(borrow mut this) -> bool => this.take(1) == 1;
+}
+
+/// A prefix code: what each run of bits stands for.
+struct Prefixes {
+    /// For the next bits what they stand for, times 16, and the length of the code; 0 for a longer one.
+    quick: Vector<u32>;
+    /// How many codes there are of each length, and what they stand for, in their order.
+    counts: [u32; 16];
+    symbols: Vector<u16>;
+
+    /// The code that gives each number the length in `lengths`; null when there is none.
+    fn of(lengths: Slice<u8>) -> Prefixes? {
+        var counts: [u32; 16] = [0; 16];
+        for (length in lengths) { counts[length as usize] += 1; }
+        counts[0] = 0;
+        var places: [u32; 16] = [0; 16];
+        var total: u32 = 0;
+        // What is left to give of all runs of bits: a code uses them up.
+        var left: u32 = 1;
+        for (length in 1..LONGEST_CODE + 1) {
+            places[length] = total;
+            total += counts[length];
+            left = left * 2;
+            if (counts[length] > left) { return null; }
+            left -= counts[length];
+        }
+        if (total == 0) { return null; }
+        var symbols = Vector<u16>.create();
+        symbols.resize(total as usize, 0);
+        for (i in 0..lengths.length) {
+            let length = lengths[i] as usize;
+            if (length == 0) { continue; }
+            symbols[places[length] as usize] = truncate<u16>(i);
+            places[length] += 1;
+        }
+        var quick = Vector<u32>.create();
+        // A single one takes no bits at all.
+        if (total == 1) {
+            quick.resize(QUICK_COUNT, ((symbols[0] as u32) << 5) | 16);
+            return Some(Prefixes { quick: quick, counts: counts, symbols: symbols });
+        }
+        if (left != 0) { return null; }
+        quick.resize(QUICK_COUNT, 0);
+        var code: u32 = 0;
+        var k: usize = 0;
+        for (length in 1..QUICK_BITS + 1) {
+            for (_ in 0..counts[length]) {
+                // The first bit of a code is the lowest one in the file.
+                var turned: usize = 0;
+                for (b in 0..length) {
+                    if ((code >> truncate<u32>(b)) & 1 == 1) { turned |= 1usize << (length - 1 - b); }
+                }
+                while (turned < QUICK_COUNT) {
+                    quick[turned] = ((symbols[k] as u32) << 5) | truncate<u32>(length);
+                    turned += 1usize << length;
+                }
+                k += 1;
+                code += 1;
+            }
+            code <<= 1;
+        }
+        return Some(Prefixes { quick: quick, counts: counts, symbols: symbols });
+    }
+
+    fn next<region R>(borrow this, bits: borrow mut LowBits<R>) -> usize {
+        if (bits.count < LONGEST_CODE) { bits.fill(); }
+        let found = this.quick[truncate<usize>(bits.held & 255)];
+        if (found != 0) {
+            // 16 for the single one, which takes none.
+            bits.drop((found & 15) as usize);
+            return (found >> 5) as usize;
+        }
+        var code: u32 = 0;
+        var first: u32 = 0;
+        var place: u32 = 0;
+        for (length in 1..LONGEST_CODE + 1) {
+            code |= truncate<u32>(bits.held >> (length - 1)) & 1;
+            let count = this.counts[length];
+            if (code < first + count) {
+                bits.drop(length);
+                return this.symbols[(place + code - first) as usize] as usize;
+            }
+            place += count;
+            first = (first + count) << 1;
+            code <<= 1;
+        }
+        bits.over = true;
+        return 0;
+    }
+}
+
+static LENGTHS_OF_LENGTHS: [u8; 19] = [17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+
+fn prefixesFrom<region R>(bits: borrow mut LowBits<R>, size: usize) -> Prefixes? {
+    var lengths = Vector<u8>.create();
+    lengths.resize(size, 0);
+    if (bits.flag()) {
+        let two = bits.flag();
+        let first = if (bits.flag()) bits.take(8) else bits.take(1);
+        if (first >= size) { return null; }
+        lengths[first] = 1;
+        if (two) {
+            let second = bits.take(8);
+            if (second >= size) { return null; }
+            lengths[second] = 1;
+        }
+        return Prefixes.of(lengths[..]);
+    }
+    var firsts: [u8; 19] = [0; 19];
+    for (i in 0..4 + bits.take(4)) { firsts[LENGTHS_OF_LENGTHS[i] as usize] = truncate<u8>(bits.take(3)); }
+    let code = Prefixes.of(firsts[..])?;
+    var most = size;
+    if (bits.flag()) {
+        let wide = 2 + 2 * bits.take(3);
+        most = (2 + bits.take(wide)).min(size);
+    }
+    var at: usize = 0;
+    var last: u8 = 8;
+    while (at < size && most > 0) {
+        most -= 1;
+        let next = code.next(mut bits);
+        if (bits.over) { return null; }
+        if (next < 16) {
+            lengths[at] = truncate<u8>(next);
+            at += 1;
+            if (next != 0) { last = truncate<u8>(next); }
+            continue;
+        }
+        let times = if (next == 16) 3 + bits.take(2) else if (next == 17) 3 + bits.take(3) else 11 + bits.take(7);
+        if (at + times > size) { return null; }
+        if (next == 16) { for (i in at..at + times) { lengths[i] = last; } }
+        at += times;
+    }
+    return Prefixes.of(lengths[..]);
+}
+
+/// The five codes that a part of the picture is written in.
+struct CodeGroup {
+    /// Greens, lengths of copies and places in the cache.
+    green: Prefixes;
+    red: Prefixes;
+    blue: Prefixes;
+    alpha: Prefixes;
+    distance: Prefixes;
+}
+
+/// What a length or a distance is whose code is `sign`: the longer ones have more bits after it.
+fn longer<region R>(bits: borrow mut LowBits<R>, sign: usize) -> usize {
+    if (sign < 4) { return sign + 1; }
+    let more = (sign - 2) >> 1;
+    return ((2 + (sign & 1)) << more) + bits.take(more) + 1;
+}
+
+fn inBlocks(size: usize, bits: usize) -> usize => (size + (1usize << bits) - 1) >> bits;
+
+/// The points of a picture or of one of the small ones that go before it (`whole` false), each 0xAARRGGBB.
+fn writtenPoints<region R>(bits: borrow mut LowBits<R>, wide: usize, high: usize, whole: bool) -> Vector<u32>? {
+    let cacheBits = if (bits.flag()) bits.take(4) else 0;
+    if (cacheBits > 11) { return null; }
+    var blockBits: usize = 0;
+    var blocks = Vector<u32>.create();
+    var many: usize = 1;
+    if (whole && bits.flag()) {
+        blockBits = bits.take(3) + 2;
+        blocks = writtenPoints(mut bits, inBlocks(wide, blockBits), inBlocks(high, blockBits), false)?;
+        for (i in 0..blocks.length) {
+            blocks[i] = (blocks[i] >> 8) & 0xFFFF;
+            many = many.max(blocks[i] as usize + 1);
+        }
+    }
+    let cached = if (cacheBits > 0) 1usize << cacheBits else 0;
+    var groups = Vector<CodeGroup>.create();
+    for (_ in 0..many) {
+        let group = CodeGroup {
+            green: prefixesFrom(mut bits, 280 + cached)?, red: prefixesFrom(mut bits, 256)?,
+            blue: prefixesFrom(mut bits, 256)?, alpha: prefixesFrom(mut bits, 256)?,
+            distance: prefixesFrom(mut bits, 40)?,
+        };
+        if (bits.over) { return null; }
+        groups.push(group);
+    }
+    var cache = Vector<u32>.create();
+    cache.resize(cached.max(1), 0);
+    let shift = truncate<u32>(32 - cacheBits.max(1));
+    let size = wide * high;
+    var points = Vector<u32>.create();
+    points.reserve(size);
+    let across = if (blocks.length > 0) inBlocks(wide, blockBits) else 0;
+    while (points.length < size) {
+        if (bits.over) { return null; }
+        let at = points.length;
+        let which =
+            if (across == 0) 0 else blocks[((at / wide) >> blockBits) * across + ((at % wide) >> blockBits)] as usize;
+        let group = borrow groups[which];
+        // The same codes hold to the end of the row in the block.
+        let rest = if (across == 0) size - at else ((((at % wide) >> blockBits) + 1) << blockBits).min(
+            wide,
+        ) - at % wide;
+        while (points.length < at + rest && !bits.over) {
+            let sign = group.green.next(mut bits);
+            if (sign < 256) {
+                let red = group.red.next(mut bits);
+                let blue = group.blue.next(mut bits);
+                let alpha = group.alpha.next(mut bits);
+                let point = truncate<u32>((alpha << 24) | (red << 16) | (sign << 8) | blue);
+                points.push(point);
+                if (cached > 0) { cache[(point.wrappingMul(0x1E35A7BD) >> shift) as usize] = point; }
+            } else if (sign < 280) {
+                let length = longer(mut bits, sign - 256);
+                let step = group.distance.next(mut bits);
+                let far = longer(mut bits, step);
+                let back = if (far > 120) far - 120 else {
+                    let left = NEAR_PLACES[far * 2 - 2] as usize;
+                    (NEAR_PLACES[far * 2 - 1] as usize * wide + 8).saturatingSub(left).max(1)
+                };
+                if (back > points.length || length > size - points.length) { return null; }
+                for (_ in 0..length) {
+                    let point = points[points.length - back];
+                    points.push(point);
+                    if (cached > 0) { cache[(point.wrappingMul(0x1E35A7BD) >> shift) as usize] = point; }
+                }
+            } else {
+                points.push(cache[sign - 280]);
+            }
+        }
+    }
+    return Some(points);
+}
+
+/// How the points were changed before they were written.
+enum Turned {
+    /// Each is what it has more than was foreseen from those around it, in blocks of so many bits.
+    Foreseen(usize, Vector<u32>),
+    /// Red and blue less a part of green and red.
+    Mixed(usize, Vector<u32>),
+    /// Red and blue less green.
+    LessGreen,
+    /// Numbers of colours, so many bits of one point after another, in a row that was so wide.
+    Listed(usize, Vector<u32>, usize),
+}
+
+/// Adds two points, each of their four parts by itself.
+fn pointSum(a: u32, b: u32) -> u32 =>
+    ((a & 0xFF00FF00).wrappingAdd(b & 0xFF00FF00) & 0xFF00FF00) | (((a & 0xFF00FF) + (b & 0xFF00FF)) & 0xFF00FF);
+
+/// The mean of two points, rounded down.
+fn meanOf(a: u32, b: u32) -> u32 => (a & b) + (((a ^ b) & 0xFEFEFEFE) >> 1);
+
+fn channelOf(point: u32, shift: u32) -> i32 => truncate<i32>((point >> shift) & 255);
+
+fn asByte(value: i32) -> u32 => truncate<u32>(value.max(0).min(255));
+
+fn foreseen(way: u32, left: u32, points: Slice<u32>, above: usize) -> u32 {
+    // The one before `above` is there but in the first column, which has a way of its own.
+    let top = points[above];
+    let next = points[above + 1];
+    let corner = points[above - 1];
+    return match (way) {
+        1 => left,
+        2 => top,
+        3 => next,
+        4 => corner,
+        5 => meanOf(meanOf(left, next), top),
+        6 => meanOf(left, corner),
+        7 => meanOf(left, top),
+        8 => meanOf(corner, top),
+        9 => meanOf(top, next),
+        10 => meanOf(meanOf(left, corner), meanOf(top, next)),
+        11 => {
+            var toLeft: i32 = 0;
+            var toTop: i32 = 0;
+            for (shift in [0u32, 8, 16, 24]) {
+                toLeft += (channelOf(top, shift) - channelOf(corner, shift)).abs();
+                toTop += (channelOf(left, shift) - channelOf(corner, shift)).abs();
+            }
+            if (toLeft < toTop) left else top
+        }
+        12 => {
+            var sum: u32 = 0;
+            for (shift in [0u32, 8, 16, 24]) {
+                sum |= asByte(channelOf(left, shift) + channelOf(top, shift) - channelOf(corner, shift)) << shift;
+            }
+            sum
+        }
+        13 => {
+            let mean = meanOf(left, top);
+            var sum: u32 = 0;
+            for (shift in [0u32, 8, 16, 24]) {
+                let one = channelOf(mean, shift);
+                sum |= asByte(one + (one - channelOf(corner, shift)) / 2) << shift;
+            }
+            sum
+        }
+        _ => 0xFF000000,
+    };
+}
+
+/// The product of two bytes with signs, by 32, rounded down.
+fn partGiven(rate: u32, value: u32) -> u32 {
+    let signed = (n: u32) => if (n > 127) truncate<i32>(n) - 256 else truncate<i32>(n);
+    // 2^20 more, so that it is not below zero; it goes away with all but the last byte.
+    return truncate<u32>(signed(rate & 255) * signed(value & 255) + 1048576) >> 5;
+}
+
+fn turnBackPoints(points: Vector<u32>, wide: usize, high: usize, turned: borrow Turned) -> Vector<u32> {
+    var now = points;
+    match (turned) {
+        Turned.LessGreen => {
+            for (i in 0..now.length) {
+                let green = (now[i] >> 8) & 255;
+                now[i] = pointSum(now[i], (green << 16) | green);
+            }
+        }
+        Turned.Mixed(bits, rates) => {
+            let across = inBlocks(wide, bits);
+            for (i in 0..now.length) {
+                let rate = rates[((i / wide) >> bits) * across + ((i % wide) >> bits)];
+                let point = now[i];
+                let green = point >> 8;
+                let red = ((point >> 16) + partGiven(rate, green)) & 255;
+                let blue = ((point & 255) + partGiven(rate >> 8, green) + partGiven(rate >> 16, red)) & 255;
+                now[i] = (point & 0xFF00FF00) | (red << 16) | blue;
+            }
+        }
+        Turned.Foreseen(bits, ways) => {
+            let across = inBlocks(wide, bits);
+            for (y in 0..high) {
+                for (x in 0..wide) {
+                    let i = y * wide + x;
+                    let more = if (i == 0) 0xFF000000
+                        else if (y == 0) now[i - 1]
+                        else if (x == 0) now[i - wide]
+                        else foreseen(
+                            (ways[(y >> bits) * across + (x >> bits)] >> 8) & 15,
+                            now[i - 1],
+                            now[..],
+                            i - wide,
+                        );
+                    now[i] = pointSum(now[i], more);
+                }
+            }
+        }
+        Turned.Listed(bits, colours, before) => {
+            var all = Vector<u32>.create();
+            all.reserve(before * high);
+            let each = 8usize >> bits;
+            let mask = (1u32 << truncate<u32>(each)) - 1;
+            for (y in 0..high) {
+                for (x in 0..before) {
+                    let packed = (now[y * wide + (x >> bits)] >> 8) & 255;
+                    let number = (packed >> truncate<u32>((x & ((1usize << bits) - 1)) * each)) & mask;
+                    all.push(if (number as usize < colours.length) colours[number as usize] else 0);
+                }
+            }
+            return all;
+        }
+    }
+    return now;
+}
+
+/// The points of a picture without loss, each 0xAARRGGBB, from the bits after its size.
+fn losslessPoints<region R>(bits: borrow mut LowBits<R>, wide: usize, high: usize) -> Vector<u32>? {
+    var turns = Vector<Turned>.create();
+    // Each way at most once.
+    var seen: usize = 0;
+    var across = wide;
+    while (bits.flag()) {
+        let sort = bits.take(2);
+        if (seen & (1usize << sort) != 0) { return null; }
+        seen |= 1usize << sort;
+        match (sort) {
+            2 => { turns.push(Turned.LessGreen); }
+            3 => {
+                let count = bits.take(8) + 1;
+                var colours = writtenPoints(mut bits, count, 1, false)?;
+                for (i in 1..count) { colours[i] = pointSum(colours[i], colours[i - 1]); }
+                let packed: usize = if (count <= 2) 3 else if (count <= 4) 2 else if (count <= 16) 1 else 0;
+                turns.push(Turned.Listed(packed, colours, across));
+                across = inBlocks(across, packed);
+            }
+            _ => {
+                let size = bits.take(3) + 2;
+                let blocks = writtenPoints(mut bits, inBlocks(across, size), inBlocks(high, size), false)?;
+                turns.push(if (sort == 0) Turned.Foreseen(size, blocks) else Turned.Mixed(size, blocks));
+            }
+        }
+        if (bits.over) { return null; }
+    }
+    var points = writtenPoints(mut bits, across, high, true)?;
+    while (turns.length > 0) {
+        let last = turns.pop()!;
+        points = turnBackPoints(points, across, high, last);
+        match (last) { Turned.Listed(_, _, before) => { across = before; } _ => {} }
+    }
+    return Some(points);
+}
