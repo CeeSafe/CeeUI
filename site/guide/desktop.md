@@ -241,7 +241,7 @@ given what `Pane.create` is given. Add `capacity.restBytes()` when the raster's 
 | `id` | `1` | The pane's number. Each window has its own, from 1 |
 | `elements` | `4096` | The most elements a frame may declare |
 | `commands` | `16384` | The most render commands a frame may produce, for the `Damage` |
-| `pixels` | 2880 × 1800 | The largest frame the pane keeps a copy of, when several windows share a raster |
+| `pixels` | `MAX_PIXELS_WIDTH * MAX_PIXELS_HEIGHT` | The largest frame the pane keeps a copy of, when several windows share a raster |
 | `size` | `window.size()` | The window's size in points |
 
 The capacities are limits, not costs per frame. A frame that declares more elements than fit is not laid out, and
@@ -280,8 +280,9 @@ The `Raster` is the software renderer. It also holds the fonts and measures text
 and `pane.end` take it. [Drawing](./drawing.md) covers the raster's images and the pixel ratio.
 
 `rasterCapacityFor(window)` is a `RasterCapacity`. On a desktop it is for frames up to `MAX_PIXELS_WIDTH` by
-`MAX_PIXELS_HEIGHT`, 2880 by 1800, with layers and masks, and 96 MiB for the system's fallback fonts, since a CJK font
-is tens of megabytes. On a phone it is for the phone's screen.
+`MAX_PIXELS_HEIGHT`, 6016 by 3384 (a 6K screen), with layers and masks, and 96 MiB for the system's fallback fonts,
+since a CJK font is tens of megabytes. On a phone it is for the phone's screen. That is about 530 MB of addresses, of
+which macOS and Linux give memory only for what is drawn on. Windows counts it all against the memory it can promise.
 
 A `RasterStorage` is the raster's large buffers, for a capacity: the pixels, the layers, the masks, the images and the
 fonts. `Raster.over` makes the raster over them, with its small parts from `memory`. A raster can also be made from an
@@ -424,8 +425,10 @@ When either `supplyFrame` loads a face, the frame just laid out was measured wit
 
 #### Drawing
 
-`pane.draw` draws at the window's pixel ratio, so a Retina display gets one pixel per pixel. A window too large for
-`MAX_PIXELS_WIDTH` by `MAX_PIXELS_HEIGHT` at its ratio is drawn at a lower one, which the window scales up.
+`pane.draw` draws at the window's pixel ratio, so a Retina display gets one pixel per pixel. The largest
+frame is a 6K screen's, `MAX_PIXELS_WIDTH` by `MAX_PIXELS_HEIGHT`, either way up, or any other shape with at most as
+many pixels and no longer side. A larger window is drawn at a lower ratio, which the window scales up. Before 0.12.0
+the largest is 2880 by 1800, so a window as large as a 4K or 5K screen looks blurred.
 
 Only what changed is redrawn, and the window is given only those boxes. When nothing changed, nothing is drawn or
 shown. The clear color is what shows where no element has a background; here it is the page's color.

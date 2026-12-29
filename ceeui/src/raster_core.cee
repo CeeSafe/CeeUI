@@ -50,8 +50,9 @@ public struct RasterCapacity {
     /// How many pixels `RasterBuffers.pool` holds for this capacity: a frame, and the layers above it.
     public fn poolPixels(this) -> usize => this.width * this.height + this.layerPixels;
 
-    /// How many numbers `RasterBuffers.coverage` holds for this capacity.
-    public fn coverageCells(this) -> usize => (this.width + 3) * (this.height + 1);
+    /// How many numbers `RasterBuffers.coverage` holds for this capacity: up to three more a row and a row more than the
+    /// frame's pixels, for every shape `resize` takes.
+    public fn coverageCells(this) -> usize => this.width * this.height + this.width.max(this.height) * 4 + 3;
 
     /// How many letters are kept at most, a power of two; 0 when there is no room for any.
     fn glyphPlaces(this) -> usize {
@@ -352,7 +353,7 @@ public struct Raster<region r> {
         let bitmaps = memory.allocArray(capacity.colorGlyphs, emptyColorBitmapRecord())?;
         return Ok(Raster {
             pool: pool,
-            poolTop: frame,
+            poolTop: 0,
             acc: coverage,
             line: line,
             masks: masks,
@@ -441,6 +442,9 @@ public struct Raster<region r> {
         this.regionY1 = truncate<i32>(ry1);
         this.regionReach = truncate<i32>(reach.min(65536));
         let frame = w * h;
+        if (this.poolTop > frame) {
+            this.pool[frame..this.poolTop].fill(0); // a larger frame's pixels, or a layer's that was left open
+        }
         this.poolTop = frame;
         this.maskTop = 0;
         this.overflowed = false;
@@ -490,9 +494,14 @@ public struct Raster<region r> {
     public fn pixelRatio(borrow this) -> f32 => this.ratio;
 
     /// Changes the frame's size for the next `begin` (a resized window); false, and no change, when it is 0 or larger
-    /// than the capacity `create` was given. Every buffer was sized for the capacity, so nothing is reallocated.
+    /// than the capacity `create` was given. The capacity counts either way up, and for any shape of as many pixels whose
+    /// longer side is no longer than its: a raster for 6016 by 3384 also draws 3384 by 6016, and 5120 by 2160. Every
+    /// buffer was sized for the capacity, so nothing is reallocated.
     public fn resize(borrow mut this, width: usize, height: usize) -> bool {
-        if (width == 0 || height == 0 || width > idx(this.capacityWidth) || height > idx(this.capacityHeight)) {
+        let most = idx(this.capacityWidth);
+        let least = idx(this.capacityHeight);
+        let side = most.max(least);
+        if (width == 0 || height == 0 || width > side || height > side || width * height > most * least) {
             return false;
         }
         this.width = truncate<i32>(width);
@@ -933,7 +942,8 @@ public struct Raster<region r> {
         }
     }
 
-    /// Pushes a layer over the current clip region, cleared to transparent.
+    /// Pushes a layer over the current clip region, all transparent. What lies above poolTop is always 0: popLayer clears
+    /// what was drawn into a layer, so a layer as large as the window costs the time and the memory of what is in it.
     fn pushLayer(borrow mut this, kind: LayerKind) {
         let c = this.currentClip();
         this.pushLayerOver(kind, c.x0, c.y0, c.x1, c.y1);
@@ -964,7 +974,6 @@ public struct Raster<region r> {
             return;
         }
         let offset = this.poolTop;
-        this.pool[offset..offset + size].fill(0);
         this.poolTop += size;
         let m = this.currentTransform();
         this.layers.push(
@@ -1018,6 +1027,17 @@ public struct Raster<region r> {
                         let di = parent.offset + idx(dy - parent.y0) * idx(parent.x1 - parent.x0) + idx(dx - parent.x0);
                         this.pool[di] = colrComposite(src, this.pool[di], mode);
                     }
+                }
+                if (top.drawn.x1 > top.drawn.x0 && top.drawn.y1 > top.drawn.y0) {
+                    this.clearLayer(
+                        top,
+                        LayerBounds {
+                            x0: idx(top.drawn.x0 - top.x0),
+                            y0: idx(top.drawn.y0 - top.y0),
+                            x1: idx(top.drawn.x1 - top.x0),
+                            y1: idx(top.drawn.y1 - top.y0),
+                        },
+                    );
                 }
                 this.poolTop = top.offset;
                 return;
@@ -1086,7 +1106,17 @@ public struct Raster<region r> {
                 }
             }
         }
+        this.clearLayer(top, region);
         this.poolTop = top.offset;
+    }
+
+    /// Makes `part` of a layer 0 again, which holds all that is in it, for the next layer there.
+    fn clearLayer(borrow mut this, layer: Layer, part: LayerBounds) {
+        let w = idx(layer.x1 - layer.x0);
+        for (y in part.y0..part.y1) {
+            let row = layer.offset + y * w;
+            this.pool[row + part.x0..row + part.x1].fill(0);
+        }
     }
 
     /// Clip coverage at device pixel (x, y), 0..1, for the current clip (assumed inside its rectangle).

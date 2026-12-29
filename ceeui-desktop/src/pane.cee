@@ -17,10 +17,11 @@
 
 import ceeui;
 
-/// The largest frame a desktop Raster is made for: a window larger than this at its scale is drawn at a lower one.
-public const MAX_PIXELS_WIDTH: usize = 2880;
-public const MAX_PIXELS_HEIGHT: usize = 1800;
-/// Memory for a Pane of 4096 elements and 16384 commands whose frames are as large as those (it takes about a quarter).
+/// The largest frame a desktop Raster is made for, the whole of a 6K screen: as many pixels as this, in any shape whose
+/// longer side is no longer. A window larger than this at its scale is drawn at a lower one.
+public const MAX_PIXELS_WIDTH: usize = 6016;
+public const MAX_PIXELS_HEIGHT: usize = 3384;
+/// Memory for a Pane of 4096 elements and 16384 commands (it takes about a quarter).
 public const PANE_BYTES: usize = 67108864;
 
 /// How long an idle app sleeps for want of an event (an event or a wake ends it sooner).
@@ -31,17 +32,18 @@ public fn ratioFor(size: WindowSize, scale: f32) -> f32 {
     let w = round<f32>(if (size.width < 1) 1 else size.width);
     let h = round<f32>(if (size.height < 1) 1 else size.height);
     let wanted = if (scale >= 1.0) scale else 1.0;
-    let fitW = round<f32>(MAX_PIXELS_WIDTH) / w;
-    let fitH = round<f32>(MAX_PIXELS_HEIGHT) / h;
-    return wanted.min(fitW).min(fitH);
+    let fitSide = round<f32>(MAX_PIXELS_WIDTH) / w.max(h);
+    let fitAll = (round<f32>(MAX_PIXELS_WIDTH * MAX_PIXELS_HEIGHT) / (w * h)).sqrt();
+    return wanted.min(fitSide).min(fitAll);
 }
 
 /// The frame's size in pixels for `size` points at `scale` (at ratioFor's ratio).
 public fn pixelsFor(size: WindowSize, scale: f32) -> [usize; 2] {
     let ratio = ratioFor(size, scale);
-    let w = saturatingTruncate<usize>(Math.round(round<f32>(size.width) * ratio));
-    let h = saturatingTruncate<usize>(Math.round(round<f32>(size.height) * ratio));
-    return [w.max(1).min(MAX_PIXELS_WIDTH), h.max(1).min(MAX_PIXELS_HEIGHT)];
+    let w = saturatingTruncate<usize>(Math.round(round<f32>(size.width) * ratio)).max(1).min(MAX_PIXELS_WIDTH);
+    let h = saturatingTruncate<usize>(Math.round(round<f32>(size.height) * ratio)).max(1).min(MAX_PIXELS_WIDTH);
+    // Both rounded up can be a row too many.
+    return [w, h.min(MAX_PIXELS_WIDTH * MAX_PIXELS_HEIGHT / w)];
 }
 
 /// The reason a window did not open, in words.
@@ -56,6 +58,10 @@ public fn windowError(e: WindowError) -> StringView => match (e) {
 /// (a CJK font is tens of megabytes).
 public fn desktopRasterCapacity() -> RasterCapacity {
     var capacity = RasterCapacity.of(MAX_PIXELS_WIDTH, MAX_PIXELS_HEIGHT);
+    // Two layers of the largest frame, nearly eight of 2880 by 1800, and images of as many pixels as one of those: a
+    // system that counts memory before it is used, as Windows does, counts all of it.
+    capacity.layerPixels = MAX_PIXELS_WIDTH * MAX_PIXELS_HEIGHT * 2;
+    capacity.imagePixels = 5184000;
     capacity.fontBytes = 100663296;
     return capacity;
 }
