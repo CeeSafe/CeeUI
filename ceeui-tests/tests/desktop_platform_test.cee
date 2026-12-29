@@ -434,3 +434,17 @@ fn aZoomGivesTheUiPointsOfItsOwn() -> Result<void, TestFailure> {
     Check.isTrue(platform.zoomNow() == LEAST_ZOOM, "the least")?;
     return Ok();
 }
+
+@test
+fn aZoomMovesWhatCameBeforeIt() -> Result<void, TestFailure> {
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    platform.wheelUnits = 2.0;
+    platform.touch(WindowTouch { id: 1, phase: WindowTouchPhase.Began, x: 100.0, y: 40.0, time: 0 });
+    platform.setFileDrag(FileDrag { position: Vec2 { x: 8.0, y: 6.0 }, files: 1, dropped: false, id: 1 });
+    platform.apply(WindowEvent.Wheel(0.0, 3.0));
+    let _ = platform.setZoom(2.0);
+    let touch = platform.nextTouch() ?? { return Check.isTrue(false, "a touch"); };
+    Check.isTrue(isAt(touch.position, 50.0, 20.0), "where the touch is")?;
+    Check.isTrue(isAt(platform.fileDrag()!.position, 4.0, 3.0), "where files are dragged")?;
+    return Check.isTrue(platform.pointer().wheel.y == 3.0, "how far the wheel went");
+}
