@@ -3,18 +3,20 @@
 // nothing at all. Not in the C ClayWind, which redraws every frame through ThorVG.
 //
 // Each frame's commands are hashed (a Text command by its bytes, not by its place in the text buffer, a Picture with
-// its image's version in the raster, so that new pixels under the same handle count as a change) together with
-// the area each one can paint, in points: its rectangle, widened for what is drawn outside it (a shadow's offset and
-// blur, a ring's offset, text whose ink leaves its line box), and transformed by the transform brackets around it. The
-// damage is then:
+// its image's version in the raster, so that new pixels under the same handle count as a change) together with the
+// brackets around them (clips, transforms, opacities, filters), and with the area each one can paint, in points: its
+// rectangle, widened for what is drawn outside it (a shadow's offset and blur, a ring's offset, text whose ink leaves
+// its line box), transformed by the transforms around it, and cut by the clips. The damage is then:
 // - nothing, when every hash matches the previous frame's;
-// - the full frame, when the number of commands, the kind of a command, the clear color, the frame's size or ratio
-//   differs, or on the first frame;
-// - otherwise the old and new areas of what changed: a changed command's own, or for a changed bracket (an animated
-//   transform or opacity) those of everything inside it. They are kept as up to four boxes, so that two small
-//   changes far apart stay two small redraws.
-// A redraw of a box gives the pixels a full redraw would: the raster computes a shadow or a blur over the box widened
-// by the blur's reach, and everything else is drawn per pixel.
+// - the full frame, when the clear color, the frame's size or ratio differs, or on the first frame;
+// - otherwise the areas of the commands that only one of the two frames has. The two lists are matched in their order,
+//   leaving out as few as possible (a longest common subsequence), so a row that comes, goes or moves costs its own
+//   area, wherever it is in the list. A pixel outside those areas is painted by the same commands in the same order in
+//   both frames. A bracket's area is that of everything inside it, and a changed one changes the hashes of all of it.
+//   The areas are kept as up to four boxes, so that two small changes far apart stay two small redraws.
+// A redraw of a box gives the picture a full redraw would (a coverage summed from the box's edge on can round another
+// way, by 1 of 255): the raster computes a shadow or a blur over the box widened by the blur's reach, and everything else
+// is drawn per pixel.
 
 /// What a frame needs redrawn.
 public enum DamageResult {
@@ -30,15 +32,20 @@ public enum DamageResult {
 public struct Damage<region r> {
     hashes: SliceMut<r, u64>;
     areas: SliceMut<r, Rect>;
-    brackets: SliceMut<r, bool>;
-    kinds: SliceMut<r, u64>;
     count: usize;
     previousHashes: SliceMut<r, u64>;
     previousAreas: SliceMut<r, Rect>;
-    previousBrackets: SliceMut<r, bool>;
-    previousKinds: SliceMut<r, u64>;
     previousCount: usize;
-    transforms: SliceMut<r, Affine2>;
+    /// The brackets open at a command while `scan` reads them, the frame itself first.
+    open: SliceMut<r, OpenBracket>;
+    /// Whether the last frame `scan` read has more brackets inside each other than `open` holds.
+    tooDeep: bool;
+    /// How far the widest blur of the last frame `scan` read spreads, in points.
+    reach: f32;
+    /// Room for `compare`: three numbers for each command.
+    heads: SliceMut<r, u32>;
+    links: SliceMut<r, u32>;
+    places: SliceMut<r, u32>;
     previousClear: u64;
     valid: bool;
     /// The pixels the last `render` redrew (empty when nothing).
@@ -52,9 +59,8 @@ public struct Damage<region r> {
     drawnCount: usize;
     /// Whether the last `plan` is the whole frame.
     whole: bool;
-    /// Why the last `update` was `Everything` (`fullReason`), and the command that made it so.
+    /// Why the last `update` was `Everything` (`fullReason`).
     reason: u32;
-    reasonCommand: usize;
     /// The raster frame the last `render` drew: another size or ratio is a full redraw.
     width: usize;
     height: usize;
@@ -66,15 +72,16 @@ public struct Damage<region r> {
         return Ok(Damage {
             hashes: memory.allocArray(commands, 0u64)?,
             areas: memory.allocArray(commands, none)?,
-            brackets: memory.allocArray(commands, false)?,
-            kinds: memory.allocArray(commands, 0u64)?,
             count: 0,
             previousHashes: memory.allocArray(commands, 0u64)?,
             previousAreas: memory.allocArray(commands, none)?,
-            previousBrackets: memory.allocArray(commands, false)?,
-            previousKinds: memory.allocArray(commands, 0u64)?,
             previousCount: 0,
-            transforms: memory.allocArray(64, Affine2.identity())?,
+            open: memory.allocArray(64, OpenBracket.frame())?,
+            tooDeep: false,
+            reach: 0.0,
+            heads: memory.allocArray(commands, 0u32)?,
+            links: memory.allocArray(commands, 0u32)?,
+            places: memory.allocArray(commands, 0u32)?,
             previousClear: 0,
             valid: false,
             last: Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
@@ -84,7 +91,6 @@ public struct Damage<region r> {
             drawnCount: 0,
             whole: false,
             reason: 0,
-            reasonCommand: 0,
             width: 0,
             height: 0,
             ratio: 0.0,
@@ -131,6 +137,7 @@ public struct Damage<region r> {
                 saturatingTruncate<usize>(b.y),
                 saturatingTruncate<usize>(b.x + b.w),
                 saturatingTruncate<usize>(b.y + b.h),
+                saturatingTruncate<usize>((this.reach * this.ratio).ceil()) + 2,
             );
             ui.renderInto(mut raster);
             raster.finish();
@@ -199,11 +206,9 @@ public struct Damage<region r> {
     public fn redrawn(borrow this, k: usize) -> Rect => this.drawn[k];
 
     /// Why the last frame was redrawn whole: 0 it was not, 1 the first frame (or after `invalidate`, a resize or a
-    /// new ratio), 2 the number of commands changed, 3 the clear color changed, 4 a bracket changed
-    /// (`fullReasonCommand` is its index).
+    /// new ratio), 2 more commands than there is room for, or more than 64 brackets inside each other, 3 the clear
+    /// color changed.
     public fn fullReason(borrow this) -> u32 => this.reason;
-
-    public fn fullReasonCommand(borrow this) -> usize => this.reasonCommand;
 
     /// The pixels the last `render` redrew: the whole frame, a region, or an empty box when nothing changed.
     public fn lastRegion(borrow this) -> Rect => this.last;
@@ -213,60 +218,25 @@ public struct Damage<region r> {
     public fn update(borrow mut this, ui: borrow Ui, images: borrow Raster, clear: Color) -> DamageResult {
         let n = ui.commandCount();
         let clearKey = colorKey(clear);
+        this.pieceCount = 0;
         if (n > this.hashes.length) {
             this.valid = false;
             this.count = 0;
+            this.reason = 2;
             return DamageResult.Everything;
         }
         this.scan(ui, images, n);
-        this.pieceCount = 0;
         var result = DamageResult.Nothing;
-        this.reason = 0;
-        if (!this.valid || n != this.previousCount || clearKey != this.previousClear) {
+        this.reason = if (!this.valid) 1 else if (this.tooDeep) 2 else if (clearKey != this.previousClear) 3 else 0;
+        if (this.reason != 0) {
             result = DamageResult.Everything;
-            this.reason = if (!this.valid) 1 else if (n != this.previousCount) 2 else 3;
         } else {
-            var region = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
-            var any = false;
-            var everything = false;
-            for (i in 0..n) {
-                if (this.kinds[i] != this.previousKinds[i]) {
-                    // Another structure: brackets pair differently, so no range below means the same in both.
-                    everything = true;
-                    this.reason = 4;
-                    this.reasonCommand = i;
-                    break;
+            this.compare(n, this.previousCount);
+            if (this.pieceCount > 0) {
+                var region = this.pieces[0];
+                for (k in 1..this.pieceCount) {
+                    region = joined(region, true, this.pieces[k]);
                 }
-            }
-            var i: usize = 0;
-            while (!everything && i < n) {
-                if (this.hashes[i] == this.previousHashes[i]) {
-                    i += 1;
-                    continue;
-                }
-                // A changed command repaints its old and new areas; a changed bracket (an animated transform, an
-                // opacity) repaints everything inside it, under the old and the new bracket alike.
-                var first = i;
-                var last = i;
-                if (this.brackets[i]) {
-                    let span = this.bracketSpan(i, n);
-                    first = span.first;
-                    last = span.last;
-                }
-                for (k in first..last + 1) {
-                    region = joined(region, any, this.areas[k]);
-                    any = true;
-                    region = joined(region, true, this.previousAreas[k]);
-                    let now = this.areas[k];
-                    let before = this.previousAreas[k];
-                    this.addPiece(now);
-                    this.addPiece(before);
-                }
-                i += 1;
-            }
-            if (everything) {
-                result = DamageResult.Everything;
-            } else if (any) {
                 result = DamageResult.Region(region);
             }
         }
@@ -274,26 +244,125 @@ public struct Damage<region r> {
         for (i in 0..n) {
             this.previousHashes[i] = this.hashes[i];
             this.previousAreas[i] = this.areas[i];
-            this.previousBrackets[i] = this.brackets[i];
-            this.previousKinds[i] = this.kinds[i];
         }
         this.previousCount = n;
         this.previousClear = clearKey;
-        this.valid = true;
+        this.valid = !this.tooDeep;
         return result;
     }
 
-    /// Hashes, kinds and areas of this frame's commands.
+    /// Adds the areas of the commands that only one of the frames has: this one of `n` commands, and the previous one of
+    /// `before`. The others are a longest common subsequence of the two.
+    fn compare(borrow mut this, n: usize, before: usize) {
+        // Most frames begin and end as the one before.
+        let least = n.min(before);
+        var first: usize = 0;
+        while (first < least && this.hashes[first] == this.previousHashes[first]) {
+            first += 1;
+        }
+        var same: usize = 0;
+        while (same < least - first && this.hashes[n - 1 - same] == this.previousHashes[before - 1 - same]) {
+            same += 1;
+        }
+        let news = n - first - same;
+        let olds = before - first - same;
+        if (news > 0 && olds > 0) {
+            // Where each new command was, by a table of the old ones: lists of equal places, the first one first. Of
+            // several alike, the first new one gets the first old one.
+            for (b in 0..olds) {
+                this.heads[b] = NOWHERE;
+            }
+            for (k in 0..olds) {
+                let old = olds - 1 - k;
+                let b = truncate<usize>(this.previousHashes[first + old] % (olds as u64));
+                this.links[old] = this.heads[b];
+                this.heads[b] = truncate<u32>(old);
+            }
+            for (i in 0..news) {
+                let hash = this.hashes[first + i];
+                let b = truncate<usize>(hash % (olds as u64));
+                var last = NOWHERE;
+                var at = this.heads[b];
+                while (at != NOWHERE && this.previousHashes[first + at as usize] != hash) {
+                    last = at;
+                    at = this.links[at as usize];
+                }
+                this.places[i] = at;
+                if (at != NOWHERE) {
+                    let next = this.links[at as usize];
+                    if (last == NOWHERE) {
+                        this.heads[b] = next;
+                    } else {
+                        this.links[last as usize] = next;
+                    }
+                }
+            }
+        }
+        // The longest run of new commands whose old places go up: `heads[k]` is the new command that ends a run of k + 1
+        // at the lowest place, and `links[i]` the one before `i` in its run.
+        var longest: usize = 0;
+        if (olds > 0) {
+            for (i in 0..news) {
+                let place = this.places[i];
+                if (place == NOWHERE) {
+                    continue;
+                }
+                var low: usize = 0;
+                var high = longest;
+                while (low < high) {
+                    let middle = (low + high) / 2;
+                    if (this.places[this.heads[middle] as usize] < place) {
+                        low = middle + 1;
+                    } else {
+                        high = middle;
+                    }
+                }
+                this.links[i] = if (low > 0) this.heads[low - 1] else NOWHERE;
+                this.heads[low] = truncate<u32>(i);
+                if (low == longest) {
+                    longest += 1;
+                }
+            }
+        }
+        // Back along it: what lies between two of its commands is in one frame only.
+        var newEnd = news;
+        var oldEnd = olds;
+        var at = if (longest > 0) this.heads[longest - 1] else NOWHERE;
+        loop {
+            let newStart = if (at == NOWHERE) 0 else at as usize + 1;
+            let oldStart = if (at == NOWHERE) 0 else this.places[at as usize] as usize + 1;
+            for (i in newStart..newEnd) {
+                let area = this.areas[first + i];
+                this.addPiece(area);
+            }
+            for (i in oldStart..oldEnd) {
+                let area = this.previousAreas[first + i];
+                this.addPiece(area);
+            }
+            if (at == NOWHERE) {
+                break;
+            }
+            newEnd = at as usize;
+            oldEnd = this.places[at as usize] as usize;
+            at = this.links[at as usize];
+        }
+    }
+
+    /// Hashes and areas of this frame's commands.
     fn scan(borrow mut this, ui: borrow Ui, images: borrow Raster, n: usize) {
         this.count = n;
         var depth: usize = 0;
-        this.transforms[0] = Affine2.identity();
+        let none = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
+        let ratio = if (this.ratio > 0.0) this.ratio else 1.0;
+        this.tooDeep = false;
+        this.reach = 0.0;
+        this.open[0] = OpenBracket.frame();
         for (i in 0..n) {
             let command = ui.commandAt(i);
-            let m = this.transforms[depth];
-            var h = mix(0xcbf29ce484222325, kindOf(command));
-            var bracket = false;
-            var area = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
+            var near = this.open[depth];
+            var h = mix(near.hash, kindOf(command));
+            var bracket = Bracket.No;
+            var area = none;
             match (command) {
                 Command.Fill(rect, color, corners) => {
                     h = mixCorners(mixColor(mixRect(h, rect), color), corners);
@@ -346,6 +415,8 @@ public struct Damage<region r> {
                     // drawShadow's layer: the offset box widened by 3 sigma, 2 and the spread.
                     let pad = (s.blur * 0.5 * 3.0).ceil() + 3.0 + s.spread.max(0.0);
                     area = grown(Rect { x: rect.x + s.offsetX, y: rect.y + s.offsetY, w: rect.w, h: rect.h }, pad);
+                    let scale = Math.hypot(near.transform.a, near.transform.c);
+                    this.reach = this.reach.max(near.blur + pad * scale);
                 }
                 Command.GradientFill(rect, g, corners) => {
                     h = mixCorners(mixColor(mixColor(mixRect(h, rect), g.from), g.to), corners);
@@ -372,55 +443,85 @@ public struct Damage<region r> {
                 }
                 Command.ClipStart(rect, corners, horizontal, vertical) => {
                     h = mix(mix(mixCorners(mixRect(h, rect), corners), bit(horizontal)), bit(vertical));
-                    bracket = true;
-                    area = rect;
+                    bracket = Bracket.Start;
+                    // Clips inside a blur do not hold it in: they are left out.
+                    if (near.blur == 0.0) {
+                        let shape = wholePixels(near.transform.bounds(rect), ratio);
+                        near.clip = Rects.intersect(near.clip, Rect {
+                            x: if (horizontal) shape.x else EVERYWHERE.x,
+                            y: if (vertical) shape.y else EVERYWHERE.y,
+                            w: if (horizontal) shape.w else EVERYWHERE.w,
+                            h: if (vertical) shape.h else EVERYWHERE.h,
+                        });
+                    }
                 }
-                Command.ClipEnd => { bracket = true; }
+                Command.ClipEnd => { bracket = Bracket.End; }
                 Command.TransformStart(rect, t) => {
                     h = mixF(mixF(
                         mixF(mixF(mixF(mixF(mixRect(h, rect), t.scale), t.rotation), t.skewX), t.skewY),
                         t.pivot.x,
                     ), t.pivot.y);
-                    bracket = true;
-                    if (depth + 1 < this.transforms.length) {
-                        depth += 1;
-                        this.transforms[depth] = m.after(transformMatrix(t));
-                    }
+                    bracket = Bracket.Start;
+                    near.transform = near.transform.after(transformMatrix(t));
                 }
-                Command.TransformEnd => {
-                    bracket = true;
-                    if (depth > 0) {
-                        depth = if (depth > 0) depth - 1 else 0;
-                    }
-                }
+                Command.TransformEnd => { bracket = Bracket.End; }
                 Command.BlendStart(mode) => {
                     h = mix(h, blendKey(mode));
-                    bracket = true;
+                    bracket = Bracket.Start;
                 }
-                Command.BlendEnd => { bracket = true; }
+                Command.BlendEnd => { bracket = Bracket.End; }
                 Command.OpacityStart(rect, alpha) => {
                     h = mixF(mixRect(h, rect), alpha);
-                    bracket = true;
-                    area = rect;
+                    bracket = Bracket.Start;
                 }
                 Command.OpacityEnd(alpha) => {
                     h = mixF(h, alpha);
-                    bracket = true;
+                    bracket = Bracket.End;
                 }
                 Command.FilterStart(rect, mode, amount) => {
                     h = mixF(mix(mixRect(h, rect), filterKey(mode)), amount);
-                    bracket = true;
+                    bracket = Bracket.Start;
+                    if (mode is FilterMode.Blur) {
+                        // As far as a shadow's blur of this sigma, at the transform's scale.
+                        near.blur += ((amount * 3.0).ceil() + 3.0) * Math.hypot(near.transform.a, near.transform.c);
+                        this.reach = this.reach.max(near.blur);
+                    }
                 }
                 Command.FilterEnd(mode, amount) => {
                     h = mixF(mix(h, filterKey(mode)), amount);
-                    bracket = true;
+                    bracket = Bracket.End;
                 }
             }
             this.hashes[i] = h;
-            this.brackets[i] = bracket;
-            this.kinds[i] = kindOf(command);
-            let painted = m.bounds(area);
-            this.areas[i] = painted;
+            match (bracket) {
+                Bracket.No => {
+                    let bounds = grown(near.transform.bounds(area), near.blur);
+                    let painted = Rects.intersect(wholePixels(bounds, ratio), near.clip);
+                    this.areas[i] = painted;
+                    this.open[depth].holds = joined(near.holds, true, painted);
+                }
+                Bracket.Start => {
+                    this.areas[i] = none;
+                    if (depth + 1 < this.open.length) {
+                        depth += 1;
+                        near.hash = h;
+                        near.holds = none;
+                        near.start = i;
+                        this.open[depth] = near;
+                    } else {
+                        this.tooDeep = true;
+                    }
+                }
+                Bracket.End => {
+                    this.areas[i] = near.holds;
+                    if (depth > 0) {
+                        this.areas[near.start] = near.holds;
+                        depth -= 1;
+                        let outer = this.open[depth].holds;
+                        this.open[depth].holds = joined(outer, true, near.holds);
+                    }
+                }
+            }
         }
     }
 
@@ -460,51 +561,45 @@ public struct Damage<region r> {
         }
         this.pieces[best] = joined(this.pieces[best], true, box);
     }
-
-    /// The commands from the bracket at `i` to its other end, both included (the same in both frames, whose kinds
-    /// match): a start runs forward to its end, an end back to its start.
-    fn bracketSpan(borrow this, i: usize, n: usize) -> Span {
-        if (isBracketStart(this.kinds[i])) {
-            var depth: usize = 0;
-            for (k in i..n) {
-                if (isBracketStart(this.kinds[k])) {
-                    depth += 1;
-                } else if (isBracketEnd(this.kinds[k])) {
-                    depth = if (depth > 0) depth - 1 else 0;
-                    if (depth == 0) {
-                        return Span { first: i, last: k };
-                    }
-                }
-            }
-            return Span { first: i, last: n - 1 };
-        }
-        var depth: usize = 0;
-        var k = i + 1;
-        while (k > 0) {
-            k -= 1;
-            if (isBracketEnd(this.kinds[k])) {
-                depth += 1;
-            } else if (isBracketStart(this.kinds[k])) {
-                depth = if (depth > 0) depth - 1 else 0;
-                if (depth == 0) {
-                    return Span { first: k, last: i };
-                }
-            }
-        }
-        return Span { first: 0, last: i };
-    }
 }
 
-/// A range of command indices, both ends included.
-struct Span {
-    first: usize;
-    last: usize;
+/// No command, in the tables of `compare`.
+const NOWHERE: u32 = 0xFFFFFFFF;
+
+/// A clip that cuts nothing.
+const EVERYWHERE: Rect = Rect { x: -1.0e9, y: -1.0e9, w: 2.0e9, h: 2.0e9 };
+
+/// Whether a command opens or closes a bracket.
+enum Bracket {
+    No,
+    Start,
+    End,
 }
 
-/// ClipStart, TransformStart, BlendStart, OpacityStart, FilterStart (kindOf's numbers).
-fn isBracketStart(kind: u64) -> bool => kind == 6 || kind == 8 || kind == 14 || kind == 16 || kind == 18;
+/// What holds for the commands inside a bracket.
+struct OpenBracket {
+    /// The hash of the bracket's start, with those around it in it.
+    hash: u64;
+    transform: Affine2;
+    /// What the clips leave, in points of the frame.
+    clip: Rect;
+    /// How far the blurs around it spread what is painted, in points of the frame.
+    blur: f32;
+    /// The areas of the commands inside so far, joined.
+    holds: Rect;
+    /// The command that opens it.
+    start: usize;
 
-fn isBracketEnd(kind: u64) -> bool => kind == 7 || kind == 9 || kind == 15 || kind == 17 || kind == 19;
+    /// Outside all brackets.
+    fn frame() -> OpenBracket => OpenBracket {
+        hash: 0xcbf29ce484222325,
+        transform: Affine2.identity(),
+        clip: EVERYWHERE,
+        blur: 0.0,
+        holds: Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
+        start: 0,
+    };
+}
 
 fn mix(h: u64, v: u64) -> u64 => (h ^ v).wrappingMul(0x100000001b3);
 
@@ -586,6 +681,19 @@ fn blendKey(b: BlendMode) -> u64 => match (b) {
 };
 
 fn grown(r: Rect, by: f32) -> Rect => Rect { x: r.x - by, y: r.y - by, w: r.w + 2.0 * by, h: r.h + 2.0 * by };
+
+/// `r` out to the edges of the pixels it touches, in points. A clip and a box that meet inside a pixel both paint a part
+/// of it, though in points they do not overlap. An empty box stays empty.
+fn wholePixels(r: Rect, ratio: f32) -> Rect {
+    if (empty(r)) {
+        return r;
+    }
+    let x0 = (r.x * ratio).floor() / ratio;
+    let y0 = (r.y * ratio).floor() / ratio;
+    let x1 = ((r.x + r.w) * ratio).ceil() / ratio;
+    let y1 = ((r.y + r.h) * ratio).ceil() / ratio;
+    return Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
 
 /// `a` joined with `b`; `a` counts only when `has`. Empty boxes add nothing.
 fn joined(a: Rect, has: bool, b: Rect) -> Rect {

@@ -257,6 +257,8 @@ public struct Raster<region r> {
     regionY0: i32;
     regionX1: i32;
     regionY1: i32;
+    /// How far around the region a clip's mask is made, for the blurs inside it.
+    regionReach: i32;
 
     public fn create(
         memory: borrow(r) FixedBufferAllocator,
@@ -397,6 +399,7 @@ public struct Raster<region r> {
             regionY0: 0,
             regionX1: truncate<i32>(capacity.width),
             regionY1: truncate<i32>(capacity.height),
+            regionReach: 0,
         });
     }
 
@@ -404,14 +407,24 @@ public struct Raster<region r> {
     public fn begin(borrow mut this, clear: Color) {
         let w = idx(this.width);
         let h = idx(this.height);
-        this.beginRegion(clear, 0, 0, w, h);
+        this.beginRegion(clear, 0, 0, w, h, 0);
     }
 
     /// Starts a frame that redraws only the pixels [x0, x1) × [y0, y1) (clamped to the frame): they are cleared to
     /// `clear` and everything drawn is clipped to them, while the rest keep the previous frame's pixels. With a
     /// region from `Damage`, which covers whatever changed and every blur it touches, the frame is the one `begin`
-    /// would draw.
-    public fn beginRegion(borrow mut this, clear: Color, x0: usize, y0: usize, x1: usize, y1: usize) {
+    /// would draw. `reach` is how many pixels the widest blur of the frame's shadows and filters spreads: a rounded
+    /// clip is made ready that far around the region, as a blur inside it takes in what lies there. Without it, a
+    /// rounded clip is made ready in full.
+    public fn beginRegion(
+        borrow mut this,
+        clear: Color,
+        x0: usize,
+        y0: usize,
+        x1: usize,
+        y1: usize,
+        reach: usize = 65536,
+    ) {
         let c = premultiply(clear);
         let w = idx(this.width);
         let h = idx(this.height);
@@ -426,6 +439,7 @@ public struct Raster<region r> {
         this.regionY0 = truncate<i32>(ry0);
         this.regionX1 = truncate<i32>(rx1);
         this.regionY1 = truncate<i32>(ry1);
+        this.regionReach = truncate<i32>(reach.min(65536));
         let frame = w * h;
         this.poolTop = frame;
         this.maskTop = 0;
@@ -894,6 +908,16 @@ public struct Raster<region r> {
         }
         let l = this.layers.last();
         return ClipState { x0: l.x0, y0: l.y0, x1: l.x1, y1: l.y1, hasMask: false, maskOffset: 0, maskTop: 0 };
+    }
+
+    /// Where a clip's mask is needed: `currentLimit`, and around it what a blur inside the clip takes in.
+    fn currentMaskLimit(borrow this) -> ClipState {
+        var limit = this.currentLimit();
+        limit.x0 -= this.regionReach;
+        limit.y0 -= this.regionReach;
+        limit.x1 += this.regionReach;
+        limit.y1 += this.regionReach;
+        return limit;
     }
 
     fn pushTransform(borrow mut this, m: Affine2) {
