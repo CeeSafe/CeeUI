@@ -590,7 +590,8 @@ public fn sizeFrame(raster: borrow mut Raster, w: f32, h: f32, ratio: f32) -> bo
 ## Incremental rendering
 
 A `Damage` compares each frame's render commands with those of the frame before, and the raster redraws only the
-boxes that changed. The result is byte-identical to a full redraw.
+boxes that changed. The result is that of a full redraw; where a box cuts a slanted or a soft edge, a pixel's color can
+differ by 1 of 255.
 
 ```ceesafe
 import ceeui;
@@ -604,12 +605,14 @@ public fn drawChanged(damage: borrow mut Damage, raster: borrow mut Raster, ui: 
 | What changed | What is redrawn |
 |---|---|
 | Nothing | Nothing |
-| Some commands | Their old and new areas, as up to four boxes |
-| The number or kind of commands, the clear color, the size or the ratio | The whole frame |
+| Some commands: they come, go, move or look different | Their old and new areas, cut by the clips around them, as up to four boxes |
+| The clear color, the size or the ratio | The whole frame |
 
 `damage.invalidate()` forgets the previous frame, so the next one is drawn whole. Call it when the pixels were
 lost, or when fonts were loaded and the same commands now draw other glyphs. An app does nothing else for this: it
 declares the whole window every frame, and the damage finds what differs.
+
+Before 0.12.0 a command more or less is a full redraw, so one new row, or a hint that opens, draws the whole window.
 
 ## The GPU backends
 

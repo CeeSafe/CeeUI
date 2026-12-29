@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: MIT
+// Damage against whole frames: what it redraws must leave the pixels of a frame drawn whole, and be no more than what
+// came, went or changed.
+
+import ceeui;
+
+/// One thing in a made-up frame. `kind` says which bracket or decoration it has.
+struct Sight {
+    kind: u32;
+    x: f32;
+    y: f32;
+    w: f32;
+    h: f32;
+    color: u32;
+    /// Where the boxes inside it are.
+    inner: f32;
+}
+
+/// Numbers that look like chance, the same in each run.
+struct Dice {
+    state: u64;
+
+    fn roll(borrow mut this, sides: u32) -> u32 {
+        this.state = this.state.wrappingMul(6364136223846793005).wrappingAdd(1442695040888963407);
+        return truncate<u32>(this.state >> 33) % sides;
+    }
+
+    fn sight(borrow mut this) -> Sight => Sight {
+        kind: this.roll(9),
+        x: round<f32>(this.roll(560)) * 0.25 - 10.0,
+        y: round<f32>(this.roll(400)) * 0.25 - 10.0,
+        w: round<f32>(this.roll(50)) + 6.0,
+        h: round<f32>(this.roll(40)) + 6.0,
+        color: (this.roll(0xFFFFFF) << 8) | (if (this.roll(3) == 0) 0x90 else 0xFF),
+        inner: round<f32>(this.roll(40)) * 0.5 - 8.0,
+    };
+}
+
+fn drawSight(ui: borrow mut Ui, s: Sight) {
+    let place = Style.box().absolute().left(s.x).top(s.y).w(Size.fixed(s.w)).h(Size.fixed(s.h));
+    ui.open(match (s.kind) {
+        0 => place.bg(s.color),
+        1 => place.bg(s.color).rounded(Radius.Lg).shadow(ShadowSize.Lg),
+        2 => place.bg(s.color).clip(),
+        3 => place.opacity(0.5),
+        4 => place.bg(s.color).rotate(20.0),
+        5 => place.bg(s.color).blur(3.0),
+        6 => place.rounded(Radius.Xl).clip(),
+        7 => place.blur(2.0).clip(),
+        _ => place.scale(1.5).clip(),
+    });
+    // Two in the flow, which are inside the brackets, and one placed by itself, which has its own.
+    for (k in 0..3) {
+        let by = round<f32>(k) * 9.0;
+        let part = Style.box().w(Size.fixed(14.0 + s.inner)).h(Size.fixed(12.0)).bg(s.color ^ 0x40FF2000);
+        ui.open(match (k) {
+            0 => part,
+            1 => if (s.kind >= 5) part.rounded(Radius.Md).clip().shadow(ShadowSize.Md) else part.ml(-6.0),
+            _ => part.absolute().left(s.inner + by).top(by - s.inner).rounded(Radius.Md).shadow(ShadowSize.Md),
+        });
+        ui.close();
+    }
+    ui.close();
+}
+
+/// Whether no part of a pixel differs by more than 1 of 255: where a box cuts a slanted or a soft edge, the sum of its
+/// coverage is rounded another way.
+fn nearlySame(a: Slice<u32>, b: Slice<u32>) -> bool {
+    for (i in 0..a.length) {
+        if (a[i] == b[i]) {
+            continue;
+        }
+        for (shift in [0u32, 8, 16, 24]) {
+            let one = (a[i] >> shift) & 255;
+            let other = (b[i] >> shift) & 255;
+            if (one.max(other) - one.min(other) > 1) {
+                return false;
+            }
+        }
+    }
+    return a.length == b.length;
+}
+
+/// The pixels that `damage` redrew.
+fn redrawnArea(damage: borrow Damage) -> f32 {
+    var area: f32 = 0.0;
+    for (k in 0..damage.redrawnCount()) {
+        let box = damage.redrawn(k);
+        area += box.w * box.h;
+    }
+    return area;
+}
+
+@test
+fn aPartlyRedrawnFrameIsTheWholeFrame() -> Result<void, TestFailure> {
+    var storage = heap(33554432);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = Raster.create(memory, capacity());
+    var control = Raster.create(memory, capacity());
+    ras.setPixelRatio(1.5);
+    control.setPixelRatio(1.5);
+    Check.isTrue(ras.resize(210, 150) && control.resize(210, 150), "fits")?;
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var damage = Damage.create(memory, 512);
+    var platform = platformAt(140.0, 100.0, -1.0, -1.0);
+    let clear = Color.hex(0x202020FF);
+    var dice = Dice { state: 7 };
+    var sights = Vector<Sight>.create();
+    var parts: u64 = 0;
+    for (step in 0..600) {
+        // Something comes, goes, changes or changes its place in the order; now and then several do.
+        for (_ in 0..1 + dice.roll(8) / 6) {
+            let count = truncate<u32>(sights.length);
+            let at = dice.roll(count + 1) as usize;
+            let what = dice.roll(4);
+            if (count < 4 || (what == 0 && count < 12)) {
+                sights.insert(at, dice.sight());
+            } else if (what == 1 && at < sights.length) {
+                sights.remove(at);
+            } else if (what == 2 && at < sights.length) {
+                let moved = sights[at];
+                sights.remove(at);
+                sights.push(moved);
+            } else if (at < sights.length) {
+                let other = dice.sight();
+                if (dice.roll(2) == 0) { sights[at].inner = other.inner; } else { sights[at].kind = other.kind; }
+            }
+        }
+        ui.begin(mut platform);
+        ui.open(Style.box().w(Size.fixed(140.0)).h(Size.fixed(100.0)));
+        for (s in sights) {
+            drawSight(mut ui, s);
+        }
+        ui.close();
+        finish(mut ui, mut platform)?;
+        let _ = damage.render(mut ras, ui, clear);
+        Check.isTrue(step == 0 || !damage.isWhole(), "not whole")?;
+        if (redrawnArea(damage) < 210.0 * 150.0 * 0.5) {
+            parts += 1;
+        }
+        control.begin(clear);
+        ui.renderInto(mut control);
+        control.finish();
+        if (!nearlySame(ras.pixels(), control.pixels())) {
+            Console.writeLine($"step {step}");
+            return Check.fail("the pixels are those of the whole frame");
+        }
+    }
+    return Check.isTrue(parts > 300, "most changes redraw less than half of the frame");
+}
+
+/// A frame of a list in a panel that scrolls, with `rows` rows, `shift` points up, and a small box in the colour `status`.
+fn panelFrame(
+    ui: borrow mut Ui,
+    platform: borrow mut FakePlatform,
+    rows: u32,
+    shift: f32,
+    status: u32,
+) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    ui.open(Style.box().w(Size.fixed(200.0)).h(Size.fixed(150.0)).bg(0x0F172AFF));
+    ui.open(Style.box().absolute().left(20.0).top(20.0).w(Size.fixed(60.0)).h(Size.fixed(80.0)).clip());
+    for (k in 0..rows) {
+        let top = round<f32>(k) * 12.0 - shift;
+        ui.open(Style.box().absolute().left(-30.0).top(top).w(Size.fixed(200.0)).h(Size.fixed(10.0)).bg(0x3B82F6FF));
+        ui.close();
+    }
+    ui.close();
+    ui.open(Style.box().absolute().left(150.0).top(130.0).w(Size.fixed(30.0)).h(Size.fixed(10.0)).bg(status));
+    ui.close();
+    ui.close();
+    return finish(mut ui, mut platform);
+}
+
+@test
+fn aRowThatComesCostsItsOwnArea() -> Result<void, TestFailure> {
+    var storage = heap(33554432);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = Raster.create(memory, capacity());
+    Check.isTrue(ras.resize(200, 150), "fits")?;
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var damage = Damage.create(memory, 128);
+    var platform = platformAt(200.0, 150.0, -1.0, -1.0);
+    let clear = Color.hex(0x000000FF);
+    panelFrame(mut ui, mut platform, 3, 0.0, 0xFF0000FF)?;
+    Check.isTrue(damage.render(mut ras, ui, clear) && damage.isWhole(), "the first frame is whole")?;
+    // One more row: its own box, cut by the panel, and one pixel around it.
+    panelFrame(mut ui, mut platform, 4, 0.0, 0xFF0000FF)?;
+    Check.isTrue(damage.render(mut ras, ui, clear) && damage.redrawnCount() == 1, "one box")?;
+    Check.equalText("19 55 62 12", boxText(damage.redrawn(0)).view())?;
+    // Two rows more and another colour far away: two boxes.
+    panelFrame(mut ui, mut platform, 6, 0.0, 0x00FF00FF)?;
+    Check.isTrue(damage.render(mut ras, ui, clear) && damage.redrawnCount() == 2, "two boxes")?;
+    Check.isTrue(redrawnArea(damage) < 62.0 * 24.0 + 32.0 * 12.0 + 1.0, "no more than what changed")?;
+    // The rows scroll, and one goes: the panel, and nothing outside it.
+    panelFrame(mut ui, mut platform, 5, 5.0, 0x00FF00FF)?;
+    Check.isTrue(damage.render(mut ras, ui, clear) && damage.redrawnCount() == 1, "the panel")?;
+    let panel = damage.redrawn(0);
+    Check.isTrue(panel.x >= 19.0 && panel.y >= 19.0 && panel.w <= 62.0 && panel.h <= 82.0, "inside the panel")?;
+    // Nothing else.
+    panelFrame(mut ui, mut platform, 5, 5.0, 0x00FF00FF)?;
+    return Check.isTrue(!damage.render(mut ras, ui, clear), "nothing changed");
+}
+
+fn boxText(box: Rect) -> String {
+    let x = box.x;
+    let y = box.y;
+    let w = box.w;
+    let h = box.h;
+    return String.format($"{x} {y} {w} {h}");
+}
