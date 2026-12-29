@@ -27,6 +27,9 @@ struct Face {
     width: u32;
     /// Where the file has its names (family.cee).
     names: FontTable?;
+    /// Where it has its substitutions, which join Arabic letters: OpenType's (GSUB), and whether it has Apple's (morx).
+    gsub: FontTable?;
+    morx: bool;
     /// Sans-serif by its PANOSE serif style (OS/2): what a user interface wants.
     sans: bool;
     /// The file's size: of two faces that cover as much, the smaller costs less memory once loaded.
@@ -119,6 +122,10 @@ fn i16be(d: Slice<u8>, at: usize) -> f32 {
 fn i8f(b: u8) -> f32 => if (b >= 0x80) round<f32>(b as u32) - 256.0 else round<f32>(b as u32);
 
 fn u32be(d: Slice<u8>, at: usize) -> u32 => (u16be(d, at) << 16) | u16be(d, at + 2);
+
+/// Whether `cp` is of the Arabic script, which ceeui shapes by joining letters.
+fn isArabic(cp: u32) -> bool => (cp >= 0x600 && cp <= 0x6FF) || (cp >= 0x750 && cp <= 0x77F) ||
+    (cp >= 0x8A0 && cp <= 0x8FF) || (cp >= 0xFB50 && cp <= 0xFDFF) || (cp >= 0xFE70 && cp <= 0xFEFF);
 
 /// Whether `name` is the file of macOS's LastResort font. It maps every character, each to a box, so it would be taken for
 /// the font that covers the most, before those that have the characters.
@@ -699,6 +706,10 @@ impl SystemFonts {
                 return null;
             }
         }
+        // Arabic is taken from a face that joins its letters. One that has them only as they stand alone, as GNU Unifont,
+        // which covers the most, is for where no other has the character.
+        let joined = isArabic(cp);
+        var apart: usize? = null;
         loop {
             var best: usize? = null;
             for (k in 0..this.faces.length) {
@@ -717,13 +728,49 @@ impl SystemFonts {
             }
             let k = match (best) {
                 Some(b) => b,
-                null => { return null; }
+                null => { return apart; }
             };
             if (this.maps(k, cp)) {
-                return k;
+                if (!joined || this.joins(k)) {
+                    return k;
+                }
+                apart = apart ?? k;
             }
             tried[k] = true;
         }
+    }
+
+    /// Whether catalog face `k` has forms for the start and the end of a word, for Arabic.
+    fn joins(borrow this, k: usize) -> bool {
+        if (this.faces[k].morx) {
+            return true;
+        }
+        let table = this.faces[k].gsub ?? { return false; };
+        let file = match (File.open(this.faces[k].path.view())) {
+            Ok(f) => f,
+            Err(_) => { return false; }
+        };
+        var bytes = Vector<u8>.create();
+        if (!readAt(file, table.offset, mut bytes, 10)) {
+            return false;
+        }
+        // The list of features: how many, and for each its tag and place.
+        let list = table.offset + u16be(bytes.view(), 6) as usize;
+        if (!readAt(file, list, mut bytes, 2)) {
+            return false;
+        }
+        let count = u16be(bytes.view(), 0) as usize;
+        if (!readAt(file, list + 2, mut bytes, count * 6)) {
+            return false;
+        }
+        var starts = false;
+        var ends = false;
+        for (i in 0..count) {
+            let tag = u32be(bytes.view(), i * 6);
+            starts = starts || tag == 0x696E6974; // init
+            ends = ends || tag == 0x66696E61;     // fina
+        }
+        return starts && ends;
     }
 
     /// Whether catalog face `k`'s cmap maps `cp`.
@@ -900,6 +947,8 @@ impl SystemFonts {
                 italic: italic,
                 width: width,
                 names: findTable(dir.view(), ['n', 'a', 'm', 'e']),
+                gsub: findTable(dir.view(), ['G', 'S', 'U', 'B']),
+                morx: findTable(dir.view(), ['m', 'o', 'r', 'x']) != null,
                 sans: sans,
                 size: size,
                 coverage: coverage,

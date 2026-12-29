@@ -355,7 +355,7 @@ is not zero, the host lays the frame out again.
 
 Each face serves the script it was found for: Greek, Cyrillic, Hebrew, Arabic, each script of India, Korean, Chinese and
 Japanese together, and so on. When a face that was found for a rare sign has Arabic letters too, Arabic text still gets the
-face that is best for Arabic.
+face that is best for Arabic. From 0.12.0 that is one that joins the letters, where the system has one.
 
 ```ceesafe skip
     var systemFonts = SystemFonts.create();

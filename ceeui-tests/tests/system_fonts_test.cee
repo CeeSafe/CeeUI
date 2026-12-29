@@ -704,3 +704,50 @@ fn lineBreaksMarkNothingInsideACharacterOfReusedMarks() -> Result<void, TestFail
     }
     return Ok();
 }
+
+/// Gives the font that `putFontWith` wrote features for the start and the end of a word: its last table, `post`, becomes a
+/// GSUB with those two tags and nothing else, at the end of the file.
+fn makeJoin(path: StringView) -> Result<void, TestFailure> {
+    var data = readFile(path);
+    let at = data.length;
+    // Version 1.0; the scripts (none) at 10, the features at 12, the lookups (none) at 26.
+    let table: [u8; 28] = [
+        0, 1, 0, 0, 0, 10, 0, 12, 0, 26, 0, 0, 0, 2, 'f', 'i', 'n', 'a', 0, 0, 'i', 'n', 'i', 't', 0, 0, 0, 0,
+    ];
+    let record: [u8; 16] = [
+        'G', 'S', 'U', 'B', 0, 0, 0, 0, 0, 0, truncate<u8>(at >> 8), truncate<u8>(at), 0, 0, 0, 28,
+    ];
+    for (i in 0..16) {
+        data[12 + 7 * 16 + i] = record[i];
+    }
+    data.extend(table[..]);
+    var file = File.create(path)!;
+    return Check.isTrue(file.write(data.view()).isOk(), "the test can write a font");
+}
+
+/// GNU Unifont has all of Arabic, and its letters stand apart.
+@test
+fn arabicComesFromAFontThatJoinsIt() -> Result<void, TestFailure> {
+    let folder = Directory.temporary()!;
+    let set = Environment.setVariable(
+        OsStringView.fromBytes("CEEUI_FONT_PATH".bytes()),
+        OsStringView.fromBytes(folder.view().bytes()),
+    );
+    Check.isTrue(set.isOk(), "the search has the test's folder")?;
+    // All of the block and a sans-serif, so that it goes before every font of the system.
+    var apart = String.from(folder.view());
+    apart.append("/apart.ttf");
+    putFontWith(apart.view(), [0x0600, 0x06FF], [0x0870, 0x08FF])?;
+    makeSans(apart.view())?;
+    var join = String.from(folder.view());
+    join.append("/joins.ttf");
+    putFontWith(join.view(), [0x0600, 0x06FF], [0xE200, 0xE201])?;
+    makeJoin(join.view())?;
+    // One of the system's own that joins may go before the test's.
+    let beh: [StringView; 1] = ["\u{0628}"];
+    let files = filesFor(beh[..], 100663296);
+    Check.isTrue(files.length > 0 && files.view() != "apart.ttf ", files.view())?;
+    // A place in the script that has no character yet, so no font that joins has it: one whose letters stand apart will do.
+    let rare: [StringView; 1] = ["\u{0892}"];
+    return Check.isTrue(filesFor(rare[..], 100663296).length > 0, "better than a box");
+}
