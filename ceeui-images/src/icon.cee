@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: MIT
+// The icons (ICO) and cursors (CUR) of Windows: a file with one image in several sizes, each a PNG, or a BMP without the
+// head of its file and with a second image under it that says where it is see-through.
+
+import ceeui;
+
+fn twoBytes(bytes: Slice<u8>, at: usize) -> usize => bytes[at] as usize | ((bytes[at + 1] as usize) << 8);
+
+/// The largest of an icon's pictures, and of those the one with the most colours; null for what is no icon.
+fn largestIcon<region R>(bytes: Slice<R, u8>) -> Slice<R, u8>? {
+    if (bytes.length < 22 || twoBytes(bytes, 0) != 0) { return null; }
+    // 2 for a pointer.
+    if (twoBytes(bytes, 2) != 1 && twoBytes(bytes, 2) != 2) { return null; }
+    var best: Slice<R, u8>? = null;
+    var most: usize = 0;
+    for (i in 0..twoBytes(bytes, 4)) {
+        let at = 6 + i * 16;
+        if (at + 16 > bytes.length) { break; }
+        let from = truncate<usize>(fourBytes(bytes, at + 12) as u64);
+        if (from >= bytes.length) { continue; }
+        let one = bytes[from..from + truncate<usize>(fourBytes(bytes, at + 8) as u64).min(bytes.length - from)];
+        let size = sizeOfIcon(one) ?? { continue; };
+        let worth = (size.w * size.h) * 64 + (if (isBare(one)) twoBytes(one, 14).min(63) else 63);
+        if (best.isSome() && worth <= most) { continue; }
+        best = Some(one);
+        most = worth;
+    }
+    return best;
+}
+
+/// Whether a picture in an icon is a BMP without the head of its file, as most are; the others are PNG.
+fn isBare(bytes: Slice<u8>) -> bool => bytes.length >= 40 && fourBytes(bytes, 0) == 40;
+
+fn sizeOfIcon(bytes: Slice<u8>) -> ImageFileSize? {
+    if (!isBare(bytes)) {
+        let info = imageInfo(bytes).ok()?;
+        return Some(ImageFileSize { w: info.w, h: info.h });
+    }
+    let wide = fourBytes(bytes, 4) as usize;
+    // Under the picture is another, which says where it lets the paper through.
+    let high = fourBytes(bytes, 8) as usize / 2;
+    return if (wide == 0 || high == 0 || wide > 4096 || high > 4096) null else Some(
+        ImageFileSize { w: wide, h: high },
+    );
+}
+
+fn pointsOfIcon(bytes: Slice<u8>) -> Result<Vector<u32>, ImageError> {
+    if (!isBare(bytes)) { return plainPoints(bytes); }
+    let size = sizeOfIcon(bytes) ?? { return Err(ImageError.Corrupt); };
+    let bits = twoBytes(bytes, 14);
+    let colours = if (bits > 8) 0 else {
+        let told = fourBytes(bytes, 32) as usize;
+        if (told == 0 || told > 256) 1usize << bits else told
+    };
+    let begins = 40 + colours * 4;
+    let row = (size.w * bits + 31) / 32 * 4;
+    let ends = begins + row * size.h;
+    if (ends > bytes.length) { return Err(ImageError.Truncated); }
+    // The head that a file has, before the rest of it.
+    var file = Vector<u8>.create();
+    file.extend("BM".bytes());
+    for (number in [ends + 14, 0, begins + 14]) {
+        for (shift in [0u32, 8, 16, 24]) { file.push(truncate<u8>((number >> shift as usize) & 255)); }
+    }
+    file.extend(bytes[..ends]);
+    for (shift in [0u32, 8, 16, 24]) {
+        file[22 + shift as usize / 8] = truncate<u8>((size.h >> shift as usize) & 255);
+    }
+    var points = plainPoints(file[..])?;
+    if (points.length != size.w * size.h) { return Err(ImageError.Corrupt); }
+    if (bits == 32) {
+        // What covers is with each point, unless none says so.
+        let covers = (i: usize) => bytes[begins + (size.h - 1 - i / size.w) * row + i % size.w * 4 + 3];
+        var any = false;
+        for (i in 0..points.length) { any = any || covers(i) != 0; }
+        if (any) {
+            for (i in 0..points.length) { points[i] = (points[i] & 0xFFFFFF) | ((covers(i) as u32) << 24); }
+            return Ok(points);
+        }
+    }
+    let line = (size.w + 31) / 32 * 4;
+    if (ends + line * size.h > bytes.length) { return Ok(points); }
+    for (i in 0..points.length) {
+        let x = i % size.w;
+        let byte = bytes[ends + (size.h - 1 - i / size.w) * line + x / 8];
+        if ((byte >> truncate<u8>(7 - x % 8)) & 1 == 1) { points[i] = 0; }
+    }
+    return Ok(points);
+}

@@ -284,6 +284,57 @@ first frame is decoded, with its transparent color; an animation does not play. 
 The raster's room for images is set when it is created: `RasterCapacity.images` (32 by default) and
 `RasterCapacity.imagePixels` (262,144 by default, a 512 by 512 image).
 
+### WebP files and icons of Windows
+
+From 0.12.0 the package `ceeui-images` reads WebP files, and the icons (ICO) and cursors (CUR) of Windows. Its functions
+take PNG, JPEG, GIF and BMP files too, so a program that opens any image needs only them. They allocate the memory
+they need, and like `loadImage` they are not for a frame.
+
+```ceesafe program
+import ceeui;
+import ceeui_desktop;
+import ceeui_images;
+
+const LOGO: u32 = 7;
+
+struct App {
+    /// The bytes of a file.
+    logo: Vector<u8>;
+}
+
+impl WindowApp for App {
+    fn frame(borrow mut this, ui: borrow mut Ui, _metrics: borrow Raster) {
+        ui.open(Style.box().w(Size.fixed(160.0)).h(Size.fixed(90.0)).image(LOGO));
+        ui.close();
+    }
+
+    fn start(borrow mut this, _ui: borrow mut Ui, _window: borrow mut Window, raster: borrow mut Raster) {
+        if (loadImageFile(mut raster, LOGO, this.logo.view()).isErr()) { Console.writeLine("No logo"); }
+    }
+}
+
+fn main() -> i32 {
+    var app = App { logo: Vector<u8>.create() };
+    return runApp("Logo", 320, 200, mut app);
+}
+```
+
+| Function | What it does |
+|---|---|
+| `imageFileSize(bytes)` | The size, `w` and `h`, without decoding |
+| `readImageFile(bytes)` | The image as `w`, `h` and `pixels`, a `Vector<u32>` |
+| `loadImageFile(mut raster, handle, bytes)` | Reads the image into the raster under `handle` |
+
+A WebP is read with loss or without, and with its transparency. Of one that moves, the first frame is read, and colour
+profiles are left alone. Of an ICO or a CUR, the largest image is read. A small file can say that it is huge:
+`readImageFile` reads no image of more than 67,108,864 pixels, or of more than its second argument says, and gives
+`TooSmall`. A WebP that is damaged or ends early is `Corrupt`, but one with loss that ends early may give an image whose
+rest is wrong.
+
+```toml
+ceeui_images = { git = "https://github.com/CeeSafe/CeeUI.git", branch = "main", dir = "ceeui-images" }
+```
+
 An app that makes its own pixels registers an image and fills it:
 
 ```ceesafe

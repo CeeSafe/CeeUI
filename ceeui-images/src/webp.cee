@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: MIT
+// Pictures in WebP: the parts of the file, the picture in them (webp_lossy.cee, webp_lossless.cee) and what is
+// see-through of it. Of one that moves, the first picture shows.
+
+/// A part of a file: what it is, and where its bytes are.
+struct WebpPart<region R> {
+    name: Slice<R, u8>;
+    bytes: Slice<R, u8>;
+    /// Where the next begins.
+    next: usize;
+}
+
+fn partAtByte<region R>(bytes: Slice<R, u8>, at: usize) -> WebpPart<R>? {
+    if (at + 8 > bytes.length) { return null; }
+    // The last one may be cut short.
+    let size = truncate<usize>(fourBytes(bytes, at + 4) as u64).min(bytes.length - at - 8);
+    let end = at + 8 + size;
+    return Some(WebpPart { name: bytes[at..at + 4], bytes: bytes[at + 8..end], next: end + (size & 1) });
+}
+
+fn fourBytes(bytes: Slice<u8>, at: usize) -> u32 =>
+    bytes[at] as u32 | ((bytes[at + 1] as u32) << 8) | ((bytes[at + 2] as u32) << 16) | ((bytes[at + 3] as u32) << 24);
+
+fn threeBytes(bytes: Slice<u8>, at: usize) -> usize =>
+    bytes[at] as usize | ((bytes[at + 1] as usize) << 8) | ((bytes[at + 2] as usize) << 16);
+
+fn losslessSize(bytes: Slice<u8>) -> (usize, usize)? {
+    if (bytes.length < 5 || bytes[0] != 0x2F) { return null; }
+    let bits = fourBytes(bytes, 1);
+    return if (bits >> 29 != 0) null else Some(((bits & 0x3FFF) as usize + 1, ((bits >> 14) & 0x3FFF) as usize + 1));
+}
+
+fn isWebp(bytes: Slice<u8>) -> bool =>
+    bytes.length >= 12 && bytes[0..4] == "RIFF".bytes() && bytes[8..12] == "WEBP".bytes();
+
+/// How wide and high the picture in a file is; null for what is none.
+fn webpSize(bytes: Slice<u8>) -> (usize, usize)? {
+    if (!isWebp(bytes)) { return null; }
+    let first = partAtByte(bytes, 12)?;
+    if (first.name == "VP8 ".bytes()) { return lossySize(first.bytes); }
+    if (first.name == "VP8L".bytes()) { return losslessSize(first.bytes); }
+    if (first.name != "VP8X".bytes() || first.bytes.length < 10) { return null; }
+    return Some((threeBytes(first.bytes, 4) + 1, threeBytes(first.bytes, 7) + 1));
+}
+
+/// The points of the picture, each 0xAABBGGRR as `decodeImage` has them; null when it cannot be read. Whoever asks has
+/// seen that its size is not too large.
+fn webpPoints(bytes: Slice<u8>) -> Vector<u32>? {
+    let (wide, high) = webpSize(bytes)?;
+    let mostPoints = wide * high;
+    var alpha: Slice<u8>? = null;
+    var at: usize = 12;
+    var inFrame = bytes;
+    var left: usize = 0;
+    var top: usize = 0;
+    loop {
+        let part = partAtByte(inFrame, at)?;
+        at = part.next;
+        if (part.name == "ANMF".bytes()) {
+            // The first of those that move: its place, and parts of its own.
+            if (part.bytes.length < 16) { return null; }
+            left = threeBytes(part.bytes, 0) * 2;
+            top = threeBytes(part.bytes, 3) * 2;
+            inFrame = part.bytes;
+            at = 16;
+            continue;
+        }
+        if (part.name == "ALPH".bytes()) { alpha = Some(part.bytes); }
+        let lossy = part.name == "VP8 ".bytes();
+        if (!lossy && part.name != "VP8L".bytes()) { continue; }
+        let (ownWide, ownHigh) = (if (lossy) lossySize(part.bytes) else losslessSize(part.bytes))?;
+        if (ownWide * ownHigh > mostPoints) { return null; }
+        var points = (if (lossy) lossyPoints(part.bytes) else {
+            var bits = LowBits.on(part.bytes[5..]);
+            losslessPoints(mut bits, ownWide, ownHigh)
+        })?;
+        match (alpha) { Some(given) => { if (lossy) { seeThrough(mut points, given, ownWide, ownHigh)?; } } null => {} }
+        for (i in 0..points.length) {
+            let point = points[i];
+            points[i] = (point & 0xFF00FF00) | ((point & 255) << 16) | ((point >> 16) & 255);
+        }
+        if (ownWide == wide && ownHigh == high) { return Some(points); }
+        var canvas = Vector<u32>.create();
+        canvas.resize(mostPoints, 0);
+        for (y in 0..ownHigh) {
+            if (top + y >= high) { break; }
+            for (x in 0..ownWide) {
+                if (left + x >= wide) { break; }
+                canvas[(top + y) * wide + left + x] = points[y * ownWide + x];
+            }
+        }
+        return Some(canvas);
+    }
+}
+
+/// Makes points as see-through as `given` says; null when that cannot be read.
+fn seeThrough(points: borrow mut Vector<u32>, given: Slice<u8>, wide: usize, high: usize) -> bool? {
+    if (given.length == 0) { return null; }
+    let way = given[0] & 3;
+    let rest = given[1..];
+    var all = Vector<u8>.create();
+    if (way == 0) {
+        if (rest.length < points.length) { return null; }
+        for (i in 0..points.length) { all.push(rest[i]); }
+    } else {
+        var bits = LowBits.on(rest);
+        let written = losslessPoints(mut bits, wide, high)?;
+        for (point in written) { all.push(truncate<u8>((point >> 8) & 255)); }
+    }
+    let foretold = (given[0] >> 2) & 3;
+    for (i in 0..all.length) {
+        let x = i % wide;
+        if (foretold != 0 && i > 0) {
+            let before: u8 = if (i < wide) all[i - 1]
+                else if (x == 0 || foretold == 2) all[i - wide]
+                else if (foretold == 1) all[i - 1]
+                else truncate<u8>(asByte(all[i - 1] as i32 + all[i - wide] as i32 - all[i - wide - 1] as i32));
+            all[i] = all[i].wrappingAdd(before);
+        }
+        points[i] = (points[i] & 0xFFFFFF) | ((all[i] as u32) << 24);
+    }
+    return Some(true);
+}
