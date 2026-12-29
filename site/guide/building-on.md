@@ -112,6 +112,8 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.11.0 w
   [`ui.roomLeft()`](./frame.md#capacity) does, while the frame is made.
 - **Before 0.12.0 the whole window is drawn again whenever anything comes or goes**, as a hint, a row or a word in another
   colour. From it, only [what changed](./drawing.md#incremental-rendering) is.
+- **Before 0.12.0 a window of more than 2880 by 1800 pixels is blurred**, as on a 4K or 5K screen: it is drawn smaller and
+  scaled up. From it, a window is drawn sharply up to [6016 by 3384](./desktop.md#drawing).
 - **A list forgets its place** in the first frame that does not show it.
 - **Before 0.9.0 a held letter does not repeat on macOS**, and an app cannot come to the front after a drop. From
   it, there are [`repeatHeldLetters`](./desktop.md#held-letters) and [`bringToFront`](./desktop.md#the-window-in-use).

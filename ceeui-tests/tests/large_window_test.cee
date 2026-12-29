@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: MIT
+// Windows as large as a 4K, 5K or 6K screen, either way up, are drawn at their own ratio, and a frame of any shape the
+// raster takes is drawn to its last pixel.
+
+import ceeui;
+import ceeui_desktop;
+
+fn screen(width: u32, height: u32) -> WindowSize => WindowSize { width: width, height: height };
+
+@test
+fn aLargeWindowKeepsItsRatio() -> Result<void, TestFailure> {
+    // 4K at 1.5 and at 1, a 5K and a 6K display, each on its side too, and a wide one.
+    let shapes = [[2560u32, 1440], [3840u32, 2160], [2560u32, 1440], [3008u32, 1692], [5120u32, 2160]];
+    let scales = [1.5f32, 1.0f32, 2.0f32, 2.0f32, 1.0f32];
+    for (i in 0..shapes.length) {
+        let w = shapes[i][0];
+        let h = shapes[i][1];
+        let scale = scales[i];
+        for (size in [screen(w, h), screen(h, w)]) {
+            Check.isTrue(ratioFor(size, scale) == scale, "drawn at the display's ratio")?;
+            let px = ceeui_desktop.pixelsFor(size, scale);
+            Check.isTrue(px[0] * px[1] == saturatingTruncate<usize>(round<f32>(w * h) * scale * scale), "every pixel")?;
+        }
+    }
+    return Ok();
+}
+
+@test
+fn aWindowTooLargeIsDrawnAtALowerRatio() -> Result<void, TestFailure> {
+    for (shape in [[7680u32, 4320u32], [4320u32, 7680u32], [9000u32, 700u32], [700u32, 9000u32], [4801u32, 4799u32]]) {
+        let w = shape[0];
+        let h = shape[1];
+        let px = ceeui_desktop.pixelsFor(screen(w, h), 1.0);
+        Check.isTrue(px[0].max(px[1]) <= MAX_PIXELS_WIDTH, "no side is too long")?;
+        Check.isTrue(px[0] * px[1] <= MAX_PIXELS_WIDTH * MAX_PIXELS_HEIGHT, "not too many pixels")?;
+        Check.isTrue(ratioFor(screen(w, h), 1.0) < 1.0, "lower")?;
+    }
+    return Ok();
+}
+
+/// A triangle over the whole frame, whose lower side goes through every row and whose edge ends in the last column.
+fn drawTriangle(ras: borrow mut Raster, w: usize, h: usize) {
+    let right = round<f32>(w);
+    let bottom = round<f32>(h);
+    var bytes = [0u8; 128];
+    var p = PathBuilder.over(mut bytes[..]);
+    p.moveTo(right, 0.0);
+    p.lineTo(right, bottom);
+    p.lineTo(0.0, bottom);
+    p.close();
+    ras.begin(Color.hex(0xFFFFFFFF));
+    let whole = Rect { x: 0.0, y: 0.0, w: right, h: bottom };
+    ras.draw(Command.Path(whole, PathLook.fill(Color.hex(0x102030FF))), p.bytes());
+}
+
+/// A raster for 96 by 54 also takes a frame on its side or nearer a square, and draws the whole of it as a larger one does.
+@test
+fn aRasterDrawsEveryShapeThatFits() -> Result<void, TestFailure> {
+    var storage = heap(33554432);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = Raster.create(memory, RasterCapacity.of(96, 54));
+    var large = Raster.create(memory, RasterCapacity.of(200, 200));
+    for (shape in [[96usize, 54usize], [54usize, 96usize], [81usize, 64usize], [72usize, 72usize], [1usize, 96usize]]) {
+        let w = shape[0];
+        let h = shape[1];
+        Check.isTrue(ras.resize(w, h) && large.resize(w, h), "fits")?;
+        drawTriangle(mut ras, w, h);
+        drawTriangle(mut large, w, h);
+        let got = ras.pixels();
+        let want = large.pixels();
+        Check.equalU64(want.length as u64, got.length as u64)?;
+        for (i in 0..got.length) {
+            Check.equalU64(want[i] as u64, got[i] as u64)?;
+        }
+        Check.isTrue(got[w * h - 1] != 0xFFFFFFFF, "drawn to the last pixel")?;
+    }
+    for (shape in [[97usize, 10usize], [10usize, 97usize], [96usize, 55usize], [73usize, 72usize], [0usize, 5usize]]) {
+        let w = shape[0];
+        let h = shape[1];
+        Check.isFalse(ras.resize(w, h), "does not fit")?;
+    }
+    return Ok();
+}

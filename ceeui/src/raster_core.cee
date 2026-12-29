@@ -50,8 +50,9 @@ public struct RasterCapacity {
     /// How many pixels `RasterBuffers.pool` holds for this capacity: a frame, and the layers above it.
     public fn poolPixels(this) -> usize => this.width * this.height + this.layerPixels;
 
-    /// How many numbers `RasterBuffers.coverage` holds for this capacity.
-    public fn coverageCells(this) -> usize => (this.width + 3) * (this.height + 1);
+    /// How many numbers `RasterBuffers.coverage` holds for this capacity: up to three more a row and a row more than the
+    /// frame's pixels, for every shape `resize` takes.
+    public fn coverageCells(this) -> usize => this.width * this.height + this.width.max(this.height) * 4 + 3;
 
     /// How many letters are kept at most, a power of two; 0 when there is no room for any.
     fn glyphPlaces(this) -> usize {
@@ -490,9 +491,14 @@ public struct Raster<region r> {
     public fn pixelRatio(borrow this) -> f32 => this.ratio;
 
     /// Changes the frame's size for the next `begin` (a resized window); false, and no change, when it is 0 or larger
-    /// than the capacity `create` was given. Every buffer was sized for the capacity, so nothing is reallocated.
+    /// than the capacity `create` was given. The capacity counts either way up, and for any shape of as many pixels whose
+    /// longer side is no longer than its: a raster for 6016 by 3384 also draws 3384 by 6016, and 5120 by 2160. Every
+    /// buffer was sized for the capacity, so nothing is reallocated.
     public fn resize(borrow mut this, width: usize, height: usize) -> bool {
-        if (width == 0 || height == 0 || width > idx(this.capacityWidth) || height > idx(this.capacityHeight)) {
+        let most = idx(this.capacityWidth);
+        let least = idx(this.capacityHeight);
+        let side = most.max(least);
+        if (width == 0 || height == 0 || width > side || height > side || width * height > most * least) {
             return false;
         }
         this.width = truncate<i32>(width);
