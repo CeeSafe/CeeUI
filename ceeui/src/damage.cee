@@ -74,6 +74,8 @@ public struct Damage<region r> {
     down: i32;
     fresh: [Rect; 8];
     freshCount: usize;
+    /// What it costs to go through the frame's commands once more, for one more box, in pixels drawn.
+    pass: f32;
     /// Whether the last `plan` is the whole frame.
     whole: bool;
     /// Why the last `update` was `Everything` (`fullReason`).
@@ -114,6 +116,7 @@ public struct Damage<region r> {
             down: 0,
             fresh: [none; 8],
             freshCount: 0,
+            pass: 0.0,
             whole: false,
             reason: 0,
             width: 0,
@@ -167,8 +170,25 @@ public struct Damage<region r> {
                 saturatingTruncate<usize>(b.y + b.h),
                 saturatingTruncate<usize>((this.reach * this.ratio).ceil()) + 2,
             );
-            ui.renderInto(mut raster);
+            this.drawInside(mut raster, ui, b);
             raster.finish();
+        }
+    }
+
+    /// Sends the commands that paint into `box`, in pixels, to `raster`. A bracket's start and end have the area of what is
+    /// between them, so they are sent both or neither. What its clips hide has an empty one, and is left out.
+    fn drawInside(borrow this, raster: borrow mut Raster, ui: borrow Ui, box: Rect) {
+        let inside = grown(
+            Rect {
+                x: box.x / this.ratio, y: box.y / this.ratio, w: box.w / this.ratio, h: box.h / this.ratio,
+            },
+            1.0,
+        );
+        for (i in 0..ui.commandCount()) {
+            if (!empty(this.areas[i]) && overlaps(inside, this.areas[i])) {
+                let command = ui.commandAt(i);
+                raster.draw(command, ui.textOf(command));
+            }
         }
     }
 
@@ -382,7 +402,7 @@ public struct Damage<region r> {
             let newStart = if (at == NOWHERE) 0 else at as usize + 1;
             let oldStart = if (at == NOWHERE) 0 else this.places[at as usize] as usize + 1;
             for (i in newStart..newEnd) {
-                this.changed[first + i] = true;
+                this.changed[first + i] = !this.traces[first + i].isOnlyClip(shift);
                 this.addChange(this.areas[first + i], this.traces[first + i], 0, shift);
             }
             for (i in oldStart..oldEnd) {
@@ -405,10 +425,19 @@ public struct Damage<region r> {
         match (shift) {
             Some(by) => {
                 if (trace.clip && trace.to - trace.from >= by.bottom - by.top) {
-                    this.addFresh(by.within, by.within); // what it holds can be cut another way anywhere
+                    if (!empty(Rects.intersect(this.pixelsOf(area), by.within))) {
+                        this.addFresh(by.within, by.within); // what it holds can be cut another way anywhere
+                    }
                     return;
                 }
                 var box = this.pixelsOf(area);
+                if (frame == 1) {
+                    // Only what was in the box is moved.
+                    box = Rects.intersect(box, by.within);
+                    if (empty(box)) {
+                        return;
+                    }
+                }
                 box.y += round<f32>(by.down * frame);
                 this.addFresh(box, by.within);
             }
@@ -464,7 +493,8 @@ public struct Damage<region r> {
             return;
         }
         // How far: what most of some changed commands say.
-        var ways = [[0i32; 3]; 24]; // by how much, how often, and a command that did
+        var ways = [[0i32; 2]; 24]; // by how much, and a command that did
+        var votes = [0.0f32; 24];   // the size of those that did: many small ones can be alike by chance
         var count: usize = 0;
         let step = changes / 24 + 1;
         var seen: usize = 0;
@@ -494,57 +524,43 @@ public struct Damage<region r> {
                     if (count == ways.length) {
                         continue;
                     }
-                    ways[at] = [by, 0, truncate<i32>(i)];
+                    ways[at] = [by, truncate<i32>(i)];
                     count += 1;
                 }
-                ways[at][1] += 1;
+                votes[at] += this.areas[i].w * this.areas[i].h;
             }
         }
         var best: usize = 0;
         for (k in 1..count) {
             // Rows that repeat fit more than one: the nearest.
-            let more = ways[k][1] - ways[best][1];
-            if (more > 0 || (more == 0 && ways[k][0].abs() < ways[best][0].abs())) { best = k; }
+            let more = votes[k] - votes[best];
+            if (more > 0.0 || (more == 0.0 && ways[k][0].abs() < ways[best][0].abs())) { best = k; }
         }
         if (count == 0) {
             return;
         }
         let down = ways[best][0] / CELLS;
-        // Where: in the innermost clip around such a command that did not move itself.
-        var home = this.homes[truncate<usize>(ways[best][2])];
-        while (home != NOWHERE && !this.wasThere(home as usize, before)) {
+        let far = round<f32>(if (down < 0) -down else down);
+        // Where: in the innermost clip around such a command that did not move itself. The clip of a row that moved to where
+        // another was looks as if it had not, and is too low.
+        var home = this.homes[truncate<usize>(ways[best][1])];
+        var within = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
+        while (home != NOWHERE) {
+            if (this.traces[home as usize].cell != UNMOVED && this.wasThere(home as usize, before)) {
+                within = this.leftBy(ui, home, frame, n);
+                if (within.w > 0.0 && within.h > far * 1.5) {
+                    break;
+                }
+            }
             home = this.homes[home as usize];
         }
-        if (home == NOWHERE || this.traces[home as usize].cell == UNMOVED) {
+        if (home == NOWHERE) {
             return;
-        }
-        // What that clip and those around it leave, but for the rows of their round corners.
-        var within = frame;
-        var clip = home;
-        while (clip != NOWHERE) {
-            let trace = this.traces[clip as usize];
-            match (ui.commandAt(clip as usize)) {
-                Command.ClipStart(rect, _, horizontal, vertical) => {
-                    let x = (rect.x * this.ratio).ceil();
-                    let y = (trace.from * this.ratio).ceil();
-                    within = Rects.intersect(within, Rect {
-                        x: if (horizontal) x else 0.0,
-                        y: if (vertical) y else 0.0,
-                        w: if (horizontal) ((rect.x + rect.w) * this.ratio).floor() - x else w,
-                        h: if (vertical) (trace.to * this.ratio).floor() - y else h,
-                    });
-                }
-                _ => {}
-            }
-            clip = this.homes[clip as usize];
         }
         let top = within.y;
         let bottom = within.y + within.h;
-        let far = round<f32>(if (down < 0) -down else down);
-        if (within.w <= 0.0 || within.h <= far * 1.5) {
-            return;
-        }
         this.freshCount = 0;
+        this.pass = round<f32>(n) * PASS;
         this.compare(n, before, Some(Shift {
             down: down, within: within, top: top / this.ratio, bottom: bottom / this.ratio,
         }));
@@ -565,7 +581,8 @@ public struct Damage<region r> {
             this.fresh[k] = box;
             left += box.w * box.h;
         }
-        if (left < most * 0.7) {
+        let passes = round<f32>(this.freshCount) - round<f32>(this.pieceCount);
+        if (left + passes * this.pass < most * 0.7) {
             this.down = down;
             this.moved = Rect {
                 x: within.x, y: if (down > 0) top else top + far, w: within.w, h: within.h - far,
@@ -573,11 +590,44 @@ public struct Damage<region r> {
         }
     }
 
+    /// What clip `inner` and those around it leave of `frame`, in pixels, but for the rows of their round corners.
+    fn leftBy(borrow this, ui: borrow Ui, inner: u32, frame: Rect, n: usize) -> Rect {
+        var within = frame;
+        var clip = inner;
+        while (clip != NOWHERE) {
+            let trace = this.traces[clip as usize];
+            match (ui.commandAt(clip as usize)) {
+                Command.ClipStart(rect, _, horizontal, vertical) => {
+                    var x = (rect.x * this.ratio).ceil();
+                    var right = ((rect.x + rect.w) * this.ratio).floor();
+                    if (!horizontal) {
+                        // As far as what it holds, which can be in many brackets: one for each element placed by itself.
+                        var held = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
+                        for (i in 0..n) {
+                            if (this.hashes[i] == this.hashes[clip as usize]) {
+                                held = joined(held, true, this.areas[i]);
+                            }
+                        }
+                        held = this.pixelsOf(held);
+                        x = held.x;
+                        right = held.x + held.w;
+                    }
+                    let y = if (vertical) (trace.from * this.ratio).ceil() else frame.y;
+                    let bottom = if (vertical) (trace.to * this.ratio).floor() else frame.y + frame.h;
+                    within = Rects.intersect(within, Rect { x: x, y: y, w: right - x, h: bottom - y });
+                }
+                _ => {}
+            }
+            clip = this.homes[clip as usize];
+        }
+        return within;
+    }
+
     /// Adds the part of `r` inside `within`, in pixels, to `fresh`.
     fn addFresh(borrow mut this, r: Rect, within: Rect) {
         let box = Rects.intersect(r, within);
         if (!empty(box)) {
-            this.freshCount = addBox(mut this.fresh[..], this.freshCount, box, 8.0 * this.ratio);
+            this.freshCount = addApart(mut this.fresh[..], this.freshCount, box, this.pass);
         }
     }
 
@@ -837,6 +887,31 @@ fn addBox(boxes: SliceMut<Rect>, count: usize, r: Rect, near: f32) -> usize {
             k += 1;
         }
     }
+    return addOne(boxes, left, box);
+}
+
+/// Adds `r` to the first `count` of `boxes`, merged only into one where that draws fewer than `pass` pixels more than both:
+/// the rows at a box's end and the column at its side stay two boxes, though they touch. How many boxes there are then.
+fn addApart(boxes: SliceMut<Rect>, count: usize, r: Rect, pass: f32) -> usize {
+    var left = count;
+    var box = r;
+    var k: usize = 0;
+    while (k < left) {
+        let both = joined(boxes[k], true, box);
+        if (both.w * both.h <= boxes[k].w * boxes[k].h + box.w * box.h + pass) {
+            box = both;
+            left -= 1;
+            boxes[k] = boxes[left];
+            k = 0;
+        } else {
+            k += 1;
+        }
+    }
+    return addOne(boxes, left, box);
+}
+
+/// Adds `box` to the first `left` of `boxes`, or, when there is no room, to the one whose box grows least.
+fn addOne(boxes: SliceMut<Rect>, left: usize, box: Rect) -> usize {
     if (left < boxes.length) {
         boxes[left] = box;
         return left + 1;
@@ -912,6 +987,9 @@ struct Trace {
 
 const CELLS: i32 = 512;
 const UNMOVED: i32 = -2147483647;
+
+/// How many pixels are drawn in the time that it takes to pass over one command that is outside the box.
+const PASS: f32 = 4.0;
 
 /// More points than a box is high.
 const NEVER: f32 = 1.0e9;
