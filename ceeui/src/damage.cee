@@ -684,7 +684,9 @@ public struct Damage<region r> {
                 }
                 Command.RingStroke(rect, ring, corners) => {
                     place = rect.y.bits() as u64;
-                    trace = Trace.of(rect, roundest(corners), ratio);
+                    // A ring may lie inside the box.
+                    let within = ring.width.max(0.0) - ring.offset.min(0.0);
+                    trace = Trace.of(rect, roundest(corners) + within, ratio);
                     h = mixF(
                         mixF(mixCorners(mixColor(mixSides(h, rect), ring.color), corners), ring.width),
                         ring.offset,
@@ -765,6 +767,11 @@ public struct Damage<region r> {
             if (bracket is Bracket.End) { trace = near.trace; }
             if (still) { trace.cell = UNMOVED; }
             trace.look = h;
+            match (command) {
+                // What is moved by whole pixels must have its letters in the same part of a pixel.
+                Command.Text(rect, run) => { trace.look = mix(h, images.partOfPixel(run, rect.y)); }
+                _ => {}
+            }
             if (command is Command.DropShadow(_, _, _) && (area.y < 0.0 || (area.y + area.h) * ratio > high)) {
                 // Its blur is worked out in the frame alone, so it is another one further in.
                 trace.look = mix(h, place);

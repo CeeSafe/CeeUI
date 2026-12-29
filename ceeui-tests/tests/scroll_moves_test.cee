@@ -26,6 +26,9 @@ fn scrolledPanel(ui: borrow mut Ui, look: ScrollLook, dice: borrow mut Dice) {
     if (has(2)) { panel = panel.bg(0x1E293BFF); }
     if (has(4)) { panel = panel.rounded(Radius.Lg); }
     if (has(8)) { panel = panel.border(2.0, 0x3B82F6FF); }
+    if (has(512)) {
+        panel = panel.ring(2.0, 0xF59E0BFF, -10.0);
+    }
     if (has(16)) { panel = panel.shadow(ShadowSize.Lg); }
     if (has(32)) { panel = panel.opacity(0.6); }
     if (has(64)) { panel = panel.scale(1.1); }
@@ -87,7 +90,7 @@ fn scrolled(ratio: f32, width: usize, height: usize, seed: u64, steps: u32) -> R
     var look = ScrollLook { shift: 40.0, rows: 8, ground: 2, over: 50.0 };
     var moves: u32 = 0;
     for (step in 0..steps) {
-        if (step % 12 == 0) { look.ground = 2 ^ (1 << dice.roll(9)) ^ (1 << dice.roll(9)); }
+        if (step % 12 == 0) { look.ground = 2 ^ (1 << dice.roll(10)) ^ (1 << dice.roll(10)); }
         // Mostly by whole points, up or down, and at times by a part of one, or not.
         let by = round<f32>(dice.roll(17)) - 6.0;
         look.shift = (look.shift + (if (dice.roll(8) == 0) by * 0.3 else by)).max(0.0);
@@ -112,7 +115,7 @@ fn scrolled(ratio: f32, width: usize, height: usize, seed: u64, steps: u32) -> R
 
 @test
 fn aScrolledPanelIsTheWholeFrame() -> Result<void, TestFailure> {
-    Check.isTrue(scrolled(1.0, 280, 200, 3, 400)? > 80, "most scrolls move pixels")?;
+    Check.isTrue(scrolled(1.0, 280, 200, 3, 400)? > 50, "most scrolls move pixels")?;
     Check.isTrue(scrolled(2.0, 560, 400, 4, 200)? > 40, "at 2x")?;
     return Check.isTrue(scrolled(1.5, 420, 300, 5, 300)? > 40, "at 1.5x");
 }
@@ -139,4 +142,42 @@ fn aLongScrollRedrawsWhatComesIn() -> Result<void, TestFailure> {
     Check.isTrue(damage.render(mut ras, ui, clear) && damage.movedPixels() == 60 * 76, "down")?;
     panelFrame(mut ui, mut platform, 20, 30.5, 0xFF0000FF)?;
     return Check.isTrue(damage.render(mut ras, ui, clear) && damage.movedPixels() == 0, "not by a part of a pixel");
+}
+
+/// Letters are drawn to the nearest sixteenth of a pixel, so text that moved by a little more than a pixel may not be the
+/// same letters one pixel on.
+@test
+fn scrolledTextIsDrawnToTheSamePartOfAPixel() -> Result<void, TestFailure> {
+    let font = withSquareAt("fixtures/fonts/plain.ttf", 'A');
+    var storage = heap(67108864);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = Raster.create(memory, RasterCapacity.of(200, 150));
+    var control = Raster.create(memory, RasterCapacity.of(200, 150));
+    Check.isTrue(ras.loadFont(0, font.view()) && control.loadFont(0, font.view()), "it loads")?;
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var damage = Damage.create(memory, 128);
+    var platform = platformAt(200.0, 150.0, -1.0, -1.0);
+    let clear = Color.hex(0x000000FF);
+    var moves: u32 = 0;
+    for (k in 0..64) {
+        // By a pixel and a little more or less, over every sixteenth, or by whole pixels.
+        let part = round<f32>(k / 4) / 32.0 + (if (k % 4 == 1) 0.0001 else -0.0001);
+        let shift = round<f32>(k % 4) + part;
+        ui.begin(mut platform);
+        ui.open(Style.box().w(Size.fixed(200.0)).h(Size.fixed(150.0)).clip());
+        for (line in 0..6) {
+            ui.open(Style.box().absolute().left(8.0).top(round<f32>(line) * 24.0 + shift));
+            ui.label("AAAAAAAA", TextStyle.inherit().size(20.0));
+            ui.close();
+        }
+        ui.close();
+        let _ = ui.endFrame(mut platform, ras);
+        let _ = damage.render(mut ras, ui, clear);
+        if (damage.movedPixels() > 0) { moves += 1; }
+        control.begin(clear);
+        ui.renderInto(mut control);
+        control.finish();
+        Check.isTrue(nearlySame(ras.pixels(), control.pixels()), "the letters are those of the whole frame")?;
+    }
+    return Check.isTrue(moves >= 16, "text that moved by whole pixels is moved");
 }
