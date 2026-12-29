@@ -256,6 +256,12 @@ A pane has three public parts that the host uses:
 | `pane.damage` | The `Damage` that finds what changed between frames |
 | `pane.platform` | The `DesktopPlatform`: this frame's input, as the `Ui` reads it |
 
+`pane.setZoom(1.5)` draws all that the window shows half as large again, as a browser zooms a page. The `Ui` then has a
+smaller window, in points of its own, and the pane turns what the window tells of places into them. The zoom is from
+`LEAST_ZOOM`, 0.25, to `MOST_ZOOM`, 5, and `pane.zoom()` tells it. Call it before `pane.begin`. Give `pane.zoom()` to
+`WindowBar.draw` and `WindowBar.act` if the program draws its title bar, and multiply by it the places that the program
+gives the window itself, such as a web view's.
+
 ### The raster
 
 ```ceesafe skip

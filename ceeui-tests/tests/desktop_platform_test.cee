@@ -398,3 +398,39 @@ fn aTakenKeyAsksForAFrame() -> Result<void, TestFailure> {
     platform.endFrame();
     return Check.isTrue(!platform.wantsFrame, "once");
 }
+
+fn isAt(place: Vec2, x: f32, y: f32) -> bool => place.x == x && place.y == y;
+
+fn isLarge(size: Dims, w: f32, h: f32) -> bool => size.w == w && size.h == h;
+
+/// With a zoom, the Ui has the window's size and places in its own points.
+@test
+fn aZoomGivesTheUiPointsOfItsOwn() -> Result<void, TestFailure> {
+    var platform = DesktopPlatform.create(Dims { w: 200.0, h: 100.0 });
+    platform.apply(WindowEvent.PointerMoved(60.0, 40.0));
+    platform.setKeyboardInset(20.0);
+    Check.isTrue(platform.setZoom(2.0) && !platform.setZoom(2.0), "another zoom, and the same")?;
+    Check.isTrue(platform.zoomNow() == 2.0 && platform.keyboardInset() == 10.0, "the zoom")?;
+    // What it knew already.
+    Check.isTrue(isLarge(platform.screenSize(), 100.0, 50.0), "half the window")?;
+    Check.isTrue(isAt(platform.pointer().position, 30.0, 20.0), "where the pointer was")?;
+    // And what the window tells from then on.
+    platform.apply(WindowEvent.PointerButton(WindowButton.Primary, true, 100.0, 10.0));
+    Check.isTrue(isAt(platform.pointer().position, 50.0, 5.0), "where the click is")?;
+    platform.apply(WindowEvent.Resized(WindowSize { width: 300, height: 90 }));
+    Check.isTrue(isLarge(platform.screenSize(), 150.0, 45.0), "half of the new size")?;
+    platform.setSafeArea(WindowInsets { left: 0.0, top: 30.0, right: 0.0, bottom: 8.0 });
+    Check.isTrue(platform.safeArea().top == 15.0 && platform.safeArea().bottom == 4.0, "the safe area")?;
+    platform.setFileDrag(FileDrag { position: Vec2 { x: 8.0, y: 6.0 }, files: 1, dropped: false, id: 1 });
+    Check.isTrue(isAt(platform.fileDrag()!.position, 4.0, 3.0), "where files are dragged")?;
+    platform.wheelUnits = 2.0;
+    platform.apply(WindowEvent.Wheel(0.0, 3.0));
+    Check.isTrue(platform.pointer().wheel.y == 3.0, "the wheel moves as far on the screen")?;
+    // Back again, and what is no zoom.
+    Check.isTrue(platform.setZoom(1.0) && isLarge(platform.screenSize(), 300.0, 90.0), "as usual")?;
+    let _ = platform.setZoom(100.0);
+    Check.isTrue(platform.zoomNow() == MOST_ZOOM, "the most")?;
+    let _ = platform.setZoom(0.0);
+    Check.isTrue(platform.zoomNow() == LEAST_ZOOM, "the least")?;
+    return Ok();
+}

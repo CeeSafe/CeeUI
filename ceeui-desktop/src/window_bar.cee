@@ -16,8 +16,8 @@ import ceeui;
 
 /// The program's title bar on a desktop window.
 public struct WindowBar {
-    /// Draws the bar, when the window has the program's title bar; no press otherwise.
-    public fn draw(ui: borrow mut Ui, window: borrow Window, title: StringView) -> TitleBarPress {
+    /// Draws the bar, when the window has the program's title bar; no press otherwise. `zoom` is `Pane.zoom()`.
+    public fn draw(ui: borrow mut Ui, window: borrow Window, title: StringView, zoom: f32 = 1.0) -> TitleBarPress {
         if (!window.programTitleBar()) {
             return TitleBarPress { minimize: false, maximize: false, close: false };
         }
@@ -26,23 +26,23 @@ public struct WindowBar {
             mut ui,
             title,
             window.maximized(),
-            Rect { x: theirs.x, y: theirs.y, w: theirs.width, h: theirs.height },
+            Rect { x: theirs.x / zoom, y: theirs.y / zoom, w: theirs.width / zoom, h: theirs.height / zoom },
         );
     }
 
     /// Tells the window where the bar and its buttons were laid out, and acts on the presses: true when the close
-    /// button was pressed (the program then drops the window).
-    public fn act(window: borrow mut Window, ui: borrow Ui, press: TitleBarPress) -> bool {
+    /// button was pressed (the program then drops the window). `zoom` is `Pane.zoom()`.
+    public fn act(window: borrow mut Window, ui: borrow Ui, press: TitleBarPress, zoom: f32 = 1.0) -> bool {
         if (!window.programTitleBar()) {
             return false;
         }
         match (TitleBar.layout(ui)) {
             Some(l) => {
                 window.setTitleBar(WindowTitleBar {
-                    height: l.height,
-                    minimize: WindowBar.area(l.minimize),
-                    maximize: WindowBar.area(l.maximize),
-                    close: WindowBar.area(l.close),
+                    height: l.height * zoom,
+                    minimize: WindowBar.area(l.minimize, zoom),
+                    maximize: WindowBar.area(l.maximize, zoom),
+                    close: WindowBar.area(l.close, zoom),
                     menu: WindowArea { x: 0.0, y: 0.0, width: 0.0, height: 0.0 },
                 });
             }
@@ -57,5 +57,6 @@ public struct WindowBar {
         return press.close;
     }
 
-    fn area(r: Rect) -> WindowArea => WindowArea { x: r.x, y: r.y, width: r.w, height: r.h };
+    fn area(r: Rect, zoom: f32) -> WindowArea =>
+        WindowArea { x: r.x * zoom, y: r.y * zoom, width: r.w * zoom, height: r.h * zoom };
 }
