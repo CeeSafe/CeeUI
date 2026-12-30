@@ -470,6 +470,21 @@ public struct Raster<region r> {
         this.transforms.push(Affine2 { a: this.ratio, b: 0.0, c: 0.0, d: this.ratio, e: 0.0, f: 0.0 });
     }
 
+    /// Moves the frame's pixels in `box`, which lies inside it at whole pixels, `down` rows down (up when it is negative).
+    fn moveDown(borrow mut this, box: Rect, down: i32) {
+        let w = idx(this.width);
+        let x = saturatingTruncate<usize>(box.x);
+        let y = saturatingTruncate<usize>(box.y);
+        let length = saturatingTruncate<usize>(box.w);
+        let rows = saturatingTruncate<usize>(box.h);
+        for (k in 0..rows) {
+            // The row that lies where another one goes is moved first.
+            let row = if (down > 0) y + rows - 1 - k else y + k;
+            let to = truncate<usize>(truncate<i32>(row) + down);
+            this.pool.copyWithin(row * w + x, to * w + x, length);
+        }
+    }
+
     /// Closes any brackets left open (an unbalanced command stream) so the frame is complete.
     public fn finish(borrow mut this) {
         while (this.layers.length() > 1) {

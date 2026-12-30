@@ -80,8 +80,11 @@ fn fillShape(r: borrow mut Raster, shape: borrow mut TextShape, paint: borrow Pa
     );
 }
 
-/// Adds glyph `glyph` of the font in slot `k` to `shape`, its origin at (`x`, `y`) and `scale` for each of its units: as it
-/// was kept, or drawn and kept. One that is too large to keep is drawn where it is.
+/// Where a letter `y` pixels down is drawn, in sixteenths of a device pixel, as fine as the GPU's masks.
+fn sixteenths(y: f32) -> f32 => Math.clamp(y * 16.0 + 0.5, -800000.0, 1600000.0).floor();
+
+/// Adds glyph `glyph` of the font in slot `k` to `shape`, its origin at `x` and `rise` above the baseline `y`, with `scale`
+/// for each of its units: as it was kept, or drawn and kept. One that is too large to keep is drawn where it is.
 fn addGlyph(
     r: borrow mut Raster,
     shape: borrow mut TextShape,
@@ -89,12 +92,13 @@ fn addGlyph(
     glyph: u32,
     x: f32,
     y: f32,
+    rise: f32,
     scale: f32,
 ) {
     let m = r.transforms.last();
-    // The origin in sixteenths of a device pixel, as fine as the GPU's masks.
-    let dx = Math.clamp((m.a * x + m.e) * 16.0 + 0.5, -800000.0, 1600000.0).floor();
-    let dy = Math.clamp((m.d * y + m.f) * 16.0 + 0.5, -800000.0, 1600000.0).floor();
+    let dx = sixteenths(m.a * x + m.e);
+    // The rise by itself, so that a text's letters are the same wherever its baseline is in the same part of a pixel.
+    let dy = sixteenths(m.d * y + m.f) - sixteenths(m.d * rise);
     let px = (dx / 16.0).floor();
     let py = (dy / 16.0).floor();
     let partX = truncate<u32>(dx - px * 16.0);

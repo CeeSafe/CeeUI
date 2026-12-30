@@ -1104,6 +1104,15 @@ impl<region r> Raster<r> {
         return reach;
     }
 
+    /// The part of a pixel, in sixteenths, that the letters of `run` are drawn to when their box begins at `top`.
+    fn partOfPixel(borrow this, run: TextRun, top: f32) -> u64 {
+        let k = this.slotIndex(run.fontId) ?? { return 0; };
+        let info = this.fonts.get(k).info;
+        let scale = (if (run.fontSize > 0.0) run.fontSize else 16.0) / info.unitsPerEm;
+        let at = sixteenths((top + info.ascent * scale) * this.ratio);
+        return truncate<u64>(at - (at / 16.0).floor() * 16.0);
+    }
+
     /// `inkReach`, always from the glyphs.
     fn lookedForReach(
         borrow this,
@@ -1519,7 +1528,16 @@ fn drawText(r: borrow mut Raster, area: Rect, run: TextRun, utf8: Slice<u8>) {
                 continue;
             }
             if (keeps) {
-                addGlyph(mut r, mut shape, g.slot, g.glyph, glyphX, glyphY, size / slot.info.unitsPerEm);
+                addGlyph(
+                    mut r,
+                    mut shape,
+                    g.slot,
+                    g.glyph,
+                    glyphX,
+                    originY,
+                    g.rise * scale,
+                    size / slot.info.unitsPerEm,
+                );
                 continue;
             }
             clearOutline(mut outline);
