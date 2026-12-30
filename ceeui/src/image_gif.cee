@@ -231,13 +231,15 @@ fn decodeGif(b: Slice<u8>, pixels: SliceMut<u32>, scratch: SliceMut<u8>) -> Resu
             length -= 1;
             left -= 1;
             let index = scratch[string + length] as usize;
-            if (index >= frame.paletteCount) {
+            if (index < frame.paletteCount) {
+                let color = frame.paletteAt + 3 * index;
+                let alpha: u32 = if (index == frame.transparent) 0 else 255;
+                pixels[(frame.top + y) * frame.w + frame.left + x] =
+                    packRgba(b[color] as u32, b[color + 1] as u32, b[color + 2] as u32, alpha);
+            } else if (index != frame.transparent) {
+                // Programs that make files small may name the transparent index past the table, as it needs no color.
                 return Err(ImageError.Corrupt);
             }
-            let color = frame.paletteAt + 3 * index;
-            let alpha: u32 = if (index == frame.transparent) 0 else 255;
-            pixels[(frame.top + y) * frame.w + frame.left + x] =
-                packRgba(b[color] as u32, b[color + 1] as u32, b[color + 2] as u32, alpha);
             x += 1;
             if (x < frame.frameW) {
                 continue;
