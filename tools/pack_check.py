@@ -202,7 +202,8 @@ def main():
     if not os.path.exists(PACK):
         fail("ceeui-pack is not built: (cd ceeui-pack && ceesafec build)")
     target = "windows" if WINDOWS else "macos" if sys.platform == "darwin" else "linux"
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
+    # A Mac's own Python is 3.9, which has no `ignore_cleanup_errors`; only Windows needs it.
+    with tempfile.TemporaryDirectory(**({"ignore_cleanup_errors": True} if WINDOWS else {})) as temporary:
         run(PACK, "new", "packed_app", "--ceeui", ROOT, cwd=temporary)
         app = os.path.join(temporary, "packed_app")
         with open(os.path.join(app, "icon.png"), "wb") as f:
@@ -216,13 +217,15 @@ def main():
         expect(refused.returncode != 0 and "--icon is a square PNG" in refused.stderr, "a small icon was taken")
         # An earlier package's place is a link: it goes, and what it leads to stays.
         kept, stage = os.path.join(temporary, "kept"), os.path.join(app, "out", "pack", target)
+        if target == "macos":
+            stage = os.path.join(app, "out", "pack", NAME + ".app", "Contents", "MacOS")
         os.makedirs(kept)
         os.makedirs(os.path.dirname(stage), exist_ok=True)
         with open(os.path.join(kept, "file"), "wb") as f:
             f.write(b"kept")
         if WINDOWS:
             run("cmd", "/c", "mklink", "/J", stage, kept)
-        elif target == "linux":
+        else:
             os.symlink(kept, stage)
         run(PACK, target, "--name", NAME, "--id", ID, "--version", "1.2.0-beta", "--icon", "icon.png",
             "--description", "A list of tasks", "--maintainer", "A B <ab@example.org>", "--depends", "libsomething1", cwd=app)
@@ -232,6 +235,10 @@ def main():
         picture = os.path.join(temporary, "packed.png")
         run(sys.executable, os.path.join(ROOT, "tools", "window_png.py"), program, picture)
         expect(os.path.getsize(picture) > 1000, "the packed program drew nothing")
+        if target == "macos":
+            run(PACK, target, "--name", NAME, cwd=app)
+            left = os.path.join(app, "out", "pack", NAME + ".app", "Contents", "Resources", "AppIcon.icns")
+            expect(not os.path.exists(left), "an app packed without an icon keeps the one before")
     print(f"pack_check: {target}: right")
 
 

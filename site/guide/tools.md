@@ -63,7 +63,7 @@ the `Info.plist` or the `AndroidManifest.xml`, and runs the system's own tools. 
 | `--keystore FILE`, `--keystore-pass PASS` | Android: the keystore to sign with | `~/.android/debug.keystore` |
 | `--keystore-pass-env NAME`, `--key-alias NAME` | Android: the environment variable with the keystore's password, which a list of running programs does not show; the key in a keystore with several | The password `android`; the only key |
 | `--build N` | The number that orders the builds of an app: `CFBundleVersion`, `versionCode`. A store wants a higher one each time | `1` |
-| `--icon PNG` | iOS, Android: the app's icon, 1024 by 1024 pixels without transparency. Android 8 and later show it on the launch colour. From 0.13.0 also macOS, Linux and Windows: a square PNG of 256 to 4096 pixels, shown as it is, so give it the corners it is to have | The system's own |
+| `--icon PNG` | iOS, Android: the app's icon, 1024 by 1024 pixels without transparency. Android 8 and later show it on the launch colour. From 0.13.0 also macOS, Linux and Windows: a square PNG of 256 to 4096 pixels, put in as it is; for macOS see below | The system's own |
 | `--description TEXT` | Linux: a line on what the app does, for menus and package lists | The app's name |
 | `--maintainer "NAME <MAIL>"` | Linux: who answers for the `.deb` | An unknown one |
 | `--depends LIST` | Linux: the Debian packages that the app needs beside those of a window, comma separated, as `libssl3, ffmpeg` | None |
@@ -104,6 +104,9 @@ What to know of each system:
   a change of the phone's theme, font size or language. The debug key makes an app that installs but is not a store
   build.
 - **macOS.** Signed ad hoc, for this Mac. There is no Developer ID or notarization yet, and before 0.13.0 no icon.
+  macOS 27 puts every icon into its own rounded square, and one with clear margins comes out small on a grey plate. Draw a
+  rounded square on Apple's grid, 824 of 1024 pixels wide with corners of about 185, or fill the picture to its edges.
+  Older versions of macOS were not tried.
 
 ### A build for a store
 
