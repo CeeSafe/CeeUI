@@ -254,7 +254,8 @@ ui.close();
 ```
 
 `cursor(Cursor.Pointer)` sets the pointer's shape while it is over the element. `Cursor` is `Default`, `Pointer`
-or `Text`, and from 0.12.0 `ResizeHorizontal` and `ResizeVertical`, for an edge that a drag moves.
+or `Text`, and from 0.13.0 `ResizeHorizontal` and `ResizeVertical`, for an edge that a drag moves. A
+`match` over them in a host of your own needs the two new ones.
 
 ## Responsive styles
 

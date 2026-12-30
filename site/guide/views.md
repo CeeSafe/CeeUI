@@ -1814,7 +1814,7 @@ and close it.
 
 ### Views that a drag resizes
 
-From 0.12.0, `HSplitView` puts views beside each other with a line between each two, and a drag of a line gives one view
+From 0.13.0, `HSplitView` puts views beside each other with a line between each two, and a drag of a line gives one view
 what it takes from the other: a list of files beside a text. `VSplitView` does it for views under each other. The app keeps
 the sizes, so it can save them.
 

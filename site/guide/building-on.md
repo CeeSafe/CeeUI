@@ -6,13 +6,13 @@ which commit to take, what is worth knowing first, and how to propose a change w
 ## What to take
 
 Name one commit or [release](https://github.com/CeeSafe/CeeUI/releases) for every CeeUI package, the same in each line. The
-newest release is 0.11.0.
+newest release is 0.12.0.
 
 ```toml
 [dependencies]
-ceeui = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.11.0", dir = "ceeui" }
-ceeui_fonts = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.11.0", dir = "ceeui-fonts" }
-ceeui_desktop = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.11.0", dir = "ceeui-desktop" }
+ceeui = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.12.0", dir = "ceeui" }
+ceeui_fonts = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.12.0", dir = "ceeui-fonts" }
+ceeui_desktop = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.12.0", dir = "ceeui-desktop" }
 ```
 
 Name `ceeui-svg`, `ceeui-webview` and `ceeui-pdf` the same way if you use them, and from 0.12.0 `ceeui-images`. A project
@@ -42,7 +42,7 @@ A project that will change CeeUI too can keep a clone beside its packages, and n
 
 ## Known traps
 
-Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.11.0 where it does not say otherwise.
+Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.12.0 where it does not say otherwise.
 
 - **A loop of your own from before 0.7.0 takes far more memory.** Give the raster its buffers with
   [`RasterStorage`](./desktop.md#the-raster), as `runApp` does: one program went from about 400 MB to 95 MB on Linux.
@@ -114,8 +114,11 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.11.0 w
   colour. From it, only [what changed](./drawing.md#incremental-rendering) is.
 - **Before 0.12.0 a window of more than 2880 by 1800 pixels is blurred**, as on a 4K or 5K screen: it is drawn smaller and
   scaled up. From it, a window is drawn sharply up to [6016 by 3384](./desktop.md#drawing).
-- **Before 0.12.0 no view lets a drag resize what is beside it.** From it,
+- **Before 0.13.0 no view lets a drag resize what is beside it.** From it,
   [`HSplitView` and `VSplitView`](./views.md#views-that-a-drag-resizes) do.
+- **From 0.12.0 a loop of your own needs more room for its raster**, as windows are drawn sharply up to 6K. One that hands
+  it a block of a size written in the program can fail at the start with an `OutOfMemory`. Take
+  [`RasterStorage`](./desktop.md#the-raster) instead, which has the size that `rasterCapacityFor` asks for.
 - **A list forgets its place** in the first frame that does not show it.
 - **Before 0.9.0 a held letter does not repeat on macOS**, and an app cannot come to the front after a drop. From
   it, there are [`repeatHeldLetters`](./desktop.md#held-letters) and [`bringToFront`](./desktop.md#the-window-in-use).
