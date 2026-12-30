@@ -185,3 +185,48 @@ fn stripesDrawnSmallAreGrey() -> Result<void, TestFailure> => withSmallRaster((r
     Check.isTrue(isNear(ras, 16, 16, 128), "no red")?;
     return Ok();
 });
+
+/// A picture drawn at its own size and at whole pixels is copied: each pixel is its texel, whatever the pixel ratio, and
+/// one that can be seen through is over what was there.
+@test
+fn aPictureAtItsOwnSizeIsItsTexels() -> Result<void, TestFailure> {
+    var storage = heap(33554432);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var c = RasterCapacity.of(120, 90);
+    c.imagePixels = 4096;
+    var ras = Raster.create(memory, c);
+    for (clear in [false, true]) {
+        Check.isTrue(ras.addImage(7, 37, 41), "it fits")?;
+        for (y in 0..41usize) {
+            for (x in 0..37usize) { ras.setImagePixel(7, x, y, scaledTexel(x, y, clear)); }
+        }
+        for (ratio in [1.0f32, 1.25, 1.5, 2.0]) {
+            ras.setPixelRatio(ratio);
+            ras.begin(Color.hex(0x204060FF));
+            // One pixel of it is left of the frame.
+            for (left in [-1.0f32, 60.0]) {
+                let area = Rect { x: left / ratio, y: 13.0 / ratio, w: 37.0 / ratio, h: 41.0 / ratio };
+                ras.draw(Command.Picture(area, Color.rgba(0, 0, 0, 0), Corners.all(0.0), 7), "".bytes());
+            }
+            ras.finish();
+            for (y in 0..41usize) {
+                for (x in 1..37usize) {
+                    let p = match (ras.imagePixels(7)) { Some(texels) => texels[y * 37 + x], null => 0u32 };
+                    let share = p >> 24;
+                    for (at in [x - 1, x + 60]) {
+                        let got = ras.pixels()[(y + 13) * 120 + at];
+                        let grounds = [0x20u32, 0x40, 0x60];
+                        for (k in 0..3) {
+                            let shift = truncate<u32>(k) * 8;
+                            let want = ((p >> shift & 255) * share + grounds[k] * (255 - share) + 127) / 255;
+                            let drawn = got >> shift & 255;
+                            let off = want.max(drawn) - want.min(drawn);
+                            Check.isTrue(off <= (if (share == 255) 0 else 2), "a pixel is its texel")?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return Ok();
+}

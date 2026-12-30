@@ -26,6 +26,7 @@
  *   What the window shows in the `count` boxes at `holes`, whose places are the window's too, is seen through the page
  *   and gets the pointer there. No two of them overlap. Hidden with `shown` 0, and then the keys are the window's again
  *   if they were the page's.
+ * ceeui_page_zoom: draws the page's document larger or smaller, as a browser zooms: 1 is as usual. macOS does from 11 on.
  * ceeui_page_go: loads an address. Those of the scheme "ceeui-page" come back as requests.
  * ceeui_page_do: PAGE_BACK, PAGE_FORWARD, PAGE_RELOAD or PAGE_STOP.
  * ceeui_page_run: runs a script in the page's document.
@@ -57,6 +58,7 @@ void ceeui_page_keep(const char *folder);
 void ceeui_page_plain(void);
 uint32_t ceeui_page_open(uint64_t window, uint64_t view, const char *script, uint32_t flags);
 void ceeui_page_place(uint32_t page, const double *box, double scale, int32_t shown, const double *holes, size_t count);
+void ceeui_page_zoom(uint32_t page, double zoom);
 void ceeui_page_go(uint32_t page, const char *address);
 void ceeui_page_do(uint32_t page, int32_t what);
 void ceeui_page_run(uint32_t page, const char *script);
@@ -787,6 +789,12 @@ void ceeui_page_place(uint32_t number, const double *box, double scale, int32_t 
     do0(pool, "drain");
 }
 
+void ceeui_page_zoom(uint32_t number, double zoom) {
+    struct page *p = page_of(number);
+    if (p == NULL || !SEND(signed char, selector)(p->web, named("respondsToSelector:"), named("setPageZoom:"))) return;
+    SEND(void, double)(p->web, named("setPageZoom:"), zoom);
+}
+
 void ceeui_page_go(uint32_t number, const char *address) {
     struct page *p = page_of(number);
     if (p == NULL) return;
@@ -1028,6 +1036,7 @@ static void (*webkit_web_view_go_back)(void *);
 static void (*webkit_web_view_go_forward)(void *);
 static void (*webkit_web_view_reload)(void *);
 static void (*webkit_web_view_stop_loading)(void *);
+static void (*webkit_web_view_set_zoom_level)(void *, double);
 static int (*webkit_web_view_can_go_back)(void *);
 static int (*webkit_web_view_can_go_forward)(void *);
 static int (*webkit_web_view_is_loading)(void *);
@@ -1070,7 +1079,7 @@ static uint64_t last_want;
 static void *context, *passing, *keeping;
 static char *kept_folder;
 
-enum deed { KEEP, OPEN, PLACE, GO, DO, RUN, GIVE, FOCUS, CLOSE };
+enum deed { KEEP, OPEN, PLACE, ZOOM, GO, DO, RUN, GIVE, FOCUS, CLOSE };
 struct job {
     enum deed deed;
     uint32_t page;
@@ -1458,6 +1467,7 @@ static int do_job(void *data) {
     case KEEP: do_keep(job); break;
     case OPEN: do_open(job); break;
     case PLACE: if (p != NULL) do_place(p, job); break;
+    case ZOOM: if (p != NULL) webkit_web_view_set_zoom_level(p->web, job->flag / 1000.0); break;
     case GO: if (p != NULL) webkit_web_view_load_uri(p->web, job->text); break;
     case DO:
         if (p == NULL) break;
@@ -1560,6 +1570,7 @@ static int load(void) {
            PULL(kit, webkit_web_view_go_forward) &&
            PULL(kit, webkit_web_view_reload) &&
            PULL(kit, webkit_web_view_stop_loading) &&
+           PULL(kit, webkit_web_view_set_zoom_level) &&
            PULL(kit, webkit_web_view_can_go_back) &&
            PULL(kit, webkit_web_view_can_go_forward) &&
            PULL(kit, webkit_web_view_is_loading) &&
@@ -1663,6 +1674,9 @@ void ceeui_page_place(uint32_t page, const double *box, double scale, int32_t sh
     leave(job, NULL, NULL, (const uint8_t *)numbers);
     free(numbers);
 }
+void ceeui_page_zoom(uint32_t page, double zoom) {
+    leave((struct job){.deed = ZOOM, .page = page, .flag = (int32_t)(zoom * 1000 + 0.5)}, NULL, NULL, NULL);
+}
 void ceeui_page_go(uint32_t page, const char *address) { leave((struct job){.deed = GO, .page = page}, address, NULL, NULL); }
 void ceeui_page_do(uint32_t page, int32_t what) { leave((struct job){.deed = DO, .page = page, .flag = what}, NULL, NULL, NULL); }
 void ceeui_page_run(uint32_t page, const char *script) { leave((struct job){.deed = RUN, .page = page}, script, NULL, NULL); }
@@ -1705,6 +1719,10 @@ void ceeui_page_place(uint32_t page, const double *box, double scale, int32_t sh
     (void)shown;
     (void)holes;
     (void)count;
+}
+void ceeui_page_zoom(uint32_t page, double zoom) {
+    (void)page;
+    (void)zoom;
 }
 void ceeui_page_go(uint32_t page, const char *address) {
     (void)page;

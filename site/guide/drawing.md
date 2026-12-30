@@ -358,6 +358,9 @@ public fn makeChecker(raster: borrow mut Raster) -> bool {
 A pixel is `0xAABBGGRR` with straight alpha. `raster.removeImage(handle)` frees a handle, so a picture that changes
 can be replaced. An image whose pixels changed is redrawn on the next frame.
 
+An image is drawn fastest at its own size: as many pixels wide and high as its element is in points times the pixel ratio,
+and on whole pixels. Its pixels are then copied. At another size each one is mixed from several.
+
 ## Gradients
 
 A path is filled or outlined with a gradient by `ui.pathInGradient`, or as a view by `PathOf(bytes).fillGradient`. The gradient is a
@@ -606,11 +609,17 @@ public fn drawChanged(damage: borrow mut Damage, raster: borrow mut Raster, ui: 
 |---|---|
 | Nothing | Nothing |
 | Some commands: they come, go, move or look different | Their old and new areas, cut by the clips around them, as up to four boxes |
+| Most of a panel moves up or down by whole pixels, as when it scrolls | Its pixels are moved. Drawn are the rows that come in, and what does not move along |
 | The clear color, the size or the ratio | The whole frame |
 
 `damage.invalidate()` forgets the previous frame, so the next one is drawn whole. Call it when the pixels were
 lost, or when fonts were loaded and the same commands now draw other glyphs. An app does nothing else for this: it
 declares the whole window every frame, and the damage finds what differs.
+
+A panel is moved when it has a clip around it, and nothing in it is turned, scaled or blurred. A scroll by a part of a
+pixel draws the panel anew, so an app that keeps its own place in a list rounds it to whole points. So does a panel with
+a gradient from top to bottom behind it. `damage.movedPixels()` tells how many pixels the last frame moved. A window has
+to show them again, and `redrawn` counts them in.
 
 Before 0.12.0 a command more or less is a full redraw, so one new row, or a hint that opens, draws the whole window.
 

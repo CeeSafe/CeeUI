@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: MIT
+// A panel that scrolls: Damage moves the pixels that are there and redraws the rest, and the frame is still the one drawn
+// whole, whatever lies in the panel, under it and over it.
+
+import ceeui;
+
+/// What a panel of rows looks like in one frame.
+struct ScrollLook {
+    /// The first of the panel's rows, in points from its top.
+    shift: f32;
+    rows: u32;
+    /// What is under, around and over the panel: one bit each.
+    ground: u32;
+    /// Where the box over the panel is.
+    over: f32;
+}
+
+fn scrolledPanel(ui: borrow mut Ui, look: ScrollLook, dice: borrow mut Dice) {
+    let has = (bit: u32) => (look.ground & bit) != 0;
+    ui.open(Style.box().w(Size.fixed(280.0)).h(Size.fixed(200.0)).bg(0x0F172AFF));
+    if (has(1)) {
+        ui.open(Style.box().absolute().left(4.0).top(2.0).w(Size.fixed(230.0)).h(Size.fixed(190.0)).gradient(GradientDir.Vertical, 0x336699FF, 0x993366FF));
+        ui.close();
+    }
+    var panel = Style.box().absolute().left(12.0).top(8.0).w(Size.fixed(220.0)).h(Size.fixed(170.0)).clip();
+    if (has(2)) { panel = panel.bg(0x1E293BFF); }
+    if (has(4)) { panel = panel.rounded(Radius.Lg); }
+    if (has(8)) { panel = panel.border(2.0, 0x3B82F6FF); }
+    if (has(512)) {
+        panel = panel.ring(2.0, 0xF59E0BFF, -10.0);
+    }
+    if (has(16)) { panel = panel.shadow(ShadowSize.Lg); }
+    if (has(32)) { panel = panel.opacity(0.6); }
+    if (has(64)) { panel = panel.scale(1.1); }
+    ui.open(panel);
+    let first = saturatingTruncate<u32>((look.shift / 11.0).floor());
+    for (k in 0..look.rows) {
+        let row = first + k;
+        let top = round<f32>(row) * 11.0 - look.shift;
+        // The same row looks the same in every frame, but now and then one changes.
+        var own = Dice { state: (row as u64) * 977 + 5 };
+        var kind = own.roll(24);
+        if (dice.roll(120) == 0) { kind = 7; }
+        let color = (own.roll(0xFFFFFF) << 8) | (if (own.roll(3) == 0) 0x80 else 0xFF);
+        let wide = 30.0 + round<f32>(own.roll(180));
+        let part = Style.box().absolute().left(6.0).top(top).w(Size.fixed(wide)).h(Size.fixed(9.0));
+        ui.open(match (kind) {
+            0 => part.bg(color).rounded(Radius.Md),
+            1 => part.bg(color).rounded(Radius.Md).shadow(ShadowSize.Md),
+            2 => part.bg(color).border(1.0, 0xFFFFFFFF),
+            3 => part.opacity(0.5),
+            4 => part.rounded(Radius.Lg).clip(),
+            5 => part.bg(color).rotate(3.0),
+            6 => part.bg(color).blur(2.0),
+            _ => part.bg(color),
+        });
+        ui.open(Style.box().w(Size.fixed(20.0)).h(Size.fixed(5.5)).bg(color ^ 0x30506000));
+        ui.close();
+        ui.close();
+    }
+    if (has(128)) {
+        // A heading that stays at the top of the panel, and its thumb.
+        ui.open(Style.box().absolute().left(0.0).top(0.0).w(Size.fixed(220.0)).h(Size.fixed(10.0)).bg(0x334155FF));
+        ui.close();
+        ui.open(Style.box().absolute().left(214.0).top(look.shift * 0.25).w(Size.fixed(4.0)).h(Size.fixed(20.0)).bg(0x94A3B8A0).rounded(Radius.Full));
+        ui.close();
+    }
+    ui.close();
+    if (has(256)) {
+        ui.open(Style.box().absolute().left(look.over).top(30.0).w(Size.fixed(30.0)).h(Size.fixed(20.0)).bg(0x22C55EC0).rounded(Radius.Md).shadow(ShadowSize.Md));
+        ui.close();
+    }
+    ui.close();
+}
+
+/// Draws `steps` frames at `ratio`, each by its damage and whole, and gives how many moved pixels.
+fn scrolled(ratio: f32, width: usize, height: usize, seed: u64, steps: u32) -> Result<u32, TestFailure> {
+    var storage = heap(67108864);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = Raster.create(memory, RasterCapacity.of(560, 400));
+    var control = Raster.create(memory, RasterCapacity.of(560, 400));
+    ras.setPixelRatio(ratio);
+    control.setPixelRatio(ratio);
+    Check.isTrue(ras.resize(width, height) && control.resize(width, height), "fits")?;
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var damage = Damage.create(memory, 512);
+    var platform = platformAt(280.0, 200.0, -1.0, -1.0);
+    let clear = Color.hex(0x202020FF);
+    var dice = Dice { state: seed };
+    var look = ScrollLook { shift: 40.0, rows: 8, ground: 2, over: 50.0 };
+    var moves: u32 = 0;
+    for (step in 0..steps) {
+        if (step % 12 == 0) { look.ground = 2 ^ (1 << dice.roll(10)) ^ (1 << dice.roll(10)); }
+        // Mostly by whole points, up or down, and at times by a part of one, or not.
+        let by = round<f32>(dice.roll(17)) - 6.0;
+        look.shift = (look.shift + (if (dice.roll(8) == 0) by * 0.3 else by)).max(0.0);
+        look.rows = 14 + dice.roll(4);
+        if (dice.roll(4) == 0) { look.over = 20.0 + round<f32>(dice.roll(160)); }
+        ui.begin(mut platform);
+        scrolledPanel(mut ui, look, mut dice);
+        finish(mut ui, mut platform)?;
+        let _ = damage.render(mut ras, ui, clear);
+        if (damage.movedPixels() > 0) { moves += 1; }
+        control.begin(clear);
+        ui.renderInto(mut control);
+        control.finish();
+        if (!nearlySame(ras.pixels(), control.pixels())) {
+            let ground = look.ground;
+            Console.writeLine($"ratio {ratio}, seed {seed}, step {step}, ground {ground}");
+            Check.fail("the pixels are those of the whole frame")?;
+        }
+    }
+    return Ok(moves);
+}
+
+@test
+fn aScrolledPanelIsTheWholeFrame() -> Result<void, TestFailure> {
+    Check.isTrue(scrolled(1.0, 280, 200, 3, 400)? > 50, "most scrolls move pixels")?;
+    Check.isTrue(scrolled(2.0, 560, 400, 4, 200)? > 40, "at 2x")?;
+    return Check.isTrue(scrolled(1.5, 420, 300, 5, 300)? > 40, "at 1.5x");
+}
+
+@test
+fn aLongScrollRedrawsWhatComesIn() -> Result<void, TestFailure> {
+    var storage = heap(67108864);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = Raster.create(memory, RasterCapacity.of(200, 150));
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var damage = Damage.create(memory, 128);
+    var platform = platformAt(200.0, 150.0, -1.0, -1.0);
+    let clear = Color.hex(0x000000FF);
+    for (k in 0..3) {
+        panelFrame(mut ui, mut platform, 20, 24.0 + round<f32>(k) * 5.0, 0xFF0000FF)?;
+        Check.isTrue(damage.render(mut ras, ui, clear), "drawn")?;
+    }
+    // The panel is 60 by 80, and five of its rows are new. A window shows all of it again.
+    Check.equalU64(60 * 75, damage.movedPixels() as u64)?;
+    let shown = damage.redrawn(0);
+    Check.isTrue(damage.redrawnCount() == 1 && shown.w >= 60.0 && shown.h >= 79.0, "the panel is shown")?;
+    // Up again, and then by a part of a pixel, which draws it anew.
+    panelFrame(mut ui, mut platform, 20, 30.0, 0xFF0000FF)?;
+    Check.isTrue(damage.render(mut ras, ui, clear) && damage.movedPixels() == 60 * 76, "down")?;
+    panelFrame(mut ui, mut platform, 20, 30.5, 0xFF0000FF)?;
+    return Check.isTrue(damage.render(mut ras, ui, clear) && damage.movedPixels() == 0, "not by a part of a pixel");
+}
+
+/// Letters are drawn to the nearest sixteenth of a pixel, so text that moved by a little more than a pixel may not be the
+/// same letters one pixel on.
+@test
+fn scrolledTextIsDrawnToTheSamePartOfAPixel() -> Result<void, TestFailure> {
+    let font = withSquareAt("fixtures/fonts/plain.ttf", 'A');
+    var storage = heap(67108864);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = Raster.create(memory, RasterCapacity.of(200, 150));
+    var control = Raster.create(memory, RasterCapacity.of(200, 150));
+    Check.isTrue(ras.loadFont(0, font.view()) && control.loadFont(0, font.view()), "it loads")?;
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var damage = Damage.create(memory, 128);
+    var platform = platformAt(200.0, 150.0, -1.0, -1.0);
+    let clear = Color.hex(0x000000FF);
+    var moves: u32 = 0;
+    for (k in 0..64) {
+        // By a pixel and a little more or less, over every sixteenth, or by whole pixels.
+        let part = round<f32>(k / 4) / 32.0 + (if (k % 4 == 1) 0.0001 else -0.0001);
+        let shift = round<f32>(k % 4) + part;
+        ui.begin(mut platform);
+        ui.open(Style.box().w(Size.fixed(200.0)).h(Size.fixed(150.0)).clip());
+        for (line in 0..6) {
+            ui.open(Style.box().absolute().left(8.0).top(round<f32>(line) * 24.0 + shift));
+            ui.label("AAAAAAAA", TextStyle.inherit().size(20.0));
+            ui.close();
+        }
+        ui.close();
+        let _ = ui.endFrame(mut platform, ras);
+        let _ = damage.render(mut ras, ui, clear);
+        if (damage.movedPixels() > 0) { moves += 1; }
+        control.begin(clear);
+        ui.renderInto(mut control);
+        control.finish();
+        Check.isTrue(nearlySame(ras.pixels(), control.pixels()), "the letters are those of the whole frame")?;
+    }
+    return Check.isTrue(moves >= 16, "text that moved by whole pixels is moved");
+}
+
+/// A window like a code editor's: a tree and a text that scroll by themselves, each row placed by itself, with a small
+/// picture of the text at its right and a bar with the line's number below.
+fn twoScrollers(ui: borrow mut Ui, platform: borrow mut FakePlatform, tree: f32, text: f32) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    ui.open(Style.box().w(Size.fixed(400.0)).h(Size.fixed(300.0)).bg(0x0F172AFF));
+    // The tree's clip cuts only above and below, and the text's is taller.
+    ui.open(placedBox(0.0, 40.0, 100.0, 200.0).bg(0x111827FF).scroll(ScrollAxis.Vertical));
+    codeRows(mut ui, tree, 200.0, 90.0, 0x64748BFF);
+    ui.close();
+    ui.open(placedBox(110.0, 10.0, 230.0, 260.0).clip());
+    codeRows(mut ui, text, 260.0, 220.0, 0x93C5FDFF);
+    ui.close();
+    ui.open(placedBox(340.0, 10.0, 50.0, 260.0).clip());
+    for (k in 0..60) {
+        var own = Dice { state: truncate<u64>(k) * 31 + truncate<u64>(text) };
+        ui.open(placedBox(2.0, round<f32>(k) * 4.0, 5.0 + round<f32>(own.roll(40)), 2.0).bg(0x64748BFF));
+        ui.close();
+    }
+    ui.close();
+    ui.open(placedBox(0.0, 280.0, 20.0 + tree + text, 10.0).bg(0x3B82F6FF));
+    ui.close();
+    ui.close();
+    return finish(mut ui, mut platform);
+}
+
+fn placedBox(x: f32, y: f32, w: f32, h: f32) -> Style => Style.box().absolute().left(x).top(y).w(Size.fixed(w)).h(
+    Size.fixed(h),
+);
+
+fn codeRows(ui: borrow mut Ui, shift: f32, high: f32, wide: f32, color: u32) {
+    let first = truncate<u32>((shift / 10.0).floor());
+    var k: u32 = 0;
+    loop {
+        let row = first + k;
+        let top = round<f32>(row) * 10.0 - shift;
+        if (top >= high) {
+            return;
+        }
+        var own = Dice { state: (row as u64) * 977 + 5 };
+        ui.open(placedBox(4.0, top, 20.0 + round<f32>(own.roll(truncate<u32>(wide) - 20)), 7.0).clip());
+        let tall = 3.0 + round<f32>(own.roll(4));
+        ui.open(Style.box().w(Size.fixed(200.0)).h(Size.fixed(tall)).bg(color ^ (own.roll(64) << 8)));
+        ui.close();
+        ui.close();
+        k += 1;
+    }
+}
+
+@test
+fn aWindowLikeAnEditorsMovesItsText() -> Result<void, TestFailure> {
+    var storage = heap(67108864);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ras = Raster.create(memory, RasterCapacity.of(800, 600));
+    var control = Raster.create(memory, RasterCapacity.of(800, 600));
+    ras.setPixelRatio(2.0);
+    control.setPixelRatio(2.0);
+    Check.isTrue(ras.resize(800, 600) && control.resize(800, 600), "fits")?;
+    var ui = Ui.create(memory, UiCapacity.of(512));
+    var damage = Damage.create(memory, 1024);
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    let clear = Color.hex(0x000000FF);
+    var dice = Dice { state: 11 };
+    var tree: f32 = 50.0;
+    var text: f32 = 200.0;
+    var treeMoves: u32 = 0;
+    var textMoves: u32 = 0;
+    for (k in 0..80) {
+        let by = round<f32>(dice.roll(25)) - 8.0;
+        if (k % 4 == 3) { tree = (tree + by).max(0.0); } else { text = (text + by).max(0.0); }
+        twoScrollers(mut ui, mut platform, tree, text)?;
+        let _ = damage.render(mut ras, ui, clear);
+        let moved = damage.movedPixels();
+        if (k % 4 == 3) {
+            if (moved > 200 * 300) { treeMoves += 1; }
+        } else if (moved > 460 * 400) {
+            textMoves += 1;
+        }
+        control.begin(clear);
+        ui.renderInto(mut control);
+        control.finish();
+        Check.isTrue(nearlySame(ras.pixels(), control.pixels()), "the pixels are those of the whole frame")?;
+    }
+    return Check.isTrue(textMoves >= 45 && treeMoves >= 12, "both are moved");
+}

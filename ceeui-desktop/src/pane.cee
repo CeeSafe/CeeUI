@@ -130,7 +130,7 @@ public struct Pane<region r> {
     /// one where a desktop takes PANE_BYTES. The copy of its frame, `_pixels`, takes none of it: the pane has that in
     /// memory of its own.
     public fn bytes(elements: usize, commands: usize, _pixels: usize) -> usize =>
-        524288 + elements * 3072 + commands * 80;
+        524288 + elements * 3072 + commands * 136;
 
     /// A pane numbered `id` (each window's its own, from 1), with room for `elements` elements and `commands` render
     /// commands a frame, frames of up to `pixels` pixels kept, for a window of `size` points.
@@ -168,7 +168,7 @@ public struct Pane<region r> {
         // is counted in its top, so the frame keeps clear of it as of a phone's status bar.
         var safe = window.safeArea();
         if (window.programTitleBar()) {
-            safe.top += TITLE_BAR_HEIGHT;
+            safe.top += TITLE_BAR_HEIGHT * this.platform.zoomNow(); // the bar is as large as the rest
         }
         this.platform.setSafeArea(safe);
         // A secondary press may open an edit menu, whose Paste is enabled by whether the clipboard has text: read it
@@ -180,6 +180,20 @@ public struct Pane<region r> {
         this.platform.setKeyboardInset(window.keyboardInset());
         return closed;
     }
+
+    /// Draws all that the window shows larger or smaller, as a browser zooms a page: 1 as usual, 1.5 half as large again
+    /// (DesktopPlatform.setZoom says which it takes). The Ui then has a smaller window or a larger one, and what the
+    /// window tells of places is turned into its points. Before `begin`; it holds from that frame on. A program that
+    /// gives the window places of its own, such as a web view's, multiplies them by the zoom.
+    public fn setZoom(borrow mut this, zoom: f32) {
+        if (this.platform.setZoom(zoom)) {
+            this.accessGiven = 0;
+            this.ui.requestFrame();
+        }
+    }
+
+    /// How much larger than usual the window's content is drawn.
+    public fn zoom(borrow this) -> f32 => this.platform.zoomNow();
 
     fn takeQueued(borrow mut this, window: borrow mut Window) -> bool {
         if (!this.touchesAsked) {
@@ -255,7 +269,7 @@ public struct Pane<region r> {
         window.setCursor(windowCursor(this.platform.cursor));
         window.setDarkMode(this.ui.isDarkMode()); // Android's clock and battery stand out from the page
         let _ = window.setBackWanted(this.platform.backWanted);
-        giveAccessNodes(this.ui, mut window, mut this.accessGiven);
+        giveAccessNodes(this.ui, mut window, mut this.accessGiven, this.platform.zoomNow());
         return true;
     }
 
@@ -272,7 +286,8 @@ public struct Pane<region r> {
         let size = window.size();
         let scale = window.scale();
         let px = pixelsFor(size, scale);
-        let ratio = ratioFor(size, scale);
+        // The Ui's points are more of the window's, which is as large as it was.
+        let ratio = ratioFor(size, scale) * this.platform.zoomNow();
         var boxes = this.damage.plan(this.ui, raster, clear, px[0], px[1], ratio);
         if (boxes == 0) {
             return true;

@@ -90,6 +90,7 @@ and goes on running, so a tab is a page that is shown while its tab is chosen.
 | `title`, `address`, `loading`, `progress`, `canGoBack`, `canGoForward` | What a toolbar shows, of a site's page |
 | `show(ui, page)` | In a frame: the page's place. It fills what is around it |
 | `tend(ui, window)` | After each frame: puts the pages there, and hears what they tell |
+| `setZoom(zoom)` | Before `tend`, with `pane.zoom()`: the pages are drawn as much larger as the window ([A desktop host](./desktop.md)) |
 | `next()` | What they told, one at a time. Take all of it after each `tend` |
 | `end()` | Closes all pages, while the window is still there |
 | `run(page, script)` | Runs JavaScript in the document |

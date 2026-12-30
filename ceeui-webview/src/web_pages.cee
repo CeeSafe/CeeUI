@@ -24,6 +24,7 @@ extern "C" {
     fn ceeui_page_plain();
     fn ceeui_page_open(window: u64, view: u64, script: *CChar, flags: u32) -> u32;
     fn ceeui_page_place(page: u32, box: *f64, scale: f64, shown: i32, holes: *f64, count: usize);
+    fn ceeui_page_zoom(page: u32, zoom: f64);
     fn ceeui_page_go(page: u32, address: *CChar);
     fn ceeui_page_do(page: u32, what: i32);
     fn ceeui_page_run(page: u32, script: *CChar);
@@ -99,6 +100,8 @@ struct WebPage {
     wanted: bool;
     shown: bool;
     keys: bool;
+    /// How much larger than usual it was told to draw.
+    zoom: f32;
     /// The boxes that this frame shows of it, or null for all of it.
     only: Vector<Rect>?;
 
@@ -116,6 +119,7 @@ public struct WebPages {
     covers: Vector<u32>;
     news: Vector<WebHeard>;
     keeps: bool;
+    zoom: f32;
 
     public fn create() -> WebPages => WebPages {
         pages: Vector<WebPage>.create(),
@@ -124,6 +128,7 @@ public struct WebPages {
         covers: Vector<u32>.create(),
         news: Vector<WebHeard>.create(),
         keeps: false,
+        zoom: 1.0,
     };
 
     /// Gets the system's web view ready, and has it wake `window` when a page has news. False when there is none: on
@@ -207,6 +212,7 @@ public struct WebPages {
                 wanted: false,
                 shown: false,
                 keys: false,
+                zoom: 1.0,
                 only: null,
             });
         }
@@ -347,6 +353,12 @@ public struct WebPages {
         this.wanted = page;
     }
 
+    /// The window draws all it shows so much larger, as `Pane.setZoom` was told: the pages do, too, and are put where the
+    /// larger frame has them. Give it `pane.zoom()` before each `tend`.
+    public fn setZoom(borrow mut this, zoom: f32) {
+        this.zoom = zoom;
+    }
+
     /// In a frame: gives the page this place, which grows to fill what is around it. A page that a frame does not show is
     /// hidden, and goes on running.
     public fn show(borrow mut this, ui: borrow mut Ui, page: u32) {
@@ -380,7 +392,7 @@ public struct WebPages {
     /// After each frame: hears what the pages tell, and puts them where the frame has them. With `runApp`, call it in
     /// `after`; in a loop of your own, after `pane.draw`. Keys that a page left unused run the actions that are bound to
     /// them everywhere.
-    /// Safety: the numbers of a place are four, and four for each hole; all are copied.
+    /// Safety: the numbers of a place are four, and four for each hole; all are copied. A zoom is a number.
     public fn tend(borrow mut this, ui: borrow mut Ui, window: borrow Window) {
         if (this.waiter <= 0) {
             return;
@@ -409,7 +421,16 @@ public struct WebPages {
                     }
                 }
             }
-            let box = [at.x as f64, at.y as f64, at.w as f64, at.h as f64];
+            // The window's points, of which the frame's have more or less.
+            let zoom = this.zoom as f64;
+            for (k in 0..holes.length) {
+                holes[k] *= zoom;
+            }
+            let box = [at.x as f64 * zoom, at.y as f64 * zoom, at.w as f64 * zoom, at.h as f64 * zoom];
+            if (page.zoom != this.zoom) {
+                page.zoom = this.zoom;
+                unsafe { ceeui_page_zoom(page.number, zoom); }
+            }
             unsafe {
                 ceeui_page_place(
                     page.number, box[..].ptr, window.scale() as f64, if (shows) 1 else 0, holes[..].ptr,
