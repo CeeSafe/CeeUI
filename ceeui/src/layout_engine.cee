@@ -165,6 +165,8 @@ struct Node {
     commandsTo: usize;
     /// Children's extent plus padding, as Clay records it for scroll containers.
     contentSize: Dims;
+    /// Each child it is given cuts off what does not fit in it (cutChildren).
+    cutsChildren: bool;
 }
 
 /// Where a link's text was drawn: one line of it (a link that wraps has an area for each line).
@@ -572,6 +574,9 @@ public struct LayoutTree<region r> {
         node.decl = decl;
         // What floats in it is a root of its own, so it is told here.
         node.decl.layout.untouchable = decl.layout.untouchable || this.nodes.items[parent].decl.layout.untouchable;
+        if (this.nodes.items[parent].cutsChildren && !decl.clip.any() && !decl.floating.isFloating()) {
+            node.decl.clip = Clip { horizontal: true, vertical: true, childOffset: Vec2.zero(), hides: true };
+        }
         let byPlace = derivedId(
             this.nodes.items[parent].id,
             this.nodes.items[parent].childCount + this.nodes.items[parent].floatingCount,
@@ -626,8 +631,62 @@ public struct LayoutTree<region r> {
             }
             this.pushClip(clip);
         }
-        if (decl.clip.any()) {
+        if (this.nodes.items[index].decl.clip.any()) {
             this.pushClip(index);
+        }
+    }
+
+    /// Whether each child that the innermost open element is given from now on cuts off what does not fit in it.
+    fn cutChildren(borrow mut this, cuts: bool) {
+        if (!this.failed && this.openStack.length() > 0) {
+            this.nodes.items[this.openStack.last()].cutsChildren = cuts;
+        }
+    }
+
+    /// How many children the innermost open element has so far, but for those that float.
+    fn openChildren(borrow this) -> usize =>
+        if (this.failed || this.openStack.length() == 0) 0 else this.nodes.items[this.openStack.last()].childCount;
+
+    /// The node of child `k` of the innermost open element.
+    fn openChild(borrow this, k: usize) -> usize =>
+        this.childBuffer.get(this.childBuffer.length() - this.openChildren() + k);
+
+    /// The least and the most that child `k` of the open element may be across or down; 0 for none.
+    fn childLimits(borrow this, k: usize, across: bool) -> [f32; 2] {
+        let layout = this.nodes.items[this.openChild(k)].decl.layout;
+        let size = if (across) layout.width else layout.height;
+        return [size.min, size.max];
+    }
+
+    /// Gives child `k` of the open element another size across, or down, and the whole of the open element the other way.
+    fn sizeChild(borrow mut this, k: usize, across: bool, size: SizingAxis) {
+        let index = this.openChild(k);
+        let other =
+            if (across) this.nodes.items[index].decl.layout.height else this.nodes.items[index].decl.layout.width;
+        let whole = if (other.isFixed()) other else SizingAxis.growBetween(other.min, other.max);
+        this.nodes.items[index].decl.layout.width = if (across) size else whole;
+        this.nodes.items[index].decl.layout.height = if (across) whole else size;
+    }
+
+    /// The open element's children are `count` ones, then others, and what was put between each two of the first `count`
+    /// last: moves those `count - 1` to their places.
+    fn interleaveChildren(borrow mut this, count: usize) {
+        if (this.failed) {
+            return;
+        }
+        let all = this.openChildren();
+        let start = this.childBuffer.length() - all;
+        for (k in 0..count - 1) {
+            // The next one between goes from the end of those not moved yet to after child `k`.
+            let from = start + all - (count - 1) + k;
+            let between = this.childBuffer.get(from);
+            let to = start + 2 * k + 1;
+            var at = from;
+            while (at > to) {
+                this.childBuffer.set(at, this.childBuffer.get(at - 1));
+                at -= 1;
+            }
+            this.childBuffer.set(to, between);
         }
     }
 
@@ -1356,6 +1415,7 @@ fn emptyNode() -> Node => Node {
     commandsFrom: 0,
     commandsTo: 0,
     contentSize: Dims { w: 0.0, h: 0.0 },
+    cutsChildren: false,
 };
 
 /// An anonymous element's id from its parent's id and position (Clay__HashNumber).

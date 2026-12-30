@@ -254,7 +254,7 @@ ui.close();
 ```
 
 `cursor(Cursor.Pointer)` sets the pointer's shape while it is over the element. `Cursor` is `Default`, `Pointer`
-or `Text`.
+or `Text`, and from 0.12.0 `ResizeHorizontal` and `ResizeVertical`, for an edge that a drag moves.
 
 ## Responsive styles
 
