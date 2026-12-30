@@ -77,24 +77,30 @@ fn drawSplit(ui: borrow mut Ui, h: u32, across: bool, sizes: SliceMut<f32>) {
         row.most[k] = if (limits[1] > 0.0) limits[1].max(row.least[k]) else NEVER;
         row.sizes[k] = (if (k < sizes.length) sizes[k] else 0.0).max(row.least[k]).min(row.most[k]);
     }
-    let whole = match (ui.boxOfHash(h)) {
-        Some(b) => (if (across) b.w else b.h) - SPLIT_LINE * round<f32>(row.count - 1),
-        null => 0.0,
-    };
+    // Its room is that of the frame before: in another, as when the window's size changed, a frame follows.
+    let room = ui.boxOfHash(h) ?? Rect.zero();
+    ui.noteSizeUsed(h, room.w, room.h);
+    let whole = (if (across) room.w else room.h) - SPLIT_LINE * round<f32>(row.count - 1);
     if (whole > 0.0) {
         fitSplit(mut row, whole);
         for (k in 0..row.count - 1) {
             let by = splitDrag(mut ui, ControlId.hashed(h).part("divider", truncate<i64>(k)), row);
             if (by != 0.0 && moveSplit(mut row, k, by)) {
-                for (i in k..k + 2) {
-                    if (i != row.rest && i < sizes.length) { sizes[i] = row.sizes[i]; }
+                // Those that grew past their sizes too, or they would take back what the drag gave.
+                for (i in 0..row.count.min(sizes.length)) {
+                    let moved = i == k || i == k + 1 || row.sizes[i] > sizes[i];
+                    if (i != row.rest && moved) { sizes[i] = row.sizes[i]; }
                 }
             }
         }
     }
     for (k in 0..row.count) {
-        ui.tree.sizeChild(k, across, if (k == row.rest) SizingAxis.growBetween(row.least[k], 0.0)
-            else SizingAxis.fixed(row.sizes[k]));
+        ui.tree.sizeChild(
+            k,
+            across,
+            if (k == row.rest) SizingAxis.growBetween(row.least[k], if (row.most[k] < NEVER) row.most[k] else 0.0)
+                else SizingAxis.fixed(row.sizes[k]),
+        );
     }
     // What the pointer can hold of a line is wider than the line.
     ui.tree.cutChildren(false);
@@ -104,8 +110,8 @@ fn drawSplit(ui: borrow mut Ui, h: u32, across: bool, sizes: SliceMut<f32>) {
     ui.tree.interleaveChildren(row.count);
 }
 
-/// Makes the views as large as the room, `whole`: the one that takes the rest first, and where that is not enough the
-/// others, the last first.
+/// Makes the views as large as the room, `whole`: the one that takes the rest first, and where that is not enough, or
+/// would make it larger than its most, the others, the last first.
 fn fitSplit(row: borrow mut SplitRow, whole: f32) {
     var others: f32 = 0.0;
     for (k in 0..row.count) {
@@ -121,7 +127,16 @@ fn fitSplit(row: borrow mut SplitRow, whole: f32) {
         others -= less;
         over -= less;
     }
-    row.sizes[row.rest] = (whole - others).max(row.least[row.rest]);
+    let left = (whole - others).max(row.least[row.rest]);
+    row.sizes[row.rest] = left.min(row.most[row.rest]);
+    var spare = left - row.sizes[row.rest];
+    for (k in 0..row.count) {
+        let i = row.count - 1 - k;
+        if (i == row.rest) { continue; }
+        let more = spare.min(row.most[i] - row.sizes[i]);
+        row.sizes[i] += more;
+        spare -= more;
+    }
 }
 
 /// Moves the line after view `k` by `by` points, as far as the two views beside it let it go. Whether it moved.

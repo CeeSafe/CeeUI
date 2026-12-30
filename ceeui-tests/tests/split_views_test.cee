@@ -129,8 +129,13 @@ fn aNarrowWindowKeepsTheSizes() -> Result<void, TestFailure> {
     paneAt(ui, hashId("two"), 151.0, 0.0, 200.0, 300.0)?;
     paneAt(ui, hashId("three"), 352.0, 0.0, 48.0, 300.0)?;
     sizesAre(app.sizes[..], [150.0f32, 0.0, 120.0][..], "the app's sizes stay")?;
+    // The frame in which the room changes asks for one that fits the views to it, and that for none.
+    Check.isTrue(!ui.needsFrame(), "nothing changes any more")?;
     platform.size = Dims { w: 800.0, h: 300.0 };
-    for (_ in 0..2) { panesFrame(mut app, mut ui, mut platform)?; }
+    panesFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.needsFrame(), "one more frame")?;
+    panesFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(!ui.needsFrame(), "and no other")?;
     return paneAt(ui, hashId("three"), 680.0, 0.0, 120.0, 300.0);
 }
 
@@ -192,4 +197,49 @@ fn aViewOfASplitViewKeepsToItsRoom() -> Result<void, TestFailure> {
         VStack { VStack { Text("Wide"); }.width(300.0).height(40.0).id("wide"); }.leading();
         VStack { Text("Text"); };
     }
+}
+
+/// Two views, or three, of which the second takes the rest but no more than 200 points, with a badge over the first.
+@builder fn splitLimitedView(ui: borrow mut Ui, sizes: SliceMut<f32>, three: bool) {
+    HSplitView(sizes) {
+        VStack { Text("Files"); }.minWidth(140.0).overlay { Text("3"); }.id("one");
+        VStack { Text("Text"); }.maxWidth(200.0).id("two");
+        if (three) { VStack { Text("Outline"); }.maxWidth(250.0).id("three"); }
+    }.id("split");
+}
+
+fn limitedFrames(
+    ui: borrow mut Ui, platform: borrow mut FakePlatform, sizes: SliceMut<f32>, three: bool,
+) -> Result<void, TestFailure> {
+    for (_ in 0..2) {
+        ui.begin(mut platform);
+        ui.open(Style.column().w(Size.grow()).h(Size.grow()));
+        splitLimitedView(mut ui, sizes, three);
+        ui.close();
+        finish(mut ui, mut platform)?;
+    }
+    return Ok();
+}
+
+@test
+fn aSplitViewKeepsEveryLimit() -> Result<void, TestFailure> {
+    var storage = heap(16777216);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(801.0, 300.0, -1.0, -1.0);
+    // The view that takes the rest takes no more than its most: the other grows.
+    var sizes = [100.0f32, 0.0, 120.0];
+    limitedFrames(mut ui, mut platform, mut sizes[..], false)?;
+    paneAt(ui, hashId("one"), 0.0, 0.0, 600.0, 300.0)?;
+    paneAt(ui, hashId("two"), 601.0, 0.0, 200.0, 300.0)?;
+    // Of two others the last grows first, up to its own most.
+    limitedFrames(mut ui, mut platform, mut sizes[..], true)?;
+    paneAt(ui, hashId("one"), 0.0, 0.0, 349.0, 300.0)?;
+    paneAt(ui, hashId("two"), 350.0, 0.0, 200.0, 300.0)?;
+    paneAt(ui, hashId("three"), 551.0, 0.0, 250.0, 300.0)?;
+    Check.isTrue(sizes[0] == 100.0 && sizes[2] == 120.0, "the app's sizes stay")?;
+    // A view with something over it keeps its least too, and fills its place.
+    platform.size = Dims { w: 230.0, h: 300.0 };
+    limitedFrames(mut ui, mut platform, mut sizes[..], false)?;
+    return paneAt(ui, hashId("one"), 0.0, 0.0, 140.0, 300.0);
 }

@@ -1844,7 +1844,7 @@ public fn windowOf() -> Window => Window { across: [180.0, 0.0, 160.0], down: [0
 ```
 
 - A size is in points. The first view whose size is 0 takes what the others leave, and grows with the window. When none
-  is 0, the last view does.
+  is 0, the last view does. Once it has its greatest size, the others grow, the last first.
 - A drag stops at a view's `.minWidth(v)` and `.maxWidth(v)`, in a `VSplitView` at its `.minHeight(v)` and `.maxHeight(v)`.
   A view without a least size has 48 points.
 - A line moves only the two views beside it. A drag does not push the views past them.
