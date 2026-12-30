@@ -114,6 +114,8 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.12.0 w
   colour. From it, only [what changed](./drawing.md#incremental-rendering) is.
 - **Before 0.12.0 a window of more than 2880 by 1800 pixels is blurred**, as on a 4K or 5K screen: it is drawn smaller and
   scaled up. From it, a window is drawn sharply up to [6016 by 3384](./desktop.md#drawing).
+- **Before 0.13.0 `ceeui-pack` makes nothing for Windows and Linux**, and a window has no icon of the app's there. From it, it
+  [packs for both](./tools.md#packing-an-app), and a loop of your own calls [`showAppIcon`](./desktop.md#the-window).
 - **Before 0.13.0 no view lets a drag resize what is beside it.** From it,
   [`HSplitView` and `VSplitView`](./views.md#views-that-a-drag-resizes) do.
 - **From 0.12.0 a loop of your own needs more room for its raster**, as windows are drawn sharply up to 6K. One that hands

@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT
+// The app's icon on its window (c/icon.c).
+
+extern "C" {
+    @effects(alloc, sleep)
+    fn ceeui_window_icon(first: u64, second: u64) -> i32;
+}
+
+/// Gives `window` the app's icon, as `ceeui-pack` packs it: on Windows the icon in the program's file, and on Linux under
+/// X11 the name by which a desktop finds the app's menu entry. `runApp` calls it; a loop of your own calls it once the
+/// window is open. Whether it was done: false where the program has no icon, on macOS, whose icon is the app's, and under
+/// Wayland, which has the name already.
+/// Safety: the handles are those of a window that is open. Only the thread that opened the window has it.
+public fn showAppIcon(window: borrow Window) -> bool => match (window.nativeHandle()) {
+    WindowHandle.Win32(own, _) => unsafe { ceeui_window_icon(own, 0) } == 1,
+    WindowHandle.Xlib(display, own) => unsafe { ceeui_window_icon(display, own) } == 1,
+    _ => false,
+};

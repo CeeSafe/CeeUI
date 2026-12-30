@@ -4,6 +4,8 @@
 //   cd ceeui-hosts/gpu && ../../ceeui-pack/out/ceeui_pack android --name "CeeUI GPU" --id com.example.gpu
 //
 //   macos            out/pack/NAME.app, signed ad hoc (this Mac only), built for macOS 12 and later
+//   linux            out/pack/PACKAGE_VERSION_ARCH.deb, and a .tar.gz of the same files for other systems than Debian's
+//   windows          out/pack/PACKAGE-VERSION-windows-ARCH.zip: the program, with the app's icon, name and version in it
 //   ios-simulator    out/pack/ios-simulator/NAME.app, for `xcrun simctl install`
 //   ios              out/pack/ios/NAME.app, signed for a device with a development identity and a provisioning
 //                    profile already on this Mac (Xcode makes them), for `xcrun devicectl device install app`
@@ -44,8 +46,11 @@
 // `--push` is for an app that receives push notifications (CeeSafe ADR 0244): on an iOS device the app is signed with
 // the profile's `aps-environment`, which only a profile of an explicit App ID with Push Notifications has.
 //
-// `--icon PNG` is the app's icon (iOS, Android): 1024 by 1024 pixels, square and without transparency; the system cuts
-// its corners. Android 8 and later put it on the launch colour (white without one).
+// `--icon PNG` is the app's icon. For iOS and Android it is 1024 by 1024 pixels, square and without transparency; the
+// system cuts its corners. Android 8 and later put it on the launch colour (white without one). For macOS, Linux and
+// Windows it is square, of 256 to 4096 pixels, and shown as it is, so its corners may be cut.
+// `--description TEXT` is a line on what the app does, for Linux's menus and package lists; `--maintainer "NAME <MAIL>"`
+// is who answers for the .deb, and `--depends LIST` names the Debian packages that the app needs beside a window's.
 // `--build N` is the number that tells two builds of one version apart, and by which a store orders them:
 // CFBundleVersion and versionCode; 1 without it.
 // `--store` makes what a store takes rather than what a developer's device installs:
@@ -59,8 +64,8 @@
 // what US export rules exempt (ITSAppUsesNonExemptEncryption false), which the store otherwise asks at every build.
 //
 // It runs ceesafec for the target, writes the Info.plist or AndroidManifest.xml, and runs the system's own tools
-// (xcrun, codesign, security; the NDK's clang, aapt2, zipalign, apksigner). It needs a Mac for the Apple targets, and
-// a Unix (`mkdir`, `cp`, `rm`, `zip`, `sh`) for all of them: Windows is not a host for it yet.
+// (xcrun, codesign, security; the NDK's clang, aapt2, zipalign, apksigner). It needs a Mac for the Apple targets, Linux
+// for linux, Windows for windows, and a Unix (`cp`, `zip`, `sh`) for android and web. `new` runs on all of them.
 
 /// What to pack, and as what.
 struct Options {
@@ -102,6 +107,9 @@ struct Options {
     iphoneOnly: bool;       // --iphone-only: not for the iPad
     privacy: String;        // --privacy: the app's PrivacyInfo.xcprivacy (iOS), or empty
     exemptEncryption: bool; // --exempt-encryption: ITSAppUsesNonExemptEncryption false (iOS)
+    description: String;    // --description: a line on what the app does (Linux)
+    maintainer: String;     // --maintainer: who answers for the .deb, "Name <mail>"
+    depends: String;        // --depends: the Debian packages the app needs beside a window's
     launchImage: String;    // --launch-image, a PNG: the mark centred on it, drawn at 3x (a 320-point mark: 960 pixels)
 }
 
@@ -245,11 +253,6 @@ fn xml(s: StringView) -> String {
         }
     }
     return out;
-}
-
-/// An empty directory at `path`, its parents made.
-fn freshDirectory(path: StringView) -> bool {
-    return run("rm", ["-rf", path]) && run("mkdir", ["-p", path]);
 }
 
 /// The first directory entry of `dir` in descending order: the newest of versions named by number.
@@ -399,6 +402,9 @@ fn infoPlist(o: borrow Options, phone: bool) -> String {
         p.append(MAC_OLDEST);
         p.append("</string>\n");
         p.append("\t<key>NSHighResolutionCapable</key><true/>\n");
+        if (o.icon.view().length > 0) {
+            p.append("\t<key>CFBundleIconFile</key><string>AppIcon</string>\n");
+        }
     }
     // What iOS, and macOS from 15 on, show when the app first reaches a device on the local network.
     usageText(mut p, "NSLocalNetworkUsageDescription", o.network.view());
@@ -537,6 +543,14 @@ fn bundle(
     args.push(exe.view());
     if (!build(args.view(), target, variable)) {
         return false;
+    }
+    if (!phone && o.icon.view().length > 0) {
+        let picture = pictureOf(o.icon.view()) ?? { return false; };
+        let resources = cat([app, "/Contents/Resources"]);
+        if (!makeDirectories(resources.view()) ||
+            !writeBytes(cat([resources.view(), "/AppIcon.icns"]).view(), icnsOf(picture).view())) {
+            return false;
+        }
     }
     let plist = if (phone) cat([app, "/Info.plist"]) else cat([app, "/Contents/Info.plist"]);
     return writeText(plist.view(), infoPlist(o, phone).view());
@@ -1910,7 +1924,9 @@ fn packWeb(o: borrow Options, toml: StringView) -> i32 {
 }
 
 fn usage() -> i32 {
-    Console.writeErrorLine("usage: ceeui_pack <macos|ios|ios-simulator|android|web> [--name NAME] [--id ID]");
+    Console.writeErrorLine(
+        "usage: ceeui_pack <macos|linux|windows|ios|ios-simulator|android|web> [--name NAME] [--id ID]",
+    );
     Console.writeErrorLine("           [--version V] [--abi arm64-v8a,x86_64] [--profile FILE] [--identity NAME]");
     Console.writeErrorLine(
         "           [--keystore FILE] [--keystore-pass PASSWORD] [--network WHY] [--bluetooth WHY]",
@@ -1928,6 +1944,7 @@ fn usage() -> i32 {
         "           [--icon PNG] [--build N] [--store] [--keystore-pass-env NAME] [--key-alias NAME]",
     );
     Console.writeErrorLine("           [--firebase FILE] [--iphone-only] [--privacy FILE] [--exempt-encryption]");
+    Console.writeErrorLine("           [--description TEXT] [--maintainer \"NAME <MAIL>\"] [--depends LIST]");
     Console.writeErrorLine("run in the app's package directory; the result is under out/pack");
     Console.writeErrorLine(
         "   or: ceeui_pack new NAME [--ceeui PATH]   a new app in directory NAME (its CeeUI",
@@ -1990,13 +2007,15 @@ fn newApp() -> i32 {
     var local = String.create();
     if (Process.argumentCount() >= 5 && (Process.argument(3) ?? "") == "--ceeui") {
         // A path from here, where the app's directory is made; ceesafe.toml's is from the app's.
-        let given = Process.argument(4) ?? "";
-        local = if (given.bytes().length > 0 && given.bytes()[0] != '/') cat(["../", given]) else text(given);
+        let given = replaced(Process.argument(4) ?? "", "\\", "/");
+        let b = given.view().bytes();
+        let whole = b.length == 0 || b[0] == '/' || (b.length > 1 && b[1] == ':'); // "C:/CeeUI" on Windows
+        local = if (whole) text(given.view()) else cat(["../", given.view()]);
     } else if (Process.argumentCount() != 3) {
         return usage();
     }
     // Never over what is there.
-    if (run("test", ["-e", name])) {
+    if (!(File.kind(name) is Ok(null))) {
         return fail("new: there is already a file or directory of that name here");
     }
     var deps = String.create();
@@ -2018,7 +2037,7 @@ fn newApp() -> i32 {
             deps.append("\" }\n")!;
         }
     }
-    if (!run("mkdir", ["-p", cat([name, "/src"]).view()])) {
+    if (!makeDirectories(cat([name, "/src"]).view())) {
         return fail("new: cannot make the app's directory");
     }
     for (k in 0..TEMPLATE_COUNT) {
@@ -2082,6 +2101,9 @@ fn main() -> i32 {
         fallbacks: String.create(),
         launchColor: String.create(),
         launchImage: String.create(),
+        description: String.create(),
+        maintainer: String.create(),
+        depends: String.create(),
         build: text("1"),
         icon: String.create(),
         store: false,
@@ -2149,8 +2171,19 @@ fn main() -> i32 {
                 return fail2("--build is a whole number from 1 to 2100000000, not ", value);
             }
             o.build = text(value);
+        } else if (flag == "--description") {
+            o.description = text(value);
+        } else if (flag == "--maintainer") {
+            o.maintainer = text(value);
+        } else if (flag == "--depends") {
+            o.depends = text(value);
         } else if (flag == "--icon") {
-            if (!isIcon(value)) {
+            let target = o.target.view();
+            if (target == "macos" || target == "linux" || target == "windows") {
+                if (pictureOf(value) == null) {
+                    return fail2("--icon is a square PNG of 256 to 4096 pixels, not ", value);
+                }
+            } else if (!isIcon(value)) {
                 return fail2("--icon is a PNG of 1024 by 1024 pixels without transparency, not ", value);
             }
             o.icon = text(value);
@@ -2209,6 +2242,12 @@ fn main() -> i32 {
     }
     if (o.target.view() == "macos") {
         return packMac(o);
+    }
+    if (o.target.view() == "linux") {
+        return packLinux(o);
+    }
+    if (o.target.view() == "windows") {
+        return packWindows(o);
     }
     if (o.target.view() == "ios") {
         return packIos(o, false);

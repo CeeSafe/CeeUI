@@ -122,7 +122,7 @@ The repository is a set of CeeSafe packages. An app depends on `ceeui`, and on t
 | `ceeui-demo/` | The demo app, and `ScriptPlatform`, a scripted input source for tests |
 | `ceeui-demo-tasks/` | What the demo's hosts share: its saved state and its background jobs |
 | `ceeui-dev/` | Hot reload: rebuilds an app when its sources change and restarts it where it was |
-| `ceeui-pack/` | Packing: an app as a macOS `.app`, an iOS `.app`, an Android `.apk` or a web page; and `new`, a new app from its template |
+| `ceeui-pack/` | Packing: an app as a macOS `.app`, a Windows `.zip`, a Linux `.deb`, an iOS `.app`, an Android `.apk` or a web page; and `new`, a new app from its template |
 | `ceeui-hosts/desktop/` | The demo in a native window |
 | `ceeui-hosts/headless/` | The demo rendered to files: screenshots, golden tests and benchmarks |
 | `ceeui-hosts/browser/` | An HTTP and WebSocket server that streams the demo to a `<canvas>` page |

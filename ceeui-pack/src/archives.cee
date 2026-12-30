@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: MIT
+// The archives that packages are: tar, gzipped, for Linux; ar, which a .deb is; and zip, for Windows. Written here, not by
+// the system's tools, so that a package is the same wherever it was made.
+
+/// A file in an archive: where it goes, with '/' between the parts, and what it holds.
+struct Entry {
+    path: String;
+    bytes: Vector<u8>;
+    program: bool;
+}
+
+fn entryOf(path: String, bytes: Vector<u8>, program: bool) -> Entry => Entry {
+    path: path, bytes: bytes, program: program,
+};
+
+/// `n` in octal as tar has numbers: `width` - 1 digits and a zero byte.
+fn octal(out: borrow mut Vector<u8>, n: u64, width: usize) {
+    for (k in 0..width - 1) {
+        let shift = truncate<u32>((width - 2 - k) * 3);
+        out.push('0' + truncate<u8>((n >> shift) & 7));
+    }
+    out.push(0);
+}
+
+/// `text`, cut or filled with zero bytes to `width`.
+fn padded(out: borrow mut Vector<u8>, text: Slice<u8>, width: usize, fill: u8) {
+    let n = text.length.min(width);
+    out.extend(text[0..n]);
+    for (_ in n..width) { out.push(fill); }
+}
+
+fn tarHeader(out: borrow mut Vector<u8>, path: StringView, mode: u64, size: u64, kind: u8, time: u64) {
+    let from = out.length;
+    // A path past 100 bytes is split at a '/' into a name and what goes before it (POSIX ustar).
+    let b = path.bytes();
+    var cut: usize = 0;
+    if (b.length > 100) {
+        for (k in b.length - 101..b.length - 1) {
+            if (b[k] == '/') {
+                cut = k + 1;
+                break;
+            }
+        }
+    }
+    padded(mut out, b[cut..], 100, 0);
+    octal(mut out, mode, 8);
+    octal(mut out, 0, 8);
+    octal(mut out, 0, 8);
+    octal(mut out, size, 12);
+    octal(mut out, time, 12);
+    let sumAt = out.length;
+    padded(mut out, "        ".bytes(), 8, ' ');
+    out.push(kind);
+    padded(mut out, "".bytes(), 100, 0);
+    padded(mut out, "ustar".bytes(), 6, 0);
+    padded(mut out, "00".bytes(), 2, 0);
+    padded(mut out, "root".bytes(), 32, 0);
+    padded(mut out, "root".bytes(), 32, 0);
+    octal(mut out, 0, 8);
+    octal(mut out, 0, 8);
+    padded(mut out, b[0..(if (cut > 0) cut - 1 else 0)], 155, 0);
+    padded(mut out, "".bytes(), 12, 0);
+    var sum: u64 = 0;
+    for (c in out.view()[from..]) { sum += c as u64; }
+    var digits = Vector<u8>.create();
+    octal(mut digits, sum, 7);
+    digits.push(' ');
+    for (k in 0..8) { out[sumAt + k] = digits[k]; }
+}
+
+/// A gzipped tar of `files`, each directory before what is in it, all of it root's, with paths after `prefix`.
+fn tarball(files: Slice<Entry>, prefix: StringView, time: u64) -> Vector<u8> {
+    var tar = Vector<u8>.create();
+    var made = Vector<String>.create();
+    for (f in files) {
+        let path = cat([prefix, f.path.view()]);
+        let b = path.view().bytes();
+        for (k in 0..b.length) {
+            if (b[k] != '/') { continue; }
+            let directory = path.view()[0..k + 1];
+            var known = false;
+            for (m in made.view()) { if (m.view() == directory) { known = true; } }
+            if (!known) {
+                made.push(text(directory));
+                tarHeader(mut tar, directory, 0o755, 0, '5', time);
+            }
+        }
+        tarHeader(mut tar, path.view(), if (f.program) 0o755 else 0o644, f.bytes.length as u64, '0', time);
+        tar.extend(f.bytes.view());
+        while (tar.length % 512 != 0) { tar.push(0); }
+    }
+    tar.resize(tar.length + 1024, 0);
+    var out = Vector<u8>.create();
+    Gzip.compress(tar.view(), 9, mut out);
+    return out;
+}
+
+/// A .deb: what dpkg reads (`control`), and the files as they are to lie under the root.
+fn debian(control: StringView, files: Slice<Entry>, time: u64) -> Vector<u8> {
+    var about = Vector<Entry>.create();
+    var bytes = Vector<u8>.create();
+    bytes.extend(control.bytes());
+    about.push(entryOf(text("control"), bytes, false));
+    let first = tarball(about.view(), "./", time);
+    let second = tarball(files, "./usr/", time);
+    var out = Vector<u8>.create();
+    out.extend("!<arch>\n".bytes());
+    arMember(mut out, "debian-binary", "2.0\n".bytes(), time);
+    arMember(mut out, "control.tar.gz", first.view(), time);
+    arMember(mut out, "data.tar.gz", second.view(), time);
+    return out;
+}
+
+fn arMember(out: borrow mut Vector<u8>, name: StringView, bytes: Slice<u8>, time: u64) {
+    padded(mut out, name.bytes(), 16, ' ');
+    padded(mut out, String.format($"{time}").view().bytes(), 12, ' ');
+    padded(mut out, "0".bytes(), 6, ' ');
+    padded(mut out, "0".bytes(), 6, ' ');
+    padded(mut out, "100644".bytes(), 8, ' ');
+    let size = bytes.length;
+    padded(mut out, String.format($"{size}").view().bytes(), 10, ' ');
+    out.push('`');
+    out.push('\n');
+    out.extend(bytes);
+    if (out.length % 2 != 0) { out.push('\n'); }
+}
+
+/// A zip of `files`, deflated, with paths in UTF-8 after `prefix`.
+fn zipped(files: Slice<Entry>, prefix: StringView, time: UnixTime) -> Vector<u8> {
+    var out = Vector<u8>.create();
+    var index = Vector<u8>.create();
+    let stamp = zipTime(time);
+    for (f in files) {
+        let path = cat([prefix, f.path.view()]);
+        var packed = Vector<u8>.create();
+        Deflate.compress(f.bytes.view(), 9, mut packed);
+        let at = truncate<u32>(out.length);
+        out.extend("PK\u{3}\u{4}".bytes());
+        zipFields(mut out, f, path.view(), packed.length, stamp);
+        out.extend(path.view().bytes());
+        out.extend(packed.view());
+        index.extend("PK\u{1}\u{2}".bytes());
+        index.pushLE(0x0314u16); // by a Unix, whose modes the last field but one has, for zip 2.0
+        zipFields(mut index, f, path.view(), packed.length, stamp);
+        index.pushLE(0u16); // no comment
+        index.pushLE(0u16);
+        index.pushLE(0u16);
+        index.pushLE((if (f.program) 0o100755u32 else 0o100644) << 16);
+        index.pushLE(at);
+        index.extend(path.view().bytes());
+    }
+    let at = truncate<u32>(out.length);
+    out.extend(index.view());
+    out.extend("PK\u{5}\u{6}".bytes());
+    out.pushLE(0u32);
+    out.pushLE(truncate<u16>(files.length));
+    out.pushLE(truncate<u16>(files.length));
+    out.pushLE(truncate<u32>(index.length));
+    out.pushLE(at);
+    out.pushLE(0u16);
+    return out;
+}
+
+/// What a file's own header and the index both say of it.
+fn zipFields(out: borrow mut Vector<u8>, f: borrow Entry, path: StringView, packed: usize, stamp: u32) {
+    out.pushLE(20u16);
+    out.pushLE(0x0800u16); // names in UTF-8
+    out.pushLE(8u16);      // deflated
+    out.pushLE(stamp);
+    out.pushLE(Crc32.of(f.bytes.view()));
+    out.pushLE(truncate<u32>(packed));
+    out.pushLE(truncate<u32>(f.bytes.length));
+    out.pushLE(truncate<u16>(path.length));
+    out.pushLE(0u16);
+}
+
+/// A time as DOS had them, the time in the low half: seconds by two, and years since 1980.
+fn zipTime(time: UnixTime) -> u32 {
+    // Civil days, from Howard Hinnant's "chrono-compatible low-level date algorithms".
+    let seconds = truncate<u32>(time.seconds % 86400);
+    let z = truncate<u32>(time.seconds / 86400) + 719468;
+    let era = z / 146097;
+    let ofEra = z - era * 146097;
+    let year = (ofEra - ofEra / 1460 + ofEra / 36524 - ofEra / 146096) / 365;
+    let ofYear = ofEra - (365 * year + year / 4 - year / 100);
+    let m = (5 * ofYear + 2) / 153;
+    let day = ofYear - (153 * m + 2) / 5 + 1;
+    let month = if (m < 10) m + 3 else m - 9;
+    let civil = year + era * 400 + (if (month <= 2) 1u32 else 0);
+    let date = ((civil - 1980) << 9) | (month << 5) | day;
+    return (date << 16) | ((seconds / 3600) << 11) | ((seconds / 60 % 60) << 5) | (seconds % 60 / 2);
+}

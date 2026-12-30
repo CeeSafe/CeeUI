@@ -44,6 +44,7 @@ Change the source and run the script. CI fails when `templates.cee` is not what 
 python3 tools/guide_check.py                             # the README's, the guide's and a new app's examples
 python3 tools/run_app_check.py                           # after changing runApp or the Pane
 python3 tools/stack_check.py                             # after changing what a stack does as it is drawn
+python3 tools/pack_check.py                              # after changing ceeui-pack
 python3 tools/web_pages_check.py                         # after changing ceeui-webview; on Linux with xvfb-run -a
 (cd site && pnpm install && pnpm run build)              # after changing the guide; fails on a dead link
 ```

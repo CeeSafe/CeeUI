@@ -7,8 +7,8 @@ This page says where CeeUI runs, what works on each system, which compiler it ne
 | System | Window | Renderers | Screen reader | Packing |
 |---|---|---|---|---|
 | macOS | AppKit | `Raster`; Metal | VoiceOver | A `.app`, signed ad hoc |
-| Windows | Win32 | `Raster`; Direct3D 12, or Vulkan | NVDA | None yet |
-| Linux | Wayland and X11 | `Raster`; Vulkan | Orca | None yet |
+| Windows | Win32 | `Raster`; Direct3D 12, or Vulkan | NVDA | A `.zip` with the program, its icon and version in it |
+| Linux | Wayland and X11 | `Raster`; Vulkan | Orca | A `.deb` and a `.tar.gz` |
 | iOS | UIKit | `Raster`; Metal | VoiceOver | A `.app` for the simulator, or signed for a device |
 | Android | A `NativeActivity` | `Raster`; Vulkan | TalkBack | An `.apk`, signed with the debug key |
 | The web | A canvas in a page | `Raster` | The browser's, through ARIA | A page and a WebAssembly module |
@@ -26,8 +26,8 @@ Notes on the table:
   Simulator's Metal cannot run the GPU host; an iPhone can. [Phones](./phones.md) has the rest.
 - **The web.** It is 64-bit WebAssembly, which Chrome and Firefox run and Safari does not yet. [The web](./web.md) has
   the rest.
-- **Packing.** `ceeui-pack` needs a Mac for the Apple targets and a Unix for all of them. See
-  [Packing](./tools.md#packing).
+- **Packing.** `ceeui-pack` packs for a desktop on that desktop, and needs a Mac for iOS and a Unix for Android and the
+  web. See [Packing](./tools.md#packing).
 
 ## The other hosts
 
@@ -92,9 +92,11 @@ Web pages in a window ([`ceeui-webview`](./web-pages.md)):
 
 Packing:
 
-- macOS: no Developer ID, notarization or icon.
+- macOS: no Developer ID or notarization.
+- Windows: no installer, and no signature.
+- Linux: no `.rpm`, Flatpak or AppImage.
 - Android: a build for Google Play (`--store`) needs Firebase, since only the Gradle build makes one.
-- Windows is not a host for `ceeui-pack`.
+- On Windows `ceeui-pack` does not pack for Android or the web.
 
 Not ported from the C version of ClayWind:
 

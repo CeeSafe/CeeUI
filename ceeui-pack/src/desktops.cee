@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: MIT
+// Packages for Linux, a .deb and a .tar.gz, and for Windows, a .zip: the program that ceesafec builds for the machine this
+// runs on, with the app's name, version and icon where each system looks for them.
+
+/// The sides of the icons a Linux app brings: those that its menus and docks take, as the icon theme "hicolor" has them.
+const LINUX_ICONS: [usize; 8] = [16, 24, 32, 48, 64, 128, 256, 512];
+
+/// What a CeeUI program opens as it runs, so that no program names it: the libraries of its window, and fonts.
+const DEBIAN_WINDOW: StringView = "libx11-6 | libwayland-client0";
+const DEBIAN_RECOMMENDS: StringView =
+    "libx11-6, libwayland-client0, libxkbcommon0, libdecor-0-0, libdbus-1-3, fonts-dejavu-core";
+
+fn packLinux(o: borrow Options) -> i32 {
+    if (!freshDirectory("out/pack/linux")) {
+        return fail("cannot make out/pack/linux");
+    }
+    let built = cat(["out/pack/linux/", o.binary.view()]);
+    if (!build(["-o", built.view()][..], "", "")) {
+        return fail("the app was not built");
+    }
+    let program = readBytes(built.view()) ?? { return fail2("cannot read ", built.view()); };
+    let machine = linuxMachine(program.view());
+    if (machine.length == 0) {
+        return fail("linux: what was built is no program for Linux on x86_64 or arm64: run it on such a machine");
+    }
+    let needs = linuxLibraries(program.view());
+    if (needs.view().length > 0 && o.depends.view().length == 0) {
+        Console.writeError("ceeui-pack: note: the program needs these libraries; name their packages with --depends: ");
+        Console.writeErrorLine(needs.view());
+    }
+    let glibc = newestGlibc(program.view());
+    var files = Vector<Entry>.create();
+    files.push(entryOf(cat(["bin/", o.binary.view()]), program, true));
+    let menu = cat(["share/applications/", o.id.view(), ".desktop"]);
+    files.push(entryOf(menu, bytesOf(menuEntry(o).view()), false));
+    if (o.icon.view().length > 0) {
+        let picture = pictureOf(o.icon.view()) ?? { return fail2("cannot read ", o.icon.view()); };
+        for (side in LINUX_ICONS) {
+            if (side > picture.side) { continue; }
+            let path = String.format($"share/icons/hicolor/{side}x{side}/apps/");
+            files.push(entryOf(cat([path.view(), o.id.view(), ".png"]), pngOf(shrunk(picture, side)), false));
+        }
+    }
+    let package = debianName(o.binary.view());
+    match (licenceText()) {
+        Some(words) => {
+            files.push(entryOf(cat(["share/doc/", package.view(), "/copyright"]), words, false));
+        }
+        null => {}
+    }
+    let time = truncate<u64>(Clock.now().seconds);
+    let folder = cat([o.binary.view(), "-", o.version.view()]);
+    let base = cat(["out/pack/", folder.view(), "-linux-", machine]);
+    let archive = cat([base.view(), ".tar.gz"]);
+    let inside = cat([folder.view(), "/"]);
+    if (!writeBytes(archive.view(), tarball(files.view(), inside.view(), time).view())) {
+        return fail2("cannot write ", archive.view());
+    }
+    let architecture = if (machine == "x86_64") "amd64" else "arm64";
+    let version = debianVersion(o.version.view());
+    let deb = cat(["out/pack/", package.view(), "_", version.view(), "_", architecture, ".deb"]);
+    var size: usize = 0;
+    for (f in files.view()) { size += f.bytes.length; }
+    let control = debianControl(o, package.view(), version.view(), architecture, glibc.view(), (size + 1023) / 1024);
+    if (!writeBytes(deb.view(), debian(control.view(), files.view(), time).view())) {
+        return fail2("cannot write ", deb.view());
+    }
+    Console.write("packed ");
+    Console.writeLine(archive.view());
+    Console.write("packed ");
+    Console.writeLine(deb.view());
+    return 0;
+}
+
+fn bytesOf(s: StringView) -> Vector<u8> {
+    var v = Vector<u8>.create();
+    v.extend(s.bytes());
+    return v;
+}
+
+/// The package's licence, from the file that it has for it.
+fn licenceText() -> Vector<u8>? {
+    for (name in ["LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING"]) {
+        if (isFile(name)) {
+            return readBytes(name);
+        }
+    }
+    return null;
+}
+
+/// The app's entry in the menus. A desktop finds the entry of a window, and so its icon, by the name that the window
+/// has from CeeSafe, that of the running program, of which Linux keeps 15 bytes.
+fn menuEntry(o: borrow Options) -> String {
+    let b = o.binary.view();
+    var s = String.create();
+    s.append("[Desktop Entry]\nType=Application\nVersion=1.0\nName=");
+    s.append(entryText(o.name.view()).view());
+    if (o.description.view().length > 0) {
+        s.append("\nComment=");
+        s.append(entryText(o.description.view()).view());
+    }
+    s.append("\nExec=");
+    s.append(b);
+    if (o.icon.view().length > 0) {
+        s.append("\nIcon=");
+        s.append(o.id.view());
+    }
+    s.append("\nTerminal=false\nStartupWMClass=");
+    s.append(b[0..b.length.min(15)]);
+    s.append("\n");
+    return s;
+}
+
+/// `s` as a value in a .desktop file: on one line, a '\' as two.
+fn entryText(s: StringView) -> String {
+    let once = replaced(s, "\\", "\\\\");
+    return replaced(once.view(), "\n", "\\n");
+}
+
+/// A Debian package's name has lowercase letters, digits and '-', and at least two of them.
+fn debianName(package: StringView) -> String {
+    let name = replaced(package, "_", "-");
+    return if (name.view().length < 2) cat([name.view(), "-app"]) else name;
+}
+
+/// A version for dpkg, to which "1.0-beta" would be later than "1.0", and "1.0~beta" is before it.
+fn debianVersion(version: StringView) -> String => replaced(version, "-", "~");
+
+fn debianControl(
+    o: borrow Options, package: StringView, version: StringView, architecture: StringView, glibc: StringView, size: usize,
+) -> String {
+    var s = String.create();
+    for (part in ["Package: ", package, "\nVersion: ", version, "\nArchitecture: ", architecture, "\nMaintainer: "]) {
+        s.append(part);
+    }
+    if (o.maintainer.view().length > 0) {
+        s.append(o.maintainer.view());
+    } else {
+        s.append(o.name.view());
+        s.append(" <unknown@localhost>");
+    }
+    s.append(String.format($"\nInstalled-Size: {size}\nDepends: libc6").view());
+    if (glibc.length > 0) {
+        for (part in [" (>= ", glibc, ")"]) { s.append(part); }
+    }
+    s.append(", ");
+    s.append(DEBIAN_WINDOW);
+    if (o.depends.view().length > 0) {
+        s.append(", ");
+        s.append(o.depends.view());
+    }
+    s.append("\nRecommends: ");
+    s.append(DEBIAN_RECOMMENDS);
+    s.append("\nSection: misc\nPriority: optional\nDescription: ");
+    s.append(replaced(if (o.description.view().length > 0) o.description.view() else o.name.view(), "\n", " ").view());
+    s.append("\n");
+    return s;
+}
+
+/// The processor that the Linux program in `b` is for, or empty when it is none.
+fn linuxMachine(b: Slice<u8>) -> StringView<static> {
+    if (b.length < 64 || b[0] != 0x7F || b[1] != 'E' || b[2] != 'L' || b[3] != 'F' || b[4] != 2) {
+        return "";
+    }
+    let machine = b.readLE<u16>(18);
+    return if (machine == 62) "x86_64" else if (machine == 183) "arm64" else "";
+}
+
+/// The newest version of the C library whose names the program in `b` asks for, as "2.34": an older system cannot run it.
+fn newestGlibc(b: Slice<u8>) -> String {
+    let mark = "GLIBC_2.".bytes();
+    var newest: u32 = 0;
+    var k: usize = 0;
+    while (k + mark.length < b.length) {
+        if (b[k] != 'G' || b[k..k + mark.length] != mark) {
+            k += 1;
+            continue;
+        }
+        k += mark.length;
+        var n: u32 = 0;
+        while (k < b.length && b[k] >= '0' && b[k] <= '9' && n < 1000) {
+            n = n * 10 + (b[k] - '0') as u32;
+            k += 1;
+        }
+        newest = newest.max(n);
+    }
+    return if (newest == 0) String.create() else String.format($"2.{newest}");
+}
+
+/// The libraries that the program in `b` cannot start without, but for the C library's, each after a space.
+fn linuxLibraries(b: Slice<u8>) -> String {
+    var out = String.create();
+    let sections = b.readLE<u64>(40);
+    let count = b.readLE<u16>(60) as usize;
+    if (sections > b.length as u64 || truncate<usize>(sections) + count * 64 > b.length) {
+        return out;
+    }
+    let from = truncate<usize>(sections);
+    for (k in 0..count) {
+        let s = from + k * 64;
+        let names = b.readLE<u32>(s + 40) as usize;
+        if (b.readLE<u32>(s + 4) != 6 || names >= count) { continue; } // SHT_DYNAMIC, linked to its texts
+        let texts = truncate<usize>(b.readLE<u64>(from + names * 64 + 24));
+        let at = truncate<usize>(b.readLE<u64>(s + 24));
+        let entries = truncate<usize>(b.readLE<u64>(s + 32)) / 16;
+        for (e in 0..entries) {
+            let entry = at + e * 16;
+            if (entry + 16 > b.length || b.readLE<u64>(entry) != 1) { continue; } // DT_NEEDED
+            let start = texts + truncate<usize>(b.readLE<u64>(entry + 8));
+            var end = start;
+            while (end < b.length && b[end] != 0) { end += 1; }
+            if (start >= end) { continue; }
+            let name = StringView.fromUtf8(b[start..end]) ?? { continue; };
+            var ours = false;
+            for (known in ["libc.so", "libm.so", "libpthread.so", "libdl.so", "librt.so", "libgcc_s.so", "ld-linux"]) {
+                if (name.startsWith(known)) { ours = true; }
+            }
+            if (!ours) {
+                out.append(" ");
+                out.append(name);
+            }
+        }
+    }
+    return out;
+}
+
+fn packWindows(o: borrow Options) -> i32 {
+    let folder = "out/pack/windows";
+    if (!freshDirectory(folder)) {
+        return fail2("cannot make ", folder);
+    }
+    let file = cat([o.name.view(), ".exe"]);
+    let built = cat([folder, "/", file.view()]);
+    // Elsewhere ceesafec is told the system, and CC has to name a compiler for it.
+    if (!build(["-o", built.view()][..], if (onWindows()) "" else "windows", "")) {
+        return fail("the app was not built");
+    }
+    var program = readBytes(built.view()) ?? { return fail2("cannot read ", built.view()); };
+    let parts = programParts(program.view()) ?? {
+        return fail("windows: what was built is no 64-bit program for Windows: run it on Windows");
+    };
+    let machine = program.view().readLE<u16>(parts.coff);
+    var resources = Vector<Resource>.create();
+    if (o.icon.view().length > 0) {
+        let picture = pictureOf(o.icon.view()) ?? { return fail2("cannot read ", o.icon.view()); };
+        iconResourcesOf(picture, mut resources);
+    }
+    resources.push(versionResource(o.name.view(), o.version.view(), file.view()));
+    if (!addResources(mut program, resources)) {
+        return fail("windows: the icon and the version do not fit into the program that was built");
+    }
+    if (!writeBytes(built.view(), program.view())) {
+        return fail2("cannot write ", built.view());
+    }
+    var files = Vector<Entry>.create();
+    files.push(entryOf(file, program, true));
+    match (licenceText()) {
+        Some(words) => { files.push(entryOf(text("LICENSE.txt"), words, false)); }
+        null => {}
+    }
+    let archive = cat([
+        "out/pack/", o.binary.view(), "-", o.version.view(), "-windows-", if (machine == 0xAA64) "arm64"
+            else "x86_64", ".zip",
+    ]);
+    let inside = cat([o.name.view(), "/"]);
+    if (!writeBytes(archive.view(), zipped(files.view(), inside.view(), Clock.now()).view())) {
+        return fail2("cannot write ", archive.view());
+    }
+    Console.write("packed ");
+    Console.writeLine(archive.view());
+    return 0;
+}

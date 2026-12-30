@@ -1,0 +1,368 @@
+// SPDX-License-Identifier: MIT
+// What a Windows program says of itself, put into the program that ceesafec made: its icon, and the name and version that
+// Explorer shows. They are resources (Microsoft's "PE Format", ".rsrc"): a section more at the end of the file, with those
+// that the linker had put in, so no resource compiler is needed, whichever C compiler made the program.
+
+const RESOURCE_ICON: u32 = 3;
+const RESOURCE_ICON_GROUP: u32 = 14;
+const RESOURCE_VERSION: u32 = 16;
+
+/// US English, as most programs' are; Windows takes them for any language.
+const RESOURCE_LANGUAGE: u32 = 0x409;
+
+struct Resource {
+    kind: u32;
+    id: u32;
+    language: u32;
+    bytes: Vector<u8>;
+}
+
+/// The sides of the pictures in a program's icon: from a title bar's to a folder's largest.
+const ICON_SIDES: [usize; 7] = [16, 24, 32, 48, 64, 128, 256];
+
+/// The resources of an icon: a picture of each size, and which there are.
+fn iconResourcesOf(p: borrow Picture, out: borrow mut Vector<Resource>) {
+    var group = Vector<u8>.create();
+    group.pushLE(0u16);
+    group.pushLE(1u16);
+    group.pushLE(truncate<u16>(ICON_SIDES.length));
+    for (k in 0..ICON_SIDES.length) {
+        let side = ICON_SIDES[k];
+        let small = shrunk(p, side);
+        // Windows reads PNGs in icons at 256 pixels everywhere, and smaller ones not in every place.
+        let bytes = if (side == 256) pngOf(small) else dibOf(small);
+        let id = truncate<u32>(k + 1);
+        group.push(truncate<u8>(side)); // 0 for 256
+        group.push(truncate<u8>(side));
+        group.pushLE(0u16);
+        group.pushLE(1u16);
+        group.pushLE(32u16);
+        group.pushLE(truncate<u32>(bytes.length));
+        group.pushLE(truncate<u16>(id));
+        out.push(Resource { kind: RESOURCE_ICON, id: id, language: RESOURCE_LANGUAGE, bytes: bytes });
+    }
+    out.push(Resource { kind: RESOURCE_ICON_GROUP, id: 1, language: RESOURCE_LANGUAGE, bytes: group });
+}
+
+/// `text` in UTF-16 with a zero after it.
+fn wide(out: borrow mut Vector<u8>, text: StringView) {
+    for (c in text.chars()) {
+        let n = c.value;
+        if (n >= 0x10000) {
+            out.pushLE(truncate<u16>(0xD800 + ((n - 0x10000) >> 10)));
+            out.pushLE(truncate<u16>(0xDC00 + ((n - 0x10000) & 0x3FF)));
+        } else {
+            out.pushLE(truncate<u16>(n));
+        }
+    }
+    out.pushLE(0u16);
+}
+
+fn aligned(out: borrow mut Vector<u8>, to: usize) {
+    while (out.length % to != 0) { out.push(0); }
+}
+
+/// Begins a block of a version resource: its length, which endBlock writes, that of its value, and its key.
+fn beginBlock(out: borrow mut Vector<u8>, key: StringView, valueLength: usize, isText: bool) -> usize {
+    aligned(mut out, 4);
+    let at = out.length;
+    out.pushLE(0u16);
+    out.pushLE(truncate<u16>(valueLength));
+    out.pushLE(if (isText) 1u16 else 0);
+    wide(mut out, key);
+    aligned(mut out, 4);
+    return at;
+}
+
+fn endBlock(out: borrow mut Vector<u8>, at: usize) {
+    let length = truncate<u16>(out.length - at);
+    out.viewMut().writeLE(at, length);
+}
+
+/// The first four numbers of a version, as "1.2.0-beta" has 1, 2, 0 and 0: two of them in each number here.
+fn versionNumbers(version: StringView) -> [u32; 2] {
+    var numbers = [0u32; 4];
+    var k: usize = 0;
+    for (c in version.bytes()) {
+        if (c >= '0' && c <= '9') {
+            numbers[k] = (numbers[k] * 10 + (c - '0') as u32).min(65535);
+        } else if (c == '.' && k < 3) {
+            k += 1;
+        } else {
+            break;
+        }
+    }
+    return [(numbers[0] << 16) | numbers[1], (numbers[2] << 16) | numbers[3]];
+}
+
+/// The version resource of the app `name`, whose program is the file `program`.
+fn versionResource(name: StringView, version: StringView, program: StringView) -> Resource {
+    var b = Vector<u8>.create();
+    let whole = beginBlock(mut b, "VS_VERSION_INFO", 52, false);
+    let numbers = versionNumbers(version);
+    b.pushLE(0xFEEF04BDu32);
+    b.pushLE(0x10000u32);
+    for (_ in 0..2) { // the file's, and the product's
+        b.pushLE(numbers[0]);
+        b.pushLE(numbers[1]);
+    }
+    b.pushLE(0x3Fu32);
+    b.pushLE(0u32);
+    b.pushLE(0x40004u32); // for Windows NT
+    b.pushLE(1u32);       // a program
+    for (_ in 0..3) { b.pushLE(0u32); }
+    let texts = beginBlock(mut b, "StringFileInfo", 0, true);
+    let table = beginBlock(mut b, "040904B0", 0, true);
+    let pairs: [StringView; 12] = [
+        "FileDescription", name, "FileVersion", version, "InternalName", name, "OriginalFilename", program,
+        "ProductName", name, "ProductVersion", version,
+    ];
+    for (k in 0..pairs.length / 2) {
+        var value = Vector<u8>.create();
+        wide(mut value, pairs[k * 2 + 1]);
+        let at = beginBlock(mut b, pairs[k * 2], value.length / 2, true);
+        b.extend(value.view());
+        endBlock(mut b, at);
+    }
+    endBlock(mut b, table);
+    endBlock(mut b, texts);
+    let vars = beginBlock(mut b, "VarFileInfo", 0, true);
+    let translation = beginBlock(mut b, "Translation", 4, false);
+    b.pushLE(0x409u16);
+    b.pushLE(1200u16);
+    endBlock(mut b, translation);
+    endBlock(mut b, vars);
+    endBlock(mut b, whole);
+    return Resource { kind: RESOURCE_VERSION, id: 1, language: RESOURCE_LANGUAGE, bytes: b };
+}
+
+/// Where a PE file's parts are.
+struct ProgramParts {
+    /// The COFF header, the optional one, and the section table.
+    coff: usize;
+    optional: usize;
+    table: usize;
+    sections: usize;
+    /// Where the optional header has the place and size of the resources.
+    resources: usize;
+}
+
+/// The parts of the 64-bit Windows program in `b`, or null when it is none.
+fn programParts(b: Slice<u8>) -> ProgramParts? {
+    if (b.length < 0x40 || b[0] != 'M' || b[1] != 'Z') {
+        return null;
+    }
+    let pe = b.readLE<u32>(0x3C) as usize;
+    if (pe + 24 + 112 > b.length || b[pe] != 'P' || b[pe + 1] != 'E' || b.readLE<u16>(pe + 24) != 0x20B) {
+        return null;
+    }
+    let sections = b.readLE<u16>(pe + 6) as usize;
+    let table = pe + 24 + b.readLE<u16>(pe + 20) as usize;
+    if (b.readLE<u32>(pe + 24 + 108) < 3 || table + (sections + 1) * 40 > b.length) {
+        return null;
+    }
+    return Some(ProgramParts {
+        coff: pe + 4, optional: pe + 24, table: table, sections: sections, resources: pe + 24 + 112 + 2 * 8,
+    });
+}
+
+/// Where in the file the address `at` of the running program is.
+fn fileOffset(b: Slice<u8>, parts: borrow ProgramParts, at: usize) -> usize? {
+    for (k in 0..parts.sections) {
+        let s = parts.table + k * 40;
+        let start = b.readLE<u32>(s + 12) as usize;
+        if (at >= start && at < start + b.readLE<u32>(s + 16) as usize) {
+            return Some(at - start + b.readLE<u32>(s + 20) as usize);
+        }
+    }
+    return null;
+}
+
+/// The resources that the program has already, as a manifest from the linker, but for icons and the version. False
+/// when they cannot be read.
+fn presentResources(b: Slice<u8>, parts: borrow ProgramParts, out: borrow mut Vector<Resource>) -> bool {
+    let address = b.readLE<u32>(parts.resources) as usize;
+    if (address == 0) {
+        return true;
+    }
+    let root = fileOffset(b, parts, address) ?? { return false; };
+    var kinds = Vector<ResourceEntry>.create();
+    var ids = Vector<ResourceEntry>.create();
+    var languages = Vector<ResourceEntry>.create();
+    if (!resourceEntries(b, root, 0, mut kinds)) { return false; }
+    for (kind in kinds.view()) {
+        if (kind.id == RESOURCE_ICON || kind.id == RESOURCE_ICON_GROUP || kind.id == RESOURCE_VERSION) { continue; }
+        ids.clear();
+        if (!resourceEntries(b, root, kind.at, mut ids)) { return false; }
+        for (id in ids.view()) {
+            languages.clear();
+            if (!resourceEntries(b, root, id.at, mut languages)) { return false; }
+            for (language in languages.view()) {
+                let leaf = root + language.at;
+                if (leaf + 16 > b.length) { return false; }
+                let from = fileOffset(b, parts, b.readLE<u32>(leaf) as usize) ?? { return false; };
+                let length = b.readLE<u32>(leaf + 4) as usize;
+                if (from + length > b.length) { return false; }
+                var bytes = Vector<u8>.create();
+                bytes.extend(b[from..from + length]);
+                out.push(Resource { kind: kind.id, id: id.id, language: language.id, bytes: bytes });
+            }
+        }
+    }
+    return true;
+}
+
+struct ResourceEntry {
+    id: u32;
+    /// From the start of the resources.
+    at: usize;
+}
+
+/// The entries of the directory `at` bytes into the resources. False for one that runs past the file, or that has
+/// names for numbers, which no linker puts in by itself.
+fn resourceEntries(b: Slice<u8>, root: usize, at: usize, out: borrow mut Vector<ResourceEntry>) -> bool {
+    let from = root + at;
+    if (from + 16 > b.length || b.readLE<u16>(from + 12) != 0) {
+        return false;
+    }
+    let count = b.readLE<u16>(from + 14) as usize;
+    if (from + 16 + count * 8 > b.length) {
+        return false;
+    }
+    for (k in 0..count) {
+        let entry = from + 16 + k * 8;
+        out.push(ResourceEntry {
+            id: b.readLE<u32>(entry), at: (b.readLE<u32>(entry + 4) & 0x7FFFFFFF) as usize,
+        });
+    }
+    return true;
+}
+
+/// The section for `all`, which are in order of kind, id and language, to be loaded at `address`: three levels of
+/// directories, then where each is, then what they hold.
+fn resourceSection(all: Slice<Resource>, address: usize) -> Vector<u8> {
+    var kinds: usize = 0;
+    var ids: usize = 0;
+    for (k in 0..all.length) {
+        if (k == 0 || all[k].kind != all[k - 1].kind) { kinds += 1; }
+        if (k == 0 || all[k].kind != all[k - 1].kind || all[k].id != all[k - 1].id) { ids += 1; }
+    }
+    let idsAt = 16 + kinds * 8;
+    let languagesAt = idsAt + kinds * 16 + ids * 8;
+    let leavesAt = languagesAt + ids * 16 + all.length * 8;
+    var out = Vector<u8>.create();
+    resourceDirectory(mut out, kinds);
+    // Each level's directories follow one another, so where the next begins is counted.
+    var next = idsAt;
+    for (k in 0..all.length) {
+        if (k == 0 || all[k].kind != all[k - 1].kind) {
+            out.pushLE(all[k].kind);
+            out.pushLE(truncate<u32>(next) | 0x80000000);
+            next += 16 + idsOf(all, k) * 8;
+        }
+    }
+    next = languagesAt;
+    for (k in 0..all.length) {
+        if (k == 0 || all[k].kind != all[k - 1].kind) { resourceDirectory(mut out, idsOf(all, k)); }
+        if (k == 0 || all[k].kind != all[k - 1].kind || all[k].id != all[k - 1].id) {
+            out.pushLE(all[k].id);
+            out.pushLE(truncate<u32>(next) | 0x80000000);
+            next += 16 + languagesOf(all, k) * 8;
+        }
+    }
+    for (k in 0..all.length) {
+        if (k == 0 || all[k].kind != all[k - 1].kind || all[k].id != all[k - 1].id) {
+            resourceDirectory(mut out, languagesOf(all, k));
+        }
+        out.pushLE(all[k].language);
+        out.pushLE(truncate<u32>(leavesAt + k * 16));
+    }
+    var at = leavesAt + all.length * 16;
+    for (r in all) {
+        out.pushLE(truncate<u32>(address + at));
+        out.pushLE(truncate<u32>(r.bytes.length));
+        out.pushLE(0u32);
+        out.pushLE(0u32);
+        at += (r.bytes.length + 7) / 8 * 8;
+    }
+    for (r in all) {
+        out.extend(r.bytes.view());
+        // As `at` was counted: the directories and leaves are whole eights.
+        aligned(mut out, 8);
+    }
+    return out;
+}
+
+fn resourceDirectory(out: borrow mut Vector<u8>, count: usize) {
+    for (_ in 0..3) { out.pushLE(0u32); }
+    out.pushLE(0u16);
+    out.pushLE(truncate<u16>(count));
+}
+
+/// How many ids the kind of resource `from` has, which is its first.
+fn idsOf(all: Slice<Resource>, from: usize) -> usize {
+    var n: usize = 1;
+    for (k in from + 1..all.length) {
+        if (all[k].kind != all[from].kind) { break; }
+        if (all[k].id != all[k - 1].id) { n += 1; }
+    }
+    return n;
+}
+
+/// How many languages resource `from` is in, which is the first of them.
+fn languagesOf(all: Slice<Resource>, from: usize) -> usize {
+    var n: usize = 1;
+    for (k in from + 1..all.length) {
+        if (all[k].kind != all[from].kind || all[k].id != all[from].id) { break; }
+        n += 1;
+    }
+    return n;
+}
+
+/// Puts `added` into the Windows program `b`, beside the resources that it has. False, and `b` as it was, when it is not
+/// such a program, or has no room for one more section.
+fn addResources(b: borrow mut Vector<u8>, added: Vector<Resource>) -> bool {
+    let parts = programParts(b.view()) ?? { return false; };
+    var all = added;
+    if (!presentResources(b.view(), parts, mut all)) {
+        return false;
+    }
+    all.sortBy((x, y) => if (x.kind != y.kind) (if (x.kind < y.kind) -1 else 1)
+        else if (x.id != y.id) (if (x.id < y.id) -1 else 1)
+        else if (x.language < y.language) -1 else 1);
+    let header = parts.table + parts.sections * 40;
+    let sectionAlign = b.view().readLE<u32>(parts.optional + 32) as usize;
+    let fileAlign = b.view().readLE<u32>(parts.optional + 36) as usize;
+    if (header + 40 > b.view().readLE<u32>(parts.optional + 60) as usize) {
+        return false;
+    }
+    for (k in header..header + 40) { if (b[k] != 0) { return false; } }
+    // After every other section in memory, and at the end of the file.
+    let address = b.view().readLE<u32>(parts.optional + 56) as usize;
+    let section = resourceSection(all.view(), address);
+    aligned(mut b, fileAlign);
+    let at = b.length;
+    b.extend(section.view());
+    aligned(mut b, fileAlign);
+    let onDisk = truncate<u32>(b.length - at);
+    let out = b.viewMut();
+    let name = ".rsrc".bytes();
+    for (k in 0..name.length) { out[header + k] = name[k]; }
+    // The linker's own, if there is one, stays in the file with nothing that leads to it: two of a name are allowed.
+    out.writeLE(header + 8, truncate<u32>(section.length));
+    out.writeLE(header + 12, truncate<u32>(address));
+    out.writeLE(header + 16, onDisk);
+    out.writeLE(header + 20, truncate<u32>(at));
+    out.writeLE(header + 36, 0x40000040u32); // it is read, and holds data
+    out.writeLE(parts.coff + 2, truncate<u16>(parts.sections + 1));
+    let had = out.readLE<u32>(parts.optional + 8);
+    out.writeLE(parts.optional + 8, had + onDisk);
+    out.writeLE(
+        parts.optional + 56,
+        truncate<u32>((address + section.length + sectionAlign - 1) / sectionAlign * sectionAlign),
+    );
+    out.writeLE(parts.optional + 64, 0u32); // no checksum: only drivers need one
+    out.writeLE(parts.resources, truncate<u32>(address));
+    out.writeLE(parts.resources + 4, truncate<u32>(section.length));
+    return true;
+}

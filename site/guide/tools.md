@@ -31,6 +31,8 @@ Run `ceeui-pack` in the app's package directory with a target. It writes under `
 ```sh
 cd ceeui-hosts/gpu
 ../../ceeui-pack/out/ceeui_pack macos         --name "CeeUI GPU" --id com.example.gpu
+../../ceeui-pack/out/ceeui_pack linux         --name "CeeUI GPU" --id com.example.gpu
+../../ceeui-pack/out/ceeui_pack windows       --name "CeeUI GPU" --id com.example.gpu
 ../../ceeui-pack/out/ceeui_pack ios-simulator --name "CeeUI GPU" --id com.example.gpu
 ../../ceeui-pack/out/ceeui_pack ios           --name "CeeUI GPU" --id com.example.gpu
 ../../ceeui-pack/out/ceeui_pack android       --name "CeeUI GPU" --id com.example.gpu
@@ -39,18 +41,21 @@ cd ceeui-hosts/gpu
 | Target | What it makes | Install it with |
 |---|---|---|
 | `macos` | `out/pack/NAME.app`, signed ad hoc, for this Mac only | Open it |
+| `linux` | `out/pack/PACKAGE_VERSION_ARCH.deb`, and `out/pack/PACKAGE-VERSION-linux-ARCH.tar.gz` with the same files. From 0.13.0 | `sudo apt install ./FILE.deb`, or `tar -xzf FILE.tar.gz -C ~/.local --strip-components=1` |
+| `windows` | `out/pack/PACKAGE-VERSION-windows-ARCH.zip` with `NAME.exe` in a folder. From 0.13.0 | Extract it, and open the program |
 | `ios-simulator` | `out/pack/ios-simulator/NAME.app` | `xcrun simctl install` |
 | `ios` | `out/pack/ios/NAME.app`, signed for a device | `xcrun devicectl device install app` |
 | `android` | `out/pack/NAME.apk`, a `NativeActivity` app signed with the debug key | `adb install` |
 | `web` | `out/pack/web`, a page and a WebAssembly module | Serve it: see [The web](./web.md) |
 
-For the first four it runs `ceesafec build --windowed` for the target, writes the `Info.plist` or the
-`AndroidManifest.xml`, and runs the system's own tools.
+For each but `web` it runs `ceesafec build --windowed` for the target. For the Apple targets and Android it then writes
+the `Info.plist` or the `AndroidManifest.xml`, and runs the system's own tools. `linux` and `windows` need no tool but
+`ceesafec` and its C compiler.
 
 | Option | What it sets | Default |
 |---|---|---|
 | `--name NAME` | The app's name on the system | The package's name |
-| `--id ID` | The bundle identifier or Android package | `com.example.<name>` |
+| `--id ID` | The bundle identifier or Android package; on Linux the name of the menu entry and the icon | `com.example.<name>` |
 | `--version VERSION` | The app's version | The package's version |
 | `--abi LIST` | Android: the ABIs to build a library for, comma separated | `arm64-v8a` |
 | `--identity NAME` | iOS device: the signing identity | The first "Apple Development" identity in the keychain |
@@ -58,7 +63,10 @@ For the first four it runs `ceesafec build --windowed` for the target, writes th
 | `--keystore FILE`, `--keystore-pass PASS` | Android: the keystore to sign with | `~/.android/debug.keystore` |
 | `--keystore-pass-env NAME`, `--key-alias NAME` | Android: the environment variable with the keystore's password, which a list of running programs does not show; the key in a keystore with several | The password `android`; the only key |
 | `--build N` | The number that orders the builds of an app: `CFBundleVersion`, `versionCode`. A store wants a higher one each time | `1` |
-| `--icon PNG` | iOS, Android: the app's icon, 1024 by 1024 pixels without transparency. Android 8 and later show it on the launch colour | The system's own |
+| `--icon PNG` | iOS, Android: the app's icon, 1024 by 1024 pixels without transparency. Android 8 and later show it on the launch colour. From 0.13.0 also macOS, Linux and Windows: a square PNG of 256 to 4096 pixels, shown as it is, so give it the corners it is to have | The system's own |
+| `--description TEXT` | Linux: a line on what the app does, for menus and package lists | The app's name |
+| `--maintainer "NAME <MAIL>"` | Linux: who answers for the `.deb` | An unknown one |
+| `--depends LIST` | Linux: the Debian packages that the app needs beside those of a window, comma separated, as `libssl3, ffmpeg` | None |
 | `--store` | iOS, Android: a build for the App Store or Google Play (below) | A build for a developer's devices |
 | `--iphone-only` | iOS: the app is not made for the iPad | iPhone and iPad |
 | `--privacy FILE` | iOS: the app's `PrivacyInfo.xcprivacy`, copied beside it and its extension | None |
@@ -79,6 +87,14 @@ What to know of each system:
 
 - **macOS.** The program is built for macOS 12 and later, as its `Info.plist` says. The app is signed for this Mac only:
   one for others is signed again with a Developer ID and notarized.
+- **Linux.** It packs for the machine it runs on, x86_64 or arm64. The program needs the C library of that system or a
+  newer one, and the `.deb` says so: pack on the oldest system that you want it to run on. The menu entry is
+  `share/applications/ID.desktop`, and the program goes into `bin`. For the `.tar.gz`, `~/.local/bin` has to be on the
+  user's `PATH`. There is no `.rpm`, Flatpak or AppImage.
+- **Windows.** The icon, the name and the version are put into the program itself, where Explorer reads them. There is no
+  installer, and the program is not signed: Windows warns who downloads it until you sign it with a certificate of your own.
+- **A package has the program alone**, and the licence when the app's directory has a `LICENSE` or a `COPYING`. On Linux and
+  Windows a file that the app reads as it runs is not packed. A text can go into the program with CeeSafe's `embedText`.
 - **iOS.** The app is linked with a 16 MiB main thread stack, where iOS gives 1 MiB. It allows every orientation.
 - **An iOS device.** Xcode makes the identity and the profile the first time it builds an app for the device.
   `ceeui-pack` does not make a profile.
@@ -87,7 +103,7 @@ What to know of each system:
   ceesafec 0.84.0 or later. The app stays open through a rotation, the keyboard, and
   a change of the phone's theme, font size or language. The debug key makes an app that installs but is not a store
   build.
-- **macOS.** Signed ad hoc, for this Mac. There is no Developer ID, notarization or icon yet.
+- **macOS.** Signed ad hoc, for this Mac. There is no Developer ID or notarization yet, and before 0.13.0 no icon.
 
 ### A build for a store
 
@@ -104,7 +120,8 @@ ceeui_pack android --store --id com.example.app --version 1.2.0 --build 14 --ico
     --firebase google-services.json --keystore release.keystore --keystore-pass-env STORE_PASS --key-alias app
 ```
 
-`ceeui-pack` needs a Mac for the Apple targets and a Unix for all of them. Windows is not a host for it yet.
+`ceeui-pack` needs a Mac for the Apple targets, Linux for `linux`, Windows for `windows`, and a Unix for `android` and `web`.
+`new` runs on all of them. Before 0.13.0 nothing of it runs on Windows.
 
 [Phones](./phones.md) says what changes in an app on iOS and Android.
 

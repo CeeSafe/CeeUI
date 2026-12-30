@@ -16,6 +16,6 @@ out/__NAME__
   `cursor`) adds CeeSafe's own rules and sets the agent up.
 
 Pack it as an app a system installs, from this directory, with CeeUI's `ceeui-pack`:
-`ceeui-pack macos`, `ios-simulator`, `ios`, `android` or `web`.
+`ceeui-pack macos`, `linux`, `windows`, `ios-simulator`, `ios`, `android` or `web`.
 
 While it runs, secondary-Alt-I (Command-Option-I on macOS) turns on CeeUI's layout inspector.
