@@ -358,6 +358,9 @@ public fn makeChecker(raster: borrow mut Raster) -> bool {
 A pixel is `0xAABBGGRR` with straight alpha. `raster.removeImage(handle)` frees a handle, so a picture that changes
 can be replaced. An image whose pixels changed is redrawn on the next frame.
 
+An image is drawn fastest at its own size: as many pixels wide and high as its element is in points times the pixel ratio,
+and on whole pixels. Its pixels are then copied. At another size each one is mixed from several.
+
 ## Gradients
 
 A path is filled or outlined with a gradient by `ui.pathInGradient`, or as a view by `PathOf(bytes).fillGradient`. The gradient is a

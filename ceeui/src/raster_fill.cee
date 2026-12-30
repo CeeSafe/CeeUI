@@ -398,6 +398,11 @@ fn accumulateLine(acc: SliceMut<f32>, stride: usize, rows: usize, maxX: f32, ax:
     }
 }
 
+/// Whether a paint is an image as it is, neither turned nor tinted, which `imageRow` draws.
+fn isPlainImage(paint: borrow Paint) -> bool =>
+    paint.kind is PaintKind.Image && !paint.tinted && paint.opacity == 1.0 && paint.inverse.b == 0.0 &&
+        paint.inverse.c == 0.0;
+
 /// Whether the current path is one box with these edges, all on whole pixels.
 fn wholeBox(r: borrow Raster, minX: f32, minY: f32, maxX: f32, maxY: f32) -> bool {
     if (r.contourCount != 1 || r.pointCount < 4 || r.pointCount > 5 || minX.floor() != minX ||
@@ -461,15 +466,20 @@ fn fillPath(r: borrow mut Raster, paint: Paint, target: FillTarget) {
     }
     let bw = idx(bx1 - bx0);
     let bh = idx(by1 - by0);
-    // An opaque box on whole pixels covers each of its pixels fully: stored a row at a time.
-    if (target is FillTarget.Layer && paint.kind is PaintKind.Solid && paint.color.a >= 0.999 && !clip.hasMask &&
-        !paint.evenOdd && wholeBox(r, minX, minY, maxX, maxY)) {
+    // An opaque box on whole pixels covers each of its pixels fully: stored a row at a time. So is a picture.
+    let opaque = paint.kind is PaintKind.Solid && paint.color.a >= 0.999;
+    if (target is FillTarget.Layer && (opaque || isPlainImage(paint)) && !clip.hasMask && !paint.evenOdd &&
+        wholeBox(r, minX, minY, maxX, maxY)) {
         let c = paint.color;
         let packed = pack(c.r, c.g, c.b, c.a);
         let wide = idx(layer.x1 - layer.x0);
         for (y in 0..bh) {
             let at = layer.offset + (idx(by0 - layer.y0) + y) * wide + idx(bx0 - layer.x0);
-            r.pool[at..at + bw].fill(packed);
+            if (opaque) {
+                r.pool[at..at + bw].fill(packed);
+            } else {
+                imageRow(mut r, paint, at, bw, bx0, by0 + truncate<i32>(y));
+            }
         }
         return;
     }
@@ -521,8 +531,7 @@ fn sweep(
     let sc = paint.color;
     let opaqueSolid = solid && sc.a >= 0.999;
     let packedSolid = pack(sc.r, sc.g, sc.b, sc.a);
-    let plainImage = paint.kind is PaintKind.Image && !paint.tinted && paint.opacity == 1.0 &&
-        paint.inverse.b == 0.0 && paint.inverse.c == 0.0;
+    let plainImage = isPlainImage(paint);
     // The last pixel of a solid paint that was mixed: the inside of a shape has one coverage, so over one ground it is
     // the same again. (No coverage is -1.)
     var lastK: f32 = -1.0;
@@ -883,6 +892,19 @@ fn imageRow(r: borrow mut Raster, paint: borrow Paint, at: usize, count: usize, 
     let fv = (truncate<u64>(v % IMAGE_ONE) + 0x8000) >> 16;
     let from = rec.offset + v0 * rec.w;
     let below = rec.offset + (v0 + 1).min(rec.h - 1) * rec.w;
+    // Drawn at its own size and at whole pixels, each pixel is a texel: there is nothing to mix.
+    let first = (u + IMAGE_ONE / 2) / IMAGE_ONE;
+    let aside = u - first * IMAGE_ONE;
+    let drift = (step - IMAGE_ONE) * truncate<i64>(count);
+    if (aside.abs() < 0x8000 && (aside + drift).abs() < 0x8000 && (fv == 0 || fv == 256)) {
+        let row = if (fv == 0) from else below;
+        let last = truncate<i64>(rec.w) - 1;
+        if (first >= 0 && first + truncate<i64>(count) - 1 <= last) {
+            let left = row + truncate<usize>(first);
+            copyRow(mut r.pool[at..at + count], r.imagePool[left..left + count]);
+            return;
+        }
+    }
     var i: usize = 0;
     while (i < count) {
         let done = if (span.x > SMALLER_SPAN) 0usize else opaqueRow(
@@ -895,6 +917,27 @@ fn imageRow(r: borrow mut Raster, paint: borrow Paint, at: usize, count: usize, 
             let c = sampleImage(r, paint, p.x, p.y);
             r.pool[at + i] = over(r.pool[at + i], c.r, c.g, c.b, c.a);
             i += 1;
+        }
+    }
+}
+
+/// Draws a row of texels as they are, one to a pixel.
+fn copyRow(out: SliceMut<u32>, texels: Slice<u32>) {
+    var all: u32 = 0xFFFFFFFF;
+    for (p in texels) {
+        all = all & p;
+    }
+    if (all >= 0xFF000000) {
+        out.copyFrom(texels);
+        return;
+    }
+    for (i in 0..out.length) {
+        let p = texels[i];
+        if (p >= 0xFF000000) {
+            out[i] = p;
+        } else if (p >= 0x01000000) {
+            let c = solidLanes(p);
+            out[i] = overWhole(out[i], truncate<u32>(c | (c >> 24)));
         }
     }
 }
