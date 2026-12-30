@@ -21,6 +21,8 @@
 // sentence shown when the app first reaches a device on the local network.
 // `--contacts WHY` is for an app that reads the address book (CeeSafe ADR 0271): iOS's and the Mac's sentence, and
 // Android's READ_CONTACTS.
+// `--location WHY` is for an app that finds where the device is while it is in front (CeeSafe ADR 0463): iOS's and the
+// Mac's sentence, and Android's exact and approximate location permissions.
 // `--calls` is for an app that rings while it is not running (CeeSafe ADR 0278): iOS's `voip` and `audio` background
 // modes; Android's USE_FULL_SCREEN_INTENT, PushService's call notification and src/CallChoice.java.
 // `--camera WHY`, `--microphone WHY` and `--save-photos WHY` are for an app that captures with the camera (CeeSafe ADR
@@ -75,6 +77,7 @@ struct Options {
     network: String; // --network, why the app uses the network: Android's INTERNET permission and iOS's local
     // network description; empty for an app that uses none
     camera: String;     // --camera, why the app uses the camera (CeeSafe ADR 0265); empty for none
+    location: String;   // --location, why the app finds the device's place (CeeSafe ADR 0463); empty for none
     contacts: String;   // --contacts, why the app reads the address book (CeeSafe ADR 0271); empty for none
     microphone: String; // --microphone, why it records sound (a captured video)
     savePhotos: String; // --save-photos, why it adds its captures to Photos (iOS)
@@ -402,6 +405,8 @@ fn infoPlist(o: borrow Options, phone: bool) -> String {
     // The address book (CeeSafe ADR 0271) and the microphone (ADRs 0265, 0272), on the phones and the Mac: without them
     // iOS ends an app that asks.
     usageText(mut p, "NSContactsUsageDescription", o.contacts.view());
+    // The device's place (CeeSafe ADR 0463): without it neither system ever asks, and the runtime refuses.
+    usageText(mut p, "NSLocationWhenInUseUsageDescription", o.location.view());
     usageText(mut p, "NSMicrophoneUsageDescription", o.microphone.view());
     if (phone && o.store) {
         p.append(builtWith().view());
@@ -1282,6 +1287,17 @@ fn androidManifest(o: borrow Options, assetsPaths: bool) -> String {
         // The address book (CeeSafe ADR 0271), asked at run time by Contacts.read.
         m.append("  <uses-permission android:name=\"android.permission.READ_CONTACTS\"/>\n");
     }
+    if (o.location.view().length > 0) {
+        // The device's place (CeeSafe ADR 0463), asked at run time by Locator.start, both at once: from Android 12 the
+        // person may give the approximate one alone.
+        m.append("  <uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\"/>\n");
+        m.append("  <uses-permission android:name=\"android.permission.ACCESS_COARSE_LOCATION\"/>\n");
+        for (feature in ["location", "location.gps", "location.network"]) {
+            m.append("  <uses-feature android:name=\"android.hardware.");
+            m.append(feature);
+            m.append("\" android:required=\"false\"/>\n");
+        }
+    }
     if (o.calls) {
         // A call's notification over the lock screen (CeeSafe ADR 0278).
         m.append("  <uses-permission android:name=\"android.permission.USE_FULL_SCREEN_INTENT\"/>\n");
@@ -1300,8 +1316,10 @@ fn androidManifest(o: borrow Options, assetsPaths: bool) -> String {
         m.append(
             "  <uses-permission android:name=\"android.permission.BLUETOOTH_ADMIN\" android:maxSdkVersion=\"30\"/>\n",
         )!;
-        m.append("  <uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\"");
-        m.append(" android:maxSdkVersion=\"30\"/>\n");
+        if (o.location.view().length == 0) { // --location has asked for it on every version
+            m.append("  <uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\"");
+            m.append(" android:maxSdkVersion=\"30\"/>\n");
+        }
     }
     m.append("  <application android:label=\"")!;
     m.append(xml(o.name.view()).view());
@@ -1898,10 +1916,10 @@ fn usage() -> i32 {
         "           [--keystore FILE] [--keystore-pass PASSWORD] [--network WHY] [--bluetooth WHY]",
     );
     Console.writeErrorLine(
-        "           [--camera WHY] [--microphone WHY] [--save-photos WHY] [--contacts WHY] [--calls]",
+        "           [--camera WHY] [--microphone WHY] [--save-photos WHY] [--contacts WHY] [--location WHY]",
     );
     Console.writeErrorLine(
-        "           [--notifications] [--push] [--group ID] [--keychain-group NAME] [--icloud ID] [--extension DIR]",
+        "           [--calls] [--notifications] [--push] [--group ID] [--keychain-group NAME] [--icloud ID] [--extension DIR]",
     );
     Console.writeErrorLine(
         "           [--launch-color #RRGGBB] [--launch-image PNG] [--font FILE]... [--fallback FILE]...",
@@ -2048,6 +2066,7 @@ fn main() -> i32 {
         network: String.create(),
         camera: String.create(),
         contacts: String.create(),
+        location: String.create(),
         microphone: String.create(),
         savePhotos: String.create(),
         bluetooth: String.create(),
@@ -2144,6 +2163,8 @@ fn main() -> i32 {
             o.network = text(value);
         } else if (flag == "--camera") {
             o.camera = text(value);
+        } else if (flag == "--location") {
+            o.location = text(value);
         } else if (flag == "--contacts") {
             o.contacts = text(value);
         } else if (flag == "--microphone") {
