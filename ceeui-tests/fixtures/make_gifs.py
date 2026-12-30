@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes the GIF decoder's fixtures: every palette size, a full code table with and without a clear code after it,
 strings that name the code being made, blocks of one byte, interlaced rows, a local color table, a transparent index,
-a frame smaller than its canvas and one that reaches past it, extensions before the image, and a second frame (not to
+one past the color table, a frame smaller than its canvas and one that reaches past it, extensions before the image, and a second frame (not to
 be decoded). Two more are Pillow's own files. Each NAME.gif has NAME.rgba, the pixels expected (R, G, B, A bytes,
 row-major), from the source values, not from a decoder; every file but one is also checked against Pillow's decoding of its
 first frame, where the frame covers the canvas (what lies outside it, Pillow fills with a color). cases.txt lists the
@@ -166,6 +166,11 @@ for name, picture, interlaced in (("pillow_flat", flat, 0), ("pillow_photo", sof
     want = picture.convert("RGB").tobytes()
     rows = [[y * w + x for x in range(w)] for y in range(h)]
     save(name, data.getvalue(), w, h, rows, [tuple(want[k:k + 3]) for k in range(0, len(want), 3)])
+
+# A transparent index needs no color, so it may lie past the table, as in files that Pillow makes small.
+rows = [[min(i, 4) for i in row] for row in noise(12, 7, 6)]
+save("transparent_past_the_table", gif(12, 7, pal4, control(4) + image(rows, 3)), 12, 7, rows, pal4 + [(0, 0, 0)],
+     transparent=4)
 
 open(f"{out}/cases.txt", "w").write("".join(f"{n} {w} {h}\n" for n, w, h in cases))
 print(f"{len(cases)} fixtures in {out}")
