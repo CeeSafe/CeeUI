@@ -22,6 +22,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WINDOWS = sys.platform == "win32"
 PACK = os.path.join(ROOT, "ceeui-pack", "out", "ceeui_pack" + (".exe" if WINDOWS else ""))
 NAME = "Pack Täst"
+# On Linux so long that a path in the archives is past the 100 bytes tar has for it.
+ID = "io.example." + ("long" * 30 + "." if sys.platform == "linux" else "") + "packed"
 RED, GREEN = (200, 30, 20, 255), (20, 160, 60, 255)
 
 
@@ -82,12 +84,12 @@ def linux(app):
     machine = {"x86_64": ("x86_64", "amd64"), "aarch64": ("arm64", "arm64")}[os.uname().machine]
     archive = tarfile.open(os.path.join(out, f"packed_app-1.2.0-beta-linux-{machine[0]}.tar.gz"))
     base = "packed_app-1.2.0-beta/"
-    menu = archive.extractfile(base + "share/applications/io.example.packed.desktop").read().decode()
-    for line in (f"Name={NAME}", "Comment=A list of tasks", "Exec=packed_app", "Icon=io.example.packed", "StartupWMClass=packed_app"):
+    menu = archive.extractfile(base + f"share/applications/{ID}.desktop").read().decode()
+    for line in (f"Name={NAME}", "Comment=A list of tasks", "Exec=packed_app", f"Icon={ID}", "StartupWMClass=packed_app"):
         expect(line in menu.split("\n"), f"the menu entry has no {line}:\n{menu}")
     expect(archive.getmember(base + "bin/packed_app").mode == 0o755, "the program may not be run")
     for side in (16, 24, 32, 48, 64, 128, 256, 512):
-        png = archive.extractfile(f"{base}share/icons/hicolor/{side}x{side}/apps/io.example.packed.png").read()
+        png = archive.extractfile(f"{base}share/icons/hicolor/{side}x{side}/apps/{ID}.png").read()
         found, rows = png_pixels(png)
         expect(found == side, f"the icon of {side} has {found}")
         check_picture(rows, side, f"the icon of {side}")
@@ -102,7 +104,7 @@ def linux(app):
         expect("libc6 (>= 2." in needs and needs.strip().endswith("libsomething1"), f"the .deb depends on {needs}")
         root = os.path.join(app, "root")
         run("dpkg-deb", "-x", deb, root)
-        entry = os.path.join(root, "usr/share/applications/io.example.packed.desktop")
+        entry = os.path.join(root, f"usr/share/applications/{ID}.desktop")
         if shutil.which("desktop-file-validate"):
             run("desktop-file-validate", entry)
         program = os.path.join(root, "usr/bin/packed_app")
@@ -212,8 +214,19 @@ def main():
         run("ceesafec", "fetch", cwd=app)
         refused = subprocess.run([PACK, target, "--icon", "small.png"], cwd=app, capture_output=True, text=True)
         expect(refused.returncode != 0 and "--icon is a square PNG" in refused.stderr, "a small icon was taken")
-        run(PACK, target, "--name", NAME, "--id", "io.example.packed", "--version", "1.2.0-beta", "--icon", "icon.png",
+        # An earlier package's place is a link: it goes, and what it leads to stays.
+        kept, stage = os.path.join(temporary, "kept"), os.path.join(app, "out", "pack", target)
+        os.makedirs(kept)
+        os.makedirs(os.path.dirname(stage), exist_ok=True)
+        with open(os.path.join(kept, "file"), "wb") as f:
+            f.write(b"kept")
+        if WINDOWS:
+            run("cmd", "/c", "mklink", "/J", stage, kept)
+        elif target == "linux":
+            os.symlink(kept, stage)
+        run(PACK, target, "--name", NAME, "--id", ID, "--version", "1.2.0-beta", "--icon", "icon.png",
             "--description", "A list of tasks", "--maintainer", "A B <ab@example.org>", "--depends", "libsomething1", cwd=app)
+        expect(os.listdir(kept) == ["file"], f"what a link leads to is changed: {os.listdir(kept)}")
         program = {"linux": linux, "windows": windows, "macos": mac}[target](app)
         # The packed program draws a frame, in a scripted window: no screen is needed.
         picture = os.path.join(temporary, "packed.png")

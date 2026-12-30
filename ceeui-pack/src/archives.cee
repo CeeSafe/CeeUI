@@ -30,7 +30,7 @@ fn padded(out: borrow mut Vector<u8>, text: Slice<u8>, width: usize, fill: u8) {
 }
 
 fn tarHeader(out: borrow mut Vector<u8>, path: StringView, mode: u64, size: u64, kind: u8, time: u64) {
-    let from = out.length;
+    var from = out.length;
     // A path past 100 bytes is split at a '/' into a name and what goes before it (POSIX ustar).
     let b = path.bytes();
     var cut: usize = 0;
@@ -41,6 +41,15 @@ fn tarHeader(out: borrow mut Vector<u8>, path: StringView, mode: u64, size: u64,
                 break;
             }
         }
+    }
+    // One that cannot be split so has its whole path before it, as a file of the kind 'L' (GNU tar; dpkg reads it too).
+    if (b.length > 100 && (cut == 0 || cut > 156)) {
+        cut = 0;
+        tarHeader(mut out, "././@LongLink", 0o644, b.length as u64 + 1, 'L', 0);
+        out.extend(b);
+        out.push(0);
+        while (out.length % 512 != 0) { out.push(0); }
+        from = out.length;
     }
     padded(mut out, b[cut..], 100, 0);
     octal(mut out, mode, 8);
