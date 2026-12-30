@@ -40,8 +40,14 @@ struct HeldEvent {
     touch: WindowTouch?;
 }
 
+/// How much smaller and larger than usual a window's content can be drawn (`DesktopPlatform.setZoom`).
+public const LEAST_ZOOM: f32 = 0.25;
+public const MOST_ZOOM: f32 = 5.0;
+
 public struct DesktopPlatform {
     size: Dims;
+    /// How many of the window's points one of the Ui's takes (`setZoom`).
+    zoom: f32;
     /// The window's safe area (CeeSafe's Window.safeArea, ADR 0156): none on a desktop.
     safe: Insets;
     /// The soft keyboard's inset (CeeSafe's Window.keyboardInset, ADR 0157): none on a desktop.
@@ -120,6 +126,7 @@ public struct DesktopPlatform {
 
     public fn create(size: Dims) -> DesktopPlatform => DesktopPlatform {
         size: size,
+        zoom: 1.0,
         safe: Insets.zero(),
         keyboard: 0.0,
         focused: true,
@@ -162,14 +169,59 @@ public struct DesktopPlatform {
         order: InputOrder<HeldEvent>.create(HeldEvent { event: WindowEvent.Closed, held: null, touch: null }),
     };
 
+    /// How many of the window's points one of the Ui's takes: 1 as usual, 1.5 with everything half as large again. All
+    /// that the window tells is in its own points, and the Ui has it in its own. A zoom other than from LEAST_ZOOM to
+    /// MOST_ZOOM is taken for the nearest; true when it is another than before. A host with a `Pane` calls
+    /// `Pane.setZoom`; one without draws at its ratio times this.
+    public fn setZoom(borrow mut this, zoom: f32) -> bool {
+        // What is no number is no zoom.
+        let next = if (zoom == zoom) zoom.max(LEAST_ZOOM).min(MOST_ZOOM) else 1.0;
+        if (next == this.zoom) {
+            return false;
+        }
+        let part = this.zoom / next;
+        this.zoom = next;
+        this.size = Dims { w: this.size.w * part, h: this.size.h * part };
+        this.safe = Insets {
+            left: this.safe.left * part,
+            top: this.safe.top * part,
+            right: this.safe.right * part,
+            bottom: this.safe.bottom * part,
+        };
+        this.keyboard *= part;
+        let at = this.pointerState.position;
+        this.pointerState.position = Vec2 { x: at.x * part, y: at.y * part };
+        // And what came for this frame and is not read yet.
+        let wheel = this.pointerState.wheel;
+        this.pointerState.wheel = Vec2 { x: wheel.x * part, y: wheel.y * part };
+        for (i in 0..this.touchCount) {
+            let touched = this.touches[i].position;
+            this.touches[i].position = Vec2 { x: touched.x * part, y: touched.y * part };
+        }
+        match (borrow mut this.files) {
+            Some(some) => { some.position = Vec2 { x: some.position.x * part, y: some.position.y * part }; }
+            null => {}
+        }
+        return true;
+    }
+
+    /// The zoom that `setZoom` set.
+    public fn zoomNow(borrow this) -> f32 => this.zoom;
+
+    /// The Ui's place of one in the window.
+    fn within(borrow this, x: f32, y: f32) -> Vec2 => Vec2 { x: x / this.zoom, y: y / this.zoom };
+
     /// The window's safe area, which the host reads with the window's events (a change comes as a Resized).
     public fn setSafeArea(borrow mut this, safe: WindowInsets) {
-        this.safe = Insets { left: safe.left, top: safe.top, right: safe.right, bottom: safe.bottom };
+        let zoom = this.zoom;
+        this.safe = Insets {
+            left: safe.left / zoom, top: safe.top / zoom, right: safe.right / zoom, bottom: safe.bottom / zoom,
+        };
     }
 
     /// How much of the window's bottom the soft keyboard covers, read as the safe area is.
     public fn setKeyboardInset(borrow mut this, inset: f32) {
-        this.keyboard = inset;
+        this.keyboard = inset / this.zoom;
     }
 
     /// A touch from the window, for this frame, or for a later one when this has a whole tap already. Touches and
@@ -312,15 +364,22 @@ public struct DesktopPlatform {
         this.touches[this.touchCount] = Touch {
             id: t.id,
             phase: phase,
-            position: Vec2 { x: t.x, y: t.y },
+            position: this.within(t.x, t.y),
             time: round<f64>(t.time) / 1000000000.0,
         };
         this.touchCount += 1;
     }
 
-    /// Files the system drags over the window this frame, or dropped (`dropped`), or none (null).
+    /// Files the system drags over the window this frame, or dropped (`dropped`), or none (null), with their place in
+    /// the window.
     public fn setFileDrag(borrow mut this, files: FileDrag?) {
         this.files = files;
+        match (borrow mut this.files) {
+            Some(some) => {
+                some.position = Vec2 { x: some.position.x / this.zoom, y: some.position.y / this.zoom };
+            }
+            null => {}
+        }
     }
 
     /// An action chosen in the window's menu (its name's hash), for the next frame.
@@ -479,11 +538,12 @@ public struct DesktopPlatform {
         }
         if (wanted) {
             let area = ui.textInputArea();
+            let zoom = this.zoom;
             window.setTextInputArea(WindowBox {
-                x: saturatingTruncate<u32>(area.x.max(0.0)),
-                y: saturatingTruncate<u32>(area.y.max(0.0)),
-                width: saturatingTruncate<u32>(area.w.max(1.0)),
-                height: saturatingTruncate<u32>(area.h.max(1.0)),
+                x: saturatingTruncate<u32>((area.x * zoom).max(0.0)),
+                y: saturatingTruncate<u32>((area.y * zoom).max(0.0)),
+                width: saturatingTruncate<u32>((area.w * zoom).max(1.0)),
+                height: saturatingTruncate<u32>((area.h * zoom).max(1.0)),
             });
         }
     }
@@ -565,10 +625,12 @@ public struct DesktopPlatform {
             _ => {}
         }
         match (e) {
-            WindowEvent.Resized(s) => { this.size = Dims { w: round<f32>(s.width), h: round<f32>(s.height) }; }
-            WindowEvent.PointerMoved(x, y) => { this.pointerState.position = Vec2 { x: x, y: y }; }
+            WindowEvent.Resized(s) => {
+                this.size = Dims { w: round<f32>(s.width) / this.zoom, h: round<f32>(s.height) / this.zoom };
+            }
+            WindowEvent.PointerMoved(x, y) => { this.pointerState.position = this.within(x, y); }
             WindowEvent.PointerButton(button, down, x, y) => {
-                this.pointerState.position = Vec2 { x: x, y: y };
+                this.pointerState.position = this.within(x, y);
                 match (this.meant(button, down, held)) {
                     WindowButton.Secondary => {
                         this.pointerState.secondaryDown = down;
@@ -597,8 +659,8 @@ public struct DesktopPlatform {
                 }
             }
             WindowEvent.Wheel(dx, dy) => {
-                this.pointerState.wheel.x += (if (this.wheelToRight) -dx else dx) * this.wheelUnits;
-                this.pointerState.wheel.y += dy * this.wheelUnits;
+                this.pointerState.wheel.x += (if (this.wheelToRight) -dx else dx) * this.wheelUnits / this.zoom;
+                this.pointerState.wheel.y += dy * this.wheelUnits / this.zoom;
             }
             WindowEvent.Key(key, down, repeat, modifiers) => {
                 this.modifiersCame = true;
