@@ -833,6 +833,17 @@ fn stackArrives<region r, region u>(
         var layers = Style.row().directed().overlap().alignXY(AxisAlign.Center, AxisAlign.Center);
         layers.props.width = growingOf(view.look.props.width);
         layers.props.height = growingOf(view.look.props.height);
+        if (ui.tree.cutsNext()) {
+            // A view of a split view: the box is what gets a size there, within the view's limits, and the view fills it.
+            layers.props.width = view.look.props.width;
+            layers.props.height = view.look.props.height;
+            layers.props.minW = view.look.props.minW;
+            layers.props.maxW = view.look.props.maxW;
+            layers.props.minH = view.look.props.minH;
+            layers.props.maxH = view.look.props.maxH;
+            view.look.props.width = Size.grow();
+            view.look.props.height = Size.grow();
+        }
         ui.open(layers);
     }
     return true;
@@ -962,6 +973,13 @@ fn drawHeld<region r, region u>(view: borrow mut Stack<r, u>, ui: borrow mut Ui<
     } else if (view.presents.disclosed != null) {
         match (view.presents.disclosed.take()) {
             Some(open) => { drawDisclosure(mut ui, h, content, view.presents.sectionHeader, mut open); }
+            null => {}
+        }
+    } else if (view.presents.split != null) {
+        ui.tree.cutChildren(true);
+        content(mut ui);
+        match (view.presents.split.take()) {
+            Some(sizes) => { drawSplit(mut ui, h, view.look.began is Began.Row, sizes); }
             null => {}
         }
     } else {

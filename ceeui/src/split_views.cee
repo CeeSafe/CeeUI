@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: MIT
+// Views beside or under each other with a line between each two that a drag moves:
+//
+//     HSplitView(mut app.panes[..]) { Files(…).minWidth(120.0); Editor(…).minWidth(200.0); }
+//
+// The app keeps the sizes, in points. A size of 0 is for the view that takes what the others leave.
+
+/// The most views whose sizes a split view keeps; those past them keep their own.
+const SPLIT_PANES: usize = 8;
+
+/// The least size of a view that gives none (`.minWidth`, `.minHeight`).
+const SPLIT_LEAST: f32 = 48.0;
+
+/// The width of the line between two views, and that of what the pointer can hold of it.
+const SPLIT_LINE: f32 = 1.0;
+const SPLIT_GRAB: f32 = 7.0;
+
+/// How far a screen reader moves a line at a step.
+const SPLIT_STEP: f32 = 16.0;
+
+/// Views beside each other, each as tall as the row, with a line between each two that a drag moves (SwiftUI's
+/// `HSplitView`). `sizes` are their widths in points, which the app keeps and a drag changes: that of a view that takes what
+/// the others leave is 0, and without one it is the last view. A view is no narrower than its `.minWidth(v)`, or than 48
+/// points without one, and no wider than its `.maxWidth(v)`; where the row is too narrow for all, views are shown narrower,
+/// the last first, and `sizes` stay. Up to 8 views, each a stack or a control, not a bare `Text`.
+public fn HSplitView<region r, region u>(
+    sizes: SliceMut<r, f32>,
+    content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+) -> Stack<r, u> => splitOf(HStack(content), sizes);
+
+/// Views under each other, each as wide as the column, with a line between each two that a drag moves (SwiftUI's
+/// `VSplitView`): `HSplitView` for heights, `.minHeight(v)` and `.maxHeight(v)`.
+public fn VSplitView<region r, region u>(
+    sizes: SliceMut<r, f32>,
+    content: borrow mut(r) @builder fn(borrow mut Ui<u>),
+) -> Stack<r, u> => splitOf(VStack(content), sizes);
+
+fn splitOf<region r, region u>(stack: Stack<r, u>, sizes: SliceMut<r, f32>) -> Stack<r, u> {
+    var s = stack.spacing(0.0).maxWidth().maxHeight();
+    // It clips, so what it holds does not make it larger than its room.
+    s.look = s.look.items(Items.Stretch).clip();
+    s.presents.split = Some(sizes);
+    return s;
+}
+
+/// The views of a split view along it.
+struct SplitRow {
+    count: usize;
+    /// Beside each other, and from the right to the left.
+    across: bool;
+    turned: bool;
+    /// The view that takes what the others leave.
+    rest: usize;
+    sizes: [f32; 8];
+    least: [f32; 8];
+    most: [f32; 8];
+}
+
+/// After what a split view holds was drawn, while it is still open: gives the views their sizes, and puts the lines
+/// between them.
+@outOfLine
+fn drawSplit(ui: borrow mut Ui, h: u32, across: bool, sizes: SliceMut<f32>) {
+    var row = SplitRow {
+        count: ui.tree.openChildren().min(SPLIT_PANES), across: across, turned: across && ui.isRightToLeft(), rest: 0,
+        sizes: [0.0f32; 8], least: [0.0f32; 8], most: [0.0f32; 8],
+    };
+    if (row.count == 0) {
+        return;
+    }
+    row.rest = row.count - 1;
+    for (k in 0..row.count) {
+        if (row.rest == row.count - 1 && (k >= sizes.length || sizes[k] <= 0.0)) {
+            row.rest = k;
+        }
+        let limits = ui.tree.childLimits(k, across);
+        row.least[k] = if (limits[0] > 0.0) limits[0] else SPLIT_LEAST;
+        row.most[k] = if (limits[1] > 0.0) limits[1].max(row.least[k]) else NEVER;
+        row.sizes[k] = (if (k < sizes.length) sizes[k] else 0.0).max(row.least[k]).min(row.most[k]);
+    }
+    // Its room is that of the frame before: in another, as when the window's size changed, a frame follows.
+    let room = ui.boxOfHash(h) ?? Rect.zero();
+    ui.noteSizeUsed(h, room.w, room.h);
+    let whole = (if (across) room.w else room.h) - SPLIT_LINE * round<f32>(row.count - 1);
+    if (whole > 0.0) {
+        fitSplit(mut row, whole);
+        for (k in 0..row.count - 1) {
+            let by = splitDrag(mut ui, ControlId.hashed(h).part("divider", truncate<i64>(k)), row);
+            if (by != 0.0 && moveSplit(mut row, k, by)) {
+                // Those that grew past their sizes too, or they would take back what the drag gave.
+                for (i in 0..row.count.min(sizes.length)) {
+                    let moved = i == k || i == k + 1 || row.sizes[i] > sizes[i];
+                    if (i != row.rest && moved) { sizes[i] = row.sizes[i]; }
+                }
+            }
+        }
+    }
+    for (k in 0..row.count) {
+        ui.tree.sizeChild(
+            k,
+            across,
+            if (k == row.rest) SizingAxis.growBetween(row.least[k], if (row.most[k] < NEVER) row.most[k] else 0.0)
+                else SizingAxis.fixed(row.sizes[k]),
+        );
+    }
+    // What the pointer can hold of a line is wider than the line.
+    ui.tree.cutChildren(false);
+    for (k in 0..row.count - 1) {
+        splitLine(mut ui, ControlId.hashed(h).part("divider", truncate<i64>(k)), row, k);
+    }
+    ui.tree.interleaveChildren(row.count);
+}
+
+/// Makes the views as large as the room, `whole`: the one that takes the rest first, and where that is not enough, or
+/// would make it larger than its most, the others, the last first.
+fn fitSplit(row: borrow mut SplitRow, whole: f32) {
+    var others: f32 = 0.0;
+    for (k in 0..row.count) {
+        if (k != row.rest) { others += row.sizes[k]; }
+    }
+    var over = others + row.least[row.rest] - whole;
+    for (k in 0..row.count) {
+        let i = row.count - 1 - k;
+        if (over <= 0.0) { break; }
+        if (i == row.rest) { continue; }
+        let less = over.min(row.sizes[i] - row.least[i]);
+        row.sizes[i] -= less;
+        others -= less;
+        over -= less;
+    }
+    let left = (whole - others).max(row.least[row.rest]);
+    row.sizes[row.rest] = left.min(row.most[row.rest]);
+    var spare = left - row.sizes[row.rest];
+    for (k in 0..row.count) {
+        let i = row.count - 1 - k;
+        if (i == row.rest) { continue; }
+        let more = spare.min(row.most[i] - row.sizes[i]);
+        row.sizes[i] += more;
+        spare -= more;
+    }
+}
+
+/// Moves the line after view `k` by `by` points, as far as the two views beside it let it go. Whether it moved.
+fn moveSplit(row: borrow mut SplitRow, k: usize, by: f32) -> bool {
+    let back = (row.sizes[k] - row.least[k]).min(row.most[k + 1] - row.sizes[k + 1]).max(0.0);
+    let on = (row.most[k] - row.sizes[k]).min(row.sizes[k + 1] - row.least[k + 1]).max(0.0);
+    let way = Math.clamp(by, -back, on);
+    row.sizes[k] += way;
+    row.sizes[k + 1] -= way;
+    return way != 0.0;
+}
+
+/// How far the line `id` is to go this frame: where the pointer that holds it is, or what a screen reader asks for.
+fn splitDrag(ui: borrow mut Ui, id: u32, row: borrow SplitRow) -> f32 {
+    let steps = round<f32>(ui.accessStep(id) as f64) * SPLIT_STEP;
+    let p = ui.pointer();
+    let box = ui.boxOfHash(id) ?? { return steps; };
+    let at = if (row.across) p.position.x else p.position.y;
+    let edge = if (row.across) box.x else box.y;
+    if (p.pressed && ui.overHash(id)) {
+        ui.captureWith(id, edge - at);
+    }
+    if (ui.captured() != id) {
+        return steps;
+    }
+    let by = if (p.down) (at + ui.captureAnchor() - edge).round() else 0.0;
+    if (p.released || !p.down) {
+        ui.capture(0);
+    }
+    return if (row.turned) -by else by;
+}
+
+/// The line after view `k`, and over it what the pointer can hold, which is wider.
+@outOfLine
+fn splitLine(ui: borrow mut Ui, id: u32, row: borrow SplitRow, k: usize) {
+    let held = ui.captured() == id;
+    let shape = if (row.across) Cursor.ResizeHorizontal else Cursor.ResizeVertical;
+    let line = Size.fixed(SPLIT_LINE);
+    let color = if (held || ui.overHash(id)) ui.palette().accent else ui.tone(SLATE_700);
+    ui.open(Style.box().w(if (row.across) line else Size.grow()).h(if (row.across) Size.grow() else line).shrink0()
+        .bg(color));
+    let aside = (SPLIT_LINE - SPLIT_GRAB) / 2.0;
+    let grab = Style.box().idHash(id).absolute().cursor(shape);
+    ui.open(if (row.across) grab.left(aside).w(Size.fixed(SPLIT_GRAB)).h(Size.grow())
+        else grab.top(aside).w(Size.grow()).h(Size.fixed(SPLIT_GRAB)));
+    let node = ui.access(id, AccessRole.Slider, "Divider".bytes());
+    let most = (row.sizes[k] + row.sizes[k + 1] - row.least[k + 1]).min(row.most[k]);
+    ui.accessRange(node, row.least[k], most.max(row.least[k]), row.sizes[k]);
+    ui.close();
+    ui.close();
+    if (held) {
+        ui.cursorWanted = shape; // wherever the pointer went
+    }
+}

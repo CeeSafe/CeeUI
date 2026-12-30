@@ -86,6 +86,7 @@ empty, look for a missing `@builder`.
 | `List { … }`, `Form { … }`, `Section(header) { … }` | Rows in cards, with a line between each two |
 | `OutlineGroup(title, mut selection, items)` | The app's items [in a tree](#a-tree), a row each |
 | `DisclosureGroup(title, mut open) { … }` | A title that shows and hides [what is under it](#a-title-that-opens) |
+| `HSplitView(mut sizes[..]) { … }`, `VSplitView(mut sizes[..]) { … }` | Views with a line between each two [that a drag moves](#views-that-a-drag-resizes) |
 | `EditableTable(title, mut place, mut cells, columns[..])` | Rows of cells [edited as in a spreadsheet](#a-table-that-is-edited) |
 | `Sheet(name) { … }`, `Alert(name, title, message) { … }` | A sheet or an alert, while it is presented |
 | `ConfirmationDialog(name, title) { … }` | A card of choices at the bottom of the window, while it is presented |
@@ -1810,6 +1811,52 @@ public struct Options {
 
 The block is drawn only while `advanced` is true. A click on the title, Enter and Space change it, and Right and Left open
 and close it.
+
+### Views that a drag resizes
+
+From 0.13.0, `HSplitView` puts views beside each other with a line between each two, and a drag of a line gives one view
+what it takes from the other: a list of files beside a text. `VSplitView` does it for views under each other. The app keeps
+the sizes, so it can save them.
+
+```ceesafe
+import ceeui;
+
+public struct Window {
+    /// The widths of the files, the text and the outline.
+    public across: [f32; 3];
+    /// The heights of the text and what is under it.
+    public down: [f32; 2];
+}
+
+/// The text and the output take what the others leave.
+public fn windowOf() -> Window => Window { across: [180.0, 0.0, 160.0], down: [0.0, 120.0] };
+
+@builder public fn windowView(ui: borrow mut Ui, app: borrow mut Window) {
+    HSplitView(mut app.across[..]) {
+        VStack { Text("Files"); }.minWidth(120.0).maxWidth(400.0);
+        VSplitView(mut app.down[..]) {
+            VStack { Text("Text"); }.minHeight(100.0);
+            VStack { Text("Output"); }.minHeight(60.0);
+        }.minWidth(200.0);
+        VStack { Text("Outline"); }.minWidth(100.0);
+    }
+}
+```
+
+- A size is in points. The first view whose size is 0 takes what the others leave, and grows with the window. When none
+  is 0, the last view does. Once it has its greatest size, the others grow, the last first.
+- A drag stops at a view's `.minWidth(v)` and `.maxWidth(v)`, in a `VSplitView` at its `.minHeight(v)` and `.maxHeight(v)`.
+  A view without a least size has 48 points.
+- A line moves only the two views beside it. A drag does not push the views past them.
+- When the window is too small for the sizes, the views are shown smaller, the last first, and none below its least size.
+  `sizes` stay as they are, so the views come back when the window grows.
+- A split view takes the room it is given. Each view cuts off what does not fit in it.
+- Each view is a stack, a control or another split view: put a `Text` in a `VStack`. The sizes are for the first 8
+  views. More of them get no line.
+- To hide a view, leave it out with an `if`. The sizes go by the order of the views that are there, so hide the last one, or
+  change `sizes` with it.
+- The pointer can hold a line 3 points to each side of it. A screen reader hears a slider named "Divider" and moves it 16
+  points at a time. The arrow keys do not move it.
 
 ### A table that is edited
 

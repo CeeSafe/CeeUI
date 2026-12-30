@@ -374,7 +374,7 @@ const pressed = (target) => {
 access.addEventListener('click', (e) => { const on = pressed(e.target); if (on !== null) queue(ACCESS, Number(on.dataset.id), 0); });
 access.addEventListener('focusin', (e) => { if (e.target.dataset.id && e.target !== focusing) queue(ACCESS, Number(e.target.dataset.id), 1); });
 
-const CURSORS = ['default', 'pointer', 'text'];
+const CURSORS = ['default', 'pointer', 'text', 'ew-resize', 'ns-resize'];
 let image = null;
 
 function paint() {

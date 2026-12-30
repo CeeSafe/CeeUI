@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: MIT
+// `HSplitView` and `VSplitView`: the sizes of the views, the lines between them, and the drags that move those. Uses
+// ui_test.cee's FakePlatform and presentation_test.cee's helpers.
+
+import ceeui;
+
+struct Panes {
+    sizes: [f32; 3];
+    heights: [f32; 2];
+    down: bool;
+    two: bool;
+}
+
+@builder fn panesView(app: borrow mut Panes, ui: borrow mut Ui) {
+    if (app.down) {
+        VSplitView(mut app.heights[..]) {
+            VStack { Text("Text"); }.minHeight(100.0).id("one");
+            VStack { Text("Terminal"); }.minHeight(60.0).maxHeight(200.0).id("two");
+        }.id("split");
+    } else {
+        HSplitView(mut app.sizes[..]) {
+            VStack { Text("Files"); }.minWidth(80.0).maxWidth(300.0).id("one");
+            VStack { Text("Text"); }.minWidth(200.0).id("two");
+            if (!app.two) { VStack { Text("Outline"); }.id("three"); }
+        }.id("split");
+    }
+}
+
+fn panesFrame(app: borrow mut Panes, ui: borrow mut Ui, platform: borrow mut FakePlatform) -> Result<void, TestFailure> {
+    ui.begin(mut platform);
+    ui.open(Style.column().w(Size.grow()).h(Size.grow()));
+    panesView(mut app, mut ui);
+    ui.close();
+    return finish(mut ui, mut platform);
+}
+
+/// Where a view is, as x, y, width and height.
+fn paneAt(ui: borrow Ui, id: u32, x: f32, y: f32, w: f32, h: f32) -> Result<void, TestFailure> {
+    let b = ui.boxOfHash(id) ?? { return Check.fail("it is there"); };
+    if (b.x != x || b.y != y || b.w != w || b.h != h) {
+        let bx = b.x;
+        let by = b.y;
+        let bw = b.w;
+        let bh = b.h;
+        Console.writeLine($"at {bx} {by} {bw} {bh}, not {x} {y} {w} {h}");
+        return Check.fail("the view is where it should be");
+    }
+    return Ok();
+}
+
+fn sizesAre(are: Slice<f32>, wanted: Slice<f32>, what: StringView) -> Result<void, TestFailure> {
+    for (k in 0..wanted.length) { Check.isTrue(are[k] == wanted[k], what)?; }
+    return Ok();
+}
+
+fn lineId(k: i64) -> u32 => ControlId.hashed(hashId("split")).part("divider", k);
+
+/// Presses on line `k`, drags it by (`x`, `y`) in two steps, and lets go.
+fn dragLine(
+    app: borrow mut Panes, ui: borrow mut Ui, platform: borrow mut FakePlatform, k: i64, x: f32, y: f32,
+) -> Result<void, TestFailure> {
+    let b = ui.boxOfHash(lineId(k)) ?? { return Check.fail("there is a line"); };
+    let from = Vec2 { x: b.x + 2.0, y: b.y + b.h / 2.0 + 1.0 };
+    for (step in 0..6) {
+        let part = if (step < 2) 0.0f32 else if (step == 2) 0.5 else 1.0;
+        platform.pointerState.position = Vec2 { x: from.x + x * part, y: from.y + y * part };
+        platform.pointerState.pressed = step == 1;
+        platform.pointerState.down = step >= 1 && step < 5;
+        platform.pointerState.released = step == 5;
+        panesFrame(mut app, mut ui, mut platform)?;
+        if (step == 0 || step == 4) {
+            let across = platform.cursor is Cursor.ResizeHorizontal;
+            let upright = platform.cursor is Cursor.ResizeVertical;
+            Check.isTrue(if (app.down) upright else across, "the pointer says that it can be dragged")?;
+        }
+    }
+    platform.pointerState.released = false;
+    platform.pointerState.position = Vec2 { x: -1.0, y: -1.0 };
+    return panesFrame(mut app, mut ui, mut platform);
+}
+
+fn panesOf() -> Panes => Panes { sizes: [150.0, 0.0, 120.0], heights: [0.0, 100.0], down: false, two: false };
+
+@test
+fn aSplitViewSharesItsRoom() -> Result<void, TestFailure> {
+    var storage = heap(16777216);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(800.0, 400.0, -1.0, -1.0);
+    var app = panesOf();
+    for (_ in 0..2) {
+        // In the first frame too, whose room is not known when it is drawn.
+        panesFrame(mut app, mut ui, mut platform)?;
+        paneAt(ui, hashId("one"), 0.0, 0.0, 150.0, 400.0)?;
+        paneAt(ui, hashId("two"), 151.0, 0.0, 528.0, 400.0)?;
+        paneAt(ui, hashId("three"), 680.0, 0.0, 120.0, 400.0)?;
+        paneAt(ui, lineId(0), 147.0, 0.0, 7.0, 400.0)?;
+        paneAt(ui, lineId(1), 676.0, 0.0, 7.0, 400.0)?;
+    }
+    // Both lines, the second against a view that is measured from the far side.
+    dragLine(mut app, mut ui, mut platform, 0, 40.0, 5.0)?;
+    dragLine(mut app, mut ui, mut platform, 1, -30.0, 0.0)?;
+    sizesAre(app.sizes[..], [190.0f32, 0.0, 150.0][..], "the app has the new sizes")?;
+    paneAt(ui, hashId("two"), 191.0, 0.0, 458.0, 400.0)?;
+    // No further than what the views allow: 300 at the most for the first, 200 at the least for the second.
+    dragLine(mut app, mut ui, mut platform, 0, 500.0, 0.0)?;
+    Check.isTrue(app.sizes[0] == 300.0, "no wider than its most")?;
+    dragLine(mut app, mut ui, mut platform, 1, -500.0, 0.0)?;
+    paneAt(ui, hashId("two"), 301.0, 0.0, 200.0, 400.0)?;
+    dragLine(mut app, mut ui, mut platform, 0, -500.0, 0.0)?;
+    dragLine(mut app, mut ui, mut platform, 1, 900.0, 0.0)?;
+    sizesAre(app.sizes[..], [80.0f32, 0.0, 48.0][..], "no narrower than their least")?;
+    // With the last view gone, the second still takes the rest.
+    app.two = true;
+    for (_ in 0..2) { panesFrame(mut app, mut ui, mut platform)?; }
+    return paneAt(ui, hashId("two"), 81.0, 0.0, 719.0, 400.0);
+}
+
+@test
+fn aNarrowWindowKeepsTheSizes() -> Result<void, TestFailure> {
+    var storage = heap(16777216);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(400.0, 300.0, -1.0, -1.0);
+    var app = panesOf();
+    for (_ in 0..2) { panesFrame(mut app, mut ui, mut platform)?; }
+    // 398 for all: 200 for the second, 48 for the last one, and what is left for the first.
+    paneAt(ui, hashId("one"), 0.0, 0.0, 150.0, 300.0)?;
+    paneAt(ui, hashId("two"), 151.0, 0.0, 200.0, 300.0)?;
+    paneAt(ui, hashId("three"), 352.0, 0.0, 48.0, 300.0)?;
+    sizesAre(app.sizes[..], [150.0f32, 0.0, 120.0][..], "the app's sizes stay")?;
+    // The frame in which the room changes asks for one that fits the views to it, and that for none.
+    Check.isTrue(!ui.needsFrame(), "nothing changes any more")?;
+    platform.size = Dims { w: 800.0, h: 300.0 };
+    panesFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(ui.needsFrame(), "one more frame")?;
+    panesFrame(mut app, mut ui, mut platform)?;
+    Check.isTrue(!ui.needsFrame(), "and no other")?;
+    return paneAt(ui, hashId("three"), 680.0, 0.0, 120.0, 300.0);
+}
+
+@test
+fn aSplitViewDownAndFromTheRight() -> Result<void, TestFailure> {
+    var storage = heap(16777216);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(400.0, 401.0, -1.0, -1.0);
+    var app = panesOf();
+    app.down = true;
+    for (_ in 0..2) { panesFrame(mut app, mut ui, mut platform)?; }
+    paneAt(ui, hashId("one"), 0.0, 0.0, 400.0, 300.0)?;
+    paneAt(ui, hashId("two"), 0.0, 301.0, 400.0, 100.0)?;
+    dragLine(mut app, mut ui, mut platform, 0, 3.0, -50.0)?;
+    sizesAre(app.heights[..], [0.0f32, 150.0][..], "up makes the lower one taller")?;
+    // A screen reader moves it too.
+    Check.isTrue(ui.accessAct(lineId(0), AccessAction.Increment), "it can be moved")?;
+    for (_ in 0..2) { panesFrame(mut app, mut ui, mut platform)?; }
+    sizesAre(app.heights[..], [0.0f32, 134.0][..], "a step down")?;
+    // From right to left the first view is at the right, and a drag to the left makes it wider.
+    app.down = false;
+    platform.size = Dims { w: 800.0, h: 400.0 };
+    ui.setLayoutDirection(LayoutDirection.RightToLeft);
+    for (_ in 0..2) { panesFrame(mut app, mut ui, mut platform)?; }
+    paneAt(ui, hashId("one"), 650.0, 0.0, 150.0, 400.0)?;
+    dragLine(mut app, mut ui, mut platform, 0, -40.0, 0.0)?;
+    sizesAre(app.sizes[..], [190.0f32, 0.0, 120.0][..], "to the left is wider")?;
+    return paneAt(ui, hashId("three"), 0.0, 0.0, 120.0, 400.0);
+}
+
+@test
+fn aViewOfASplitViewKeepsToItsRoom() -> Result<void, TestFailure> {
+    var storage = heap(16777216);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(400.0, 300.0, 180.0, 10.0);
+    var sizes = [150.0f32, 0.0];
+    for (_ in 0..2) {
+        ui.begin(mut platform);
+        ui.open(Style.column().w(Size.grow()).h(Size.grow()));
+        splitWideView(mut ui, mut sizes[..]);
+        ui.close();
+        finish(mut ui, mut platform)?;
+    }
+    Check.isTrue(!ui.overHash(hashId("wide")), "what is past the line is not under the pointer")?;
+    var clips: usize = 0;
+    for (k in 0..ui.commandCount()) {
+        match (ui.commandAt(k)) {
+            Command.ClipStart(area, _, _, _) => { if (area.x == 0.0 && area.w == 150.0) { clips += 1; } }
+            _ => {}
+        }
+    }
+    return Check.isTrue(clips == 1, "the first view cuts what it holds");
+}
+
+@builder fn splitWideView(ui: borrow mut Ui, sizes: SliceMut<f32>) {
+    HSplitView(sizes) {
+        VStack { VStack { Text("Wide"); }.width(300.0).height(40.0).id("wide"); }.leading();
+        VStack { Text("Text"); };
+    }
+}
+
+/// Two views, or three, of which the second takes the rest but no more than 200 points, with a badge over the first.
+@builder fn splitLimitedView(ui: borrow mut Ui, sizes: SliceMut<f32>, three: bool) {
+    HSplitView(sizes) {
+        VStack { Text("Files"); }.minWidth(140.0).overlay { Text("3"); }.id("one");
+        VStack { Text("Text"); }.maxWidth(200.0).id("two");
+        if (three) { VStack { Text("Outline"); }.maxWidth(250.0).id("three"); }
+    }.id("split");
+}
+
+fn limitedFrames(
+    ui: borrow mut Ui, platform: borrow mut FakePlatform, sizes: SliceMut<f32>, three: bool,
+) -> Result<void, TestFailure> {
+    for (_ in 0..2) {
+        ui.begin(mut platform);
+        ui.open(Style.column().w(Size.grow()).h(Size.grow()));
+        splitLimitedView(mut ui, sizes, three);
+        ui.close();
+        finish(mut ui, mut platform)?;
+    }
+    return Ok();
+}
+
+@test
+fn aSplitViewKeepsEveryLimit() -> Result<void, TestFailure> {
+    var storage = heap(16777216);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(256));
+    var platform = platformAt(801.0, 300.0, -1.0, -1.0);
+    // The view that takes the rest takes no more than its most: the other grows.
+    var sizes = [100.0f32, 0.0, 120.0];
+    limitedFrames(mut ui, mut platform, mut sizes[..], false)?;
+    paneAt(ui, hashId("one"), 0.0, 0.0, 600.0, 300.0)?;
+    paneAt(ui, hashId("two"), 601.0, 0.0, 200.0, 300.0)?;
+    // Of two others the last grows first, up to its own most.
+    limitedFrames(mut ui, mut platform, mut sizes[..], true)?;
+    paneAt(ui, hashId("one"), 0.0, 0.0, 349.0, 300.0)?;
+    paneAt(ui, hashId("two"), 350.0, 0.0, 200.0, 300.0)?;
+    paneAt(ui, hashId("three"), 551.0, 0.0, 250.0, 300.0)?;
+    Check.isTrue(sizes[0] == 100.0 && sizes[2] == 120.0, "the app's sizes stay")?;
+    // A view with something over it keeps its least too, and fills its place.
+    platform.size = Dims { w: 230.0, h: 300.0 };
+    limitedFrames(mut ui, mut platform, mut sizes[..], false)?;
+    return paneAt(ui, hashId("one"), 0.0, 0.0, 140.0, 300.0);
+}

@@ -119,6 +119,7 @@ text field's caret, and which sheets are up, which tab is open and each navigati
 | `.swipeActions { … }` | `.swipeActions { … }` on the row |
 | `.swipeActions(edge: .leading) { … }` | `.leadingSwipeActions { … }` on the row |
 | `List(items, children: \.children) { … }`, `OutlineGroup` | `OutlineGroup("Folders", mut app.chosen, app.folders).expansion(mut app.open[..])`: rows of a symbol, a code and a text |
+| `HSplitView { … }`, `VSplitView { … }` | `HSplitView(mut app.widths[..]) { … }`, `VSplitView(mut app.heights[..]) { … }`: the app keeps the sizes |
 | `Table` with a `TextField` in its cells | `EditableTable("Lines", mut app.at, mut app.lines, columns[..])`, edited as in a spreadsheet; SwiftUI has no view for it |
 | `DisclosureGroup("Advanced", isExpanded: $open) { … }` | `DisclosureGroup("Advanced", mut app.open) { … }` |
 | `List(selection: $sel) { … .tag(x) }` | `List { … .tag(x) }.id("name")`, `ui.selectedTag("name")` |
