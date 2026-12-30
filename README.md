@@ -138,7 +138,7 @@ mistakes too, so the answers stay true. To change CeeUI itself with an agent, th
 - **[Accessibility](site/guide/accessibility.md):** VoiceOver, NVDA, Orca and TalkBack read the controls and work them.
 - **[Phones](site/guide/phones.md):** touch and gestures, safe areas, the soft keyboard, and saved state.
 - **[Tools](site/guide/tools.md):** hot reload, a layout inspector, pictures of an app without a screen, and packing
-  for macOS, iOS, Android and the web.
+  for macOS, Windows, Linux, iOS, Android and the web.
 - **[Other languages](site/guide/bindings.md):** a C API, with bindings for Swift, Rust and Kotlin.
 
 ## Where it runs
@@ -146,8 +146,8 @@ mistakes too, so the answers stay true. To change CeeUI itself with an agent, th
 | System | Window | Drawn by | `ceeui-pack` makes |
 |---|---|---|---|
 | macOS | AppKit | Software, or Metal | An `.app`, signed for your own Mac |
-| Windows | Win32 | Software, or Direct3D 12 or Vulkan | Nothing yet: run the program `ceesafec build` makes |
-| Linux | Wayland and X11 | Software, or Vulkan | Nothing yet: run the program `ceesafec build` makes |
+| Windows | Win32 | Software, or Direct3D 12 or Vulkan | A `.zip` with the program, its icon and version in it |
+| Linux | Wayland and X11 | Software, or Vulkan | A `.deb` and a `.tar.gz`, with a menu entry and icon |
 | iOS | UIKit | Software, or Metal | An `.app` for the simulator or a device |
 | Android 7.1 and later | NativeActivity | Software, or Vulkan | An `.apk` signed with the debug key |
 | The web | A canvas | Software | A page and a WebAssembly module, for Chrome and Firefox |
@@ -155,7 +155,7 @@ mistakes too, so the answers stay true. To change CeeUI itself with an agent, th
 Know before you start:
 
 - `ceeui-pack --store` makes builds for the App Store and Google Play, but there is no notarization for macOS.
-- `ceeui-pack` does not run on Windows.
+- `ceeui-pack` makes no installer for Windows, and signs nothing there.
 - Safari cannot run the web build yet, since it lacks 64-bit WebAssembly.
 
 [Platforms and status](site/guide/status.md) has the full list of what works and what is missing.

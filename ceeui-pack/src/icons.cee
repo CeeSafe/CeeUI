@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: MIT
+// An app's icon for each desktop, from the one PNG that `--icon` names: PNGs of the sizes that Linux's menus want, the
+// pictures inside a Windows program, and a Mac's .icns.
+
+import ceeui;
+
+/// A square picture, 0xAABBGGRR with straight alpha.
+struct Picture {
+    side: usize;
+    pixels: Vector<u32>;
+}
+
+/// The picture in the PNG at `path`: square, and of 256 to 4096 pixels a side. Null for any other.
+fn pictureOf(path: StringView) -> Picture? {
+    let bytes = readBytes(path)?;
+    let info = match (imageInfo(bytes.view())) {
+        Ok(i) => i,
+        Err(_) => { return null; }
+    };
+    if (!(info.kind is ImageKind.Png) || info.w != info.h || info.w < 256 || info.w > 4096) {
+        return null;
+    }
+    var pixels = Vector<u32>.create();
+    pixels.resize(info.w * info.h, 0);
+    var scratch = Vector<u8>.create();
+    scratch.resize(info.scratchBytes, 0);
+    return match (decodeImage(bytes.view(), mut pixels.viewMut(), mut scratch.viewMut())) {
+        Ok(_) => Some(Picture { side: info.w, pixels: pixels }),
+        Err(_) => null,
+    };
+}
+
+/// `p` with `side` pixels a side, no more than it has: each is the mean of those it covers, by how much of each, and
+/// what is seen through counts for less.
+fn shrunk(p: borrow Picture, side: usize) -> Picture {
+    var pixels = Vector<u32>.create();
+    // In parts of a pixel of `p`: `side` of them are one, and a pixel made covers `p.side`.
+    for (y in 0..side) {
+        for (x in 0..side) {
+            var sum = [0u64; 4];
+            var weights: u64 = 0;
+            for (row in y * p.side / side..((y + 1) * p.side + side - 1) / side) {
+                let high = overlap(row, y, p.side, side);
+                for (column in x * p.side / side..((x + 1) * p.side + side - 1) / side) {
+                    let weight = high * overlap(column, x, p.side, side);
+                    let c = p.pixels[row * p.side + column];
+                    let alpha = (c >> 24) as u64 * weight;
+                    sum[0] += (c & 255) as u64 * alpha;
+                    sum[1] += ((c >> 8) & 255) as u64 * alpha;
+                    sum[2] += ((c >> 16) & 255) as u64 * alpha;
+                    sum[3] += alpha;
+                    weights += weight;
+                }
+            }
+            var c = truncate<u32>((sum[3] + weights / 2) / weights) << 24;
+            if (sum[3] > 0) {
+                for (k in 0..3) {
+                    c |= truncate<u32>((sum[k] + sum[3] / 2) / sum[3]) << truncate<u32>(k * 8);
+                }
+            }
+            pixels.push(c);
+        }
+    }
+    return Picture { side: side, pixels: pixels };
+}
+
+/// How much of pixel `from`, `side` parts long, lies in pixel `to`, which is `whole` parts long.
+fn overlap(from: usize, to: usize, whole: usize, side: usize) -> u64 =>
+    (((from + 1) * side).min((to + 1) * whole) - (from * side).max(to * whole)) as u64;
+
+/// `p` as a PNG.
+fn pngOf(p: borrow Picture) -> Vector<u8> {
+    var rows = Vector<u8>.create();
+    for (y in 0..p.side) {
+        rows.push(0);
+        for (x in 0..p.side) { rows.pushLE(p.pixels[y * p.side + x]); }
+    }
+    var packed = Vector<u8>.create();
+    Zlib.compress(rows.view(), 9, mut packed);
+    var head = Vector<u8>.create();
+    head.pushBE(truncate<u32>(p.side));
+    head.pushBE(truncate<u32>(p.side));
+    head.extend([8u8, 6, 0, 0, 0][..]);
+    var out = Vector<u8>.create();
+    out.extend([0x89u8, 'P', 'N', 'G', 13, 10, 26, 10][..]);
+    pngChunk(mut out, "IHDR", head.view());
+    pngChunk(mut out, "IDAT", packed.view());
+    pngChunk(mut out, "IEND", []);
+    return out;
+}
+
+fn pngChunk(out: borrow mut Vector<u8>, kind: StringView, bytes: Slice<u8>) {
+    out.pushBE(truncate<u32>(bytes.length));
+    let from = out.length;
+    out.extend(kind.bytes());
+    out.extend(bytes);
+    out.pushBE(Crc32.of(out.view()[from..]));
+}
+
+/// `p` as a picture in an icon of Windows: its colours, from the bottom row up, and a mask of a bit a pixel.
+fn dibOf(p: borrow Picture) -> Vector<u8> {
+    var out = Vector<u8>.create();
+    let side = truncate<u32>(p.side);
+    out.pushLE(40u32);
+    out.pushLE(side);
+    out.pushLE(side * 2); // the mask counts
+    out.pushLE(1u16);
+    out.pushLE(32u16);
+    for (_ in 0..6) { out.pushLE(0u32); }
+    for (y in 0..p.side) {
+        for (x in 0..p.side) {
+            let c = p.pixels[(p.side - 1 - y) * p.side + x];
+            out.pushLE((c & 0xFF00FF00) | ((c & 255) << 16) | ((c >> 16) & 255));
+        }
+    }
+    for (y in 0..p.side) {
+        var bits: u32 = 0;
+        for (x in 0..(p.side + 31) / 32 * 32) {
+            let through = x >= p.side || p.pixels[(p.side - 1 - y) * p.side + x] >> 24 == 0;
+            bits = (bits << 1) | (if (through) 1u32 else 0);
+            if (x % 32 == 31) {
+                out.pushBE(bits);
+                bits = 0;
+            }
+        }
+    }
+    return out;
+}
+
+/// `p` as a Mac's .icns, in the sizes that it is large enough for.
+fn icnsOf(p: borrow Picture) -> Vector<u8> {
+    var body = Vector<u8>.create();
+    let kinds: [StringView; 8] = ["ic11", "ic12", "ic07", "ic13", "ic08", "ic14", "ic09", "ic10"];
+    let sides: [usize; 8] = [32, 64, 128, 256, 256, 512, 512, 1024];
+    for (k in 0..kinds.length) {
+        if (sides[k] > p.side) { continue; }
+        let png = pngOf(shrunk(p, sides[k]));
+        body.extend(kinds[k].bytes());
+        body.pushBE(truncate<u32>(png.length + 8));
+        body.extend(png.view());
+    }
+    var out = Vector<u8>.create();
+    out.extend("icns".bytes());
+    out.pushBE(truncate<u32>(body.length + 8));
+    out.extend(body.view());
+    return out;
+}

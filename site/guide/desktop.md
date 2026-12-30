@@ -201,6 +201,9 @@ fn main() -> i32 {
 `Window` is CeeSafe's, from its standard library. It is AppKit on macOS, Win32 on Windows, and Wayland or X11 on
 Linux. `windowError` is `ceeui-desktop`'s: it turns the reason a window did not open into words.
 
+From 0.13.0, `let _ = showAppIcon(window);` after it gives the window the icon that `ceeui-pack` packs, on Windows and on
+Linux under X11. `runApp` does it by itself. macOS and Wayland need no call.
+
 ### Memory
 
 All of CeeUI's memory is set aside here, once. A frame allocates nothing.

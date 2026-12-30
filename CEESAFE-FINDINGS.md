@@ -684,3 +684,13 @@ Found while giving a Button a style (2026-12-24, ceesafec 0.95.121):
   ```
 
   `ceeui-tests/tests/font_family_test.cee` writes the `null` out.
+
+## V. Found while packing for Windows and Linux (2026-12-30, ceesafec 0.95.127)
+
+- **A window has no icon of its program's.** On Windows the window's class takes `IDI_APPLICATION`, the system's plain icon,
+  also when the program's file has an icon, so the title bar and the taskbar show the plain one. On X11 the window has no
+  `WM_CLASS`, by which a desktop finds the program's menu entry and its icon; under Wayland it has its `app_id`.
+  `ceeui-desktop` sets both itself (`showAppIcon`, `c/icon.c`). When this is fixed, that goes.
+- **Wayland's `app_id` is cut to 15 bytes**, as it is read from `/proc/self/comm`: two programs whose names begin the same
+  are one app to a desktop. `ceeui-pack` writes the same 15 bytes into the menu entry. The name in `argv[0]`, or one that the
+  program gives, would be whole.
