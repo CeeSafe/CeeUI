@@ -662,7 +662,8 @@ Found while giving a Button a style (2026-12-24, ceesafec 0.95.121):
   }
   ```
 
-  `ceeui-desktop` turns it for X11 (`DesktopPlatform.wheelToRight`). When this is fixed, that goes in the same change.
+  Fixed in ceesafec 0.95.139, where `dx` above 0 is a turn to the left on every system. `ceeui-desktop` turned it for X11
+  before CeeUI 0.13.0, which needs that ceesafec.
 
 ## U. Found while finding fonts by name (2026-12-28, ceesafec 0.95.127 and 0.95.134)
 

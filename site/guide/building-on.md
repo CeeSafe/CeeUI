@@ -6,13 +6,13 @@ which commit to take, what is worth knowing first, and how to propose a change w
 ## What to take
 
 Name one commit or [release](https://github.com/CeeSafe/CeeUI/releases) for every CeeUI package, the same in each line. The
-newest release is 0.12.0.
+newest release is 0.13.0.
 
 ```toml
 [dependencies]
-ceeui = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.12.0", dir = "ceeui" }
-ceeui_fonts = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.12.0", dir = "ceeui-fonts" }
-ceeui_desktop = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.12.0", dir = "ceeui-desktop" }
+ceeui = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.13.0", dir = "ceeui" }
+ceeui_fonts = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.13.0", dir = "ceeui-fonts" }
+ceeui_desktop = { git = "https://github.com/CeeSafe/CeeUI.git", tag = "v0.13.0", dir = "ceeui-desktop" }
 ```
 
 Name `ceeui-svg`, `ceeui-webview` and `ceeui-pdf` the same way if you use them, and from 0.12.0 `ceeui-images`. A project
@@ -42,7 +42,7 @@ A project that will change CeeUI too can keep a clone beside its packages, and n
 
 ## Known traps
 
-Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.12.0 where it does not say otherwise.
+Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.13.0 where it does not say otherwise.
 
 - **A loop of your own from before 0.7.0 takes far more memory.** Give the raster its buffers with
   [`RasterStorage`](./desktop.md#the-raster), as `runApp` does: one program went from about 400 MB to 95 MB on Linux.
