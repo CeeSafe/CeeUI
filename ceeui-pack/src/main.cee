@@ -25,6 +25,9 @@
 // Android's READ_CONTACTS.
 // `--location WHY` is for an app that finds where the device is while it is in front (CeeSafe ADR 0463): iOS's and the
 // Mac's sentence, and Android's exact and approximate location permissions.
+// `--location-background`, with `--location`, is for an app that shares where the device is while it is in the background
+// (CeeSafe's LocateFor.Sharing): iOS's background mode `location`; on Android the two foreground-service permissions and
+// src/LocationService.java, whose notification shows meanwhile. Google Play asks about such a service at a release.
 // `--calls` is for an app that rings while it is not running (CeeSafe ADR 0278): iOS's `voip` and `audio` background
 // modes; Android's USE_FULL_SCREEN_INTENT, PushService's call notification and src/CallChoice.java.
 // `--camera WHY`, `--microphone WHY` and `--save-photos WHY` are for an app that captures with the camera (CeeSafe ADR
@@ -82,12 +85,13 @@ struct Options {
     storePass: String;
     network: String; // --network, why the app uses the network: Android's INTERNET permission and iOS's local
     // network description; empty for an app that uses none
-    camera: String;     // --camera, why the app uses the camera (CeeSafe ADR 0265); empty for none
-    location: String;   // --location, why the app finds the device's place (CeeSafe ADR 0463); empty for none
-    contacts: String;   // --contacts, why the app reads the address book (CeeSafe ADR 0271); empty for none
-    microphone: String; // --microphone, why it records sound (a captured video)
-    savePhotos: String; // --save-photos, why it adds its captures to Photos (iOS)
-    bluetooth: String;  // --bluetooth, why the app uses Bluetooth (CeeSafe ADR 0177 §2.2): Android's permissions and
+    camera: String;           // --camera, why the app uses the camera (CeeSafe ADR 0265); empty for none
+    location: String;         // --location, why the app finds the device's place (CeeSafe ADR 0463); empty for none
+    locationBackground: bool; // --location-background: it does so in the background too, to share it
+    contacts: String;         // --contacts, why the app reads the address book (CeeSafe ADR 0271); empty for none
+    microphone: String;       // --microphone, why it records sound (a captured video)
+    savePhotos: String;       // --save-photos, why it adds its captures to Photos (iOS)
+    bluetooth: String;        // --bluetooth, why the app uses Bluetooth (CeeSafe ADR 0177 §2.2): Android's permissions and
     // Apple's NSBluetoothAlwaysUsageDescription; empty for an app that uses none
     notifications: bool;    // --notifications: Android's POST_NOTIFICATIONS (CeeSafe ADR 0243)
     calls: bool;            // --calls: calls that ring while the app is not running (CeeSafe ADR 0278)
@@ -418,9 +422,17 @@ fn infoPlist(o: borrow Options, phone: bool) -> String {
     if (phone && o.store) {
         p.append(builtWith().view());
     }
-    if (phone && o.calls) {
-        // Calls (CeeSafe ADR 0278): VoIP pushes wake the app for CallKit; a call's audio goes on with the screen locked.
-        p.append("\t<key>UIBackgroundModes</key><array><string>voip</string><string>audio</string></array>\n");
+    if (phone && (o.calls || o.locationBackground)) {
+        p.append("\t<key>UIBackgroundModes</key><array>");
+        if (o.calls) {
+            // Calls (CeeSafe ADR 0278): VoIP pushes wake the app for CallKit; a call's audio goes on with the screen
+            // locked.
+            p.append("<string>voip</string><string>audio</string>");
+        }
+        if (o.locationBackground) {
+            p.append("<string>location</string>"); // a sharing goes on in the background (CeeSafe ADR 0463)
+        }
+        p.append("</array>\n");
     }
     p.append("</dict>\n</plist>\n");
     return p;
@@ -1315,6 +1327,11 @@ fn androidManifest(o: borrow Options, assetsPaths: bool) -> String {
             m.append("\" android:required=\"false\"/>\n");
         }
     }
+    if (o.locationBackground) {
+        // src/LocationService.java; the second one from Android 14.
+        m.append("  <uses-permission android:name=\"android.permission.FOREGROUND_SERVICE\"/>\n");
+        m.append("  <uses-permission android:name=\"android.permission.FOREGROUND_SERVICE_LOCATION\"/>\n");
+    }
     if (o.calls) {
         // A call's notification over the lock screen (CeeSafe ADR 0278).
         m.append("  <uses-permission android:name=\"android.permission.USE_FULL_SCREEN_INTENT\"/>\n");
@@ -1395,6 +1412,10 @@ fn androidManifest(o: borrow Options, assetsPaths: bool) -> String {
             m.append(" android:process=\":push\"/>\n");
         }
     }
+    if (o.locationBackground) {
+        m.append("    <service android:name=\"org.ceesafe.LocationService\" android:exported=\"false\"");
+        m.append(" android:foregroundServiceType=\"location\"/>\n");
+    }
     // The app's files for another app (CeeSafe ADR 0268): src/Files.java, which ShareSheet and Launcher.openFile hand
     // as content://<package>.ceesafe.files/<path>, with a grant to read that one URI.
     m.append("    <provider android:name=\"org.ceesafe.Files\" android:authorities=\"");
@@ -1412,6 +1433,8 @@ const EXTENSION_CLASS: StringView = embedText("Extension.java");
 const EXTENSION_HOST: StringView = embedText("ExtensionHost.java");
 /// The content provider every APK carries (CeeSafe ADR 0268).
 const FILES_PROVIDER: StringView = embedText("Files.java");
+/// The service of an app that shares where the device is in the background (CeeSafe ADR 0463).
+const LOCATION_SERVICE: StringView = embedText("LocationService.java");
 
 /// The Gradle that builds an APK with Firebase, and the Android Gradle plugin and Firebase Messaging it uses: the
 /// wrapper pins the Gradle (fetched once into ~/.gradle), so a build does not depend on the one a machine has.
@@ -1517,6 +1540,12 @@ fn gradleBuild(o: borrow Options, sdk: StringView, base: StringView) -> i32 {
         !writeText(cat([java.view(), "/ExtensionHost.java"]).view(), EXTENSION_HOST) ||
         !writeText(cat([ceesafeJava.view(), "/Files.java"]).view(), FILES_PROVIDER)) {
         return fail("could not write the Gradle project");
+    }
+    // The project is kept between builds: the service of an earlier one goes.
+    let service = cat([ceesafeJava.view(), "/LocationService.java"]);
+    if (!run("rm", ["-f", service.view()]) ||
+        (o.locationBackground && !writeText(service.view(), LOCATION_SERVICE))) {
+        return fail("could not write the location service's source");
     }
     let wrapperProperties = cat([project, "/gradle/wrapper/gradle-wrapper.properties"]);
     if (!readText(wrapperProperties.view()).view().contains(cat(["gradle-", GRADLE_VERSION, "-"]).view())) {
@@ -1705,32 +1734,34 @@ fn packAndroid(o: borrow Options) -> i32 {
         )) {
             return fail("aapt2 failed");
         }
-        // The provider (CeeSafe ADR 0268), compiled with javac against the platform and made a classes.dex by d8.
+        // The provider (CeeSafe ADR 0268), and the location service of an app that has it, compiled with javac against
+        // the platform and made a classes.dex by d8.
+        var compile = Vector<StringView>.create();
+        compile.extend(["--release", "11", "-Xlint:-options", "-classpath", jar.view(), "-d"][..]);
         let source = cat([stage, "/java/org/ceesafe/Files.java"]);
+        let service = cat([stage, "/java/org/ceesafe/LocationService.java"]);
         let classes = cat([stage, "/classes"]);
         if (!run("mkdir", ["-p", cat([stage, "/java/org/ceesafe"]).view(), classes.view()]) ||
-            !writeText(source.view(), FILES_PROVIDER)) {
+            !writeText(source.view(), FILES_PROVIDER) ||
+            (o.locationBackground && !writeText(service.view(), LOCATION_SERVICE))) {
             return fail("could not write the provider's source");
         }
-        if (!run(
-            "javac",
-            ["--release", "11", "-Xlint:-options", "-classpath", jar.view(), "-d", classes.view(), source.view()],
-        )) {
+        compile.extend([classes.view(), source.view()][..]);
+        if (o.locationBackground) {
+            compile.push(service.view());
+        }
+        if (!(Process.run("javac", compile) is Ok(0))) {
             return fail("javac failed (is a JDK on PATH?)");
         }
-        if (!run(
+        // A class within another is a file of its own: d8 takes all there are.
+        if (!run("sh", [
+            "-c",
+            "\"$0\" --release --min-api 25 --lib \"$1\" --output \"$2\" \"$3\"/org/ceesafe/*.class",
             cat([tools.view(), "/d8"]).view(),
-            [
-                "--release",
-                "--min-api",
-                "25",
-                "--lib",
-                jar.view(),
-                "--output",
-                stage,
-                cat([classes.view(), "/org/ceesafe/Files.class"]).view(),
-            ],
-        )) {
+            jar.view(),
+            stage,
+            classes.view(),
+        ])) {
             return fail("d8 failed");
         }
         // The libraries go into the archive under lib/<abi>/, and the dex at its root, which zip takes from the
@@ -1937,6 +1968,7 @@ fn usage() -> i32 {
     Console.writeErrorLine(
         "           [--camera WHY] [--microphone WHY] [--save-photos WHY] [--contacts WHY] [--location WHY]",
     );
+    Console.writeErrorLine("           [--location-background]");
     Console.writeErrorLine(
         "           [--calls] [--notifications] [--push] [--group ID] [--keychain-group NAME] [--icloud ID] [--extension DIR]",
     );
@@ -2094,6 +2126,7 @@ fn main() -> i32 {
         bluetooth: String.create(),
         notifications: false,
         calls: false,
+        locationBackground: false,
         push: false,
         group: String.create(),
         keychainGroup: String.create(),
@@ -2121,6 +2154,11 @@ fn main() -> i32 {
         let flag = Process.argument(i) ?? "";
         if (flag == "--calls") {
             o.calls = true; // a switch
+            i += 1;
+            continue;
+        }
+        if (flag == "--location-background") {
+            o.locationBackground = true; // a switch
             i += 1;
             continue;
         }
@@ -2239,6 +2277,9 @@ fn main() -> i32 {
             return usage();
         }
         i += 2;
+    }
+    if (o.locationBackground && o.location.view().length == 0) {
+        return fail("--location-background needs --location, which says why");
     }
     if (o.store && o.target.view() != "ios" && o.target.view() != "android") {
         return fail2("--store is for ios and android, not ", o.target.view());
