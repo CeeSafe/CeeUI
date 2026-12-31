@@ -602,8 +602,10 @@ Found while using them (2026-12-20, ceesafec 0.95.114):
   result may be derived from parameter 'this', but the interface's method declares no such flow"); for a
   `TextView<r>`, whose fields name `r`, the same `boxed` checks. ADR 0357 §2.6's `lendsRegion` finds the region lent
   (no field names it outside a function type's parameters, vacuously), so the receiver has no flow name for it,
-  while the body treats the value as holding loans, as a scoped type. `ShapeView` and `SymbolView` rebuild
-  themselves field by field in `boxed` instead. A region that no field names at all could count as held, not lent.
+  while the body treats the value as holding loans, as a scoped type. A region that no field names at all could
+  count as held, not lent. Fixed in ceesafec 0.95.139 (CeeSafe ADR 0465), where such a region is the type's own.
+  `ShapeView` and `SymbolView` rebuilt themselves field by field instead, in `boxed` and for a dialog's icon, until
+  `ceeui` asked for that ceesafec.
 - **R12. `ceesafec fmt` spaced an interface's region parameters**, `interface Modified < region r > {`, since it
   passed them over (ADR 0427's formatter). Fixed in ceesafec 0.95.115 (CeeSafe PR #35), with a snapshot; views.cee
   is written as it formats them, so CeeUI needs 0.95.115.

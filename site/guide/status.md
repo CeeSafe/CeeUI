@@ -48,7 +48,7 @@ CeeUI needs only the CeeSafe compiler, `ceesafec`, and the system's C compiler.
 |---|---|
 | The release CeeUI is tested with in CI | 0.95.139 |
 | The least for `ceeui-desktop`, and so for every windowed app | 0.95.139 |
-| The least for `ceeui` alone, as the web, browser, terminal and headless hosts use it | 0.95.115 |
+| The least for `ceeui` alone, as the web, browser, terminal and headless hosts use it | 0.95.139 |
 
 A release build leaves out the code an app does not use, so its file is smaller on macOS, iOS and Linux. Each package
 states its least version in its `ceesafe.toml`. The screen readers of the table last read the demo with CeeSafe 0.94.3.
