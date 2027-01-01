@@ -83,6 +83,7 @@ the `Info.plist` or the `AndroidManifest.xml`, and runs the system's own tools. 
 | `--keychain-group NAME` | iOS: the keychain access group `<team>.NAME` besides the app's own, for keys another app of the team kept there (an app it replaces); the profile must allow it | The app's own group |
 | `--icloud ID` | iOS device: an iCloud container the app keeps files in (`iCloud.com.example.app`); its App ID must have iCloud with that container, and a profile made after | No iCloud |
 | `--push` | The app receives push notifications (CeeSafe's `Push`): on an iOS device it is signed with the profile's `aps-environment`; the profile must be an explicit App ID's with Push Notifications | No push |
+| `--identity NAME`, `--notary-profile NAME` | `macos` (from 0.14.0): sign with a Developer ID (`--identity` or the first `Developer ID Application` in the keychain), submit to Apple's notarization service using `xcrun notarytool` keychain profile `NAME`, and staple the ticket | Ad hoc |
 | `--font FILE`, `--fallback FILE` | `web`: the app's fonts and its fallback fonts | None |
 
 What to know of each system:
@@ -105,7 +106,8 @@ What to know of each system:
   ceesafec 0.84.0 or later. The app stays open through a rotation, the keyboard, and
   a change of the phone's theme, font size or language. The debug key makes an app that installs but is not a store
   build.
-- **macOS.** Signed ad hoc, for this Mac. There is no Developer ID or notarization yet, and before 0.13.0 no icon.
+- **macOS.** Signed ad hoc, for this Mac, or (from 0.14.0) signed with Developer ID and notarized with
+  `--notary-profile`. Before 0.13.0 there is no icon.
   macOS 27 puts every icon into its own rounded square, and one with clear margins comes out small on a grey plate. Draw a
   rounded square on Apple's grid, 824 of 1024 pixels wide with corners of about 185, or fill the picture to its edges.
   Older versions of macOS were not tried.

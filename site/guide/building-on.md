@@ -124,6 +124,8 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.13.0 w
   any outer panel.
 - **Before 0.14.0 drawing with Metal, Vulkan or Direct3D 12 is only in `ceeui-hosts/gpu`.** From it, `ceeui-gpu`
   provides `GpuBackend`, `gpuInit` and `gpuAttach` as a library package.
+- **Before 0.14.0 `ceeui-pack` signs macOS apps ad hoc only.** From it, `--identity` and `--notary-profile` sign
+  with Developer ID, notarize via `xcrun notarytool`, and staple the ticket.
 - **From 0.12.0 a loop of your own needs more room for its raster**, as windows are drawn sharply up to 6K. One that hands
   it a block of a size written in the program can fail at the start with an `OutOfMemory`. Take
   [`RasterStorage`](./desktop.md#the-raster) instead, which has the size that `rasterCapacityFor` asks for.

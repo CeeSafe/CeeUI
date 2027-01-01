@@ -74,14 +74,15 @@
 /// What to pack, and as what.
 struct Options {
     target: String;
-    name: String;     // the app's name on the system: --name, else the package's
-    id: String;       // its bundle identifier or Android package: --id, else com.example.<package>
-    version: String;  // --version, else the package's
-    binary: String;   // the executable's name inside a bundle: the package's name
-    abis: String;     // --abi, Android's, comma separated: arm64-v8a by default
-    profile: String;  // --profile, a .mobileprovision; else the newest fitting one Xcode keeps
-    identity: String; // --identity, a signing identity; else the first "Apple Development" one
-    keystore: String; // --keystore, else ~/.android/debug.keystore (password "android")
+    name: String;          // the app's name on the system: --name, else the package's
+    id: String;            // its bundle identifier or Android package: --id, else com.example.<package>
+    version: String;       // --version, else the package's
+    binary: String;        // the executable's name inside a bundle: the package's name
+    abis: String;          // --abi, Android's, comma separated: arm64-v8a by default
+    profile: String;       // --profile, a .mobileprovision; else the newest fitting one Xcode keeps
+    identity: String;      // --identity, a signing identity; else the first fitting one in the keychain
+    notaryProfile: String; // --notary-profile, a notarytool keychain profile for macOS notarization
+    keystore: String;      // --keystore, else ~/.android/debug.keystore (password "android")
     storePass: String;
     network: String; // --network, why the app uses the network: Android's INTERNET permission and iOS's local
     // network description; empty for an app that uses none
@@ -575,6 +576,30 @@ fn bundle(
 /// compiler builds for the Mac it is on, and an older one refuses to open the app.
 const MAC_OLDEST: StringView = "12.0";
 
+/// The 40-digit SHA-1 of the first code-signing identity whose line contains `kind`, or empty.
+fn findSigningIdentity(kind: StringView) -> String {
+    let listed = output("security", ["find-identity", "-v", "-p", "codesigning"]);
+    var lines = listed.view().split("\n");
+    loop {
+        let line = match (lines.next()) {
+            Some(l) => l.trim(),
+            null => { break; }
+        };
+        if (line.contains(kind)) {
+            match (line.splitOnce(") ")) {
+                Some(h) => {
+                    match (h.right.splitOnce(" ")) {
+                        Some(parts) => { return text(parts.left); }
+                        null => {}
+                    }
+                }
+                null => {}
+            }
+        }
+    }
+    return String.create();
+}
+
 fn packMac(o: borrow Options) -> i32 {
     let app = cat(["out/pack/", o.name.view(), ".app"]);
     let none = Vector<StringView>.create();
@@ -582,8 +607,40 @@ fn packMac(o: borrow Options) -> i32 {
     if (!bundle(o, app.view(), false, none.view(), "", oldest.view())) {
         return fail("the app was not built");
     }
-    if (!run("codesign", ["-s", "-", "-f", app.view()])) {
-        return fail("codesign failed");
+    var identity = text(o.identity.view());
+    let notarizing = o.notaryProfile.view().length > 0;
+    if (identity.view().length == 0 && notarizing) {
+        identity = findSigningIdentity("\"Developer ID Application:");
+        if (identity.view().length == 0) {
+            return fail("no \"Developer ID Application\" signing identity in the keychain; pass --identity");
+        }
+    }
+    if (identity.view().length > 0) {
+        if (!run("codesign", ["-s", identity.view(), "-f", "--options", "runtime", "--timestamp", app.view()])) {
+            return fail("codesign failed");
+        }
+    } else {
+        if (!run("codesign", ["-s", "-", "-f", app.view()])) {
+            return fail("codesign failed");
+        }
+    }
+    if (notarizing) {
+        let zip = cat(["out/pack/", o.name.view(), ".notarize.zip"]);
+        let _ = File.remove(zip.view());
+        if (!run("ditto", ["-c", "-k", "--keepParent", app.view(), zip.view()])) {
+            return fail("could not zip the app for notarization");
+        }
+        let submitted = run(
+            "xcrun",
+            ["notarytool", "submit", zip.view(), "--keychain-profile", o.notaryProfile.view(), "--wait"],
+        );
+        let _ = File.remove(zip.view());
+        if (!submitted) {
+            return fail("notarytool failed");
+        }
+        if (!run("xcrun", ["stapler", "staple", app.view()])) {
+            return fail("stapler failed");
+        }
     }
     Console.write("packed ");
     Console.writeLine(app.view());
@@ -1137,26 +1194,7 @@ fn signForDevice(o: borrow Options, app: StringView, id: StringView, push: bool)
     var identity = text(o.identity.view());
     if (identity.view().length == 0) {
         // The first "Apple Development" identity ("Apple Distribution" for a store): its 40 hex digits, which name it without its owner's name.
-        let listed = output("security", ["find-identity", "-v", "-p", "codesigning"]);
-        var lines = listed.view().split("\n");
-        loop {
-            let line = match (lines.next()) {
-                Some(l) => l.trim(),
-                null => { break; }
-            };
-            if (line.contains(if (o.store) "\"Apple Distribution:" else "\"Apple Development:")) {
-                match (line.splitOnce(") ")) {
-                    Some(h) => {
-                        match (h.right.splitOnce(" ")) {
-                            Some(parts) => { identity = text(parts.left); }
-                            null => {}
-                        }
-                    }
-                    null => {}
-                }
-                break;
-            }
-        }
+        identity = findSigningIdentity(if (o.store) "\"Apple Distribution:" else "\"Apple Development:");
     }
     if (identity.view().length == 0) {
         return fail2(
@@ -1961,7 +1999,9 @@ fn usage() -> i32 {
     Console.writeErrorLine(
         "usage: ceeui_pack <macos|linux|windows|ios|ios-simulator|android|web> [--name NAME] [--id ID]",
     );
-    Console.writeErrorLine("           [--version V] [--abi arm64-v8a,x86_64] [--profile FILE] [--identity NAME]");
+    Console.writeErrorLine(
+        "           [--version V] [--abi arm64-v8a,x86_64] [--profile FILE] [--identity NAME] [--notary-profile NAME]",
+    );
     Console.writeErrorLine(
         "           [--keystore FILE] [--keystore-pass PASSWORD] [--network WHY] [--bluetooth WHY]",
     );
@@ -2115,6 +2155,7 @@ fn main() -> i32 {
         abis: text("arm64-v8a"),
         profile: String.create(),
         identity: String.create(),
+        notaryProfile: String.create(),
         keystore: String.create(),
         storePass: text("android"),
         network: String.create(),
@@ -2199,6 +2240,8 @@ fn main() -> i32 {
             o.profile = text(value);
         } else if (flag == "--identity") {
             o.identity = text(value);
+        } else if (flag == "--notary-profile") {
+            o.notaryProfile = text(value);
         } else if (flag == "--keystore") {
             o.keystore = text(value);
         } else if (flag == "--keystore-pass") {

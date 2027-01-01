@@ -133,9 +133,10 @@ mistakes too, so the answers stay true. To change CeeUI itself with an agent, th
   methods.
 - **[Text](site/guide/text.md) in many scripts:** Arabic, Hebrew, nine Indic scripts and CJK, right-to-left lines,
   colour emoji, and the system's fonts where yours lack a character.
-- **Drawing:** a software renderer with gradients, shadows, blur and blend modes, which redraws only what changed; or
-  Metal, Vulkan and Direct3D 12.
-- **[Accessibility](site/guide/accessibility.md):** VoiceOver, NVDA, Orca and TalkBack read the controls and work them.
+- **[Drawing](site/guide/drawing.md):** a software renderer (`Raster`) with gradients, shadows, blur and blend modes,
+  which redraws only what changed; or GPU rendering (`ceeui-gpu`) with Metal, Vulkan and Direct3D 12.
+- **[Accessibility](site/guide/accessibility.md):** VoiceOver, NVDA, Orca and TalkBack read the controls and work them,
+  and custom text controls can take screen-reader writes.
 - **[Phones](site/guide/phones.md):** touch and gestures, safe areas, the soft keyboard, and saved state.
 - **[Tools](site/guide/tools.md):** hot reload, a layout inspector, pictures of an app without a screen, and packing
   for macOS, Windows, Linux, iOS, Android and the web.
@@ -145,16 +146,16 @@ mistakes too, so the answers stay true. To change CeeUI itself with an agent, th
 
 | System | Window | Drawn by | `ceeui-pack` makes |
 |---|---|---|---|
-| macOS | AppKit | Software, or Metal | An `.app`, signed for your own Mac |
-| Windows | Win32 | Software, or Direct3D 12 or Vulkan | A `.zip` with the program, its icon and version in it |
-| Linux | Wayland and X11 | Software, or Vulkan | A `.deb` and a `.tar.gz`, with a menu entry and icon |
-| iOS | UIKit | Software, or Metal | An `.app` for the simulator or a device |
-| Android 7.1 and later | NativeActivity | Software, or Vulkan | An `.apk` signed with the debug key |
+| macOS | AppKit | Software, or Metal (`ceeui-gpu`) | An `.app`, ad hoc or signed with Developer ID and notarized (`--notary-profile`) |
+| Windows | Win32 | Software, or Direct3D 12 or Vulkan (`ceeui-gpu`) | A `.zip` with the program, its icon and version in it |
+| Linux | Wayland and X11 | Software, or Vulkan (`ceeui-gpu`) | A `.deb` and a `.tar.gz`, with a menu entry and icon |
+| iOS | UIKit | Software, or Metal (`ceeui-gpu`) | An `.app` or `.ipa` for the simulator or a device |
+| Android 7.1 and later | NativeActivity | Software, or Vulkan (`ceeui-gpu`) | An `.apk` or `.aab` |
 | The web | A canvas | Software | A page and a WebAssembly module, for Chrome and Firefox |
 
 Know before you start:
 
-- `ceeui-pack --store` makes builds for the App Store and Google Play, but there is no notarization for macOS.
+- `ceeui-pack --store` makes builds for the App Store (`ios`) and Google Play (`android`).
 - `ceeui-pack` makes no installer for Windows, and signs nothing there.
 - Safari cannot run the web build yet, since it lacks 64-bit WebAssembly.
 
@@ -179,6 +180,7 @@ library.
 |---|---|
 | `ceeui/` | The library: layout, drawing, text, controls. No C code and no dependencies |
 | `ceeui-desktop/`, `ceeui-fonts/`, `ceeui-tasks/` | What an app adds to it: a window, the system's fonts, background work |
+| `ceeui-gpu/` | GPU rendering backend (`GpuBackend`, `gpuInit`, `gpuAttach`): Metal, Vulkan and Direct3D 12 |
 | `ceeui-svg/` | Icons read from SVG files |
 | `ceeui-images/` | WebP, ICO and CUR files read as images |
 | `ceeui-webview/` | Web pages in a window, with the system's web view |
