@@ -118,6 +118,12 @@ Each of these was met in a program with CeeUI 0.6.0, and is still so in 0.13.0 w
   [packs for both](./tools.md#packing-an-app), and a loop of your own calls [`showAppIcon`](./desktop.md#the-window).
 - **Before 0.13.0 no view lets a drag resize what is beside it.** From it,
   [`HSplitView` and `VSplitView`](./views.md#views-that-a-drag-resizes) do.
+- **Before 0.14.0 an app's own text control cannot read what a screen reader writes.** From it,
+  `ui.accessWriteCount()`, `ui.accessWriteAt(i)` and `ui.accessWriteText(w)` are public.
+- **Before 0.14.0 the scroll bar of a panel inside another shows outside of it.** From it, the scroll bar is clipped by
+  any outer panel.
+- **Before 0.14.0 drawing with Metal, Vulkan or Direct3D 12 is only in `ceeui-hosts/gpu`.** From it, `ceeui-gpu`
+  provides `GpuBackend`, `gpuInit` and `gpuAttach` as a library package.
 - **From 0.12.0 a loop of your own needs more room for its raster**, as windows are drawn sharply up to 6K. One that hands
   it a block of a size written in the program can fail at the start with an `OutOfMemory`. Take
   [`RasterStorage`](./desktop.md#the-raster) instead, which has the size that `rasterCapacityFor` asks for.

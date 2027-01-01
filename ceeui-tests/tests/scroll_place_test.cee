@@ -216,3 +216,42 @@ fn aWideScreenBeginsAtItsRight() -> Result<void, TestFailure> {
     }
     return Ok();
 }
+
+/// A scroll bar of a panel inside another is clipped by the outer panel.
+@test
+fn aNestedScrollBarStaysInsideItsOuterPanel() -> Result<void, TestFailure> {
+    var storage = heap(33554432);
+    let memory = FixedBufferAllocator.over(mut storage.viewMut());
+    var ui = Ui.create(memory, UiCapacity.of(64));
+    var ras = Raster.create(memory, RasterCapacity.of(220, 200));
+    Check.isTrue(ras.resize(220, 200), "fits")?;
+    var platform = platformAt(220.0, 200.0, -1.0, -1.0);
+    let clear = Color.hex(0x000000FF);
+
+    for (frame in 0..2) {
+        ui.begin(mut platform);
+        ui.open(Style.column().w(Size.fixed(220.0)).h(Size.fixed(200.0)).bg(clear.packed()));
+        // Outer scroll panel: 200x100 at (0, 0).
+        ui.open(Style.column().id("outer").w(Size.fixed(200.0)).h(Size.fixed(100.0)).scroll(ScrollAxis.Vertical));
+        ui.open(Style.box().w(Size.fixed(160.0)).h(Size.fixed(60.0)));
+        ui.close();
+        // Inner scroll panel: 160x80 at y = 60..140, so its bottom half (100..140) is outside the outer panel.
+        ui.open(Style.column().id("inner").w(Size.fixed(160.0)).h(Size.fixed(80.0)).scroll(ScrollAxis.Vertical));
+        ui.open(Style.box().w(Size.fixed(100.0)).h(Size.fixed(160.0)));
+        ui.close();
+        ui.close();
+        ui.close();
+        ui.close();
+        finish(mut ui, mut platform)?;
+    }
+
+    ras.begin(clear);
+    ui.renderInto(mut ras);
+    ras.finish();
+
+    // Inner panel's scroll bar is at x = 160 - 9 .. 160 - 2 (151..158), y = 60..100 (length 40, shown 0).
+    let inside = ras.pixelAt(154, 75);
+    let outside = ras.pixelAt(154, 110);
+    Check.isTrue(!inside.same(clear), "inner scroll bar is drawn inside the outer panel")?;
+    return Check.isTrue(outside.same(clear), "inner scroll bar is clipped outside the outer panel");
+}

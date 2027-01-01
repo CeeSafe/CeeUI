@@ -16,7 +16,7 @@ The root is no package. Each directory with a `ceesafe.toml` is one, and command
 | A control's behaviour | `ceeui/src/controls.cee`, `text_field.cee`, `text_view.cee`, `list_view.cee` |
 | Layout | `ceeui/src/layout_*.cee` |
 | Drawing in software | `ceeui/src/raster_*.cee` |
-| Drawing on the GPU | `ceeui-hosts/gpu/` |
+| Drawing on the GPU | `ceeui-gpu/`, `ceeui-hosts/gpu/` |
 | The window, the clipboard, a screen reader | `ceeui-desktop/` |
 | Icons from SVG files | `ceeui-svg/` |
 | WebP, ICO and CUR files | `ceeui-images/`; PNG, JPEG, GIF and BMP are in `ceeui/src/image*.cee` |

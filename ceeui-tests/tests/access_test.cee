@@ -314,3 +314,60 @@ fn aSymbolButtonIsPressedAndNamed() -> Result<void, TestFailure> {
     Check.isTrue(pressed == 1, "one press")?;
     return Check.isTrue(nodeNamed(ui, "Print")?.role == AccessRole.Button, "a button, by the name it does not show");
 }
+
+/// An app's own text control reads a screen reader's writes via `accessWriteCount`, `accessWriteAt` and `accessWriteText`.
+@test
+fn anAppsOwnTextControlTakesAccessWrites() -> Result<void, TestFailure> {
+    var storage = [0u8; 1048576];
+    let memory = FixedBufferAllocator.over(mut storage);
+    var ui = Ui.create(memory, UiCapacity.of(32));
+    var platform = platformAt(400.0, 100.0, -1.0, -1.0);
+    let id = hashId("custom-field");
+    var seenCount: usize = 0;
+    var seenKind = AccessWrite.Value;
+    var seenCaret: usize = 0;
+    var seenAnchor: usize = 0;
+    var seenText = [0u8; 32];
+    var seenLen: usize = 0;
+
+    // Frame 1: declare the element so the queued write targets a live field.
+    ui.begin(mut platform);
+    ui.open(Style.box().idHash(id).w(Size.fixed(200.0)).h(Size.fixed(32.0)));
+    let _ = ui.access(id, AccessRole.TextField, "Custom".bytes());
+    ui.close();
+    finish(mut ui, mut platform)?;
+
+    ui.accessSelect(id, 2, 5);
+    ui.accessInsert(id, "hi".bytes());
+
+    // Frame 2: the custom control reads the writes for its id.
+    ui.begin(mut platform);
+    seenCount = ui.accessWriteCount();
+    if (seenCount == 2) {
+        let w0 = ui.accessWriteAt(0);
+        if (w0.id == id) {
+            seenKind = w0.kind;
+            seenCaret = w0.caret;
+            seenAnchor = w0.anchor;
+        }
+        let w1 = ui.accessWriteAt(1);
+        if (w1.id == id && w1.kind == AccessWrite.Insert) {
+            let t = ui.accessWriteText(w1);
+            seenLen = t.length;
+            for (i in 0..t.length) {
+                seenText[i] = t[i];
+            }
+        }
+    }
+    ui.open(Style.box().idHash(id).w(Size.fixed(200.0)).h(Size.fixed(32.0)));
+    let _ = ui.access(id, AccessRole.TextField, "Custom".bytes());
+    ui.close();
+    finish(mut ui, mut platform)?;
+
+    Check.equalU64(2, seenCount as u64)?;
+    Check.isTrue(seenKind == AccessWrite.Selection, "first write is selection")?;
+    Check.equalU64(2, seenCaret as u64)?;
+    Check.equalU64(5, seenAnchor as u64)?;
+    Check.equalU64(2, seenLen as u64)?;
+    return Check.isTrue(seenText[0] == 'h' && seenText[1] == 'i', "second write's text");
+}

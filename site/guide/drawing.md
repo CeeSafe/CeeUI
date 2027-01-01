@@ -625,7 +625,8 @@ Before 0.12.0 a command more or less is a full redraw, so one new row, or a hint
 
 ## The GPU backends
 
-The `Raster` is a software renderer. `ceeui-hosts/gpu` draws the same render commands with the GPU instead:
+The `Raster` is a software renderer. `ceeui-gpu` (`GpuBackend`, `gpuInit`, `gpuAttach`) draws the same render
+commands with the GPU instead, and `ceeui-hosts/gpu` runs the demo with it:
 
 | System | Backend |
 |---|---|

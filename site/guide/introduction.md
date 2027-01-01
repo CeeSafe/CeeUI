@@ -115,6 +115,7 @@ The repository is a set of CeeSafe packages. An app depends on `ceeui`, and on t
 | `ceeui-tasks/` | Background work for a UI: a `Task` runs jobs on threads, and their results wake the window |
 | `ceeui-svg/` | Icons read from SVG files, as a view |
 | `ceeui-images/` | WebP, ICO and CUR files read as images |
+| `ceeui-gpu/` | GPU rendering backend (`GpuBackend`, `gpuInit`, `gpuAttach`): Metal, Vulkan and Direct3D 12 |
 | `ceeui-webview/` | Web pages in a window, with the system's web view: macOS, and Linux with X11 |
 | `ceeui-pdf/` | PDF files in a window, drawn by the system: macOS, Windows, iOS and Android |
 | `ceeui-web/` | The web host: a CeeUI app as a WebAssembly module in a browser |

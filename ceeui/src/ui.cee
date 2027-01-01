@@ -1321,7 +1321,7 @@ public struct Ui<region r> {
 
     /// A scroll panel's vertical scroll bar, while its content is taller than it: a thumb along its right edge (its left in a right-to-left layout), as long
     /// as the share of the content shown and as far down as it is scrolled, from the last frame's layout. Dragging the
-    /// thumb scrolls the panel; it floats over the content (z 50: under menus, popups and a title bar).
+    /// thumb scrolls the panel; it floats over the content inside its panel, clipped by any outer panel.
     fn scrollBar(borrow mut this, id: u32) {
         let k = match (this.scrollSlot(id)) {
             Some(k) => k,
@@ -1349,19 +1349,17 @@ public struct Ui<region r> {
             }
         }
         let shown = (-this.scrolls.items[k].position.y / range).max(0.0).min(1.0);
-        let top = s.area.y + shown * (track - length);
+        let offset = shown * (track - length);
         if (this.thumbDrag == 0 && this.pressedOn(thumb)) {
             this.thumbDrag = id;
-            this.thumbGrab = p.position.y - top;
+            this.thumbGrab = p.position.y - (s.area.y + offset);
         }
         let active = this.thumbDrag == id || this.tree.isPointerOver(thumb);
-        this.open(
-            Style.box().idHash(thumb).fixed().left(
-                if (s.mirrored) s.area.x + 2.0 else s.area.x + s.area.w - 9.0,
-            ).top(top).z(50).w(Size.fixed(7.0)).h(
-                Size.fixed(length),
-            ).rounded(Radius.Full).bg(withAlpha(this.tone(SLATE_400), if (active) 200 else 110)),
-        );
+        var style = Style.box().idHash(thumb).absolute().top(offset).w(Size.fixed(7.0)).h(
+            Size.fixed(length),
+        ).rounded(Radius.Full).bg(withAlpha(this.tone(SLATE_400), if (active) 200 else 110));
+        style = if (s.mirrored) style.left(2.0) else style.right(2.0);
+        this.open(style);
         this.close();
     }
 

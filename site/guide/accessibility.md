@@ -289,6 +289,9 @@ write, and the next frame's field does it as an edit by the user: `.onEdit` runs
 - Eight writes wait at most, and their texts together are at most 4096 bytes. A call that finds no room returns
   false. `ui.accessWriteRoom()` is how many more may wait: what passes a reader's writes on asks it first.
 - A write into a field that the next frame does not draw is dropped.
+- From 0.14.0, a text control of your own reads this frame's writes with `ui.accessWriteCount()`,
+  `ui.accessWriteAt(i)` (whose `id`, `kind`, `caret` and `anchor` are public on `PendingWrite`), and
+  `ui.accessWriteText(w)`.
 
 ```ceesafe skip
     ui.accessSelect(hashId("remark"), 0, 5);          // the first five bytes, and the focus

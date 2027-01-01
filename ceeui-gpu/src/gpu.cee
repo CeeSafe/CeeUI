@@ -64,6 +64,12 @@ const LAYER_BLEND: u32 = 1;
 const LAYER_FILTER: u32 = 2;
 
 extern "C" {
+    @effects(sleep, alloc)
+    fn cw_gpu_init(atlasWidth: u32, atlasHeight: u32, images: u32) -> i32;
+    @effects(sleep, alloc)
+    fn cw_gpu_attach(kind: i32, first: u64, second: u64) -> i32;
+    @effects()
+    fn cw_gpu_gpu_ms() -> f64;
     @effects(sleep)
     fn cw_gpu_atlas(pixels: *u8, stride: u32, x0: u32, y0: u32, x1: u32, y1: u32);
     @effects(sleep)
@@ -2008,3 +2014,30 @@ fn sameAs(a: Slice<f32>, b: Slice<f32>, at: usize) -> bool {
     }
     return true;
 }
+
+/// Starts the GPU renderer with the default atlas and image table sizes (`ATLAS`, `IMAGES`); returns 0 when ready,
+/// or a non-zero backend error code.
+public fn gpuInit() -> i32 => gpuInitSized(truncate<u32>(ATLAS), truncate<u32>(ATLAS), truncate<u32>(IMAGES));
+
+/// Starts the GPU renderer with an atlas of `atlasWidth` by `atlasHeight` pixels and `images` image slots; returns 0
+/// when ready, or a non-zero backend error code.
+/// Safety: cw_gpu_init takes only integer sizes and initializes internal GPU state.
+public fn gpuInitSized(atlasWidth: u32, atlasHeight: u32, images: u32) -> i32 =>
+    unsafe { cw_gpu_init(atlasWidth, atlasHeight, images) };
+
+/// Attaches the GPU renderer to `handle` (`Window.nativeHandle()`); returns 0 when ready, 6 on Android before a
+/// surface is open, or a non-zero error code.
+/// Safety: handle comes from `Window.nativeHandle()`, whose native pointers live for the open window.
+public fn gpuAttach(handle: WindowHandle) -> i32 => match (handle) {
+    WindowHandle.AppKit(nswindow, nsview) => unsafe { cw_gpu_attach(1, nswindow, nsview) },
+    WindowHandle.Win32(hwnd, hinstance) => unsafe { cw_gpu_attach(2, hwnd, hinstance) },
+    WindowHandle.Xlib(display, xwindow) => unsafe { cw_gpu_attach(3, display, xwindow) },
+    WindowHandle.UIKit(uiwindow, uiview) => unsafe { cw_gpu_attach(4, uiwindow, uiview) },
+    WindowHandle.Android(native, activity) => unsafe { cw_gpu_attach(5, native, activity) },
+    WindowHandle.Wayland(display, surface) => unsafe { cw_gpu_attach(6, display, surface) },
+    WindowHandle.Scripted => -1,
+};
+
+/// The GPU time in milliseconds of the last presented or rendered frame.
+/// Safety: cw_gpu_gpu_ms only reads the last frame's recorded duration.
+public fn gpuFrameMs() -> f64 => unsafe { cw_gpu_gpu_ms() };

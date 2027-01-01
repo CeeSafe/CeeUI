@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Compiles the Vulkan shaders to SPIR-V and writes them as C arrays to src/vulkan_shaders.h, which is checked in,
+"""Compiles the Vulkan shaders to SPIR-V and writes them as C arrays to c/vulkan_shaders.h, which is checked in,
 so building the host needs no shader compiler. Run it after changing a shader, where glslangValidator is installed
 (Debian: glslang-tools; the Vulkan SDK elsewhere):
 
@@ -45,7 +45,7 @@ def main():
                 out.append("    " + ", ".join(f"0x{w:08x}u" for w in words[i:i + 8]) + ",")
             out.append("};")
             out.append("")
-    with open(os.path.join(HERE, "..", "src", "vulkan_shaders.h"), "w", encoding="utf-8") as f:
+    with open(os.path.join(HERE, "..", "c", "vulkan_shaders.h"), "w", encoding="utf-8") as f:
         f.write("\n".join(out))
     print(f"build.py: {len(STAGES)} shaders")
 

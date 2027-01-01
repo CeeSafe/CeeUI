@@ -13,6 +13,7 @@
 //   CEEUI_LIGHT=1                 light mode
 
 import ceeui;
+import ceeui_gpu;
 import ceeui_demo;
 import ceeui_fonts;
 import ceeui_demo_tasks;
@@ -22,15 +23,6 @@ const START_WIDTH: u32 = 1024;
 const START_HEIGHT: u32 = 640;
 /// How long an idle window sleeps for want of an event (a wake or an event ends it sooner).
 const IDLE_MS: u32 = 0xFFFFFFFF;
-
-extern "C" {
-    @effects(sleep, alloc)
-    fn cw_gpu_init(atlasWidth: u32, atlasHeight: u32, images: u32) -> i32;
-    @effects(sleep, alloc)
-    fn cw_gpu_attach(kind: i32, first: u64, second: u64) -> i32;
-    @effects()
-    fn cw_gpu_gpu_ms() -> f64;
-}
 
 fn zeros(count: usize) -> Vector<u8> {
     var v = Vector<u8>.create();
@@ -160,7 +152,7 @@ fn main() -> i32 {
         return 1;
     }
     var gpu = GpuBackend.create(masks);
-    let started = unsafe { cw_gpu_init(truncate<u32>(ATLAS), truncate<u32>(ATLAS), truncate<u32>(IMAGES)) };
+    let started = gpuInit();
     if (started != 0) {
         Console.write("gpu: no GPU device or pipeline (");
         Console.write(started);
@@ -209,16 +201,7 @@ fn interactive(ui: borrow mut Ui, gpu: borrow mut GpuBackend) -> i32 {
     };
     // Android gives the app another window each time it is back on the screen: the one Vulkan draws into now.
     var androidWindow: u64 = 0;
-    let attached = match (window.nativeHandle()) {
-        WindowHandle.AppKit(nswindow, nsview) => unsafe { cw_gpu_attach(1, nswindow, nsview) },
-        WindowHandle.Win32(hwnd, hinstance) => unsafe { cw_gpu_attach(2, hwnd, hinstance) },
-        WindowHandle.Xlib(display, xwindow) => unsafe { cw_gpu_attach(3, display, xwindow) },
-        WindowHandle.UIKit(uiwindow, uiview) => unsafe { cw_gpu_attach(4, uiwindow, uiview) },
-        WindowHandle.Android(native, activity) => unsafe { cw_gpu_attach(5, native, activity) },
-        WindowHandle.Wayland(display, surface) => unsafe { cw_gpu_attach(6, display, surface) },
-        // A scripted window has nothing to draw into.
-        WindowHandle.Scripted => -1,
-    };
+    let attached = gpuAttach(window.nativeHandle());
     match (window.nativeHandle()) {
         WindowHandle.Android(native, _) => { androidWindow = native; }
         _ => {}
@@ -304,7 +287,7 @@ fn interactive(ui: borrow mut Ui, gpu: borrow mut GpuBackend) -> i32 {
             WindowHandle.Android(native, activity) => {
                 if (native != androidWindow) {
                     androidWindow = native;
-                    let again = unsafe { cw_gpu_attach(5, native, activity) };
+                    let again = gpuAttach(window.nativeHandle());
                     if (again != 0 && again != 6) {
                         Console.writeErrorLine("gpu: cannot draw into the new window");
                     }
@@ -357,7 +340,7 @@ fn interactive(ui: borrow mut Ui, gpu: borrow mut GpuBackend) -> i32 {
             }
             shown += 1;
             cpuTotal += ms(t0, nanos());
-            gpuTotal += unsafe { cw_gpu_gpu_ms() };
+            gpuTotal += gpuFrameMs();
         }
         // While something moves, presenting a frame waits for the display; with nothing to draw, wait for its pace.
         // Otherwise sleep until an event, a wake, or what the frame asked for (a caret blink, a timer), using no CPU
@@ -1302,7 +1285,6 @@ fn writeImage(dir: StringView, tab: usize, what: StringView, pixels: Slice<u32>,
 
 /// `frames` frames of the dashboard at 5K (2560 × 1440 points at a ratio of 2), offscreen: the time to lay out,
 /// to build the instances, and the GPU's time.
-/// Safety: cw_gpu_gpu_ms only reads the last frame's time.
 fn bench(ui: borrow mut Ui, gpu: borrow mut GpuBackend, frames: u64) -> i32 {
     let ratio: f32 = 2.0;
     let width: u32 = 5120;
@@ -1332,7 +1314,7 @@ fn bench(ui: borrow mut Ui, gpu: borrow mut GpuBackend, frames: u64) -> i32 {
             layout += ms(t0, t1);
             build += ms(t1, t2);
             total += ms(t0, t3);
-            gpuMs += unsafe { cw_gpu_gpu_ms() };
+            gpuMs += gpuFrameMs();
         }
     }
     let count = round<f64>(n);
@@ -1374,7 +1356,7 @@ fn bench(ui: borrow mut Ui, gpu: borrow mut GpuBackend, frames: u64) -> i32 {
         let ignored = gpu.renderOnly(width, height, clear);
         let t1 = nanos();
         if (f > 0) { // the first frame is whole
-            partialGpu += unsafe { cw_gpu_gpu_ms() };
+            partialGpu += gpuFrameMs();
             partialTotal += ms(t0, t1);
             for (k in 0..boxes) {
                 let b = damage.redrawn(k);
